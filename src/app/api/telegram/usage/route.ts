@@ -18,7 +18,7 @@ const ASSESSMENT_REASONS = [
 const MAX_USAGE_ROWS = 10;
 
 export async function POST(request: Request) {
-  if (!isTelegramServiceRequest(request)) {
+  if (!(await isTelegramServiceRequest(request))) {
     return NextResponse.json({ success: false, message: 'Unauthorized' }, { status: 401 });
   }
   const body = await readTelegramJson(request);

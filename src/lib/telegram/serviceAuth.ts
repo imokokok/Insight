@@ -1,14 +1,67 @@
-import { timingSafeEqual } from 'node:crypto';
+import { createHash, createPublicKey, verify } from 'node:crypto';
 
-export function isTelegramServiceRequest(request: Request): boolean {
-  const expected = process.env.TELEGRAM_INTEGRATION_SECRET;
-  if (!expected || Buffer.byteLength(expected, 'utf8') < 32) return false;
-  const authorization = request.headers.get('authorization');
-  const actual = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
-  if (!actual) return false;
-  const left = Buffer.from(expected);
-  const right = Buffer.from(actual);
-  return left.length === right.length && timingSafeEqual(left, right);
+const TELEGRAM_SERVICE_KEY_ID = 'telegram-ed25519-v1';
+const TELEGRAM_SERVICE_PUBLIC_KEY = [
+  '-----BEGIN PUBLIC KEY-----',
+  'MCowBQYDK2VwAyEAc08qTmoYuYALW/iJtLKbdycf+3oMI91LNJcI5vvDaYs=',
+  '-----END PUBLIC KEY-----',
+].join('\n');
+const MAX_SIGNED_BODY_BYTES = 8_192;
+const MAX_CLOCK_SKEW_SECONDS = 300;
+
+export function telegramServiceSigningMessage(
+  timestamp: string,
+  method: string,
+  pathname: string,
+  body: Uint8Array
+): string {
+  const bodyHash = createHash('sha256').update(body).digest('hex');
+  return `${timestamp}\n${method.toUpperCase()}\n${pathname}\n${bodyHash}`;
+}
+
+export async function isTelegramServiceRequest(
+  request: Request,
+  trustedPublicKey = TELEGRAM_SERVICE_PUBLIC_KEY,
+  nowSeconds = Math.floor(Date.now() / 1000)
+): Promise<boolean> {
+  const keyId = request.headers.get('x-telegram-key-id');
+  const timestamp = request.headers.get('x-telegram-timestamp');
+  const signature = request.headers.get('x-telegram-signature');
+  if (keyId !== TELEGRAM_SERVICE_KEY_ID || !timestamp || !/^[0-9]{10}$/.test(timestamp))
+    return false;
+  const timestampSeconds = Number(timestamp);
+  if (
+    !Number.isSafeInteger(timestampSeconds) ||
+    Math.abs(nowSeconds - timestampSeconds) > MAX_CLOCK_SKEW_SECONDS
+  )
+    return false;
+  if (!signature || !/^[A-Za-z0-9+/]{86}==$/.test(signature)) return false;
+  const length = Number(request.headers.get('content-length'));
+  if (Number.isFinite(length) && length > MAX_SIGNED_BODY_BYTES) return false;
+  let body: Uint8Array;
+  try {
+    const bytes = new Uint8Array(await request.clone().arrayBuffer());
+    if (bytes.byteLength > MAX_SIGNED_BODY_BYTES) return false;
+    body = bytes;
+  } catch {
+    return false;
+  }
+  try {
+    const message = telegramServiceSigningMessage(
+      timestamp,
+      request.method,
+      new URL(request.url).pathname,
+      body
+    );
+    return verify(
+      null,
+      Buffer.from(message, 'utf8'),
+      createPublicKey(trustedPublicKey),
+      Buffer.from(signature, 'base64')
+    );
+  } catch {
+    return false;
+  }
 }
 
 export async function sha256Hex(value: string): Promise<string> {
