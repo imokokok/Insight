@@ -34,6 +34,7 @@ import {
   REPORT_PROVIDERS,
   type HourlySnapshotInput,
 } from '@/lib/reports/reportService';
+import { oracleSourceMetadataSchema } from '@/lib/reports/types';
 import { type OracleFeed } from '@/lib/supabase/queries';
 import { getAdminQueries } from '@/lib/supabase/server';
 import { mapWithConcurrency } from '@/lib/utils/concurrency';
@@ -126,6 +127,8 @@ export interface BatchResultItem {
   // auto-deactivate. Falls back to `symbol` when the result did not come
   // from a matched DB feed (unseeded-provider fallback path).
   feedSymbol?: string;
+  /** Address of the exact registry feed queried for this result. */
+  feedAddress?: string;
   /** Adapter read duration, including cache and feed-health bookkeeping. */
   latencyMs?: number;
   price: PriceData | null;
@@ -279,6 +282,7 @@ async function fetchBatchPrices(
     chain,
     feedChainId,
     feedSymbol,
+    feedAddress,
     healthOnly,
   }: SnapshotQuery): Promise<BatchResultItem> => {
     const startedAt = performance.now();
@@ -302,6 +306,7 @@ async function fetchBatchPrices(
           symbol,
           feedChainId,
           feedSymbol,
+          feedAddress,
           healthOnly,
           price: null,
           error: `Price validation failed: ${check.reason}`,
@@ -314,6 +319,7 @@ async function fetchBatchPrices(
         symbol,
         feedChainId,
         feedSymbol,
+        feedAddress,
         healthOnly,
         price,
         error: null,
@@ -328,6 +334,7 @@ async function fetchBatchPrices(
         symbol,
         feedChainId,
         feedSymbol,
+        feedAddress,
         healthOnly,
         price: null,
         error: message,
@@ -501,6 +508,95 @@ async function fetchBatchPrices(
   return { results: [...fetched, ...skipped], registryErrored: feedRegistry.errored };
 }
 
+const PROVIDER_SOURCE_FIELDS = [
+  'source',
+  'dataSource',
+  'decimals',
+  'roundId',
+  'answeredInRound',
+  'version',
+  'startedAt',
+  'priceId',
+  'exponent',
+  'conf',
+  'publishTime',
+  'dapiName',
+  'proxyAddress',
+  'pairIndex',
+  'dataAge',
+  'feedId',
+  'numOracles',
+  'verificationLevel',
+  'poolAddress',
+  'feeTier',
+  'tick',
+  'twapInterval',
+  'twapPrice',
+  'spotPrice',
+  'liquidity',
+] as const satisfies readonly (keyof PriceData)[];
+
+const VERIFICATION_SOURCE_FIELDS = [
+  'type',
+  'contractAddress',
+  'chainId',
+  'method',
+  'blockNumber',
+  'feedHash',
+  'sourceTimestamp',
+  'valueExponent',
+  'assetId',
+  'maxStalenessSeconds',
+  'priceDeviationPercent',
+  'quoteType',
+  'quorumStatus',
+  'signatureScheme',
+  'recoveryId',
+] as const satisfies readonly (keyof NonNullable<PriceData['verification']>)[];
+
+function addSourceValue(
+  target: Record<string, string | number | boolean | null>,
+  key: string,
+  value: unknown
+): void {
+  if (typeof value === 'string') {
+    const bounded = value.trim();
+    if (bounded.length > 0 && bounded.length <= 256) target[key] = bounded;
+  } else if (typeof value === 'number' && Number.isFinite(value)) {
+    target[key] = value;
+  } else if (typeof value === 'boolean') {
+    target[key] = value;
+  }
+}
+
+function buildOracleSourceMetadata(item: BatchResultItem): HourlySnapshotInput['sourceMetadata'] {
+  const metadata: Record<string, string | number | boolean | null> = {};
+  addSourceValue(metadata, 'feedSymbol', item.feedSymbol);
+  addSourceValue(metadata, 'feedAddress', item.feedAddress);
+
+  if (item.price) {
+    for (const field of PROVIDER_SOURCE_FIELDS) {
+      addSourceValue(metadata, field, item.price[field]);
+    }
+    if (item.price.verification) {
+      for (const field of VERIFICATION_SOURCE_FIELDS) {
+        addSourceValue(metadata, `verification.${field}`, item.price.verification[field]);
+      }
+    }
+  }
+
+  // No signatures, signer payloads, checksums, or unbounded adapter payloads
+  // are retained in this long-lived aggregate. These fields are enough to
+  // identify the feed and interpret provider-native rounds/scales.
+  const keys = Object.keys(metadata);
+  while (keys.length > 0) {
+    const parsed = oracleSourceMetadataSchema.safeParse(metadata);
+    if (parsed.success) return parsed.data;
+    delete metadata[keys.pop()!];
+  }
+  return null;
+}
+
 /**
  * Collapse multiple chains/feeds from one provider to one independent provider
  * vote. The provider price is the median of its successful feeds; freshness and
@@ -635,6 +731,7 @@ export function buildSnapshotInputs(
         confidence: item.price?.confidence ?? null,
         isSuccess,
         errorMessage: item.error,
+        sourceMetadata: buildOracleSourceMetadata(item),
       };
     });
 }

@@ -1,3 +1,5 @@
+import type { OracleSourceMetadata } from '@/lib/reports/types';
+
 export type PriceWriteReason =
   | 'full_resolution'
   | 'initial'
@@ -23,6 +25,7 @@ export interface TursoPriceInput {
   isSuccess: boolean;
   errorMessage: string | null;
   snapshotHourMs: number;
+  sourceMetadata?: OracleSourceMetadata | null;
 }
 
 export interface TursoPricePolicy {

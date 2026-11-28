@@ -1,4 +1,17 @@
+import { z } from 'zod';
+
 import { type OracleProvider } from '@/types/oracle';
+
+/** Bounded, JSON-safe provenance carried into durable hourly observations. */
+export const oracleSourceMetadataSchema = z
+  .record(
+    z.string().min(1).max(64),
+    z.union([z.string().max(256), z.number().finite(), z.boolean(), z.null()])
+  )
+  .refine((value) => Object.keys(value).length <= 32, 'Too many oracle source metadata fields')
+  .refine((value) => JSON.stringify(value).length <= 4096, 'Oracle source metadata exceeds 4 KB');
+
+export type OracleSourceMetadata = z.infer<typeof oracleSourceMetadataSchema>;
 
 export interface HourlySnapshotInput {
   snapshotHour: Date;
@@ -13,6 +26,7 @@ export interface HourlySnapshotInput {
   confidence?: number | null;
   isSuccess: boolean;
   errorMessage?: string | null;
+  sourceMetadata?: OracleSourceMetadata | null;
 }
 
 export interface DeviationEvent {

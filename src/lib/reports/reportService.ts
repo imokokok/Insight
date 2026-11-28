@@ -1,5 +1,6 @@
 import { getMlOutcomeMetrics } from '@/lib/api/services/mlOutcomeMetrics';
 import { getModelStatus } from '@/lib/ml/inference';
+import { oracleSourceMetadataSchema } from '@/lib/reports/types';
 import { listEvidencePacks } from '@/lib/settlementEvidence/repository';
 import { retryIdempotentSupabaseWrite } from '@/lib/supabase/idempotentWrite';
 import { createServiceRoleClient } from '@/lib/supabase/server';
@@ -99,6 +100,10 @@ class ReportService {
           confidence: input.confidence ?? null,
           is_success: input.isSuccess,
           error_message: input.errorMessage ?? null,
+          source_metadata:
+            input.sourceMetadata == null
+              ? null
+              : JSON.stringify(oracleSourceMetadataSchema.parse(input.sourceMetadata)),
         }))
       );
     }

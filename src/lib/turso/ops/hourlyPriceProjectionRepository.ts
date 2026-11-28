@@ -11,6 +11,7 @@
 // that hour's business snapshot; later slots still receive delivery receipts
 // but do not rewrite the same hourly keys. Re-projecting an immutable payload
 // is a no-op that reports replayed=true.
+import { oracleSourceMetadataSchema } from '@/lib/reports/types';
 import type { HourlySnapshotRow } from '@/lib/supabase/adaptiveSnapshotPersistence';
 import {
   evaluateCaptureContinuity,
@@ -53,6 +54,17 @@ function toInt(flag: boolean | undefined): 0 | 1 {
   return flag ? 1 : 0;
 }
 
+function normalizeSourceMetadataJson(value: string | null | undefined): string | null {
+  if (value == null) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    throw new Error('Invalid Turso hourly source metadata JSON');
+  }
+  return JSON.stringify(oracleSourceMetadataSchema.parse(parsed));
+}
+
 const HOURLY_UPSERT_CHUNK = 200;
 
 /** Read the active Turso projection ledger used when projection mode is `turso`. */
@@ -77,8 +89,8 @@ const HOURLY_UPSERT_SQL = `
   INSERT INTO hourly_price_snapshots (
     provider, symbol, chain_id, price,
     consensus_price, deviation_pct, latency_ms, data_age_seconds,
-    confidence, is_success, error_message, snapshot_hour, created_at
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    confidence, is_success, error_message, source_metadata, snapshot_hour, created_at
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   ON CONFLICT (provider, symbol, chain_id, snapshot_hour) DO UPDATE SET
     price = excluded.price,
     consensus_price = excluded.consensus_price,
@@ -87,7 +99,8 @@ const HOURLY_UPSERT_SQL = `
     data_age_seconds = excluded.data_age_seconds,
     confidence = excluded.confidence,
     is_success = excluded.is_success,
-    error_message = excluded.error_message
+    error_message = excluded.error_message,
+    source_metadata = excluded.source_metadata
 `;
 
 function bindHourlyRow(row: HourlySnapshotRow, createdAt: string): InValue[] {
@@ -103,6 +116,7 @@ function bindHourlyRow(row: HourlySnapshotRow, createdAt: string): InValue[] {
     row.confidence,
     toInt(row.is_success),
     row.error_message,
+    normalizeSourceMetadataJson(row.source_metadata),
     row.snapshot_hour,
     createdAt,
   ];
@@ -275,6 +289,7 @@ export interface TursoHourlyUpsertRow {
   confidence: number | null;
   is_success: boolean;
   error_message: string | null;
+  source_metadata?: string | null;
 }
 
 export const TURSO_HOURLY_HISTORY_FIELDS = [
@@ -291,6 +306,7 @@ export const TURSO_HOURLY_HISTORY_FIELDS = [
   'confidence',
   'is_success',
   'error_message',
+  'source_metadata',
   'created_at',
 ] as const;
 
@@ -432,6 +448,7 @@ export async function upsertTursoHourlySnapshots(
     const normalized: TursoHourlyUpsertRow = {
       ...row,
       snapshot_hour: new Date(row.snapshot_hour).toISOString(),
+      source_metadata: normalizeSourceMetadataJson(row.source_metadata),
     };
     const key = `${normalized.snapshot_hour}|${normalized.provider}|${normalized.symbol}|${normalized.chain_id}`;
     const existing = dedup.get(key);
@@ -448,8 +465,8 @@ export async function upsertTursoHourlySnapshots(
   const sql = `INSERT INTO hourly_price_snapshots (
                  snapshot_hour, provider, symbol, chain_id, price,
                  consensus_price, deviation_pct, latency_ms, data_age_seconds,
-                 confidence, is_success, error_message, created_at
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 confidence, is_success, error_message, source_metadata, created_at
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT (provider, symbol, chain_id, snapshot_hour) DO UPDATE
                  SET price = excluded.price,
                      consensus_price = excluded.consensus_price,
@@ -458,7 +475,8 @@ export async function upsertTursoHourlySnapshots(
                      data_age_seconds = excluded.data_age_seconds,
                      confidence = excluded.confidence,
                      is_success = excluded.is_success,
-                     error_message = excluded.error_message
+                     error_message = excluded.error_message,
+                     source_metadata = excluded.source_metadata
                  WHERE NOT hourly_price_snapshots.is_success
                    AND excluded.is_success`;
   const batch = [...dedup.values()].map((row) => ({
@@ -476,6 +494,7 @@ export async function upsertTursoHourlySnapshots(
       row.confidence,
       row.is_success ? 1 : 0,
       row.error_message,
+      row.source_metadata ?? null,
       nowIso,
     ] as InValue[],
   }));

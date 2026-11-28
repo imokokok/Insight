@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 
 import { z } from 'zod';
 
+import { oracleSourceMetadataSchema } from '@/lib/reports/types';
+
 import {
   readTursoPricePayloadCompactionPolicy,
   readTursoPriceRetentionPolicy,
@@ -54,6 +56,7 @@ const inputSchema = z.object({
   isSuccess: z.boolean(),
   errorMessage: z.string().max(8_000).nullable(),
   snapshotHourMs: z.number().int().nonnegative().safe(),
+  sourceMetadata: oracleSourceMetadataSchema.nullable().optional(),
 });
 
 const summarySchema = z
@@ -159,6 +162,12 @@ function asText(value: unknown, field: string): string {
 
 function inputKey(input: Pick<TursoPriceInput, 'provider' | 'symbol' | 'chainId'>): string {
   return `${input.provider}\u0000${input.symbol}\u0000${input.chainId}`;
+}
+
+function withoutSourceMetadata(input: TursoPriceInput): Omit<TursoPriceInput, 'sourceMetadata'> {
+  const legacyInput = { ...input };
+  delete legacyInput.sourceMetadata;
+  return legacyInput;
 }
 
 /** Mirrors PostgreSQL DISTINCT ON(... ORDER BY is_success DESC, ordinality DESC). */
@@ -591,16 +600,23 @@ export async function captureTursoPriceSlot(
     const existingRow = existing.rows[0] as Record<string, unknown> | undefined;
     if (existingRow) {
       const storedHash = asText(existingRow.input_hash, 'slot hash');
-      if (storedHash !== inputHash) {
+      const storedInputs = payloadSchema.parse(
+        JSON.parse(asText(existingRow.canonical_payload, 'slot payload'))
+      ).inputs;
+      const sameCoreInput =
+        JSON.stringify(storedInputs.map(withoutSourceMetadata)) ===
+        JSON.stringify(inputs.map(withoutSourceMetadata));
+      if (storedHash !== inputHash && !sameCoreInput) {
         throw new Error(`Turso price slot ${slotMs} already exists with a different input hash`);
       }
       const captured: CapturedTursoPriceSlot = {
         slotMs,
-        inputHash,
+        // An existing immutable slot keeps its original hash and payload when
+        // only the newly added optional metadata differs. Replays therefore
+        // acknowledge the original receipt instead of creating a second one.
+        inputHash: storedHash,
         rawDigest: asText(existingRow.raw_digest, 'slot raw digest'),
-        inputs: payloadSchema.parse(
-          JSON.parse(asText(existingRow.canonical_payload, 'slot payload'))
-        ).inputs,
+        inputs: storedInputs,
         summary: parseStoredSummary(existingRow.summary_json),
         replayed: true,
       };
