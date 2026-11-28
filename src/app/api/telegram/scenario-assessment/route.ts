@@ -20,7 +20,7 @@ export const maxDuration = 30;
 const COST = getEndpointCreditCost('/api/v1/safety/prediction-guard/attestation');
 
 export async function POST(request: Request) {
-  if (!isTelegramServiceRequest(request))
+  if (!(await isTelegramServiceRequest(request)))
     return NextResponse.json({ success: false, code: 'UNAUTHORIZED' }, { status: 401 });
   const body = await readTelegramJson(request);
   if (
