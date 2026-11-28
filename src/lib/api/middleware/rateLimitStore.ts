@@ -119,7 +119,10 @@ class SupabaseRateLimitStore implements RateLimitStore {
         resetTime: rows[0].reset_time,
       };
     } catch (error) {
-      logger.error('Supabase rate limit unavailable; rejecting request', normalizeError(error));
+      logger.error('Supabase rate limit unavailable; rejecting request', normalizeError(error), {
+        rpc: 'increment_rate_limit',
+        ...rateLimitFailureMetadata(error),
+      });
       const unavailable = new Error('RATE_LIMIT_STORE_UNAVAILABLE', { cause: error });
       (unavailable as Error & { code?: string }).code = 'RATE_LIMIT_STORE_UNAVAILABLE';
       throw unavailable;
@@ -142,6 +145,35 @@ function shouldUseSupabaseRateLimitStore(): boolean {
     return true;
   }
   return false;
+}
+
+function rateLimitFailureMetadata(error: unknown): Record<string, unknown> {
+  const source =
+    error instanceof Error
+      ? (error as Error & { code?: unknown; status?: unknown; statusCode?: unknown })
+      : typeof error === 'object' && error !== null
+        ? (error as Record<string, unknown>)
+        : null;
+  if (!source) {
+    return { causeType: typeof error };
+  }
+
+  const code = typeof source.code === 'string' ? source.code.slice(0, 80) : undefined;
+  const status =
+    typeof source.status === 'number' || typeof source.status === 'string'
+      ? source.status
+      : typeof source.statusCode === 'number' || typeof source.statusCode === 'string'
+        ? source.statusCode
+        : undefined;
+  const message = typeof source.message === 'string' ? source.message.slice(0, 300) : undefined;
+  const name = typeof source.name === 'string' ? source.name.slice(0, 80) : undefined;
+
+  return {
+    ...(name ? { causeName: name } : {}),
+    ...(code ? { causeCode: code } : {}),
+    ...(status !== undefined ? { causeStatus: status } : {}),
+    ...(message ? { causeMessage: message } : {}),
+  };
 }
 
 function createRateLimitStore(): RateLimitStore {

@@ -177,7 +177,9 @@ otherwise mechanical dependency PR.
    reports, and snapshot freshness for at least 30 minutes.
 
 The gated GitHub production release (`deploy-production.yml`) builds the app
-with vinext and deploys the Cloudflare Worker. It requires a scoped
+with vinext and deploys the Cloudflare Worker. CI's browser smoke still builds
+with Next/Turbopack, so that browser artifact is not promoted to production; the
+release manifest records the separate vinext artifact digest. It requires a scoped
 `CLOUDFLARE_API_TOKEN` repository secret and `CLOUDFLARE_ACCOUNT_ID` repository
 variable in the `Production` environment. The job tags each Worker version with
 the full commit SHA, verifies that the public domain serves that exact SHA, and

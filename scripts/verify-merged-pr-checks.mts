@@ -103,6 +103,27 @@ if (typeof headSha !== 'string' || !/^[0-9a-f]{40}$/.test(headSha)) {
   );
 }
 
+const [releasedCommit, checkedCommit] = await Promise.all([
+  api(`/repos/${repository}/git/commits/${deployedSha}`),
+  api(`/repos/${repository}/git/commits/${headSha}`),
+]);
+const releasedTreeSha: unknown = releasedCommit?.tree?.sha;
+const checkedTreeSha: unknown = checkedCommit?.tree?.sha;
+if (
+  typeof releasedTreeSha !== 'string' ||
+  !/^[0-9a-f]{40}$/.test(releasedTreeSha) ||
+  typeof checkedTreeSha !== 'string' ||
+  !/^[0-9a-f]{40}$/.test(checkedTreeSha)
+) {
+  fail(`Pull request #${pull.number} or release ${deployedSha} has no verifiable Git tree SHA`);
+}
+if (releasedTreeSha !== checkedTreeSha) {
+  fail(
+    `Release tree ${releasedTreeSha} differs from the checked PR head tree ${checkedTreeSha}; refusing an unverified build tree`
+  );
+}
+console.log(`Deploy tree gate OK: release and PR #${pull.number} use tree ${releasedTreeSha}.`);
+
 const failures: string[] = [];
 for (const check of REQUIRED_CHECKS) {
   const body = await api(

@@ -37,9 +37,23 @@ will fail closed. A successful build or version upload is not a production cutov
 | Infrastructure failure                       | Retry up to three times. Do not roll back solely for timeouts, 429, 502, 503, or 504.                 |
 | Build, upload, or domain SHA assertion fails | Stop. No automatic rollback because the release has not been proven live.                             |
 
+For `RATE_LIMIT_STORE_UNAVAILABLE`, inspect the Worker log's structured
+`rpc`, `causeCode`, `causeStatus`, and `causeMessage` fields, then verify the
+Supabase service-role credential, RPC permission, and project/PostgREST health.
+Do not weaken fail-closed rate limiting or roll back solely for a 503. A prior
+release rolled back on a 503 classified as an application failure, but the
+restored version's payment smoke also failed; the current smoke policy treats
+503 as infrastructure and retries without automatic rollback.
+
 The workflow uses `concurrency: cancel-in-progress: false`, so newer releases
 queue behind the active one. The rollback guard avoids reverting a newer version
 if traffic has already moved on.
+
+Each run keeps a release manifest artifact for 90 days. It binds the successful
+PR-check tree SHA, production commit SHA, vinext build artifact digest, and the
+domain-SHA plus live-smoke result. Use this manifest when comparing a 5xx report
+with the exact Worker build; a commit SHA alone does not distinguish a rebase
+from a content change.
 
 ## Manual rollback
 
