@@ -24,6 +24,20 @@ string redaction and 10% sampling. `INSIGHT_RUNTIME=cloudflare` enables trusted
 Cloudflare client-IP handling. `INSIGHT_RELEASE_SHA` is stamped from
 `GITHUB_SHA` and exposed only through the no-store `/api/health/release` route.
 
+### Active rate-limit-store incident
+
+A production GET to the fixed-scope Base lending challenge and the pre-trade
+challenge returned `503 RATE_LIMIT_STORE_UNAVAILABLE`. The failure is inside
+the shared Supabase rate-limit RPC (`increment_rate_limit`), before a payment
+challenge is issued; it is not the pre-trade provider deadline. The Supabase
+project is reported `ACTIVE_HEALTHY`, and a read-only database query confirmed
+the RPC and `rate_limits` table exist. The live Worker log currently reduces
+the upstream error object to `[object Object]`, so the exact PostgREST/API
+failure (for example, credentials, permissions, or connectivity) is not yet
+confirmed. The pending release change adds bounded cause name, code, HTTP status,
+and message fields to the Worker log. Do not switch production to the
+process-local memory store or rotate credentials based only on the generic 503.
+
 ## GitHub Actions is the release controller
 
 `.github/workflows/deploy-production.yml` is the only production release path.
@@ -32,6 +46,21 @@ payment-rail smoke, domain SHA assertion, and guarded automatic rollback. Each
 Worker version carries the full source SHA as its tag and a link to its GitHub
 Actions run as its message. `.github/workflows/production-provenance-audit.yml`
 checks recent version tags and files review issues for missing or off-main SHAs.
+
+Before upload, the release gate compares the released Git tree with the exact PR
+head tree whose required checks passed; a rebase may change the commit SHA, but
+the content tree must remain identical. The production build records both that
+tree SHA and a SHA-256 digest over `dist/` and `.cloudflare/output/`. The Actions
+summary shows the identities, and a JSON manifest is retained as a workflow
+artifact for 90 days. Successful domain-SHA and live-smoke checks mark the
+manifest verified; failed releases retain build provenance without claiming a
+successful release.
+
+This manifest is trace evidence, not yet artifact promotion. CI's browser smoke
+currently builds with Next/Turbopack, while production uses `npm run
+build:vinext`; those outputs are not interchangeable. Keep the production build
+and its digest explicit until the rate-limit-store incident is resolved and a
+vinext artifact has matching release validation.
 
 Required GitHub `Production` environment configuration:
 

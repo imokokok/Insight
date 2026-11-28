@@ -231,6 +231,8 @@ jobs:
           fi
           RELEASE_MESSAGE="$GITHUB_SHA via GitHub Actions run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           npm run build:vinext
+          RELEASE_MANIFEST_PATH="$RUNNER_TEMP/insight-release-manifest.json" \
+            node --import tsx scripts/write-release-manifest.mts build
           npx cf deploy --prebuilt --secrets-file "$RUNNER_TEMP/insight-worker-secrets.json" --tag "$GITHUB_SHA" --message "$RELEASE_MESSAGE"
 
       # The live smoke below probes the public domain, so it can only prove the
@@ -301,3 +303,19 @@ jobs:
           SMOKE_BASE_URL: https://www.oracleinsight.xyz
           SMOKE_EXPECT_MPP: ${{ vars.SMOKE_EXPECT_MPP || 'true' }}
         run: node scripts/smoke-live-payment-rails.mjs
+
+      - name: Finalize production release manifest
+        if: success()
+        env:
+          RELEASE_MANIFEST_PATH: ${{ runner.temp }}/insight-release-manifest.json
+          PRODUCTION_BASE_URL: https://www.oracleinsight.xyz
+        run: node --import tsx scripts/write-release-manifest.mts verified
+
+      - name: Retain production release manifest
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: insight-production-release-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/insight-release-manifest.json
+          if-no-files-found: ignore
+          retention-days: 90
