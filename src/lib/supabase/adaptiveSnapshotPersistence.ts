@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 
 import type { HourlySnapshotInput } from '@/lib/reports/reportService';
+import { oracleSourceMetadataSchema } from '@/lib/reports/types';
 import { retryIdempotentSupabaseWrite } from '@/lib/supabase/idempotentWrite';
 import { createServiceRoleClient } from '@/lib/supabase/server';
 import { getTursoOpsClient } from '@/lib/turso/ops/client';
@@ -57,6 +58,9 @@ const adaptiveSnapshotRowSchema = z.object({
 
 const hourlySnapshotRowSchema = adaptiveSnapshotRowSchema.extend({
   snapshot_hour: z.string().datetime({ offset: true }),
+  // This field is persisted only by the Turso projection target. Supabase RPC
+  // payloads omit it, preserving the existing database contract.
+  source_metadata: z.string().max(4096).nullable().optional(),
 });
 
 const adaptiveSnapshotSummarySchema = z
@@ -164,6 +168,12 @@ function buildHourlyRows(inputs: HourlySnapshotInput[]): HourlySnapshotRow[] {
   );
 }
 
+function withoutSourceMetadata(row: HourlySnapshotRow): Omit<HourlySnapshotRow, 'source_metadata'> {
+  const supabaseRow = { ...row };
+  delete supabaseRow.source_metadata;
+  return supabaseRow;
+}
+
 function buildTursoInputs(inputs: HourlySnapshotInput[]): TursoPriceInput[] {
   return inputs.map((input) => {
     const row = buildRow(input);
@@ -184,6 +194,9 @@ function buildTursoInputs(inputs: HourlySnapshotInput[]): TursoPriceInput[] {
       isSuccess: row.is_success,
       errorMessage: row.error_message,
       snapshotHourMs,
+      ...(input.sourceMetadata == null
+        ? {}
+        : { sourceMetadata: oracleSourceMetadataSchema.parse(input.sourceMetadata) }),
     };
   });
 }
@@ -316,6 +329,10 @@ function buildHourlyRowsFromTurso(inputs: TursoPriceInput[]): HourlySnapshotRow[
       is_success: input.isSuccess,
       error_message: input.errorMessage,
       snapshot_hour: new Date(input.snapshotHourMs).toISOString(),
+      source_metadata:
+        input.sourceMetadata == null
+          ? null
+          : JSON.stringify(oracleSourceMetadataSchema.parse(input.sourceMetadata)),
     })
   );
 }
@@ -386,7 +403,11 @@ async function commitSnapshotDataSlotToSupabase(
   }
 
   const rows = z.array(adaptiveSnapshotRowSchema).max(500).parse(buildRows(inputs));
-  const hourlyRows = z.array(hourlySnapshotRowSchema).max(500).parse(buildHourlyRows(inputs));
+  const hourlyRows = z
+    .array(hourlySnapshotRowSchema)
+    .max(500)
+    .parse(buildHourlyRows(inputs))
+    .map(withoutSourceMetadata);
   const timestamp = snapshotTs.toISOString();
   const inputHash = canonicalInputHash(timestamp, rows);
   const supabase = createServiceRoleClient();
@@ -438,8 +459,9 @@ async function projectTursoPriceSlot(
   }
   const supabase = createServiceRoleClient();
   return retryIdempotentSupabaseWrite(async () => {
+    const supabaseHourlyRows = hourlyRows.map(withoutSourceMetadata);
     const { data, error } = await supabase.rpc('project_turso_price_slot', {
-      p_hourly_rows: hourlyRows,
+      p_hourly_rows: supabaseHourlyRows,
       p_snapshot_ts: snapshotTs.toISOString(),
       p_input_hash: inputHash,
       p_partition_key: partitionKey,

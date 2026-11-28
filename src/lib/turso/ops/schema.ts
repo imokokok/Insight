@@ -15,7 +15,7 @@
 // and tests use the node client against file::memory: databases.
 import type { Client } from '@libsql/client';
 
-export const TURSO_OPS_SCHEMA_VERSION = 9;
+export const TURSO_OPS_SCHEMA_VERSION = 10;
 
 const MARKET_REFERENCE_SNAPSHOTS_DDL = [
   `CREATE TABLE IF NOT EXISTS market_reference_snapshots (
@@ -69,6 +69,7 @@ const HOURLY_PRICE_SNAPSHOTS_DDL = [
     confidence REAL,
     is_success INTEGER NOT NULL CHECK (is_success IN (0, 1)),
     error_message TEXT,
+    source_metadata TEXT,
     snapshot_hour TEXT NOT NULL,
     created_at TEXT NOT NULL,
     CONSTRAINT hourly_price_snapshots_unique
@@ -369,6 +370,16 @@ async function ensureCoverageTargetsEnrolledAt(client: Client): Promise<void> {
   }
 }
 
+/** Additive v10 evolution: keep bounded oracle provenance on existing hourly rows. */
+async function ensureHourlySourceMetadata(client: Client): Promise<void> {
+  const info = await client.execute('PRAGMA table_info(hourly_price_snapshots)');
+  if (info.rows.length === 0) return;
+  const hasColumn = info.rows.some((row) => String(row.name) === 'source_metadata');
+  if (!hasColumn) {
+    await client.execute('ALTER TABLE hourly_price_snapshots ADD COLUMN source_metadata TEXT');
+  }
+}
+
 /**
  * Idempotent schema application with the price-domain fast path: a cheap
  * version read short-circuits convergent databases, and DDL only runs when
@@ -379,6 +390,7 @@ export async function ensureTursoOpsSchema(client: Client): Promise<void> {
   // previous release could have stamped the marker before its evolution step
   // existed (that is exactly how production lost the enrolled_at column).
   await ensureCoverageTargetsEnrolledAt(client);
+  await ensureHourlySourceMetadata(client);
 
   let current = false;
   try {
