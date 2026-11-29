@@ -92,6 +92,13 @@ export const navigationConfig: NavStructure = [
           'Additional read-only market-position context; no wallet connection or trading permission required.',
       },
       {
+        href: '/polymarket/markets',
+        label: 'Polymarket Events',
+        icon: Search,
+        description:
+          'Explore active events and assess their binary child markets separately with read-only market context.',
+      },
+      {
         href: '/peg-risk',
         label: 'Peg Risk',
         icon: Gauge,
