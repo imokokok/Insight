@@ -129,6 +129,7 @@ export interface BatchResultItem {
   feedSymbol?: string;
   /** Address of the exact registry feed queried for this result. */
   feedAddress?: string;
+  registryVersionHash?: string;
   /** Adapter read duration, including cache and feed-health bookkeeping. */
   latencyMs?: number;
   price: PriceData | null;
@@ -150,6 +151,7 @@ async function fetchBatchPrices(
     feedChainId?: number;
     feedSymbol?: string;
     feedAddress?: string;
+    registryVersionHash?: string;
     healthOnly?: boolean;
   }[] = [];
   const skipped: BatchResultItem[] = [];
@@ -204,6 +206,7 @@ async function fetchBatchPrices(
             feedChainId: feed.chain_id,
             feedSymbol: feed.symbol,
             feedAddress: feed.address,
+            registryVersionHash: feedRegistry.registryVersionHash ?? undefined,
           });
         }
       } else if (feedRegistry.errored) {
@@ -264,6 +267,7 @@ async function fetchBatchPrices(
       feedChainId: feed.chain_id,
       feedSymbol: feed.symbol,
       feedAddress: feed.address,
+      registryVersionHash: feedRegistry.registryVersionHash ?? undefined,
       healthOnly: true,
     });
   }
@@ -283,6 +287,7 @@ async function fetchBatchPrices(
     feedChainId,
     feedSymbol,
     feedAddress,
+    registryVersionHash,
     healthOnly,
   }: SnapshotQuery): Promise<BatchResultItem> => {
     const startedAt = performance.now();
@@ -307,6 +312,7 @@ async function fetchBatchPrices(
           feedChainId,
           feedSymbol,
           feedAddress,
+          registryVersionHash,
           healthOnly,
           price: null,
           error: `Price validation failed: ${check.reason}`,
@@ -320,6 +326,7 @@ async function fetchBatchPrices(
         feedChainId,
         feedSymbol,
         feedAddress,
+        registryVersionHash,
         healthOnly,
         price,
         error: null,
@@ -335,6 +342,7 @@ async function fetchBatchPrices(
         feedChainId,
         feedSymbol,
         feedAddress,
+        registryVersionHash,
         healthOnly,
         price: null,
         error: message,
@@ -452,6 +460,8 @@ async function fetchBatchPrices(
               symbol: entry.query.symbol,
               feedChainId: entry.query.feedChainId,
               feedSymbol: entry.query.feedSymbol,
+              feedAddress: entry.query.feedAddress,
+              registryVersionHash: entry.query.registryVersionHash,
               healthOnly: entry.query.healthOnly,
               price: null,
               error: 'Missing Multicall batch result',
@@ -468,6 +478,8 @@ async function fetchBatchPrices(
             symbol: entry.query.symbol,
             feedChainId: entry.query.feedChainId,
             feedSymbol: entry.query.feedSymbol,
+            feedAddress: entry.query.feedAddress,
+            registryVersionHash: entry.query.registryVersionHash,
             healthOnly: entry.query.healthOnly,
             price: check?.valid ? outcome.price : null,
             error:
@@ -534,6 +546,7 @@ const PROVIDER_SOURCE_FIELDS = [
   'twapPrice',
   'spotPrice',
   'liquidity',
+  'failureMode',
 ] as const satisfies readonly (keyof PriceData)[];
 
 const VERIFICATION_SOURCE_FIELDS = [
@@ -573,6 +586,7 @@ function buildOracleSourceMetadata(item: BatchResultItem): HourlySnapshotInput['
   const metadata: Record<string, string | number | boolean | null> = {};
   addSourceValue(metadata, 'feedSymbol', item.feedSymbol);
   addSourceValue(metadata, 'feedAddress', item.feedAddress);
+  addSourceValue(metadata, 'registryVersionHash', item.registryVersionHash);
 
   if (item.price) {
     for (const field of PROVIDER_SOURCE_FIELDS) {

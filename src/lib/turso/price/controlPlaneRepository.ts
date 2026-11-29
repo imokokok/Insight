@@ -97,7 +97,10 @@ function canonicalize(value: unknown): unknown {
   return value;
 }
 
-function canonicalRegistry(feeds: readonly OracleFeed[]): { payload: string; versionHash: string } {
+export function canonicalRegistry(feeds: readonly OracleFeed[]): {
+  payload: string;
+  versionHash: string;
+} {
   // An empty registry is a valid authoritative state during a controlled
   // deactivation. Mirroring it prevents stale providers from being revived by
   // a Supabase fallback while the control plane is impaired.

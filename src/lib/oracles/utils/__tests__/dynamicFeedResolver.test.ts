@@ -10,6 +10,22 @@ jest.mock('@/lib/supabase/server');
 
 const mockedGetAdminQueries = getAdminQueries as jest.MockedFunction<typeof getAdminQueries>;
 
+function feed(provider: string, symbol: string, chain_id: number, address: string) {
+  return {
+    id: `${provider}-${symbol}`,
+    provider,
+    symbol,
+    chain_id,
+    address,
+    name: symbol,
+    decimals: 8,
+    category: 'crypto',
+    is_active: true,
+    source: 'test',
+    metadata: null,
+  };
+}
+
 describe('dynamicFeedResolver cache invalidation', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -19,10 +35,8 @@ describe('dynamicFeedResolver cache invalidation', () => {
   it('clears per-provider caches as well as the aggregate cache', async () => {
     const getOracleFeeds = jest
       .fn()
-      .mockResolvedValueOnce([{ provider: 'redstone', symbol: 'ETH', chain_id: 0, address: 'ETH' }])
-      .mockResolvedValueOnce([
-        { provider: 'redstone', symbol: 'BTC', chain_id: 0, address: 'BTC' },
-      ]);
+      .mockResolvedValueOnce([feed('redstone', 'ETH', 0, 'ETH')])
+      .mockResolvedValueOnce([feed('redstone', 'BTC', 0, 'BTC')]);
     mockedGetAdminQueries.mockReturnValue({ getOracleFeeds } as never);
 
     expect(Array.from((await getActiveFeedsMap('redstone')).values())[0].symbol).toBe('ETH');
@@ -38,15 +52,12 @@ describe('dynamicFeedResolver cache invalidation', () => {
       .mockResolvedValueOnce({ feeds: [], errored: true });
     mockedGetAdminQueries.mockReturnValue({ getOracleFeedsWithStatus } as never);
 
-    await expect(getAllActiveFeedsByProviderWithStatus()).resolves.toEqual({
-      feeds: new Map(),
-      errored: false,
-    });
+    const emptyRegistry = await getAllActiveFeedsByProviderWithStatus();
+    expect(emptyRegistry).toMatchObject({ feeds: new Map(), errored: false });
+    expect(emptyRegistry.registryVersionHash).toMatch(/^[a-f0-9]{64}$/);
     invalidateAllFeedsCache();
-    await expect(getAllActiveFeedsByProviderWithStatus()).resolves.toEqual({
-      feeds: new Map(),
-      errored: true,
-    });
+    const failedRegistry = await getAllActiveFeedsByProviderWithStatus();
+    expect(failedRegistry).toEqual({ feeds: new Map(), errored: true, registryVersionHash: null });
   });
 
   it('backs off provider reads after an aggregate registry outage', async () => {
@@ -54,23 +65,23 @@ describe('dynamicFeedResolver cache invalidation', () => {
     const getOracleFeedsWithStatus = jest.fn().mockResolvedValue({ feeds: [], errored: true });
     mockedGetAdminQueries.mockReturnValue({ getOracleFeeds, getOracleFeedsWithStatus } as never);
 
-    await expect(getAllActiveFeedsByProviderWithStatus()).resolves.toEqual({
+    await expect(getAllActiveFeedsByProviderWithStatus()).resolves.toMatchObject({
       feeds: new Map(),
       errored: true,
+      registryVersionHash: null,
     });
     await expect(getActiveFeedsMap('redstone')).resolves.toEqual(new Map());
     expect(getOracleFeeds).not.toHaveBeenCalled();
   });
   it('reuses one complete registry read for every provider', async () => {
-    const getOracleFeeds = jest.fn().mockResolvedValue([
-      { provider: 'redstone', symbol: 'etrUSD_FUNDAMENTAL', chain_id: 0, address: 'a' },
-      { provider: 'dia', symbol: 'BTC', chain_id: 1, address: 'b' },
-    ]);
+    const getOracleFeeds = jest
+      .fn()
+      .mockResolvedValue([
+        feed('redstone', 'etrUSD_FUNDAMENTAL', 0, 'a'),
+        feed('dia', 'BTC', 1, 'b'),
+      ]);
     const getOracleFeedsWithStatus = jest.fn().mockResolvedValue({
-      feeds: [
-        { provider: 'redstone', symbol: 'etrUSD_FUNDAMENTAL', chain_id: 0, address: 'a' },
-        { provider: 'dia', symbol: 'BTC', chain_id: 1, address: 'b' },
-      ],
+      feeds: [feed('redstone', 'etrUSD_FUNDAMENTAL', 0, 'a'), feed('dia', 'BTC', 1, 'b')],
       errored: false,
     });
     mockedGetAdminQueries.mockReturnValue({ getOracleFeeds, getOracleFeedsWithStatus } as never);
@@ -97,7 +108,7 @@ describe('dynamicFeedResolver cache invalidation', () => {
       await Promise.resolve();
       await jest.advanceTimersByTimeAsync(7_000);
 
-      await expect(pending).resolves.toEqual({ feeds: new Map(), errored: false });
+      await expect(pending).resolves.toMatchObject({ feeds: new Map(), errored: false });
       expect(getOracleFeedsWithStatus).toHaveBeenCalledTimes(3);
     } finally {
       jest.useRealTimers();
@@ -114,7 +125,11 @@ describe('dynamicFeedResolver cache invalidation', () => {
       await Promise.resolve();
       await jest.advanceTimersByTimeAsync(7_000);
 
-      await expect(pending).resolves.toEqual({ feeds: new Map(), errored: true });
+      await expect(pending).resolves.toMatchObject({
+        feeds: new Map(),
+        errored: true,
+        registryVersionHash: null,
+      });
       expect(getOracleFeedsWithStatus).toHaveBeenCalledTimes(3);
     } finally {
       jest.useRealTimers();
@@ -124,7 +139,7 @@ describe('dynamicFeedResolver cache invalidation', () => {
   it('does not resurrect an obsolete provider cache after complete registry refresh', async () => {
     const getOracleFeeds = jest
       .fn()
-      .mockResolvedValueOnce([{ provider: 'dia', symbol: 'ETH', chain_id: 1, address: 'a' }])
+      .mockResolvedValueOnce([feed('dia', 'ETH', 1, 'a')])
       .mockResolvedValueOnce([]);
     const getOracleFeedsWithStatus = jest.fn().mockResolvedValue({ feeds: [], errored: false });
     mockedGetAdminQueries.mockReturnValue({ getOracleFeeds, getOracleFeedsWithStatus } as never);

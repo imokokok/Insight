@@ -14,6 +14,10 @@ permissions:
   contents: write
   pull-requests: write
 
+concurrency:
+  group: ml-model-retrain
+  cancel-in-progress: false
+
 jobs:
   train:
     if: github.ref == 'refs/heads/main'
@@ -37,28 +41,76 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r ml/requirements.txt
 
+      - name: Set up Node for multi-source data export
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .node-version
+          cache: npm
+
+      - name: Install repository dependencies
+        run: npm ci
+
+      - name: Restore previous training watermark
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ml-training-state
+          key: ml-training-state-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ml-training-state-
+
       - name: Verify required secrets
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_ARCHIVE_URL: https://oikujlppvmbpaucxgelv.supabase.co
+          SUPABASE_ARCHIVE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_ARCHIVE_SERVICE_ROLE_KEY }}
+          TURSO_PRICE_DATABASE_URL: libsql://insight-imokokok.aws-ap-southeast-1.turso.io
+          TURSO_PRICE_AUTH_TOKEN: ${{ secrets.TURSO_PRICE_AUTH_TOKEN }}
         run: |
           set -u
-          if [ -z "${SUPABASE_URL}" ] || [ -z "${SUPABASE_SERVICE_ROLE_KEY}" ]; then
-            echo "::error::SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY secrets are required. Add them under Settings → Secrets and variables → Actions."
+          if [ -z "${SUPABASE_URL}" ] || [ -z "${SUPABASE_SERVICE_ROLE_KEY}" ] || \
+             [ -z "${SUPABASE_ARCHIVE_SERVICE_ROLE_KEY}" ] || [ -z "${TURSO_PRICE_AUTH_TOKEN}" ]; then
+            echo "::error::Primary Supabase, Archive B, and Turso read secrets are required."
             exit 1
           fi
+
+      - name: Export bounded Turso and Archive B training data
+        env:
+          SUPABASE_ARCHIVE_URL: https://oikujlppvmbpaucxgelv.supabase.co
+          SUPABASE_ARCHIVE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_ARCHIVE_SERVICE_ROLE_KEY }}
+          TURSO_PRICE_DATABASE_URL: libsql://insight-imokokok.aws-ap-southeast-1.turso.io
+          TURSO_PRICE_AUTH_TOKEN: ${{ secrets.TURSO_PRICE_AUTH_TOKEN }}
+          ML_TRAINING_DATA_DIR: .ml-training-data
+          ML_TRAINING_LOOKBACK_WEEKS: '8'
+        run: node --import tsx scripts/export-ml-training-data.mts
 
       - name: Test training data semantics
         run: python -m unittest discover -s ml -p 'test_*.py'
 
       - name: Train model
+        id: train
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-        run: python ml/train.py
+          ML_TRAINING_DATA_DIR: .ml-training-data
+          ML_TRAINING_STATE_PATH: .ml-training-state/state.json
+        run: |
+          set +e
+          python ml/train.py
+          train_status=$?
+          set -e
+          if [ "$train_status" -eq 10 ]; then
+            echo "has_new_data=false" >> "$GITHUB_OUTPUT"
+            echo "### Training skipped" >> "$GITHUB_STEP_SUMMARY"
+            echo "No source watermark changed. The incumbent model remains unchanged." >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$train_status" -eq 0 ]; then
+            echo "has_new_data=true" >> "$GITHUB_OUTPUT"
+          else
+            exit "$train_status"
+          fi
 
       - name: Inspect model output
         id: inspect
+        if: steps.train.outputs.has_new_data == 'true'
         run: |
           set -u
           MODEL="ml/models/oracle_risk_model.json"
@@ -81,6 +133,7 @@ jobs:
       # comparison/export remains a workflow failure; neither may be published.
       - name: Regression gate (discrimination and calibration)
         id: gate
+        if: steps.train.outputs.has_new_data == 'true'
         run: |
           set +e
           python -m ml.regression_gate
@@ -97,6 +150,13 @@ jobs:
             exit "$gate_status"
           fi
 
+      - name: Save the processed source watermark
+        if: steps.train.outputs.has_new_data == 'true' && steps.gate.conclusion == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ml-training-state
+          key: ml-training-state-${{ github.run_id }}-${{ github.run_attempt }}
+
       # Oracle Watch's dependency-free runner contains the statically imported
       # model. Rebuild it only when training changed the model so scheduled
       # inference never lags behind the deployed application model.
@@ -109,17 +169,6 @@ jobs:
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
-
-      - name: Set up Node for cron bundle refresh
-        if: steps.model-diff.outputs.changed == 'true'
-        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
-        with:
-          node-version: '22.23.2'
-          cache: 'npm'
-
-      - name: Install bundler dependencies
-        if: steps.model-diff.outputs.changed == 'true'
-        run: npm ci
 
       - name: Refresh dependency-free cron bundles
         if: steps.model-diff.outputs.changed == 'true'

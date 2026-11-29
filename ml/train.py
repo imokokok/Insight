@@ -124,7 +124,7 @@ RISK_HIGH_THRESHOLD = 0.15
 # eval-window labeling + the 24h rolling z-score feature plus a healthy train/
 # test split, while BOUNDING the read from Supabase so the per-run load stays
 # flat as the table grows.
-LOOKBACK_WEEKS = 8
+LOOKBACK_WEEKS = int(os.environ.get("ML_TRAINING_LOOKBACK_WEEKS", "8"))
 
 FEATURE_NAMES = [
     "max_deviation_pct",
@@ -165,6 +165,8 @@ MODEL_PATH = os.path.join(os.path.dirname(__file__), "models", "oracle_risk_mode
 VERIFICATION_SAMPLE_COUNT = 20
 VERIFICATION_TOLERANCE = 0.01
 PAGE_SIZE = 1000
+EXPORTED_DATA_DIR = os.environ.get("ML_TRAINING_DATA_DIR", ".ml-training-data")
+WATERMARK_PATH = os.environ.get("ML_TRAINING_STATE_PATH", ".ml-training-state/state.json")
 
 # XGBoost params: small + CPU-friendly. base_score=0.5 => logit bias = 0.
 # See ml/requirements.txt: pinned to xgboost 2.x because 3.0 changes GLM
@@ -429,6 +431,84 @@ def fetch_fine_rows(base_url: str, service_key: str) -> pd.DataFrame:
         fine[c] = pd.to_numeric(fine[c], errors="coerce")
     fine = fine.dropna(subset=["price"])
     return fine[fine["price"] > 0]
+
+
+def read_exported_rows(name: str) -> pd.DataFrame:
+    """Load one bounded dataset exported from Turso and Archive B."""
+    path = os.path.join(EXPORTED_DATA_DIR, f"{name}.json")
+    with open(path, encoding="utf-8") as source:
+        rows = json.load(source)
+    if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+        raise RuntimeError(f"Invalid exported ML dataset: {name}")
+    return pd.DataFrame(rows)
+
+
+def merge_snapshot_sources(
+    existing: pd.DataFrame, exported: pd.DataFrame, timestamp_column: str
+) -> pd.DataFrame:
+    """Merge Turso/Archive B with project A; the project-A row has precedence."""
+    frames = [frame.copy() for frame in (exported, existing) if frame is not None and not frame.empty]
+    if not frames:
+        return pd.DataFrame()
+    merged = pd.concat(frames, ignore_index=True, sort=False)
+    required = [timestamp_column, "provider", "symbol", "chain_id"]
+    if any(column not in merged.columns for column in required):
+        raise RuntimeError(f"Exported {timestamp_column} data is missing its natural key")
+    merged[timestamp_column] = pd.to_datetime(merged[timestamp_column], utc=True, format="mixed")
+    merged["chain_id"] = pd.to_numeric(merged["chain_id"], errors="raise").astype("int64")
+    merged = merged.drop_duplicates(required, keep="last")
+    return merged.sort_values([timestamp_column, "provider", "symbol", "chain_id"]).reset_index(drop=True)
+
+
+def combined_data_watermark(manifest_watermark: str, frames: dict[str, pd.DataFrame]) -> str:
+    digest = hashlib.sha256(manifest_watermark.encode("ascii"))
+    sort_keys = {
+        "hourly": ["snapshot_hour", "provider", "symbol", "chain_id"],
+        "fine": ["snapshot_ts", "provider", "symbol", "chain_id"],
+        "health": ["symbol", "snapshot_hour"],
+        "market": ["symbol", "snapshot_hour"],
+        "flywheel": ["created_at", "id"],
+    }
+    for name in sorted(frames):
+        frame = frames[name]
+        if frame.empty:
+            serialized = "[]"
+        else:
+            ordered = frame.copy()
+            keys = [column for column in sort_keys[name] if column in ordered.columns]
+            if keys:
+                ordered = ordered.sort_values(keys, kind="mergesort")
+            ordered = ordered.reindex(sorted(ordered.columns), axis=1)
+            serialized = ordered.to_json(orient="records", date_format="iso", double_precision=15)
+        digest.update(name.encode("utf-8"))
+        digest.update(serialized.encode("utf-8"))
+    return digest.hexdigest()
+
+
+def aggregate_exported_health_rows(raw: pd.DataFrame) -> pd.DataFrame:
+    if raw.empty:
+        return raw
+    health = raw.copy()
+    if "chain" in health.columns:
+        health = health[health["chain"].isna()].copy()
+    if health.empty:
+        return pd.DataFrame()
+    health["evaluated_at"] = pd.to_datetime(health["evaluated_at"], utc=True, format="mixed")
+    health["snapshot_hour"] = health["evaluated_at"].dt.floor("h")
+    columns = ["agreement", "outlier_count", "stale_count", "avg_reputation", "min_reputation"]
+    for column in columns:
+        health[column] = pd.to_numeric(health[column], errors="coerce")
+    grouped = health.groupby(["symbol", "snapshot_hour"], sort=True)
+    result = pd.DataFrame(
+        {
+            "agreement": grouped["agreement"].mean(),
+            "outlier_count": grouped["outlier_count"].mean(),
+            "stale_count": grouped["stale_count"].mean(),
+            "avg_reputation": grouped["avg_reputation"].mean() / 100.0,
+            "min_reputation": grouped["min_reputation"].min() / 100.0,
+        }
+    ).reset_index()
+    return result
 
 
 def fetch_flywheel_rows(base_url: str, service_key: str) -> pd.DataFrame:
@@ -1672,19 +1752,100 @@ def main() -> int:
     except (OSError, ValueError) as exc:
         log(f"Incumbent model unavailable for same-window comparison ({exc}).")
 
-    df = fetch_rows(base_url, service_key)
+    with open(os.path.join(EXPORTED_DATA_DIR, "manifest.json"), encoding="utf-8") as manifest_file:
+        manifest = json.load(manifest_file)
+    watermark = manifest.get("watermark") if isinstance(manifest, dict) else None
+    file_hashes = manifest.get("fileHashes") if isinstance(manifest, dict) else None
+    if (
+        not isinstance(manifest, dict)
+        or manifest.get("version") != 1
+        or not isinstance(watermark, str)
+        or not re.fullmatch(r"[a-f0-9]{64}", watermark)
+        or not isinstance(file_hashes, dict)
+    ):
+        raise RuntimeError("ML export manifest is missing a valid data watermark")
+    expected_files = {"hourly.json", "fine.json", "health.json", "market.json"}
+    if set(file_hashes) != expected_files:
+        raise RuntimeError("ML export manifest has an unexpected dataset inventory")
+    watermark_digest = hashlib.sha256()
+    for name in sorted(expected_files):
+        expected_hash = file_hashes[name]
+        if not isinstance(expected_hash, str) or not re.fullmatch(r"[a-f0-9]{64}", expected_hash):
+            raise RuntimeError(f"ML export manifest has an invalid checksum for {name}")
+        with open(os.path.join(EXPORTED_DATA_DIR, name), "rb") as exported_file:
+            actual_hash = hashlib.sha256(exported_file.read()).hexdigest()
+        if actual_hash != expected_hash:
+            raise RuntimeError(f"ML exported data checksum mismatch: {name}")
+        watermark_digest.update(f"{name}\0{actual_hash}\n".encode("utf-8"))
+    if watermark_digest.hexdigest() != watermark:
+        raise RuntimeError("ML export watermark does not match the dataset checksums")
+    exported_hourly = read_exported_rows("hourly")
+    if exported_hourly.empty:
+        raise RuntimeError("Turso and Archive B returned no hourly rows; refusing empty training input")
+    try:
+        supabase_hourly = fetch_rows(base_url, service_key)
+    except Exception as exc:  # noqa: BLE001 - Turso and Archive B are authoritative fallbacks
+        log(f"Primary Supabase hourly read unavailable ({exc}); using exported sources.")
+        supabase_hourly = pd.DataFrame()
+    df = merge_snapshot_sources(supabase_hourly, exported_hourly, "snapshot_hour")
     log(f"Fetched {len(df)} rows, {df['symbol'].nunique() if not df.empty else 0} symbols.")
 
     if len(df) < MIN_TOTAL:
-        return write_null_model(f"insufficient raw data ({len(df)} < {MIN_TOTAL})")
+        raise RuntimeError(f"Insufficient raw training data ({len(df)} < {MIN_TOTAL})")
 
     log("Building labeled dataset (mining 1h + 6h-ahead outcomes)...")
     health_df = fetch_health_rows(base_url, service_key)
-    ref_df = fetch_market_reference_rows(base_url, service_key)
+    exported_health = aggregate_exported_health_rows(read_exported_rows("health"))
+    if not exported_health.empty:
+        health_df = pd.concat([health_df, exported_health], ignore_index=True)
+        health_df = (
+            health_df.groupby(["symbol", "snapshot_hour"], as_index=False, sort=True)
+            .agg({
+                "agreement": "mean",
+                "outlier_count": "mean",
+                "stale_count": "mean",
+                "avg_reputation": "mean",
+                "min_reputation": "min",
+            })
+        )
+    exported_market = read_exported_rows("market")
+    try:
+        ref_df = fetch_market_reference_rows(base_url, service_key)
+    except Exception as exc:  # noqa: BLE001 - only tolerate when the licensed Turso read succeeded
+        if exported_market.empty:
+            raise
+        log(f"Primary Supabase market-reference read unavailable ({exc}); using Turso export.")
+        ref_df = pd.DataFrame()
+    if not exported_market.empty:
+        exported_market["snapshot_hour"] = pd.to_datetime(
+            exported_market["ref_hour"], utc=True, format="mixed"
+        )
+        exported_market = exported_market.rename(
+            columns={
+                "median_bid_ask_spread_pct": "median_bid_ask_spread_pct",
+                "median_volume": "median_volume",
+            }
+        )
+        exported_market = exported_market[
+            [
+                "symbol", "snapshot_hour", "ref_price", "exchange_count",
+                "cross_exchange_spread_pct", "median_bid_ask_spread_pct", "median_volume",
+            ]
+        ]
+        ref_df = pd.concat([ref_df, exported_market], ignore_index=True)
+        ref_df = ref_df.drop_duplicates(["symbol", "snapshot_hour"], keep="last")
     # The 15-minute spine is part of the label definition. Falling back to
     # hourly-only labels would silently change the target while keeping the
     # same labelSpecVersion, so a missing source must stop this retrain.
-    fine_rows = fetch_fine_rows(base_url, service_key)
+    exported_fine = read_exported_rows("fine")
+    if exported_fine.empty:
+        raise RuntimeError("Turso and Archive B returned no 15-minute rows; refusing comparable-label training")
+    try:
+        supabase_fine = fetch_fine_rows(base_url, service_key)
+    except Exception as exc:  # noqa: BLE001 - Turso and Archive B are authoritative fallbacks
+        log(f"Primary Supabase fine-price read unavailable ({exc}); using exported sources.")
+        supabase_fine = pd.DataFrame()
+    fine_rows = merge_snapshot_sources(supabase_fine, exported_fine, "snapshot_ts")
     if fine_rows.empty:
         raise RuntimeError("price_snapshots returned no rows; cannot train comparable labels")
     fine_event_df = build_fine_event_frame(fine_rows)
@@ -1692,20 +1853,41 @@ def main() -> int:
         f"Fetched {len(fine_rows)} fine rows -> {len(fine_event_df)} "
         "15-minute future-event observations."
     )
+    try:
+        flywheel_rows = fetch_flywheel_rows(base_url, service_key)
+    except Exception as exc:  # noqa: BLE001 - mined history remains sufficient
+        log(f"pre_trade_checks flywheel unavailable ({exc}); using mined examples only.")
+        flywheel_rows = pd.DataFrame()
+
+    watermark = combined_data_watermark(
+        manifest["watermark"],
+        {
+            "hourly": df,
+            "fine": fine_rows,
+            "health": health_df,
+            "market": ref_df,
+            "flywheel": flywheel_rows,
+        },
+    )
+    try:
+        with open(WATERMARK_PATH, encoding="utf-8") as state_file:
+            previous_state = json.load(state_file)
+    except FileNotFoundError:
+        previous_state = {}
+    if isinstance(previous_state, dict) and previous_state.get("watermark") == watermark:
+        log("No new source watermark; keeping the incumbent model unchanged.")
+        return 10
+
     data = build_dataset(df, health_df, ref_df, fine_event_df)
     if lost_market_reference_coverage(data, incumbent_horizons):
         log("Market-reference coverage disappeared despite a deployed Track-B model; retaining incumbent.")
         return 1
-    try:
-        flywheel_rows = fetch_flywheel_rows(base_url, service_key)
-        flywheel = build_flywheel_frame(flywheel_rows)
-        data = merge_flywheel_examples(data, flywheel)
-        log(
-            f"Fetched {len(flywheel_rows)} version-compatible live checks -> "
-            f"{len(flywheel)} de-duplicated flywheel examples."
-        )
-    except Exception as exc:  # noqa: BLE001 - mined history remains sufficient
-        log(f"pre_trade_checks flywheel unavailable ({exc}); using mined examples only.")
+    flywheel = build_flywheel_frame(flywheel_rows)
+    data = merge_flywheel_examples(data, flywheel)
+    log(
+        f"Fetched {len(flywheel_rows)} version-compatible live checks -> "
+        f"{len(flywheel)} de-duplicated flywheel examples."
+    )
     n_total = len(data)
     log(f"Dataset: {n_total} examples.")
     n_ref = int(data["market_reference_available"].eq(1).sum())
@@ -1719,7 +1901,7 @@ def main() -> int:
         )
 
     if n_total < MIN_TOTAL:
-        return write_null_model(f"insufficient labeled data (total={n_total})")
+        raise RuntimeError(f"Insufficient labeled training data (total={n_total} < {MIN_TOTAL})")
 
     horizons = {}
     for h in HORIZONS:
@@ -1754,6 +1936,9 @@ def main() -> int:
     os.makedirs(os.path.dirname(MODEL_PATH), exist_ok=True)
     with open(MODEL_PATH, "w") as f:
         json.dump(model_json, f, indent=2)
+    os.makedirs(os.path.dirname(WATERMARK_PATH), exist_ok=True)
+    with open(WATERMARK_PATH, "w", encoding="utf-8") as state_file:
+        json.dump({"watermark": watermark, "trainedAt": model_json["trainedAt"]}, state_file)
     active_horizons = [k for k, v in horizons.items() if v]
     log(f"Wrote model to {MODEL_PATH} (horizons: {active_horizons}).")
     return 0

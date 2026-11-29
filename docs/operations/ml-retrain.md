@@ -76,11 +76,27 @@ Promotion requires at least 20 positive test rows and 10 positive episodes per
 exported horizon. These are conservative evidence floors, not a guarantee of
 statistical precision: overlapping rows can come from the same incident.
 
-Snapshot reads use timestamp and primary-key pagination within a fixed eight-
-week time window. This avoids asking PostgREST for an exact table count on
-every page and avoids deep offset scans on the larger 15-minute source.
-If the 15-minute source is unavailable or empty, retraining fails before
-export because hourly-only labels would change the target definition.
+## Data-source routing and unchanged windows
+
+The retraining workflow exports an eight-week window from Turso and Archive B
+to runner-local files, then merges it with any still-readable hot rows and
+compatible flywheel checks from primary Supabase project A. Turso supplies the
+current 15-minute stream, hourly projection, Oracle Watch history, and only
+vendor-licensed market-reference observations. Archive B supplies cold hourly
+and fine-grained rows after transfer out of project A. The natural key is
+`(timestamp, provider, symbol, chain_id)`; project A has precedence for
+duplicate snapshot rows during migration. The full source and storage mapping
+is in [Oracle ML data sources](oracle-ml-data-sources.md).
+
+Archive B chunks are read by increasing `archive_id`, with every payload
+checked against its SHA-256 checksum and declared row count. Turso reads are
+bounded to the same eight-week UTC window and fetched in pages. Supabase
+PostgREST reads retain timestamp and primary-key pagination. An empty hourly
+or 15-minute union, invalid manifest/checksum, or insufficient raw rows fails
+training; it cannot be reported as a successful inactive-model write. A
+verified unchanged source watermark skips expensive feature building and
+training while retaining the incumbent model. The watermark covers both the
+exported files and project-A inputs, including late-arriving live-check labels.
 
 ## Live outcome compatibility
 
