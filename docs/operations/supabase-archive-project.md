@@ -10,12 +10,13 @@ organization and `ap-south-1` region.
 - `archive_snapshot_day` remains in the source project. It atomically packs
   snapshots and deletes the matching hot rows only after its database-side
   count and checksum checks pass.
-- `supabase-archive-transfer.yml` runs every 15 minutes. It reads the exact
-  JSONB text through `snapshot_archive_exports`, checks the SHA-256 and row
-  count, upserts by `(kind, archive_day, provider, symbol, chain_id)`, then
-  deletes only the corresponding source `archive_id` values after the target
-  write succeeds. A failed delete is safe to retry because the upsert is
-  idempotent.
+- `supabase-archive-transfer.yml` runs once daily at 21:37 UTC (05:37 the next
+  day in Beijing time), after the 21:17 UTC archive-maintenance slot. It reads
+  the exact JSONB text through `snapshot_archive_exports`, checks the SHA-256
+  and row count, upserts by `(kind, archive_day, provider, symbol, chain_id)`,
+  then deletes only the corresponding source `archive_id` values after the
+  target write succeeds. A failed delete is safe to retry because the upsert
+  is idempotent. Manual dispatch remains available for recovery.
 - Server-side history reads use `SUPABASE_ARCHIVE_URL` and
   `SUPABASE_ARCHIVE_SERVICE_ROLE_KEY`. The old project remains the source for
   hot rows; its newest archive day is queried as a fallback until transfer
@@ -50,8 +51,8 @@ chunks containing 631,135 snapshots. Target counts by kind and date range match
 the verified seed table above. `row_count` and checksum mismatches were both 0.
 The 90-day cleanup checked rows older than the UTC cutoff `2026-08-31` and
 deleted 0 of 0 expired rows. Source archive fallback is no longer needed after
-the verified transfer; the recurring 15-minute transfer remains enabled for
-new archives, and target expiration cleanup follows the same 90-day policy.
+the verified transfer; the daily transfer remains enabled for new archives,
+and target expiration cleanup follows the same 90-day policy.
 
 ## Verifying the next scheduled transfer
 
@@ -63,8 +64,15 @@ asserts that the request body never contains `row_count`.
 
 After any change to the transfer script or target schema, verify the next run:
 
-1. `gh run list --workflow supabase-archive-transfer.yml --limit 1` — scheduled
-   runs start at minute 07/22/37/52 and must conclude `success`.
+1. Check recent runs with
+   `gh run list --workflow supabase-archive-transfer.yml --limit 3`. The
+   scheduled run should be created around 21:37 UTC (05:37 the next day in
+   Beijing time) and conclude `success`. GitHub may delay scheduled events
+   during periods of high Actions load, so judge by the run's event, timestamp,
+   and conclusion rather than requiring an exact start second. If the daily
+   scheduled run is missing or fails after the expected window, use
+   `workflow_dispatch` for recovery. See [GitHub's scheduled event
+   documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
 2. `gh run view <run-id> --log` — the run must print
    `Snapshot archive transfer complete: ...`. A line containing
    `Upsert target archive batch failed with HTTP 4xx` means the payload or the
