@@ -24,7 +24,7 @@ string redaction and 10% sampling. `INSIGHT_RUNTIME=cloudflare` enables trusted
 Cloudflare client-IP handling. `INSIGHT_RELEASE_SHA` is stamped from
 `GITHUB_SHA` and exposed only through the no-store `/api/health/release` route.
 
-### Active rate-limit-store incident
+### Supabase data-plane incident (recovered 2026-11-29)
 
 A production GET to the fixed-scope Base lending challenge and the pre-trade
 challenge returned `503 RATE_LIMIT_STORE_UNAVAILABLE`. The failure is inside
@@ -56,23 +56,26 @@ the underlying cause is database resource pressure, a provider-side connection
 path problem, or a particular query. [Supabase's global status page](https://status.supabase.com/)
 reporting normal service does not rule out a single-project fault.
 
-Do not change the rate-limit function, relax fail-closed behavior, or disable
-scheduled jobs based on these symptoms alone. The database is not currently
-accepting even read-only diagnostic SQL, so an application-side migration or
-configuration edit cannot safely repair the observed connection failure. Keep
-the release baseline smoke gate enabled, preserve the exact UTC timestamps and
-error messages when escalating through the Supabase project support channel,
-and retry read-only database diagnostics before making a database-side change.
+At 2026-11-29 04:52:56 UTC, read-only SQL began succeeding again. The follow-up
+query saw 17 database sessions, 2 active queries, and no remaining
+`codex-diagnostic-*` rows. The production smoke then passed all REST x402/MPP,
+MCP, symbol catalog, and public risk-tier checks. Release run
+[#46226924771](https://github.com/imokokok/Insight/actions/runs/46226924771)
+deployed `51c229fa1ce9ff545e13521a60f530b7a91af90c`; the production domain SHA
+assertion and post-deploy smoke both passed, and the release manifest was
+verified. No database schema, privilege, or fail-open changes were made during
+this recovery. The triggering cause remains unconfirmed; if the symptoms
+return, keep rate limiting fail-closed and preserve the UTC log evidence for
+Supabase support rather than changing database behavior without a diagnosis.
 
-The diagnostic release `7b01b7ba5129137770d96822dd72be04d53f4baf` passed the
-domain SHA check, but live smoke saw `503` on the REST payment routes and symbol
-catalog and an empty-body `500` on MCP. The workflow rolled back to
-`7f0c07176852830ed2f02eee6851625427357810`; the restored release had the same
-smoke failures. The merged release adds bounded upstream cause name, code, HTTP
-status, and message fields to Worker logs, but it is not currently serving
-production. Do not switch production to the process-local memory store, change
-database privileges, or rotate credentials without a specific error proving
-which one is wrong.
+The initial diagnostic release `7b01b7ba5129137770d96822dd72be04d53f4baf`
+passed the domain SHA check, but its live smoke encountered the database
+incident and rolled back to `7f0c07176852830ed2f02eee6851625427357810`; the
+restored release showed the same failures. After Supabase recovered, the latest
+main release above deployed the bounded upstream cause logging and passed its
+production smoke. Keep the fail-closed rate-limit behavior; do not switch to a
+process-local memory store, change database privileges, or rotate credentials
+without a specific error proving which one is wrong.
 
 ## GitHub Actions is the release controller
 
