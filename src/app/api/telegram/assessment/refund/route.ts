@@ -12,6 +12,7 @@ import {
 
 export const runtime = 'nodejs';
 const ASSESSMENT_COST = getEndpointCreditCost('/api/v1/safety/prediction-guard/attestation');
+const SOURCE_EVIDENCE_COST = getEndpointCreditCost('/api/v1/polymarket/evidence');
 
 /** Compensate an idempotently charged assessment when Telegram could not deliver its result. */
 export async function POST(request: Request) {
@@ -24,7 +25,10 @@ export async function POST(request: Request) {
     !telegramUserIdSchema(body.telegramUserId) ||
     typeof body.updateId !== 'number' ||
     !Number.isSafeInteger(body.updateId) ||
-    body.updateId < 0
+    body.updateId < 0 ||
+    (body.product !== undefined &&
+      body.product !== 'assessment' &&
+      body.product !== 'source_evidence')
   ) {
     return NextResponse.json(
       { success: false, message: 'Invalid refund request' },
@@ -33,6 +37,8 @@ export async function POST(request: Request) {
   }
 
   const meteringKey = await telegramAssessmentMeteringKey(body.telegramUserId, body.updateId);
+  const isEvidence = body.product === 'source_evidence';
+  const expectedCost = isEvidence ? SOURCE_EVIDENCE_COST : ASSESSMENT_COST;
   const client = createServiceRoleClient();
   const { data: charge, error } = await client
     .from('credit_ledger')
@@ -50,11 +56,13 @@ export async function POST(request: Request) {
     'telegram_base_lending_assessment',
     'telegram_hyperliquid_perps_assessment',
     'telegram_dex_swap_assessment',
+    'telegram_polymarket_source_evidence',
   ];
   if (
     charge.kind !== 'usage' ||
-    Number(charge.delta) !== -ASSESSMENT_COST ||
-    !allowedReasons.includes(charge.reason)
+    Number(charge.delta) !== -expectedCost ||
+    !allowedReasons.includes(charge.reason) ||
+    isEvidence !== (charge.reason === 'telegram_polymarket_source_evidence')
   ) {
     return NextResponse.json(
       { success: false, message: 'Assessment charge did not match refund policy' },
@@ -64,7 +72,7 @@ export async function POST(request: Request) {
 
   const balance = await topUpCredits({
     userId: charge.user_id,
-    amount: ASSESSMENT_COST,
+    amount: expectedCost,
     meteringKey: `refund:${meteringKey}`,
     kind: 'refund',
     ref: meteringKey,
@@ -73,7 +81,10 @@ export async function POST(request: Request) {
     requestId: `tg-refund-${body.updateId}`,
     meta: {
       channel: 'telegram',
-      product: charge.reason.replace(/^telegram_/, '').replace(/_assessment$/, ''),
+      product: charge.reason
+        .replace(/^telegram_/, '')
+        .replace(/_assessment$/, '')
+        .replace(/_source_evidence$/, ''),
       reason: 'delivery_failed',
     },
   });
