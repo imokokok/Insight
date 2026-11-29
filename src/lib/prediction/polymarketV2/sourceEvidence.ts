@@ -41,7 +41,8 @@ export class PolymarketEvidenceError extends Error {
       | 'MARKET_NOT_FOUND'
       | 'RULES_CHANGED'
       | 'MARKET_UNSUPPORTED'
-      | 'MARKET_NOT_OPEN',
+      | 'MARKET_NOT_OPEN'
+      | 'SOURCE_OUTSIDE_PILOT',
     message: string,
     readonly status: number
   ) {
@@ -234,7 +235,10 @@ function isHttpsUrl(value: string | null): boolean {
 }
 
 /** Collect bound source evidence and market-integrity facts without evaluating the event outcome. */
-export async function collectPolymarketMarketEvidence(input: PolymarketEvidenceInput) {
+export async function collectPolymarketMarketEvidence(
+  input: PolymarketEvidenceInput,
+  options: { allowedProviders?: ReadonlySet<string> } = {}
+) {
   if (process.env.POLYMARKET_EVIDENCE_ENABLED !== 'true') {
     throw new PolymarketEvidenceError(
       'FEATURE_DISABLED',
@@ -249,6 +253,16 @@ export async function collectPolymarketMarketEvidence(input: PolymarketEvidenceI
       'No reviewed source-evidence binding exists for this market',
       404
     );
+  if (
+    options.allowedProviders &&
+    binding.observations.some((definition) => !options.allowedProviders!.has(definition.provider))
+  ) {
+    throw new PolymarketEvidenceError(
+      'SOURCE_OUTSIDE_PILOT',
+      'This channel is limited to its reviewed source-provider pilot',
+      422
+    );
+  }
   const deadlineAt = Date.now() + 20_000;
   const market = await getPolymarketMarketById(input.marketId, deadlineAt);
   if (!market)
