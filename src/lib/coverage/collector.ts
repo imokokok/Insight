@@ -160,7 +160,14 @@ interface SummaryRow extends CoverageSloCounts {
   asset: string;
   chain_id: number;
   policy_id: string;
-  latest: { slot: number; status: string; signedReady: boolean; reasons: string[] } | null;
+  latest: {
+    slot: number;
+    status: string;
+    signedReady: boolean;
+    reasons: string[];
+    /** Safe diagnostic metadata; provider evaluation excludes prices and endpoints. */
+    providers?: unknown;
+  } | null;
 }
 export async function getCoverageSlo(
   hours: 24 | 168 | 672 = 24,

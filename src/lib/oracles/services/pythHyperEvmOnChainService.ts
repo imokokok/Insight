@@ -95,6 +95,9 @@ export class PythHyperEvmOnChainService {
   }
 
   private async getFeedId(feed: PythHyperEvmFeed, signal?: AbortSignal): Promise<`0x${string}`> {
+    // Keep newly reviewed official feeds independent of a directory search
+    // endpoint at runtime. Other aliases continue to resolve through Hermes.
+    if (feed.feedId) return feed.feedId;
     if (!this.directory || Date.now() >= this.directoryExpiresAt) {
       const discovered = new Map<string, `0x${string}`>();
       for (const query of ['KHYPE', 'USDT0']) {
@@ -237,6 +240,6 @@ export class PythHyperEvmOnChainService {
   }
 }
 
-const PYTH_HYPEREVM_ALIASES = new Set(['KHYPE/HYPE.RR', 'KHYPE/USD', 'USDT0/USD']);
+const PYTH_HYPEREVM_ALIASES = new Set(['KHYPE/HYPE.RR', 'KHYPE/USD', 'USDT0/USD', 'HYPE/USD']);
 
 export const pythHyperEvmOnChainService = new PythHyperEvmOnChainService();

@@ -11,6 +11,31 @@ import { createRequestDeadline, RequestDeadlineExceededError } from '@/lib/utils
 import { format } from 'node:util';
 
 const COVERAGE_RUNNER_DEADLINE_MS = 225_000;
+const MAX_PROVIDER_DIAGNOSTICS = 32;
+
+function providerDiagnostics(value: unknown) {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, MAX_PROVIDER_DIAGNOSTICS).flatMap((entry) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return [];
+    const row = entry as Record<string, unknown>;
+    if (typeof row.provider !== 'string' || row.provider.length === 0) return [];
+    const ageSeconds =
+      typeof row.ageSeconds === 'number' && Number.isFinite(row.ageSeconds) ? row.ageSeconds : null;
+    return [
+      {
+        provider: row.provider.slice(0, 80),
+        group: typeof row.group === 'string' ? row.group.slice(0, 80) : null,
+        ageSeconds,
+        reasons: Array.isArray(row.reasons)
+          ? row.reasons
+              .filter((reason): reason is string => typeof reason === 'string')
+              .slice(0, 12)
+              .map((reason) => reason.slice(0, 80))
+          : [],
+      },
+    ];
+  });
+}
 
 /**
  * The workflow parses stdout as one JSON document. Application modules emit
@@ -55,6 +80,7 @@ async function main(): Promise<void> {
         chainId: target.chain_id,
         status: target.status,
         signedStatus: target.signedStatus,
+        providerDiagnostics: providerDiagnostics(target.latest?.providers),
       }));
     const latestAlerts = summary.targets
       .filter(
@@ -66,6 +92,7 @@ async function main(): Promise<void> {
         status: target.latest?.status ?? 'MISSING',
         signedReady: target.latest?.signedReady ?? false,
         reasons: target.latest?.reasons ?? ['LATEST_SAMPLE_MISSING'],
+        providerDiagnostics: providerDiagnostics(target.latest?.providers),
       }));
 
     process.stdout.write(
