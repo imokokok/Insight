@@ -165,6 +165,17 @@ def assess_candidate(candidate: dict, incumbent: dict | None) -> GateAssessment:
     )
     for name in sorted(set(candidate_horizons) & set(incumbent_horizons)):
         payload = candidate_horizons[name]
+        preserved = candidate.get("preservedHorizons")
+        if isinstance(preserved, dict) and name in preserved:
+            if payload != incumbent_horizons[name]:
+                result.invalid.append(
+                    f"Horizon {name} is marked preserved but does not exactly match the incumbent."
+                )
+                continue
+            result.info.append(
+                f"Horizon {name} preserved from the incumbent; candidate did not have enough support."
+            )
+            continue
         comparison = payload.get("regressionComparison")
         if not isinstance(comparison, dict) or comparison.get("population") != "current_test_window":
             result.invalid.append(
@@ -215,6 +226,57 @@ def assess_candidate(candidate: dict, incumbent: dict | None) -> GateAssessment:
     return result
 
 
+def preserve_missing_incumbent_horizons(candidate: dict, incumbent: dict | None) -> list[str]:
+    """Keep compatible incumbent horizons when a candidate cannot train them.
+
+    This allows a validated 6h improvement to ship while the incumbent 1h
+    horizon remains active. It never weakens a candidate horizon's own gate.
+    """
+    if not isinstance(incumbent, dict) or not incumbent.get("active"):
+        return []
+    candidate_horizons = candidate.get("horizons")
+    incumbent_horizons = incumbent.get("horizons")
+    if not isinstance(candidate_horizons, dict) or not isinstance(incumbent_horizons, dict):
+        return []
+
+    # Every horizon embeds its own trees, thresholds, calibration, and feature
+    # names. Keep only models whose input and label contracts are identical.
+    compatible_fields = (
+        "version",
+        "featureSchemaVersion",
+        "labelSpecVersion",
+        "labelDefinition",
+        "featureNames",
+    )
+    if any(candidate.get(key) != incumbent.get(key) for key in compatible_fields):
+        return []
+    existing_preserved = candidate.get("preservedHorizons", {})
+    if not isinstance(existing_preserved, dict):
+        return []
+
+    preserved = {}
+    candidate_metrics = candidate.get("metrics")
+    incumbent_metrics = incumbent.get("metrics")
+    if not isinstance(candidate_metrics, dict):
+        candidate_metrics = {}
+        candidate["metrics"] = candidate_metrics
+
+    for name, payload in incumbent_horizons.items():
+        if not isinstance(payload, dict) or isinstance(candidate_horizons.get(name), dict):
+            continue
+        candidate_horizons[name] = payload
+        metrics = incumbent_metrics.get(name) if isinstance(incumbent_metrics, dict) else None
+        candidate_metrics[name] = metrics if isinstance(metrics, dict) else payload.get("metrics", {})
+        preserved[name] = {
+            "trainedAt": incumbent.get("trainedAt", "unknown"),
+            "reason": "candidate_horizon_unavailable",
+        }
+
+    if preserved:
+        candidate["preservedHorizons"] = {**existing_preserved, **preserved}
+    return sorted(preserved)
+
+
 def evaluate_gate(candidate: dict, incumbent: dict | None) -> tuple[list[str], list[str]]:
     """Return (errors, informational lines) for existing callers."""
     result = assess_candidate(candidate, incumbent)
@@ -245,16 +307,32 @@ def main() -> int:
     except (OSError, json.JSONDecodeError) as exc:
         print(f"::error::Could not load model JSON: {exc}")
         return 1
+    preserved_horizons = preserve_missing_incumbent_horizons(candidate, incumbent)
     result = assess_candidate(candidate, incumbent)
     for line in result.info:
         print(line)
+    if preserved_horizons:
+        print(
+            "Preserving incumbent horizon(s) in the candidate model: "
+            + ", ".join(preserved_horizons)
+        )
     for error in result.invalid:
         print(f"::error::{error}")
     for reason in result.rejected:
         print(f"::notice::{reason}")
     if result.invalid:
         return 1
-    return 2 if result.rejected else 0
+    if result.rejected:
+        return 2
+    if preserved_horizons:
+        try:
+            with open(args.model, "w", encoding="utf-8") as candidate_file:
+                json.dump(candidate, candidate_file, indent=2)
+                candidate_file.write("\n")
+        except OSError as exc:
+            print(f"::error::Could not write merged candidate model: {exc}")
+            return 1
+    return 0
 
 
 if __name__ == "__main__":

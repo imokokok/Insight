@@ -4,6 +4,22 @@
 2026-11-29 归档迁移更新：`snapshot_archives` 已从源项目 `Insight`（`naevwrexybqodxinkrug`）迁入同组织、同区域的新项目 `Insight Archive`（`oikujlppvmbpaucxgelv`）。生产读路径、每日幂等转存和目标库备份均已发布。转存 workflow 每天 21:37 UTC（北京时间次日 05:37）运行，在 21:17 UTC 的归档维护之后执行；历史归档不需要小时内同步。GitHub Actions run `46236761394` 在 165 个批次中搬完 16,429 个 archive chunk / 631,135 条 snapshot；源表归档数为 0，目标按 hourly 9,729 / 181,094、price 6,700 / 450,041 核对一致，行数与 checksum 不匹配均为 0。90 天清理截止日 `2026-08-31`，目标到期删除 0/0。种子 manifest SHA-256 为 `5b6710aace9f5a1826c26d7ae37e1151c1c3a2bcb3909886921b93fcbe5afaf0`。迁移前源表记录为 132 MB；搬迁后 `pg_total_relation_size('public.snapshot_archives')` 实测 8,224,768 bytes。此读数仅代表源表 relation 大小，不代表整个 Supabase 项目释放了同等磁盘空间。
 目标项目现也按 90 天保留；用户于 2026-11-29 明确授权，转存任务会统计到期行数、分批核对删除 ID，并检查删除数与到期数一致。
 本文后续关于“`snapshot_archives` 是唯一冷存层、不能外置”的段落是 2026-11-08 的历史结论，已由本次授权覆盖；当前迁移流程以 [归档项目运行说明](supabase-archive-project.md) 为准。
+
+### 双 Supabase 项目的实际职责（2026-11-30 核实）
+
+两个项目不是同一份在线数据库的分片或双写副本，而是热业务库与冷归档库：
+
+| 项目              | 当前职责                                                                                                                                                                                                 | 读写边界                                                                                                                       |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `Insight`         | 在线业务与采集控制面：feed registry、coverage/feed-health、运行账本、日报与业务查询；GitHub Actions 通过 `SUPABASE_URL` 写入或读取。高频原始价格由 Turso 承接，再按 receipt 幂等投影需要保留的业务视图。 | 在线 API、采集与训练按各自明确的 source manifest/查询路径读取；不把归档项目当作自动故障回退库。                                |
+| `Insight Archive` | `snapshot_archives` 冷归档目标。转存由每日 `supabase-archive-transfer.yml` 执行，使用独立的 `SUPABASE_ARCHIVE_SERVICE_ROLE_KEY`；目标保留期 90 天。                                                      | 历史 API 与 ML 训练导出通过 `SUPABASE_ARCHIVE_URL` 读取归档；在线热数据仍从 `Insight` 读取。不要把实时 feed/账本再复制到这里。 |
+| Turso             | 原始细粒度价格证据、slot/outbox 与部分运维时序，负责高频写入和有界保留；Supabase 收到的是按消费方投影的业务数据。                                                                                        | 通过仓库中的 Turso client/receipt 路径读写；不是第三个 Supabase 分片。                                                         |
+
+2026-11-30 对两个 Supabase 项目执行只读 catalog 核对：`Insight` 数据库约 236 MB，`Insight Archive` 约 69 MB；Archive 的 `snapshot_archives` relation 约 58 MB、统计行数估值约 14,881，Primary 的同名表估值为 0 行。这里的行数来自 Postgres catalog 估计值，体积是当日观测，不是精确计费值。配置层只在归档 transfer workflow 中显式指定 Archive URL 和独立密钥；不要把其 URL/密钥复制成通用 `SUPABASE_URL`，也不要在未核实某个消费者之前增加第二份写入。
+
+这样使用第二项目的价值是隔离冷数据和在线热库的膨胀，而不是横向扩容在线查询。新数据只有在明确读者、保留窗口和回读路径后才可进入 Archive；短时行情、feed-health 和业务状态仍由现有热/原始数据面承担。
+
+ML 双区间模型各自独立判断训练支持度。候选区间必须通过原有同窗口指标门禁；如果 1h 校准样本暂时不足，门禁会原样保留 incumbent 的 1h 子模型，同时只允许通过门禁的 6h 子模型更新。两者的特征与标签契约必须兼容，模型文件会标记被沿用的区间来源。此策略保留 1h 线上能力，也不降低正样本门槛或伪造训练标签。
 2026-11-25 覆盖更新：Insight `price_records` 依据最新 Supabase/D1 实测改为 Cloudflare D1 短缓存候选，按 [D1 迁移运行说明](d1-price-records.md) 先 shadow 24 h 再切主；下文 2026-11-08 对该表“D1/Turso 均不迁”的决定属于历史快照，以本更新为准。
 本次用户明确授权 Insight `price_records` 的 D1 迁移；该授权覆盖本计划早前“不开生产写入/不部署”的通用限制，仅限新 D1 cache、迁移 schema 与其标准 GitHub release，不含其他数据库对象或套餐变更。
 2026-11-22 更新：Insight 网站/API 已在 Cloudflare Workers + vinext 生产运行；GitHub Actions 负责构建、门禁发布和长任务，Supabase 与 Turso 继续承担现有数据职责。生产 release gate 已验证 `www.oracleinsight.xyz` 自定义域名、release SHA 与支付 smoke。以下 2026-11-20 的资源与账号观测仍是当日快照，不代表本次更新后的账单或平台用量。

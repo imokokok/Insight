@@ -16,8 +16,27 @@ const logger = createLogger('oracle-watch-collector');
 
 export type { OracleWatchTarget } from './oracleWatchUniverse';
 
+export interface OracleWatchProviderCoverage {
+  provider: string;
+  success: number;
+  error: number;
+  unsupported: number;
+  stale: number;
+  outlier: number;
+}
+
+export interface OracleWatchCollectionSummary {
+  attempted: number;
+  evaluated: number;
+  failed: number;
+  quorumSatisfied: number;
+  quorumMissing: number;
+  collected: number;
+  providerCoverage: OracleWatchProviderCoverage[];
+}
+
 /** Chain-agnostic symbols: one global cross-oracle view each. Kept curated to
- *  bound upstream provider-fetch cost at the 30-min cadence. */
+ *  bound upstream provider-fetch cost at the hourly cadence. */
 const GLOBAL_TARGET_SYMBOLS = [
   'BTC',
   'ETH',
@@ -107,7 +126,7 @@ export function buildFeedHealthSnapshotRow(
 /** Collect signals for all targets and append them to feed_health_snapshots. */
 export async function collectOracleWatchSnapshots(
   targets: OracleWatchTarget[] = ORACLE_WATCH_TARGETS
-): Promise<{ collected: number }> {
+): Promise<OracleWatchCollectionSummary> {
   const signals = await mapWithConcurrency(targets, COLLECT_CONCURRENCY, async (target) => {
     try {
       return await getOracleWatchSignal(target.symbol, target.chain);
@@ -124,11 +143,42 @@ export async function collectOracleWatchSnapshots(
   const rows = signals
     .filter((s): s is OracleWatchResult => s !== null)
     .map((s) => buildFeedHealthSnapshotRow(s));
-  if (rows.length === 0) return { collected: 0 };
+  const evaluations = signals.filter((signal): signal is OracleWatchResult => signal !== null);
+  const providerCoverage = new Map<string, OracleWatchProviderCoverage>();
+  for (const signal of evaluations) {
+    for (const provider of signal.providers) {
+      const entry = providerCoverage.get(provider.provider) ?? {
+        provider: provider.provider,
+        success: 0,
+        error: 0,
+        unsupported: 0,
+        stale: 0,
+        outlier: 0,
+      };
+      if (provider.status === 'success') entry.success += 1;
+      else if (provider.status === 'error') entry.error += 1;
+      else entry.unsupported += 1;
+      if (provider.isStale) entry.stale += 1;
+      if (provider.isOutlier) entry.outlier += 1;
+      providerCoverage.set(provider.provider, entry);
+    }
+  }
+  const summary = (collected: number): OracleWatchCollectionSummary => ({
+    attempted: targets.length,
+    evaluated: evaluations.length,
+    failed: targets.length - evaluations.length,
+    quorumSatisfied: evaluations.filter((signal) => signal.quorumSatisfied).length,
+    quorumMissing: evaluations.filter((signal) => !signal.quorumSatisfied).length,
+    collected,
+    providerCoverage: [...providerCoverage.values()].sort((a, b) =>
+      a.provider.localeCompare(b.provider)
+    ),
+  });
+  if (rows.length === 0) return summary(0);
 
   if (readTursoFeedHealthMode() === 'turso') {
     // Egress-retired end state: the Oracle Watch spine appends to the Turso
-    // ops data plane, so Supabase egress never gates the 30-min cadence.
+    // ops data plane, so Supabase egress never gates the hourly cadence.
     const written = await appendFeedHealthSnapshotsOnTurso(
       rows.map((row) => ({
         symbol: row.symbol,
@@ -153,7 +203,7 @@ export async function collectOracleWatchSnapshots(
       }))
     );
     logger.info(`Oracle Watch collected ${written} snapshots (turso)`);
-    return { collected: written };
+    return summary(written);
   }
 
   const supabase = createServiceRoleClient();
@@ -163,5 +213,5 @@ export async function collectOracleWatchSnapshots(
   }
 
   logger.info(`Oracle Watch collected ${rows.length} snapshots`);
-  return { collected: rows.length };
+  return summary(rows.length);
 }
