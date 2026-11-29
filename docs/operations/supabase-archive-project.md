@@ -36,9 +36,22 @@ On 2026-11-29, read-only manifests on both projects matched:
 
 The matched manifest SHA-256 was
 `5b6710aace9f5a1826c26d7ae37e1151c1c3a2bcb3909886921b93fcbe5afaf0`.
-Source/target table counts are not a cutover signal by themselves: also verify
-the checksum manifest and the production release SHA before considering the
-migration complete.
+
+## Verified migration completion
+
+The production migration is complete. PR #789 deployed the archive read path,
+transfer workflow, and backup path; PR #791 fixed the target insert to omit the
+generated `row_count` column. Both production releases passed their release
+gates.
+
+GitHub Actions transfer run `46236761394` moved all 16,429 source rows in 165
+batches. Final SQL verification found 0 source archive chunks and 16,429 target
+chunks containing 631,135 snapshots. Target counts by kind and date range match
+the verified seed table above. `row_count` and checksum mismatches were both 0.
+The 90-day cleanup checked rows older than the UTC cutoff `2026-08-31` and
+deleted 0 of 0 expired rows. Source archive fallback is no longer needed after
+the verified transfer; the recurring 15-minute transfer remains enabled for
+new archives, and target expiration cleanup follows the same 90-day policy.
 
 ## Required secrets and release
 
@@ -48,16 +61,16 @@ migration complete.
   the reviewed Cloudflare Worker secret allowlist. It is never a `NEXT_PUBLIC_*`
   value.
 - The production release remains gated by `.github/workflows/deploy-production.yml`.
-  After deployment, verify `/api/health/release`, the daily-report history
-  path, and the archive transfer run before cleaning source archive copies.
+  The `/api/health/release`, daily-report history path, and archive transfer
+  run were verified during the completed migration.
 
 ## Retention and physical space
 
 The source and target projects both use a 90-day archive policy, as explicitly
 confirmed on 2026-11-29. The transfer job counts target rows older than its UTC
 90-day cutoff, deletes in batches, checks every returned `archive_id`, and
-requires the total deleted count to match the pre-delete predicate count. The
-2026-11-29 source relation size was 132 MB by
-`pg_total_relation_size('public.snapshot_archives')`; deleting rows stops
-logical accumulation and lets PostgreSQL reuse pages, but does not promise an
-immediate filesystem-size decrease.
+requires the total deleted count to match the pre-delete predicate count.
+Before migration, the source relation measured 132 MB. After transfer, the
+2026-11-29 `pg_total_relation_size('public.snapshot_archives')` reading was
+8,224,768 bytes. This is a table-relation measurement; it does not establish
+that the entire source project released an equivalent amount of disk space.
