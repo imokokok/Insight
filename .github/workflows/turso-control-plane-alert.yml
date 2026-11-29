@@ -254,6 +254,7 @@ jobs:
         run: |
           set -u
           healthy=false
+          warning=false
           summary='pg_cron startup timeout report did not complete.'
           body=''
           response_file="$(mktemp)"
@@ -314,14 +315,16 @@ jobs:
               'current health degraded after the recent window recovers.'
           )
           print('true' if healthy else 'false')
+          print('true' if historical_burst else 'false')
           print(summary)
           print(body)
           PY
           )" || parsed=''
               if [ -n "$parsed" ]; then
                 healthy="$(printf '%s\n' "$parsed" | sed -n '1p')"
-                summary="$(printf '%s\n' "$parsed" | sed -n '2p')"
-                body="$(printf '%s\n' "$parsed" | sed -n '3p')"
+                warning="$(printf '%s\n' "$parsed" | sed -n '2p')"
+                summary="$(printf '%s\n' "$parsed" | sed -n '3p')"
+                body="$(printf '%s\n' "$parsed" | sed -n '4p')"
               else
                 summary='pg_cron startup timeout RPC returned invalid JSON.'
               fi
@@ -333,6 +336,7 @@ jobs:
           fi
 
           echo "healthy=${healthy}" >> "$GITHUB_OUTPUT"
+          echo "warning=${warning}" >> "$GITHUB_OUTPUT"
           {
             echo 'summary<<EOF'
             echo "$summary"
@@ -341,7 +345,10 @@ jobs:
             echo "$body"
             echo EOF
           } >> "$GITHUB_OUTPUT"
-          echo "pg_cron startup timeout health=${healthy}: ${summary}"
+          echo "pg_cron startup timeout health=${healthy} warning=${warning}: ${summary}"
+          if [ "$warning" = 'true' ]; then
+            echo "::warning::pg_cron startup timeouts remain above the 24-hour historical threshold; the active 60-minute window is below the incident threshold."
+          fi
           if [ "$healthy" != 'true' ]; then exit 1; fi
 
       - name: Open or resolve the incident issue
@@ -428,6 +435,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CRON_TIMEOUTS_HEALTHY: ${{ steps.cron_timeouts.outputs.healthy }}
+          CRON_TIMEOUTS_WARNING: ${{ steps.cron_timeouts.outputs.warning }}
           CRON_TIMEOUTS_SUMMARY: ${{ steps.cron_timeouts.outputs.summary }}
           CRON_TIMEOUTS_BODY: ${{ steps.cron_timeouts.outputs.body }}
         run: |
@@ -435,6 +443,16 @@ jobs:
           title='[Insight Data Operations] pg_cron startup timeout burst'
           issue_number="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title $title" --json number --jq '.[0].number // empty')"
           if [ "$CRON_TIMEOUTS_HEALTHY" = true ]; then
+            if [ "$CRON_TIMEOUTS_WARNING" = true ]; then
+              # The active window recovered, but the 24h history is still above
+              # threshold. Update an existing issue as a warning; never open a
+              # new incident and never close history before it ages out.
+              if [ -n "$issue_number" ]; then
+                warning_body="$(printf 'pg_cron startup timeouts remain above the 24-hour historical threshold at %s, but the active 60-minute window is below the incident threshold. Keeping this issue open as a warning; no new incident opened.\n\n%s' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" "$CRON_TIMEOUTS_SUMMARY")"
+                gh issue comment "$issue_number" --repo "$GITHUB_REPOSITORY" --body "$warning_body"
+              fi
+              exit 0
+            fi
             if [ -n "$issue_number" ]; then
               recovery_body="$(printf 'pg_cron startup timeout counts returned below thresholds at %s. Closing this incident.\n\n%s' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$CRON_TIMEOUTS_SUMMARY")"
               gh issue comment "$issue_number" --repo "$GITHUB_REPOSITORY" --body "$recovery_body"

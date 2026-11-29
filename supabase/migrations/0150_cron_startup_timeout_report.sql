@@ -19,6 +19,7 @@ DECLARE
   v_last_at timestamptz;
   v_jobs text[] := ARRAY[]::text[];
   v_healthy boolean := true;
+  v_warning boolean := false;
 BEGIN
   SELECT
     count(*) FILTER (WHERE run.start_time >= now() - interval '60 minutes'),
@@ -34,17 +35,25 @@ BEGIN
     AND run.status = 'failed'
     AND run.return_message = 'job startup timeout';
 
-  v_healthy := v_count_60m < 3 AND v_count_24h < 10;
+  -- Only failures inside the active 60-minute window are an incident. The
+  -- 24-hour count is historical context: it raises a warning and updates an
+  -- existing issue, but it must not turn every hourly run red for a whole day
+  -- after the burst has already recovered.
+  v_healthy := v_count_60m < 3;
+  v_warning := v_count_24h >= 10;
 
   RETURN jsonb_build_object(
     'healthy', v_healthy,
+    'warning', v_warning,
     'window_60m', jsonb_build_object(
       'count', v_count_60m,
-      'alert_threshold', 3
+      'alert_threshold', 3,
+      'severity', CASE WHEN v_healthy THEN 'ok' ELSE 'critical' END
     ),
     'window_24h', jsonb_build_object(
       'count', v_count_24h,
       'alert_threshold', 10,
+      'severity', CASE WHEN v_warning THEN 'warning' ELSE 'ok' END,
       'first_at', v_first_at,
       'last_at', v_last_at,
       'affected_jobs', to_jsonb(v_jobs)
