@@ -6,6 +6,7 @@ describe('Telegram read-only scenario contract', () => {
       TelegramScenarioInputSchema.safeParse({
         scenario: 'base_lending',
         input: {
+          chainId: 8453,
           protocolId: 'aave-v3-base',
           action: 'borrow',
           collateralSymbol: 'WETH',
@@ -22,6 +23,7 @@ describe('Telegram read-only scenario contract', () => {
       TelegramScenarioInputSchema.safeParse({
         scenario: 'base_lending',
         input: {
+          chainId: 8453,
           protocolId: 'compound-v3-base',
           action: 'supply',
           collateralSymbol: 'WETH',
@@ -31,6 +33,75 @@ describe('Telegram read-only scenario contract', () => {
         },
       }).success
     ).toBe(true);
+  });
+
+  it('accepts lending on each reviewed chain and requires specific market references', () => {
+    const common = {
+      action: 'borrow',
+      collateralSymbol: 'WETH',
+      loanSymbol: 'USDC',
+      collateralValueUsd: 5_000,
+      debtValueUsd: 1_200,
+    };
+    const valid = [
+      { ...common, chainId: 137, protocolId: 'aave-v3-polygon' },
+      {
+        ...common,
+        chainId: 42161,
+        protocolId: 'dolomite-arbitrum',
+        collateralMarketId: '1',
+        loanMarketId: '2',
+        accountNumber: '0',
+      },
+      {
+        ...common,
+        chainId: 999,
+        protocolId: 'morpho-blue-hyperevm',
+        marketId: `0x${'1'.repeat(64)}`,
+      },
+      {
+        ...common,
+        chainId: 143,
+        protocolId: 'euler-v2-monad',
+        marketAddress: `0x${'1'.repeat(40)}`,
+        collateralVaultAddress: `0x${'2'.repeat(40)}`,
+      },
+      { ...common, chainId: 56, protocolId: 'lista-moolah-bnb', marketId: `0x${'1'.repeat(64)}` },
+      {
+        ...common,
+        chainId: 8453,
+        protocolId: 'fluid-vault-t1-base',
+        marketAddress: `0x${'1'.repeat(40)}`,
+        action: 'supply',
+      },
+    ];
+    for (const input of valid)
+      expect(
+        TelegramScenarioInputSchema.safeParse({ scenario: 'base_lending', input }).success
+      ).toBe(true);
+    expect(
+      TelegramScenarioInputSchema.safeParse({
+        scenario: 'base_lending',
+        input: { ...common, chainId: 137, protocolId: 'aave-v3-base' },
+      }).success
+    ).toBe(false);
+    expect(
+      TelegramScenarioInputSchema.safeParse({
+        scenario: 'base_lending',
+        input: { ...common, chainId: 8453, protocolId: 'morpho-blue-base' },
+      }).success
+    ).toBe(false);
+    expect(
+      TelegramScenarioInputSchema.safeParse({
+        scenario: 'base_lending',
+        input: {
+          ...common,
+          chainId: 8453,
+          protocolId: 'fluid-vault-t1-base',
+          marketAddress: `0x${'1'.repeat(40)}`,
+        },
+      }).success
+    ).toBe(false);
   });
 
   it('accepts supported Hyperliquid BTC and ETH what-if positions', () => {
