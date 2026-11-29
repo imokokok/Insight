@@ -33,8 +33,15 @@ env:
   CRON_SCHEDULED_FOR: ${{ inputs.scheduled_for || '' }}
 jobs:
   collect:
+    # COVERAGE_SIGNER_PRIVATE_KEY is a Production environment secret. Without
+    # this environment the runner cannot read it, so every sample is recorded
+    # unsigned and the scheduled alert reports SIGNER_UNAVAILABLE even when
+    # collection itself is healthy.
+    environment: Production
     runs-on: ubuntu-24.04
     timeout-minutes: 6
+    env:
+      COVERAGE_SIGNER_PRIVATE_KEY: ${{ secrets.COVERAGE_SIGNER_PRIVATE_KEY }}
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
