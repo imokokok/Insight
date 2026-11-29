@@ -3,26 +3,21 @@ import { z } from 'zod';
 
 import { getAttesterAccount } from '@/lib/attestations/attesterAccount';
 import { buildKeyRegistryConfig, trustedAttesterEntry } from '@/lib/attestations/keyRegistryConfig';
-import {
-  getHyperliquidPerpExecutionMarketState,
-  hyperliquidPerpMarketProfile,
-} from '@/lib/dex/hyperliquidPerpMarket';
+import { REVIEWED_AERODROME_SLIPSTREAM_PROFILE_IDS } from '@/lib/dex/aerodromeSlipstream';
 import { getReviewedAerodromeSlipstreamPreTradeEvidence } from '@/lib/dex/preTradeAerodromeSlipstream';
+import { getReviewedUniswapV3PreTradeEvidence } from '@/lib/dex/preTradeUniswapV3';
 import { canonicalAaveRiskSymbol } from '@/lib/lending/baseLendingAction';
-import {
-  evaluatePerpGuardLeverageBand,
-  evaluatePerpGuardLeverageVerdicts,
-  evaluatePerpGuardVenueIntegrity,
-  normalizeSymbol,
-} from '@/lib/perps/perpGuardKernel';
+import { assessHyperliquidPerpGuard } from '@/lib/perps/hyperliquidPerpGuard';
 import { fetchProtocolRiskParamsForId } from '@/lib/protocols/services/protocolRiskParamsService';
+
+const BASE_LENDING_PROTOCOLS = ['aave-v3-base', 'compound-v3-base'] as const;
 
 const lending = z
   .object({
-    protocolId: z.literal('aave-v3-base'),
+    protocolId: z.enum(BASE_LENDING_PROTOCOLS),
     action: z.enum(['supply', 'borrow']),
-    collateralSymbol: z.enum(['WETH', 'USDC']),
-    loanSymbol: z.enum(['WETH', 'USDC']),
+    collateralSymbol: z.string().regex(/^[A-Za-z][A-Za-z0-9.-]{0,11}$/),
+    loanSymbol: z.string().regex(/^[A-Za-z][A-Za-z0-9.-]{0,11}$/),
     collateralValueUsd: z.number().finite().positive().max(1_000_000_000_000),
     debtValueUsd: z.number().finite().min(0).max(1_000_000_000_000),
   })
@@ -40,8 +35,13 @@ const perps = z
 const dex = z
   .object({
     profileId: z.enum([
-      'base-aerodrome-slipstream-weth-usdc-cl100',
-      'base-aerodrome-slipstream-usdc-usdt-cl1',
+      ...REVIEWED_AERODROME_SLIPSTREAM_PROFILE_IDS,
+      'base-weth-usdc',
+      'base-uniswap-v3-weth-usdc-500',
+      'base-pancakeswap-v3-usdc-usdt',
+      'bnb-pancakeswap-v3-usdt-usdc',
+      'bnb-pancakeswap-v3-usdt-wbnb',
+      'monad-wmon-usdc',
     ]),
     direction: z.enum(['token0-to-token1', 'token1-to-token0']),
     amountIn: z
@@ -57,9 +57,27 @@ export const TelegramScenarioInputSchema = z.discriminatedUnion('scenario', [
   z.object({ scenario: z.literal('dex_swap'), input: dex }).strict(),
 ]);
 
+function dexRoute(profileId: z.infer<typeof dex>['profileId'], forward: boolean) {
+  const aerodrome = profileId.startsWith('base-aerodrome-slipstream-');
+  const [asset, destinationAsset, chainId] = profileId.includes('weth-usdc')
+    ? [forward ? 'WETH' : 'USDC', forward ? 'USDC' : 'WETH', 8453]
+    : profileId === 'bnb-pancakeswap-v3-usdt-usdc'
+      ? [forward ? 'USDT' : 'USDC', forward ? 'USDC' : 'USDT', 56]
+      : profileId.includes('usdc-usdt')
+        ? [forward ? 'USDC' : 'USDT', forward ? 'USDT' : 'USDC', 8453]
+        : profileId.includes('usdt-wbnb')
+          ? [forward ? 'USDT' : 'WBNB', forward ? 'WBNB' : 'USDT', 56]
+          : [forward ? 'WMON' : 'USDC', forward ? 'USDC' : 'WMON', 143];
+  return {
+    venue: aerodrome ? ('aerodrome-slipstream' as const) : ('uniswap-v3-compatible' as const),
+    asset,
+    destinationAsset,
+    chainId,
+  };
+}
+
 const DOMAIN = { name: 'Insight Telegram Read-only Assessment', version: '1' } as const;
 const ATTESTATION_VALID_FOR_SECONDS = 30 * 86_400;
-const REVIEWED_HYPERLIQUID_MAX_LEVERAGE = { BTC: 40, ETH: 25 } as const;
 const TYPES = {
   TelegramScenarioAssessment: [
     { name: 'assessmentHash', type: 'bytes32' },
@@ -91,8 +109,7 @@ export async function createTelegramScenarioAssessment(raw: unknown) {
   let assessment: Record<string, unknown>;
   if (request.scenario === 'base_lending') {
     const input = request.input;
-    if (input.protocolId !== 'aave-v3-base') throw new Error('SCENARIO_MARKET_UNSUPPORTED');
-    const riskParams = await fetchProtocolRiskParamsForId('aave-v3-base');
+    const riskParams = await fetchProtocolRiskParamsForId(input.protocolId);
     if (riskParams.source !== 'on-chain') throw new Error('SCENARIO_SOURCE_UNAVAILABLE');
     const collateral = riskParams.params.find(
       (asset) =>
@@ -109,12 +126,14 @@ export async function createTelegramScenarioAssessment(raw: unknown) {
     const reasons: string[] = [];
     if (ltv >= liquidationLtv) {
       verdict = 'BLOCK';
-      reasons.push('Caller-declared debt is at or above the current Aave liquidation threshold.');
+      reasons.push(
+        'Caller-declared debt is at or above the current protocol liquidation threshold.'
+      );
     } else if (ltv >= collateral.maxLtv * 0.9) {
       verdict = 'CAUTION';
-      reasons.push('Caller-declared debt uses at least 90% of Aave maximum LTV.');
+      reasons.push('Caller-declared debt uses at least 90% of the protocol maximum LTV.');
     } else {
-      reasons.push('Caller-declared LTV is below the reviewed Aave guard band.');
+      reasons.push('Caller-declared LTV is below the reviewed protocol guard band.');
     }
     assessment = {
       schema: 'insight.telegram-base-lending-readonly-assessment.v1',
@@ -122,7 +141,7 @@ export async function createTelegramScenarioAssessment(raw: unknown) {
       evaluatedAt: new Date().toISOString(),
       scope: {
         chainId: 8453,
-        protocolId: 'aave-v3-base',
+        protocolId: input.protocolId,
         transactionAuthority: 'none',
         valuation: 'caller_declared_post_action_usd',
         priceIntegrity: 'not_assessed',
@@ -150,119 +169,49 @@ export async function createTelegramScenarioAssessment(raw: unknown) {
     };
   } else if (request.scenario === 'hyperliquid_perps') {
     const input = request.input;
-    const symbol = normalizeSymbol(input.assetSymbol);
-    const reviewedMaxLeverage =
-      REVIEWED_HYPERLIQUID_MAX_LEVERAGE[symbol as keyof typeof REVIEWED_HYPERLIQUID_MAX_LEVERAGE];
-    if (!reviewedMaxLeverage) throw new Error('SCENARIO_MARKET_UNSUPPORTED');
-    const venueState = await getHyperliquidPerpExecutionMarketState(
-      hyperliquidPerpMarketProfile(symbol as 'BTC' | 'ETH')
-    );
-    if (venueState.sourceFreshnessSeconds > 30) throw new Error('SCENARIO_SOURCE_UNAVAILABLE');
-    const band = evaluatePerpGuardLeverageBand(
-      input.sizeUsd,
-      input.marginValueUsd,
-      reviewedMaxLeverage,
-      venueState.perpetual.maxLeverage
-    );
-    const leverage = evaluatePerpGuardLeverageVerdicts(band.effectiveLeverage, band.maxLeverage);
-    const markOracleDeviationBps = Math.abs(
-      ((venueState.perpetual.markPrice - venueState.perpetual.oraclePrice) /
-        venueState.perpetual.oraclePrice) *
-        10_000
-    );
-    const venueIntegrity = evaluatePerpGuardVenueIntegrity({
-      venueLabel: 'Hyperliquid',
-      indexPriceLabel: 'venue oracle price',
-      divergenceLabel: 'mark/oracle',
-      markIndexDeviationBps: markOracleDeviationBps,
-      consensusVenueDeviationPct: null,
-      marketStatus: null,
+    const decision = await assessHyperliquidPerpGuard({
+      protocolId: input.protocolId,
+      action: input.action,
+      assetSymbol: input.assetSymbol,
+      marginAssetSymbol: input.marginAssetSymbol,
+      sizeUsd: input.sizeUsd,
+      marginValueUsd: input.marginValueUsd,
     });
-    const verdict =
-      leverage.verdict === 'BLOCK' || venueIntegrity.verdict === 'BLOCK'
-        ? 'BLOCK'
-        : leverage.verdict === 'CAUTION' || venueIntegrity.verdict === 'CAUTION'
-          ? 'CAUTION'
-          : 'ALLOW';
     assessment = {
+      ...decision,
       schema: 'insight.telegram-hyperliquid-perps-readonly-assessment.v1',
-      verdict,
-      evaluatedAt: new Date().toISOString(),
-      scope: {
-        venue: 'hyperliquid',
-        network: 'hyperliquid:mainnet',
-        transactionAuthority: 'none',
-        valuation: 'caller_declared_post_action_usd',
-        priceSource: 'hyperliquid_venue_only',
-      },
-      market: {
-        assetSymbol: symbol,
-        marginAssetSymbol: 'USDC',
-        maxLeverage: band.maxLeverage,
-        sourceFreshnessSeconds: venueState.sourceFreshnessSeconds,
-        observedAt: venueState.observedAt,
-      },
-      projected: {
-        sizeUsd: input.sizeUsd,
-        marginValueUsd: input.marginValueUsd,
-        effectiveLeverage: band.effectiveLeverage,
-        liquidationBufferPct: band.liquidationBufferPct,
-        conservativeMaxSizeUsd: band.conservativeMaxSizeUsd,
-      },
-      venue: {
-        markPrice: venueState.perpetual.markPrice,
-        oraclePrice: venueState.perpetual.oraclePrice,
-        markOracleDeviationBps,
-        spreadBps:
-          venueState.book.bids[0] && venueState.book.asks[0]
-            ? ((venueState.book.asks[0].price - venueState.book.bids[0].price) /
-                venueState.book.bids[0].price) *
-              10_000
-            : null,
-        displayedTopDepthNotionalUsd:
-          input.action === 'open_long'
-            ? venueState.book.asks[0]
-              ? venueState.book.asks[0].price * venueState.book.asks[0].size
-              : null
-            : venueState.book.bids[0]
-              ? venueState.book.bids[0].price * venueState.book.bids[0].size
-              : null,
-        fundingRate: venueState.perpetual.fundingRate,
-        openInterestCoin: venueState.perpetual.openInterest,
-        dayNotionalVolume: venueState.perpetual.dayNotionalVolume,
-        liveMaxLeverage: venueState.perpetual.maxLeverage,
-      },
-      reasons: [...leverage.reasons, ...venueIntegrity.reasons],
       limitations: [
-        'Only Hyperliquid venue data was evaluated. No cross-venue price check, account position, or liquidation-engine outcome was assessed.',
+        'This is a market and caller-declared leverage assessment. It does not read an account position or predict the venue liquidation engine.',
       ],
-      next: { execution: 'not_performed' },
     };
   } else {
     const profile = request.input.profileId;
     const forward = request.input.direction === 'token0-to-token1';
-    const evidence = await getReviewedAerodromeSlipstreamPreTradeEvidence(
-      {
-        chainId: 8453,
-        profileId: profile,
-        asset: profile.includes('weth-usdc')
-          ? forward
-            ? 'WETH'
-            : 'USDC'
-          : forward
-            ? 'USDC'
-            : 'USDT',
-        destinationAsset: profile.includes('weth-usdc')
-          ? forward
-            ? 'USDC'
-            : 'WETH'
-          : forward
-            ? 'USDT'
-            : 'USDC',
-        amountIn: request.input.amountIn,
-      },
-      { signal: AbortSignal.timeout(15_000) }
-    );
+    const route = dexRoute(profile, forward);
+    const evidence =
+      route.venue === 'aerodrome-slipstream'
+        ? await getReviewedAerodromeSlipstreamPreTradeEvidence(
+            {
+              chainId: route.chainId,
+              profileId: profile as (typeof REVIEWED_AERODROME_SLIPSTREAM_PROFILE_IDS)[number],
+              asset: route.asset,
+              destinationAsset: route.destinationAsset,
+              amountIn: request.input.amountIn,
+            },
+            { signal: AbortSignal.timeout(15_000) }
+          )
+        : await getReviewedUniswapV3PreTradeEvidence(
+            {
+              chainId: route.chainId,
+              asset: route.asset,
+              destinationAsset: route.destinationAsset,
+              amountIn: request.input.amountIn,
+              ...(profile === 'base-uniswap-v3-weth-usdc-500'
+                ? { profileId: 'base-uniswap-v3-weth-usdc-500' as const }
+                : {}),
+            },
+            { signal: AbortSignal.timeout(15_000) }
+          );
     if (
       evidence.sourceFreshnessSeconds > 60 ||
       !Number.isFinite(evidence.twapDeviationBpsFromSpot)
@@ -274,7 +223,7 @@ export async function createTelegramScenarioAssessment(raw: unknown) {
       verdict: 'CAUTION',
       evaluatedAt: evidence.observedAt,
       scope: {
-        chainId: 8453,
+        chainId: route.chainId,
         venue: evidence.venue,
         transactionAuthority: 'none',
         valuation: 'on_chain_quote_only',
