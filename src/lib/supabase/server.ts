@@ -3,6 +3,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { type DatabaseQueries, createQueries } from './queries';
 
 let serverClientInstance: SupabaseClient | null = null;
+let archiveServerClientInstance: SupabaseClient | null = null;
 
 function getSupabaseUrl(): string {
   const supabaseUrl = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -48,6 +49,30 @@ export function createServiceRoleClient(): SupabaseClient {
   });
 
   return serverClientInstance;
+}
+
+/**
+ * Cold snapshot archives live in the dedicated archive project. This client
+ * must only be used by server-side code and must never be returned to browsers.
+ */
+export function createArchiveServiceRoleClient(): SupabaseClient {
+  if (archiveServerClientInstance) return archiveServerClientInstance;
+
+  const archiveUrl = process.env.SUPABASE_ARCHIVE_URL;
+  const archiveServiceKey = process.env.SUPABASE_ARCHIVE_SERVICE_ROLE_KEY;
+  if (!archiveUrl || !archiveServiceKey) {
+    throw new Error(
+      'Missing SUPABASE_ARCHIVE_URL or SUPABASE_ARCHIVE_SERVICE_ROLE_KEY environment variable'
+    );
+  }
+
+  archiveServerClientInstance = createClient(archiveUrl, archiveServiceKey, {
+    auth: {
+      autoRefreshToken: false,
+      persistSession: false,
+    },
+  });
+  return archiveServerClientInstance;
 }
 
 /**

@@ -35,6 +35,9 @@ export default defineConfig({
       TURSO_PRICE_RECORDS_MODE: bindings.text('d1'),
       TURSO_PRICE_RECORDS_FALLBACK_ON_MISS: bindings.text('true'),
       INSIGHT_RUNTIME: bindings.text('cloudflare'),
+      SUPABASE_ARCHIVE_URL: bindings.text(
+        process.env.SUPABASE_ARCHIVE_URL ?? 'https://oikujlppvmbpaucxgelv.supabase.co'
+      ),
       INSIGHT_RELEASE_SHA: bindings.text(process.env.GITHUB_SHA ?? 'local'),
       ASSETS: bindings.assets(),
     },

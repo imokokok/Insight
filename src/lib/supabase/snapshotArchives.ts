@@ -44,12 +44,33 @@ const snapshotSchema = z
 
 export type ArchivedSnapshot = z.infer<typeof snapshotSchema>;
 
+/** Return the newest archive day present in this project's cold store. */
+export async function loadLatestArchiveDay(
+  client: SupabaseClient,
+  kind: 'price' | 'hourly'
+): Promise<string | null> {
+  const { data, error } = await client
+    .from('snapshot_archive_exports')
+    .select('archive_day')
+    .eq('kind', kind)
+    .order('archive_day', { ascending: false })
+    .limit(1)
+    .abortSignal(AbortSignal.timeout(15_000));
+  if (error) throw new Error(`Archive boundary read failed: ${error.message}`);
+  if (!Array.isArray(data) || data.length === 0) return null;
+  return z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .parse(data[0].archive_day);
+}
+
 /** Decode each cold chunk once, rather than expanding a union on every page. */
 export async function loadArchivedSnapshots(
   client: SupabaseClient,
   kind: 'price' | 'hourly',
   startAt: string,
-  endAt: string
+  endAt: string,
+  minArchiveDay?: string
 ): Promise<ArchivedSnapshot[]> {
   const start = Date.parse(startAt);
   const end = Date.parse(endAt);
@@ -65,7 +86,9 @@ export async function loadArchivedSnapshots(
 
   // `endAt` is exclusive. Filtering through its UTC calendar date used to
   // fetch a full extra day of archive payload only to discard it below.
-  const startDay = new Date(start).toISOString().slice(0, 10);
+  const requestedStartDay = new Date(start).toISOString().slice(0, 10);
+  const startDay =
+    minArchiveDay && minArchiveDay > requestedStartDay ? minArchiveDay : requestedStartDay;
   const lastIncludedDay = new Date(end - 1).toISOString().slice(0, 10);
   const rows: ArchivedSnapshot[] = [];
   let lastId = 0;

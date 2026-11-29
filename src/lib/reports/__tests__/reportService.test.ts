@@ -2,7 +2,10 @@ import { createServiceRoleClient } from '@/lib/supabase/server';
 
 import { reportService } from '../reportService';
 
-jest.mock('@/lib/supabase/snapshotArchives', () => ({ loadArchivedSnapshots: async () => [] }));
+jest.mock('@/lib/supabase/snapshotArchives', () => ({
+  loadArchivedSnapshots: async () => [],
+  loadLatestArchiveDay: async () => null,
+}));
 
 jest.mock('@/lib/supabase/server');
 

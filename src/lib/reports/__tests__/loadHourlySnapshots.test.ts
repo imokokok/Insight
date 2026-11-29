@@ -1,6 +1,10 @@
 import { loadHourlySnapshotsForRange } from '../loadHourlySnapshots';
 
-jest.mock('@/lib/supabase/snapshotArchives', () => ({ loadArchivedSnapshots: async () => [] }));
+jest.mock('@/lib/supabase/server', () => ({ createArchiveServiceRoleClient: () => ({}) }));
+jest.mock('@/lib/supabase/snapshotArchives', () => ({
+  loadArchivedSnapshots: async () => [],
+  loadLatestArchiveDay: async () => null,
+}));
 
 function makeClient(total: number) {
   const rows = Array.from({ length: total }, (_, index) => ({

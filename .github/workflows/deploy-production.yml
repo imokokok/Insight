@@ -188,6 +188,7 @@ jobs:
           SEC_EDGAR_USER_AGENT: ${{ secrets.SEC_EDGAR_USER_AGENT }}
           SOLANA_PRIVATE_KEY: ${{ secrets.SOLANA_PRIVATE_KEY }}
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          SUPABASE_ARCHIVE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_ARCHIVE_SERVICE_ROLE_KEY }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           SUPRA_DORA_HISTORY_API_KEY: ${{ secrets.SUPRA_DORA_HISTORY_API_KEY }}
           TRONGRID_API_KEY: ${{ secrets.TRONGRID_API_KEY }}
@@ -217,6 +218,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+          SUPABASE_ARCHIVE_URL: https://oikujlppvmbpaucxgelv.supabase.co
           MPP_ENABLED: ${{ vars.MPP_ENABLED }}
           MPP_MCP_ENABLED: ${{ vars.MPP_MCP_ENABLED }}
           RATE_LIMIT_STORE: ${{ vars.RATE_LIMIT_STORE }}
