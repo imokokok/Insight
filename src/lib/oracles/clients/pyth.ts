@@ -372,6 +372,8 @@ export class PythMultiChainClient extends PythClient {
         dataSource: 'real',
         ingestionTimestamp: Date.now(),
         failureMode: FailureMode.NONE,
+        // HyperEVM sponsored feeds remain shadow observations until a
+        // feed-specific provider-overlap review promotes them.
         countsTowardOracleQuorum: false,
         signalVector: buildSignalVector({
           dataAgeSeconds: dataAge,

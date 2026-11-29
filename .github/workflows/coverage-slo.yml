@@ -42,6 +42,10 @@ jobs:
     timeout-minutes: 6
     env:
       COVERAGE_SIGNER_PRIVATE_KEY: ${{ secrets.COVERAGE_SIGNER_PRIVATE_KEY }}
+      # Reuse reviewed RPC credentials for the fixed Ethereum/Base scope;
+      # the on-chain clients retain their public endpoints as fallbacks.
+      ALCHEMY_ETHEREUM_RPC: ${{ secrets.ALCHEMY_ETHEREUM_RPC }}
+      ALCHEMY_BASE_RPC: ${{ secrets.ALCHEMY_BASE_RPC }}
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5

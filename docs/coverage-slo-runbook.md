@@ -31,6 +31,21 @@ Design and rationale: [coverage-slo-design.md](./coverage-slo-design.md).
   lower quorum. The dispatch ledger records collection success before evaluating
   incidents, so the delayed fallback does not repeat an already-recorded slot.
 
+The GitHub Actions collector runs in the `Production` environment and reads the
+dedicated coverage signing key plus the existing Ethereum and Base Alchemy RPC
+URLs. Reviewed public RPC endpoints remain fallbacks. When the latest sample is
+unhealthy, the workflow warning includes provider-level ages and exclusion
+reasons to distinguish stale or unsupported feeds from collection and signer
+failures. It omits prices, RPC URLs, and secret values.
+
+Pyth Core HYPE/USD is also registered for HyperEVM collection. The [official
+Pyth sponsored-feed list](https://docs.pyth.network/pro/sponsored-feeds) shows
+the HYPE/USD feed with a one-hour heartbeat and 0.2% deviation trigger. Under
+the five-minute coverage policy, older observations remain ineligible. Pyth
+observations remain shadow-only until a feed-specific source-overlap review
+promotes them; registering a feed does not weaken the quorum or make an old
+reading count as fresh.
+
 ## Enable production
 
 1. Apply `supabase/migrations/0056_coverage_slo.sql` before enabling collection.
