@@ -24,6 +24,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       runtime: ${{ steps.impact.outputs.runtime }}
+      heavy: ${{ steps.impact.outputs.heavy }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -39,8 +40,9 @@ jobs:
           set -euo pipefail
           if [[ ! "$CHANGE_BASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
             # workflow_dispatch and a first push have no reliable comparison.
-            # Treat them as runtime-impacting rather than risk a skipped gate.
+            # Treat them as both runtime-impacting and requiring full validation.
             echo "runtime=true" >> "$GITHUB_OUTPUT"
+            echo "heavy=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if ! git cat-file -e "${CHANGE_BASE_SHA}^{commit}" 2>/dev/null; then
@@ -50,6 +52,8 @@ jobs:
 
   validate-static:
     name: Static, protocol, and SDK checks
+    needs: runtime-impact
+    if: needs.runtime-impact.outputs.heavy == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     # Next builds in production mode and validates required configuration while
@@ -138,6 +142,8 @@ jobs:
 
   validate-tests:
     name: Unit coverage tests
+    needs: runtime-impact
+    if: needs.runtime-impact.outputs.heavy == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -181,6 +187,8 @@ jobs:
   # get their own runner instead of extending the critical path behind coverage.
   validate-reliability:
     name: Reliability tests
+    needs: runtime-impact
+    if: needs.runtime-impact.outputs.heavy == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -212,20 +220,39 @@ jobs:
   # independent validation paths pass, so branch protection cannot be bypassed
   # while they run concurrently.
   validate:
-    needs: [validate-static, validate-tests, validate-reliability]
+    needs: [runtime-impact, validate-static, validate-tests, validate-reliability]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Require every validation path to pass
         env:
+          IMPACT_RESULT: ${{ needs.runtime-impact.result }}
+          HEAVY_VALIDATION: ${{ needs.runtime-impact.outputs.heavy }}
           STATIC_RESULT: ${{ needs.validate-static.result }}
           TEST_RESULT: ${{ needs.validate-tests.result }}
           RELIABILITY_RESULT: ${{ needs.validate-reliability.result }}
         run: |
-          if [ "$STATIC_RESULT" != 'success' ] || [ "$TEST_RESULT" != 'success' ] || [ "$RELIABILITY_RESULT" != 'success' ]; then
-            echo "::error::Validation paths finished with static=$STATIC_RESULT tests=$TEST_RESULT reliability=$RELIABILITY_RESULT"
+          if [ "$IMPACT_RESULT" != 'success' ]; then
+            echo "::error::Impact classification finished with $IMPACT_RESULT"
             exit 1
+          fi
+          if [ "$HEAVY_VALIDATION" != 'true' ] && [ "$HEAVY_VALIDATION" != 'false' ]; then
+            echo "::error::Impact classifier did not produce a valid heavy-validation result"
+            exit 1
+          fi
+          if [ "$HEAVY_VALIDATION" = 'true' ]; then
+            if [ "$STATIC_RESULT" != 'success' ] || [ "$TEST_RESULT" != 'success' ] || [ "$RELIABILITY_RESULT" != 'success' ]; then
+              echo "::error::Full validation paths finished with static=$STATIC_RESULT tests=$TEST_RESULT reliability=$RELIABILITY_RESULT"
+              exit 1
+            fi
+          else
+            for result in "$STATIC_RESULT" "$TEST_RESULT" "$RELIABILITY_RESULT"; do
+              if [ "$result" != 'success' ] && [ "$result" != 'skipped' ]; then
+                echo "::error::Documentation-only validation has unexpected result $result"
+                exit 1
+              fi
+            done
           fi
 
   smoke:
