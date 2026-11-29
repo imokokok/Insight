@@ -114,6 +114,9 @@ Required GitHub `Production` environment configuration:
 - `CLOUDFLARE_ACCOUNT_ID` variable.
 - `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` variables. They
   are public client configuration and must be present during the Vite build.
+- `SUPABASE_ARCHIVE_SERVICE_ROLE_KEY` secret: server-only access to the dedicated
+  snapshot archive project. The archive project URL is public configuration and
+  is pinned in `cloudflare.config.ts`.
 - Optional `CLOUDFLARE_WORKER_NAME` variable; default is `insight-web`.
 
 The release job passes the GitHub `Production` secrets through an explicit
@@ -170,3 +173,5 @@ Cloudflare plan change is included in this migration.
 
 See [production readiness](production-readiness.md) and the
 [release/rollback runbook](release-runbook.md) for operational gates.
+The second Supabase archive project and transfer process are documented in
+[the archive-project runbook](supabase-archive-project.md).

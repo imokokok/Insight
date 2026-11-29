@@ -1,4 +1,5 @@
-import { loadArchivedSnapshots } from '@/lib/supabase/snapshotArchives';
+import { createArchiveServiceRoleClient } from '@/lib/supabase/server';
+import { loadArchivedSnapshots, loadLatestArchiveDay } from '@/lib/supabase/snapshotArchives';
 import { getTursoOpsClient } from '@/lib/turso/ops/client';
 import { readTursoPriceProjectionMode } from '@/lib/turso/ops/hourlyPriceProjectionRepository';
 
@@ -70,10 +71,30 @@ async function loadHourlySnapshotsForWindow(
       `Incomplete hourly snapshots: expected ${expectedCount}, received ${snapshots.length}`
     );
   }
-  // Hot-first reads cover rows moved into cold chunks while this request runs.
-  const archived = await loadArchivedSnapshots(supabase, 'hourly', startAt, endAt);
+  // Cold history is read from the dedicated archive project. The source
+  // project's newest archive day remains a bounded fallback while the
+  // scheduled transfer catches up; the hot table above still covers rows
+  // archived during an in-flight request.
+  const archiveClient = createArchiveServiceRoleClient();
+  const archived = await loadArchivedSnapshots(archiveClient, 'hourly', startAt, endAt);
+  const latestArchiveDay = await loadLatestArchiveDay(archiveClient, 'hourly');
+  let sourceFallback: SnapshotRow[] = [];
+  if (latestArchiveDay) {
+    const rangeEndDay = new Date(Date.parse(endAt) - 1).toISOString().slice(0, 10);
+    if (rangeEndDay >= latestArchiveDay) {
+      sourceFallback = await loadArchivedSnapshots(
+        supabase,
+        'hourly',
+        startAt,
+        endAt,
+        latestArchiveDay
+      );
+    }
+  } else {
+    sourceFallback = await loadArchivedSnapshots(supabase, 'hourly', startAt, endAt);
+  }
   const merged = new Map<string, SnapshotRow>();
-  for (const row of [...archived, ...snapshots]) {
+  for (const row of [...sourceFallback, ...archived, ...snapshots]) {
     const key = JSON.stringify([
       Date.parse(row.snapshot_hour),
       row.provider,

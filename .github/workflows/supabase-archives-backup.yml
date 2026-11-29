@@ -62,3 +62,85 @@ jobs:
             backup/SHA256SUMS
           if-no-files-found: error
           retention-days: 180
+
+  archive-project-scheduled:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Export and checksum the dedicated archive project
+        env:
+          SUPABASE_ARCHIVE_URL: https://oikujlppvmbpaucxgelv.supabase.co
+          SUPABASE_ARCHIVE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_ARCHIVE_SERVICE_ROLE_KEY }}
+          ARCHIVE_BACKUP_PATH: backup/snapshot-archives-${{ github.run_id }}.jsonl.gz
+        run: |
+          set -euo pipefail
+          if [ -z "$SUPABASE_ARCHIVE_SERVICE_ROLE_KEY" ]; then
+            echo "::error::SUPABASE_ARCHIVE_SERVICE_ROLE_KEY is required for the archive-project backup."
+            exit 1
+          fi
+          mkdir -p backup
+          node --import tsx scripts/backup-supabase-snapshot-archives.mts
+          test -s "$ARCHIVE_BACKUP_PATH"
+          (
+            cd backup
+            sha256sum --binary "$(basename "$ARCHIVE_BACKUP_PATH")" > SHA256SUMS
+            sha256sum --check --strict SHA256SUMS
+          )
+      - name: Upload archive-project backup artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: snapshot-archive-project-backup
+          path: |
+            backup/snapshot-archives-*.jsonl.gz
+            backup/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 180
+
+  archive-project-manual:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Export and checksum the dedicated archive project
+        env:
+          SUPABASE_ARCHIVE_URL: https://oikujlppvmbpaucxgelv.supabase.co
+          SUPABASE_ARCHIVE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_ARCHIVE_SERVICE_ROLE_KEY }}
+          ARCHIVE_BACKUP_PATH: backup/snapshot-archives-${{ github.run_id }}.jsonl.gz
+        run: |
+          set -euo pipefail
+          if [ -z "$SUPABASE_ARCHIVE_SERVICE_ROLE_KEY" ]; then
+            echo "::error::SUPABASE_ARCHIVE_SERVICE_ROLE_KEY is required for the archive-project backup."
+            exit 1
+          fi
+          mkdir -p backup
+          node --import tsx scripts/backup-supabase-snapshot-archives.mts
+          test -s "$ARCHIVE_BACKUP_PATH"
+          (
+            cd backup
+            sha256sum --binary "$(basename "$ARCHIVE_BACKUP_PATH")" > SHA256SUMS
+            sha256sum --check --strict SHA256SUMS
+          )
+      - name: Upload archive-project backup artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: snapshot-archive-project-manual-backup
+          path: |
+            backup/snapshot-archives-*.jsonl.gz
+            backup/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 180

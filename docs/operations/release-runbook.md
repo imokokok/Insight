@@ -22,6 +22,7 @@ the workflow:
   Write. The scheduled provenance audit also needs Workers Scripts Read.
 - Variable `CLOUDFLARE_ACCOUNT_ID`.
 - Variable `CLOUDFLARE_WORKER_NAME` only if the name differs from `insight-web`.
+- Secret `SUPABASE_ARCHIVE_SERVICE_ROLE_KEY` for server-only cold archive reads.
 
 The Cloudflare account must also own or be delegated the `oracleinsight.xyz` zone,
 and `www.oracleinsight.xyz` must be attached to the `insight-web` Worker. Until
