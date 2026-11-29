@@ -33,7 +33,8 @@ const BASE_URL = (process.env.SMOKE_BASE_URL ?? 'https://www.oracleinsight.xyz')
 const EXPECT_MPP = process.env.SMOKE_EXPECT_MPP !== 'false';
 const ATTEMPTS = Number(process.env.SMOKE_ATTEMPTS ?? 3);
 
-const PRE_TRADE_URL = `${BASE_URL}/api/v1/safety/pre-trade?asset=ETH&chainId=1&action=swap&tradeAmountUsd=1000`;
+// Keep the unpaid release probe aligned with the Base request used by 402Flow.
+const PRE_TRADE_URL = `${BASE_URL}/api/v1/safety/pre-trade?asset=ETH&chainId=8453&action=swap&tradeAmountUsd=1`;
 const MCP_URL = `${BASE_URL}/api/mcp/mpp`;
 const X402_MANIFEST_URL = `${BASE_URL}/.well-known/x402`;
 const FIXED_SCOPE_PROBES = [
@@ -140,24 +141,38 @@ async function smokeRestRail() {
   const challenge = decodeX402Challenge(x402Quote);
   if (!challenge) {
     fail('rest', 'PAYMENT-REQUIRED is not decodable base64url JSON');
-  } else if (!Array.isArray(manifest?.resources)) {
-    fail('manifest', 'response has no resources array');
   } else {
-    const advertised = manifest.resources.find(
-      (resource) => resource?.url === PRE_TRADE_URL.split('?')[0]
-    );
-    const manifestNetworks = x402Networks(advertised, 'manifest');
-    const challengeNetworks = x402Networks(challenge, 'rest');
-    // The manifest may omit dynamic, route-specific options. It must never
-    // advertise a rail the endpoint will not actually accept.
-    const unavailableAdvertisedNetworks = manifestNetworks.filter(
-      (network) => !challengeNetworks.includes(network)
-    );
-    if (unavailableAdvertisedNetworks.length > 0) {
-      fail(
-        'manifest',
-        `advertised x402 networks are absent from the live challenge: ${unavailableAdvertisedNetworks.join(', ')}; live networks: ${challengeNetworks.join(', ') || '(none)'}`
+    if (challenge.resource?.url !== PRE_TRADE_URL) {
+      fail('rest', 'x402 resource URL does not match the exact Base probe request');
+    }
+    const bazaarQuery = challenge.extensions?.bazaar?.info?.input?.queryParams;
+    if (
+      bazaarQuery?.asset !== 'ETH' ||
+      bazaarQuery?.chainId !== 8453 ||
+      bazaarQuery?.action !== 'swap' ||
+      bazaarQuery?.tradeAmountUsd !== 1
+    ) {
+      fail('rest', 'Bazaar query example does not match the canonical Base probe request');
+    }
+    if (!Array.isArray(manifest?.resources)) {
+      fail('manifest', 'response has no resources array');
+    } else {
+      const advertised = manifest.resources.find(
+        (resource) => resource?.url === PRE_TRADE_URL.split('?')[0]
       );
+      const manifestNetworks = x402Networks(advertised, 'manifest');
+      const challengeNetworks = x402Networks(challenge, 'rest');
+      // The manifest may omit dynamic, route-specific options. It must never
+      // advertise a rail the endpoint will not actually accept.
+      const unavailableAdvertisedNetworks = manifestNetworks.filter(
+        (network) => !challengeNetworks.includes(network)
+      );
+      if (unavailableAdvertisedNetworks.length > 0) {
+        fail(
+          'manifest',
+          `advertised x402 networks are absent from the live challenge: ${unavailableAdvertisedNetworks.join(', ')}; live networks: ${challengeNetworks.join(', ') || '(none)'}`
+        );
+      }
     }
   }
 
