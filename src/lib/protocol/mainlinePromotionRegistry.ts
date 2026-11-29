@@ -41,6 +41,7 @@ import promotionAdvisoryBoundaryAndTrailSignerJson from '../../../protocol/mainl
 import promotionCoverageProviderClassificationV5Json from '../../../protocol/mainline/promotions/2026-11-22-coverage-provider-classification-v5.json';
 import promotionCoveragePythV4Json from '../../../protocol/mainline/promotions/2026-11-22-coverage-pyth-v4.json';
 import promotionPulseTrailSignerRegistrationJson from '../../../protocol/mainline/promotions/2026-11-22-pulse-trail-signer-registration.json';
+import promotionCoverageSignerV5Json from '../../../protocol/mainline/promotions/2026-11-29-coverage-signer-v5.json';
 
 import { bodyWithoutId, keccakContentId } from './contentAddress';
 
@@ -113,6 +114,7 @@ const rawPromotions = [
   promotionCoverageProviderClassificationV5Json,
   promotionPulseTrailSignerRegistrationJson,
   promotionAdvisoryBoundaryAndTrailSignerJson,
+  promotionCoverageSignerV5Json,
 ] as unknown as MainlineProtocolPromotion[];
 
 for (const promotion of rawPromotions) {
