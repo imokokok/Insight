@@ -14,6 +14,7 @@ const ASSESSMENT_REASONS = [
   'telegram_base_lending_assessment',
   'telegram_hyperliquid_perps_assessment',
   'telegram_dex_swap_assessment',
+  'telegram_polymarket_source_evidence',
 ];
 const MAX_USAGE_ROWS = 10;
 
