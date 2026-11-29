@@ -25,6 +25,11 @@ on:
         description: 'Type ROLLBACK-DRILL to inject an application failure and exercise the automatic rollback'
         required: false
         type: string
+      allow_unhealthy_baseline:
+        description: 'Allow a manual release when the current production smoke is already failing; post-release smoke and rollback still apply'
+        required: false
+        type: boolean
+        default: false
 
 # Never cancel. A cancelled run skips the rollback step, and the rollback is the
 # whole point of releasing before the post-merge quality run finishes. Queued runs
@@ -108,6 +113,31 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/verify-merged-pr-checks.mts
+      - name: Smoke the current production baseline
+        id: baseline-smoke
+        env:
+          SMOKE_BASE_URL: https://www.oracleinsight.xyz
+          SMOKE_EXPECT_MPP: ${{ vars.SMOKE_EXPECT_MPP || 'true' }}
+        run: |
+          set +e
+          node scripts/smoke-live-payment-rails.mjs
+          smoke_rc=$?
+          set -e
+          echo "exit_code=$smoke_rc" >> "$GITHUB_OUTPUT"
+          if [ "$smoke_rc" -eq 0 ]; then
+            echo "result=healthy" >> "$GITHUB_OUTPUT"
+          else
+            echo "result=unhealthy" >> "$GITHUB_OUTPUT"
+            echo "::warning::Current production smoke is unhealthy (exit $smoke_rc); release will require an explicit manual override."
+          fi
+      - name: Stop automatic release on an unhealthy production baseline
+        if: ${{ steps.baseline-smoke.outputs.result == 'unhealthy' && !(github.event_name == 'workflow_dispatch' && inputs.allow_unhealthy_baseline) }}
+        run: |
+          echo "::error::Production was already failing its live smoke before this release. No deployment was attempted. Resolve the incident or manually dispatch with allow_unhealthy_baseline=true for a targeted fix."
+          exit 1
+      - name: Record operator override for an unhealthy baseline
+        if: ${{ steps.baseline-smoke.outputs.result == 'unhealthy' && github.event_name == 'workflow_dispatch' && inputs.allow_unhealthy_baseline }}
+        run: echo "::warning::Operator explicitly allowed deployment against an unhealthy production baseline; post-release smoke and guarded rollback remain enabled."
       - name: Install locked dependencies
         run: npm ci
       - name: Prepare Cloudflare Worker Secrets

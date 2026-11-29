@@ -30,21 +30,36 @@ A production GET to the fixed-scope Base lending challenge and the pre-trade
 challenge returned `503 RATE_LIMIT_STORE_UNAVAILABLE`. The failure is inside
 the shared Supabase rate-limit RPC (`increment_rate_limit`), before a payment
 challenge is issued; it is not the pre-trade provider deadline. The Supabase
-project is reported `ACTIVE_HEALTHY`, and a read-only database query confirmed
-the RPC and `rate_limits` table exist. The live Worker log currently reduces
-the upstream error object to `[object Object]`, so the exact PostgREST/API
-failure (for example, credentials, permissions, or connectivity) is not yet
-confirmed. The pending release change adds bounded cause name, code, HTTP status,
-and message fields to the Worker log. Do not switch production to the
-process-local memory store or rotate credentials based only on the generic 503.
+project is reported `ACTIVE_HEALTHY`; the function exists, is `SECURITY DEFINER`,
+and `service_role` has `EXECUTE`. The health advisor returned no lints. However,
+read-only PostgREST access to `rate_limits` timed out after 30 seconds with the
+local service-role configuration, and the SQL management query also timed
+out. This points to a project-specific data-plane/connectivity problem, but does
+not establish whether the cause is database saturation, pooler/API connectivity,
+or production-only configuration. [Supabase's global status page](https://status.supabase.com/)
+currently reports normal service; that does not rule out a single-project fault.
+
+The diagnostic release `7b01b7ba5129137770d96822dd72be04d53f4baf` passed the
+domain SHA check, but live smoke saw `503` on the REST payment routes and symbol
+catalog and an empty-body `500` on MCP. The workflow rolled back to
+`7f0c07176852830ed2f02eee6851625427357810`; the restored release had the same
+smoke failures. The merged release adds bounded upstream cause name, code, HTTP
+status, and message fields to Worker logs, but it is not currently serving
+production. Do not switch production to the process-local memory store, change
+database privileges, or rotate credentials without a specific error proving
+which one is wrong.
 
 ## GitHub Actions is the release controller
 
 `.github/workflows/deploy-production.yml` is the only production release path.
-It preserves the existing merged-PR evidence gate, serial release queue, live
-payment-rail smoke, domain SHA assertion, and guarded automatic rollback. Each
-Worker version carries the full source SHA as its tag and a link to its GitHub
-Actions run as its message. `.github/workflows/production-provenance-audit.yml`
+It preserves the merged-PR evidence gate, serial release queue, live payment-rail
+smoke, domain SHA assertion, and guarded automatic rollback. Before building or
+deploying, it now runs the same live smoke against the current production
+baseline. A failed baseline stops automatic releases before any Worker version
+is changed. An operator can manually dispatch a targeted fix with
+`allow_unhealthy_baseline=true`; the post-release smoke and guarded rollback
+remain active. Each Worker version carries the full source SHA as its tag and
+links the GitHub Actions run in its message. `.github/workflows/production-provenance-audit.yml`
 checks recent version tags and files review issues for missing or off-main SHAs.
 
 Before upload, the release gate compares the released Git tree with the exact PR
