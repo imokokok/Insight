@@ -17,6 +17,22 @@ describe('Telegram read-only scenario contract', () => {
     ).toBe(true);
   });
 
+  it('accepts Compound V3 Base what-if values', () => {
+    expect(
+      TelegramScenarioInputSchema.safeParse({
+        scenario: 'base_lending',
+        input: {
+          protocolId: 'compound-v3-base',
+          action: 'supply',
+          collateralSymbol: 'WETH',
+          loanSymbol: 'USDC',
+          collateralValueUsd: 5_000,
+          debtValueUsd: 0,
+        },
+      }).success
+    ).toBe(true);
+  });
+
   it('accepts supported Hyperliquid BTC and ETH what-if positions', () => {
     expect(
       TelegramScenarioInputSchema.safeParse({
@@ -58,6 +74,27 @@ describe('Telegram read-only scenario contract', () => {
         },
       }).success
     ).toBe(false);
+  });
+
+  it('accepts only the reviewed DEX routes exposed by the Telegram form', () => {
+    const profiles = [
+      'base-aerodrome-slipstream-weth-usdc-cl100',
+      'base-aerodrome-slipstream-usdc-usdt-cl1',
+      'base-weth-usdc',
+      'base-uniswap-v3-weth-usdc-500',
+      'base-pancakeswap-v3-usdc-usdt',
+      'bnb-pancakeswap-v3-usdt-usdc',
+      'bnb-pancakeswap-v3-usdt-wbnb',
+      'monad-wmon-usdc',
+    ] as const;
+    for (const profileId of profiles) {
+      expect(
+        TelegramScenarioInputSchema.safeParse({
+          scenario: 'dex_swap',
+          input: { profileId, direction: 'token1-to-token0', amountIn: '0.01' },
+        }).success
+      ).toBe(true);
+    }
   });
 
   it('rejects unsupported networks, assets, protocols, and user-supplied expiry fields', () => {
