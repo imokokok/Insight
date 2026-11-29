@@ -65,9 +65,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     writeOutput(true, true);
   } else {
     const changedPaths = changedPathsSince(baseSha, headSha);
-    writeOutput(
-      requiresRuntimeBuild(changedPaths),
-      requiresHeavyValidation(changedPaths)
-    );
+    writeOutput(requiresRuntimeBuild(changedPaths), requiresHeavyValidation(changedPaths));
   }
 }
