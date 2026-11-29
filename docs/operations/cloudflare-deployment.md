@@ -34,10 +34,32 @@ project is reported `ACTIVE_HEALTHY`; the function exists, is `SECURITY DEFINER`
 and `service_role` has `EXECUTE`. The health advisor returned no lints. However,
 read-only PostgREST access to `rate_limits` timed out after 30 seconds with the
 local service-role configuration, and the SQL management query also timed
-out. This points to a project-specific data-plane/connectivity problem, but does
-not establish whether the cause is database saturation, pooler/API connectivity,
-or production-only configuration. [Supabase's global status page](https://status.supabase.com/)
-currently reports normal service; that does not rule out a single-project fault.
+out. Follow-up platform logs now confirm this is broader than the rate-limit
+RPC: PostgREST recorded repeated `Warp server error: Thread killed by timeout
+manager` events (895 in the available log window) and SQLSTATE `57014`
+statement timeouts; Supavisor recorded `EAUTHQUERY` failures stating that a
+connection to the database was not available. A read-only query of
+`pg_stat_activity` also ended with a database connection timeout. One
+`pg_cron` startup timeout was recorded for job 267
+(`cleanup_expired_price_records()`); later scheduled executions of that job
+completed, so it is evidence of transient pressure, not proof that this job is
+the cause. The observed timestamps were 00:56 UTC for statement timeouts,
+01:06 UTC for the cron startup timeout, 02:14–02:54 UTC for repeated PostgREST
+timeouts, and 04:18–04:19 UTC for Supavisor connection failures on
+2026-11-29. The project control plane still reports `ACTIVE_HEALTHY`, and the
+health advisor has no lints. These signals establish a project-specific
+database/data-plane connectivity incident, but they do not identify whether
+the underlying cause is database resource pressure, a provider-side connection
+path problem, or a particular query. [Supabase's global status page](https://status.supabase.com/)
+reporting normal service does not rule out a single-project fault.
+
+Do not change the rate-limit function, relax fail-closed behavior, or disable
+scheduled jobs based on these symptoms alone. The database is not currently
+accepting even read-only diagnostic SQL, so an application-side migration or
+configuration edit cannot safely repair the observed connection failure. Keep
+the release baseline smoke gate enabled, preserve the exact UTC timestamps and
+error messages when escalating through the Supabase project support channel,
+and retry read-only database diagnostics before making a database-side change.
 
 The diagnostic release `7b01b7ba5129137770d96822dd72be04d53f4baf` passed the
 domain SHA check, but live smoke saw `503` on the REST payment routes and symbol
