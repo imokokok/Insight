@@ -101,13 +101,14 @@ function targetRowsBody(chunks: z.infer<typeof sourceChunkSchema>[]): string {
       if (!Array.isArray(entries) || entries.length !== chunk.row_count) {
         throw new Error(`Source archive row count mismatch at source ID ${chunk.archive_id}`);
       }
+      // The target schema generates row_count from entries; send no value for
+      // that column and verify its generated value in the upsert response.
       const metadata = JSON.stringify({
         kind: chunk.kind,
         archive_day: chunk.archive_day,
         provider: chunk.provider,
         symbol: chunk.symbol,
         chain_id: chunk.chain_id,
-        row_count: chunk.row_count,
         checksum: chunk.checksum,
       });
       // Keep PostgreSQL's original JSONB number text intact. Parsing and
