@@ -1,12 +1,25 @@
+/**
+ * Copy checksum-verified compressed snapshot archives from the hot Supabase
+ * project into the dedicated archive project and prune expired archive rows.
+ *
+ * Verification contract: every POST to `/rest/v1/snapshot_archives` must return
+ * 2xx and the returned rows must match the source `row_count` and `checksum`.
+ * `row_count` is a generated column in both projects, so the request body must
+ * never send it; the value is verified from the response instead.
+ *
+ * To check the next scheduled run after a change:
+ *   gh run list --workflow supabase-archive-transfer.yml --limit 1
+ *   gh run view <run-id> --log
+ * A healthy run prints `Snapshot archive transfer complete: ...`. A 4xx in
+ * `Upsert target archive batch failed with HTTP ...` means the payload or
+ * target schema regressed; 429/5xx and timeouts are retried before failing.
+ */
 import { createHash } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 
 const BATCH_SIZE = 100;
 const MAX_BATCHES = 500;
-const sourceUrl = requiredUrl('SUPABASE_URL');
-const sourceKey = requiredEnv('SUPABASE_SERVICE_ROLE_KEY');
-const targetUrl = requiredUrl('SUPABASE_ARCHIVE_URL');
-const targetKey = requiredEnv('SUPABASE_ARCHIVE_SERVICE_ROLE_KEY');
 
 const sourceChunkSchema = z.object({
   archive_id: z.number().int().positive().safe(),
@@ -19,6 +32,15 @@ const sourceChunkSchema = z.object({
   checksum: z.string().regex(/^[a-f0-9]{64}$/),
   payload: z.string().max(8_000_000),
 });
+
+export type SourceArchiveChunk = z.infer<typeof sourceChunkSchema>;
+
+type TransferContext = {
+  sourceUrl: string;
+  sourceKey: string;
+  targetUrl: string;
+  targetKey: string;
+};
 
 function requiredEnv(name: string): string {
   const value = process.env[name]?.trim();
@@ -75,14 +97,14 @@ async function request(
   );
 }
 
-async function readPendingChunks(): Promise<z.infer<typeof sourceChunkSchema>[]> {
+async function readPendingChunks(context: TransferContext): Promise<SourceArchiveChunk[]> {
   const response = await request(
-    endpoint(sourceUrl, 'snapshot_archive_exports', {
+    endpoint(context.sourceUrl, 'snapshot_archive_exports', {
       select: 'archive_id,kind,archive_day,provider,symbol,chain_id,row_count,checksum,payload',
       order: 'archive_id.asc',
       limit: String(BATCH_SIZE),
     }),
-    sourceKey,
+    context.sourceKey,
     { method: 'GET' },
     'Read source archive batch'
   );
@@ -90,7 +112,7 @@ async function readPendingChunks(): Promise<z.infer<typeof sourceChunkSchema>[]>
   return z.array(sourceChunkSchema).parse(body);
 }
 
-function targetRowsBody(chunks: z.infer<typeof sourceChunkSchema>[]): string {
+export function targetRowsBody(chunks: SourceArchiveChunk[]): string {
   return `[${chunks
     .map((chunk) => {
       const digest = createHash('sha256').update(chunk.payload, 'utf8').digest('hex');
@@ -118,13 +140,13 @@ function targetRowsBody(chunks: z.infer<typeof sourceChunkSchema>[]): string {
     .join(',')}]`;
 }
 
-async function upsertTarget(chunks: z.infer<typeof sourceChunkSchema>[]): Promise<void> {
+async function upsertTarget(context: TransferContext, chunks: SourceArchiveChunk[]): Promise<void> {
   const response = await request(
-    endpoint(targetUrl, 'snapshot_archives', {
+    endpoint(context.targetUrl, 'snapshot_archives', {
       on_conflict: 'kind,archive_day,provider,symbol,chain_id',
       select: 'kind,archive_day,provider,symbol,chain_id,row_count,checksum',
     }),
-    targetKey,
+    context.targetKey,
     {
       method: 'POST',
       headers: {
@@ -169,14 +191,14 @@ async function upsertTarget(chunks: z.infer<typeof sourceChunkSchema>[]): Promis
     throw new Error(`Target upsert verified only ${returned.length} source keys`);
 }
 
-async function deleteSource(chunks: z.infer<typeof sourceChunkSchema>[]): Promise<void> {
+async function deleteSource(context: TransferContext, chunks: SourceArchiveChunk[]): Promise<void> {
   const ids = chunks.map((chunk) => chunk.archive_id);
   const response = await request(
-    endpoint(sourceUrl, 'snapshot_archives', {
+    endpoint(context.sourceUrl, 'snapshot_archives', {
       archive_id: `in.(${ids.join(',')})`,
       select: 'archive_id',
     }),
-    sourceKey,
+    context.sourceKey,
     {
       method: 'DELETE',
       headers: { Prefer: 'return=representation' },
@@ -199,14 +221,17 @@ async function deleteSource(chunks: z.infer<typeof sourceChunkSchema>[]): Promis
   }
 }
 
-async function countExpiredTargetRows(cutoffDay: string): Promise<number> {
+async function countExpiredTargetRows(
+  context: TransferContext,
+  cutoffDay: string
+): Promise<number> {
   const response = await request(
-    endpoint(targetUrl, 'snapshot_archives', {
+    endpoint(context.targetUrl, 'snapshot_archives', {
       select: 'archive_id',
       archive_day: `lt.${cutoffDay}`,
       limit: '1',
     }),
-    targetKey,
+    context.targetKey,
     { method: 'GET', headers: { Prefer: 'count=exact' } },
     'Count expired target archive rows'
   );
@@ -216,17 +241,21 @@ async function countExpiredTargetRows(cutoffDay: string): Promise<number> {
   return Number(match[1]);
 }
 
-async function deleteExpiredTargetRows(cutoffDay: string, expectedCount: number): Promise<number> {
+async function deleteExpiredTargetRows(
+  context: TransferContext,
+  cutoffDay: string,
+  expectedCount: number
+): Promise<number> {
   let deletedCount = 0;
   for (;;) {
     const selected = await request(
-      endpoint(targetUrl, 'snapshot_archives', {
+      endpoint(context.targetUrl, 'snapshot_archives', {
         select: 'archive_id',
         archive_day: `lt.${cutoffDay}`,
         order: 'archive_id.asc',
         limit: String(BATCH_SIZE),
       }),
-      targetKey,
+      context.targetKey,
       { method: 'GET' },
       'Select expired target archive rows'
     );
@@ -236,11 +265,11 @@ async function deleteExpiredTargetRows(cutoffDay: string, expectedCount: number)
     if (rows.length === 0) break;
     const ids = rows.map((row) => row.archive_id);
     const response = await request(
-      endpoint(targetUrl, 'snapshot_archives', {
+      endpoint(context.targetUrl, 'snapshot_archives', {
         archive_id: `in.(${ids.join(',')})`,
         select: 'archive_id',
       }),
-      targetKey,
+      context.targetKey,
       { method: 'DELETE', headers: { Prefer: 'return=representation' } },
       'Delete expired target archive rows'
     );
@@ -267,23 +296,39 @@ async function deleteExpiredTargetRows(cutoffDay: string, expectedCount: number)
   return deletedCount;
 }
 
-let moved = 0;
-let batches = 0;
-for (; batches < MAX_BATCHES; batches++) {
-  const chunks = await readPendingChunks();
-  if (chunks.length === 0) break;
-  await upsertTarget(chunks);
-  await deleteSource(chunks);
-  moved += chunks.length;
+async function main(): Promise<void> {
+  const context: TransferContext = {
+    sourceUrl: requiredUrl('SUPABASE_URL'),
+    sourceKey: requiredEnv('SUPABASE_SERVICE_ROLE_KEY'),
+    targetUrl: requiredUrl('SUPABASE_ARCHIVE_URL'),
+    targetKey: requiredEnv('SUPABASE_ARCHIVE_SERVICE_ROLE_KEY'),
+  };
+
+  let moved = 0;
+  let batches = 0;
+  for (; batches < MAX_BATCHES; batches++) {
+    const chunks = await readPendingChunks(context);
+    if (chunks.length === 0) break;
+    await upsertTarget(context, chunks);
+    await deleteSource(context, chunks);
+    moved += chunks.length;
+  }
+
+  if (batches === MAX_BATCHES) {
+    throw new Error(`Reached the ${MAX_BATCHES}-batch safety limit; rerun to continue safely`);
+  }
+  const cutoffDay = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const expiredCount = await countExpiredTargetRows(context, cutoffDay);
+  const expiredDeleted = await deleteExpiredTargetRows(context, cutoffDay, expiredCount);
+  console.log(
+    `Snapshot archive transfer complete: ${moved} source rows moved in ${batches} batches; ` +
+      `expired target rows deleted ${expiredDeleted}/${expiredCount} (cutoff ${cutoffDay}).`
+  );
 }
 
-if (batches === MAX_BATCHES) {
-  throw new Error(`Reached the ${MAX_BATCHES}-batch safety limit; rerun to continue safely`);
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((error) => {
+    console.error(error instanceof Error ? error.message : error);
+    process.exitCode = 1;
+  });
 }
-const cutoffDay = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-const expiredCount = await countExpiredTargetRows(cutoffDay);
-const expiredDeleted = await deleteExpiredTargetRows(cutoffDay, expiredCount);
-console.log(
-  `Snapshot archive transfer complete: ${moved} source rows moved in ${batches} batches; ` +
-    `expired target rows deleted ${expiredDeleted}/${expiredCount} (cutoff ${cutoffDay}).`
-);
