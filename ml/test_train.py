@@ -201,23 +201,70 @@ class FeatureSemanticsTest(unittest.TestCase):
         )
         np.testing.assert_array_equal(calibrate_by_asset_class(scores, symbols, {}), scores)
 
-    def test_missing_fine_source_stops_retrain_before_export(self):
+    def test_missing_fine_export_stops_retrain_before_model_write(self):
+        from tempfile import TemporaryDirectory
+
         from ml import train
 
-        hourly = pd.DataFrame({"symbol": ["ETH"] * 500})
-        with patch.dict("os.environ", {
-            "SUPABASE_URL": "https://example.invalid",
-            "SUPABASE_SERVICE_ROLE_KEY": "key",
-        }), patch.object(train, "MODEL_PATH", "/tmp/nonexistent-insight-model.json"), patch(
-            "ml.train.fetch_rows", return_value=hourly
-        ), patch("ml.train.fetch_health_rows", return_value=pd.DataFrame()), patch(
-            "ml.train.fetch_market_reference_rows", return_value=pd.DataFrame()
-        ), patch("ml.train.fetch_fine_rows", side_effect=RuntimeError("source unavailable")), patch(
-            "ml.train.write_null_model"
-        ) as write_null, patch("ml.train.log"):
-            with self.assertRaisesRegex(RuntimeError, "source unavailable"):
-                train.main()
-        write_null.assert_not_called()
+        start = pd.Timestamp("2026-10-01T00:00:00Z")
+        hourly = pd.DataFrame(
+            {
+                "snapshot_hour": [
+                    (start + pd.Timedelta(hours=offset)).isoformat()
+                    for offset in range(500)
+                ],
+                "provider": ["chainlink"] * 500,
+                "symbol": ["ETH"] * 500,
+                "chain_id": [1] * 500,
+                "price": [100.0] * 500,
+                "consensus_price": [100.0] * 500,
+                "deviation_pct": [0.1] * 500,
+                "data_age_seconds": [60] * 500,
+                "confidence": [0.99] * 500,
+                "is_success": [True] * 500,
+            }
+        )
+        exported_rows = {
+            "hourly.json": hourly.to_dict(orient="records"),
+            "fine.json": [],
+            "health.json": [],
+            "market.json": [],
+        }
+
+        with TemporaryDirectory() as export_dir:
+            file_hashes = {}
+            for name, rows in exported_rows.items():
+                path = Path(export_dir) / name
+                path.write_text(json.dumps(rows), encoding="utf-8")
+                file_hashes[name] = hashlib.sha256(path.read_bytes()).hexdigest()
+
+            watermark_digest = hashlib.sha256()
+            for name in sorted(file_hashes):
+                watermark_digest.update(
+                    f"{name}\0{file_hashes[name]}\n".encode("utf-8")
+                )
+            manifest = {
+                "version": 1,
+                "watermark": watermark_digest.hexdigest(),
+                "fileHashes": file_hashes,
+            }
+            (Path(export_dir) / "manifest.json").write_text(
+                json.dumps(manifest), encoding="utf-8"
+            )
+
+            with patch.dict("os.environ", {
+                "SUPABASE_URL": "https://example.invalid",
+                "SUPABASE_SERVICE_ROLE_KEY": "key",
+            }), patch.object(train, "MODEL_PATH", "/tmp/nonexistent-insight-model.json"), patch.object(
+                train, "EXPORTED_DATA_DIR", export_dir
+            ), patch("ml.train.fetch_rows", return_value=hourly), patch(
+                "ml.train.fetch_health_rows", return_value=pd.DataFrame()
+            ), patch("ml.train.fetch_market_reference_rows", return_value=pd.DataFrame()), patch(
+                "ml.train.write_null_model"
+            ) as write_null, patch("ml.train.log"):
+                with self.assertRaisesRegex(RuntimeError, "no 15-minute rows"):
+                    train.main()
+            write_null.assert_not_called()
 
     def test_snapshot_cursor_pages_through_equal_timestamps_without_exact_count(self):
         first_time = "2026-09-20T00:00:00+00:00"
