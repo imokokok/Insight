@@ -1,3 +1,4 @@
+import { AaveV3Base } from '@aave-dao/aave-address-book';
 import { IUiPoolDataProvider_ABI } from '@aave-dao/aave-address-book/abis';
 import { decodeEventLog, decodeFunctionResult, encodeFunctionData, getEventSelector } from 'viem';
 
@@ -71,7 +72,105 @@ interface AaveReserveConfig {
   reserveLiquidationThreshold: bigint;
 }
 
+const AAVE_V3_RESERVE_CONFIGURATION_ABI = [
+  {
+    type: 'function',
+    name: 'getConfiguration',
+    stateMutability: 'view',
+    inputs: [{ name: 'asset', type: 'address' }],
+    outputs: [
+      {
+        name: 'configuration',
+        type: 'tuple',
+        components: [{ name: 'data', type: 'uint256' }],
+      },
+    ],
+  },
+] as const;
+
+/**
+ * Base's current UI pool data provider return layout is not compatible with
+ * the bundled Aave V3 UI provider ABI. Read the canonical packed reserve
+ * configuration from Pool instead; LTV and liquidation threshold are the
+ * first two uint16 fields in Aave's ReserveConfigurationMap.
+ */
+async function fetchAaveV3BaseRiskParams(
+  protocol: ProtocolConfig
+): Promise<ProtocolRiskParamsResult> {
+  const pool = protocol.contracts?.pool;
+  if (!pool) return buildFallbackResult(protocol, 'Missing Aave V3 Pool address');
+
+  try {
+    const assetsBySymbol = new Map<
+      string,
+      (typeof AaveV3Base.ASSETS)[keyof typeof AaveV3Base.ASSETS]
+    >();
+    for (const [rawSymbol, asset] of Object.entries(AaveV3Base.ASSETS)) {
+      const symbol = normalizeSymbol(rawSymbol);
+      const current = assetsBySymbol.get(symbol);
+      // Prefer the exact canonical token (USDC over the legacy USDbC alias).
+      if (!current || rawSymbol.toUpperCase() === symbol.toUpperCase()) {
+        assetsBySymbol.set(symbol, asset);
+      }
+    }
+
+    const chainId = getChainId(protocol.chain);
+    const results = await Promise.allSettled(
+      protocol.assets.map(async ({ symbol }) => {
+        const asset = assetsBySymbol.get(symbol);
+        if (!asset) return null;
+        const callData = encodeFunctionData({
+          abi: AAVE_V3_RESERVE_CONFIGURATION_ABI,
+          functionName: 'getConfiguration',
+          args: [asset.UNDERLYING],
+        });
+        const result = await readContract(chainId, pool, callData);
+        const decoded = decodeFunctionResult({
+          abi: AAVE_V3_RESERVE_CONFIGURATION_ABI,
+          functionName: 'getConfiguration',
+          data: result as `0x${string}`,
+        });
+        const packed = decoded.data;
+        const maxLtvBps = Number(packed & 0xffffn);
+        const liquidationThresholdBps = Number((packed >> 16n) & 0xffffn);
+        if (maxLtvBps > 10_000 || liquidationThresholdBps > 10_000) {
+          throw new Error('Invalid Aave V3 Base reserve configuration');
+        }
+
+        const maxLtv = maxLtvBps / 10_000;
+        const liquidationThresholdRatio = liquidationThresholdBps / 10_000;
+        return {
+          symbol,
+          maxLtv,
+          liquidationThreshold: liquidationThresholdRatio > 0 ? 1 / liquidationThresholdRatio : 0,
+          collateralFactor: maxLtv,
+          exchangeRate: 1,
+        };
+      })
+    );
+
+    const params = results.flatMap((result) =>
+      result.status === 'fulfilled' && result.value ? [result.value] : []
+    );
+    if (params.length === 0) {
+      return buildFallbackResult(
+        protocol,
+        'No supported Aave V3 Base reserve configs found on-chain'
+      );
+    }
+
+    return { protocolId: protocol.id, params, source: 'on-chain' };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    logger.warn(`Failed to fetch Aave V3 Base risk params for ${protocol.id}`, new Error(message));
+    return buildFallbackResult(protocol, message);
+  }
+}
+
 async function fetchAaveV3RiskParams(protocol: ProtocolConfig): Promise<ProtocolRiskParamsResult> {
+  if (protocol.id === 'aave-v3-base') {
+    return fetchAaveV3BaseRiskParams(protocol);
+  }
   if (!protocol.contracts?.poolDataProvider || !protocol.contracts.poolAddressesProvider) {
     return buildFallbackResult(protocol, 'Missing Aave V3 contract addresses');
   }
