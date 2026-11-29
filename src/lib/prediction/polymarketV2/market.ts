@@ -29,6 +29,22 @@ export const PolymarketAssessmentInputSchema = z.object({
 });
 export type PolymarketAssessmentInput = z.infer<typeof PolymarketAssessmentInputSchema>;
 
+export const PolymarketEventDiscoveryInputSchema = z
+  .object({
+    query: z.string().trim().min(1).max(120).optional(),
+    slug: z
+      .string()
+      .trim()
+      .regex(/^[a-z0-9][a-z0-9_-]{1,199}$/i)
+      .optional(),
+    limit: z.coerce.number().int().min(1).max(12).default(8),
+    offset: z.coerce.number().int().min(0).max(480).default(0),
+  })
+  .refine((value) => !(value.query && value.slug), {
+    message: 'query and slug are separate discovery modes',
+  });
+export type PolymarketEventDiscoveryInput = z.infer<typeof PolymarketEventDiscoveryInputSchema>;
+
 export type NormalizedPolymarketMarket = {
   id: string;
   rulesDigest: `0x${string}`;
@@ -36,11 +52,13 @@ export type NormalizedPolymarketMarket = {
   protocolVersion: 'v1' | 'v2' | null;
   slug: string;
   question: string;
+  groupItemTitle: string | null;
   description: string;
   resolutionSource: string | null;
   endDate: string | null;
   active: boolean | null;
   closed: boolean | null;
+  negativeRisk: boolean | null;
   outcomes: Array<{ name: string; assetId: string | null; probability: number | null }>;
   liquidity: number | null;
   volume: number | null;
@@ -169,11 +187,13 @@ export function normalizePolymarketMarket(value: unknown): NormalizedPolymarketM
     protocolVersion: raw.version === 'v1' || raw.version === 'v2' ? raw.version : null,
     slug: boundedText(raw.slug, 200) ?? '',
     question: boundedText(raw.question, 2000) ?? '',
+    groupItemTitle: boundedText(raw.groupItemTitle, 200),
     description: boundedText(raw.description, 20_000) ?? '',
     resolutionSource: boundedText(raw.resolutionSource, 2048),
     endDate: boundedText(raw.endDate, 100),
     active: bool(raw.active),
     closed: bool(raw.closed),
+    negativeRisk: bool(raw.negRisk ?? raw.neg_risk),
     outcomes: outcomeNames.map((name, index) => {
       const candidateAssetId = embeddedAssetIds[index] ?? assetIds?.[index];
       return {
@@ -186,6 +206,144 @@ export function normalizePolymarketMarket(value: unknown): NormalizedPolymarketM
     volume: nonNegative(raw.volumeNum ?? raw.volume),
   };
   return { ...normalized, rulesDigest: polymarketMarketRulesDigest(normalized) };
+}
+
+export type NormalizedPolymarketEvent = {
+  id: string;
+  slug: string;
+  title: string;
+  description: string;
+  category: string | null;
+  active: boolean | null;
+  closed: boolean | null;
+  negativeRisk: boolean | null;
+  markets: NormalizedPolymarketMarket[];
+};
+
+function normalizePolymarketEvent(value: unknown): NormalizedPolymarketEvent | null {
+  const raw = record(value);
+  if (
+    !raw ||
+    (typeof raw.id !== 'string' && typeof raw.id !== 'number') ||
+    (typeof raw.id === 'number' && !Number.isSafeInteger(raw.id))
+  )
+    return null;
+  const slug = boundedText(raw.slug, 200);
+  const title = boundedText(raw.title ?? raw.question, 2_000);
+  if (
+    !slug ||
+    !/^[a-z0-9][a-z0-9_-]{1,199}$/i.test(slug) ||
+    !title?.trim() ||
+    !Array.isArray(raw.markets) ||
+    raw.markets.length > 500
+  )
+    return null;
+  const markets = raw.markets
+    .map(normalizePolymarketMarket)
+    .filter(
+      (market): market is NormalizedPolymarketMarket =>
+        market !== null && market.active === true && market.closed === false
+    );
+  const eventNegativeRisk = bool(raw.negRisk ?? raw.neg_risk);
+  const negativeRisk =
+    eventNegativeRisk ??
+    (markets.some((market) => market.negativeRisk === true)
+      ? true
+      : markets.length > 0 && markets.every((market) => market.negativeRisk === false)
+        ? false
+        : null);
+  return {
+    id: String(raw.id),
+    slug,
+    title,
+    description: boundedText(raw.description, 4_000) ?? '',
+    category: boundedText(raw.category, 100),
+    active: bool(raw.active),
+    closed: bool(raw.closed),
+    negativeRisk,
+    markets: markets.slice(0, 500),
+  };
+}
+
+/** Discover bounded event records and retain each event's child market structure. */
+export async function discoverPolymarketEvents(input: PolymarketEventDiscoveryInput): Promise<{
+  events: NormalizedPolymarketEvent[];
+  fetchedAt: string;
+  hasMore: boolean;
+}> {
+  const deadlineAt = Date.now() + 12_000;
+  let candidates: unknown[];
+  let hasMore = false;
+  if (input.slug) {
+    candidates = [
+      await gamma(
+        `/events/slug/${encodeURIComponent(input.slug)}`,
+        new URLSearchParams(),
+        deadlineAt
+      ),
+    ];
+  } else if (input.query) {
+    const search = record(
+      await gamma(
+        '/public-search',
+        new URLSearchParams({ q: input.query, limit: String(input.limit) }),
+        deadlineAt
+      )
+    );
+    if (!search || !Array.isArray(search.events))
+      throw new Error('Polymarket Gamma returned malformed event search results');
+    const refs = search.events
+      .slice(0, input.limit)
+      .map(record)
+      .filter(
+        (item): item is Record<string, unknown> =>
+          item !== null && (typeof item.id === 'string' || typeof item.id === 'number')
+      );
+    candidates = await Promise.all(
+      refs.map(async (item) => {
+        try {
+          return await gamma(
+            `/events/${encodeURIComponent(String(item.id))}`,
+            new URLSearchParams(),
+            deadlineAt
+          );
+        } catch {
+          return null;
+        }
+      })
+    );
+    hasMore = false;
+  } else {
+    const params = new URLSearchParams({
+      active: 'true',
+      closed: 'false',
+      order: 'volume_24hr',
+      ascending: 'false',
+      limit: String(input.limit),
+      offset: String(input.offset),
+    });
+    const payload = await gamma('/events', params, deadlineAt);
+    if (!Array.isArray(payload))
+      throw new Error('Polymarket Gamma returned a malformed event page');
+    candidates = payload;
+    hasMore = payload.length === input.limit && input.offset + input.limit < 500;
+  }
+  const seen = new Set<string>();
+  const events = candidates
+    .map(normalizePolymarketEvent)
+    .filter((event): event is NormalizedPolymarketEvent => {
+      if (
+        !event ||
+        event.active !== true ||
+        event.closed !== false ||
+        event.markets.length === 0 ||
+        seen.has(event.slug)
+      )
+        return false;
+      seen.add(event.slug);
+      return true;
+    });
+  return { events, fetchedAt: new Date().toISOString(), hasMore };
 }
 
 async function gamma(path: string, params: URLSearchParams, deadlineAt?: number): Promise<unknown> {

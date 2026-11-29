@@ -1,6 +1,6 @@
 import Link from 'next/link';
 
-import { ArrowRight, CircleGauge, Gauge, ShieldCheck, Wallet } from 'lucide-react';
+import { ArrowRight, CircleGauge, Gauge, Search, ShieldCheck, Wallet } from 'lucide-react';
 
 import { EditorialWorkspaceHeader, EvidenceProcessRail } from '@/components/editorial';
 
@@ -38,6 +38,13 @@ const tools = [
     title: 'Polymarket Positions',
     body: 'Review public open positions and reported values for an account address, with no wallet connection or trading permissions.',
     label: 'Additional · Read-only account view',
+  },
+  {
+    href: '/polymarket/markets',
+    icon: Search,
+    title: 'Polymarket Events',
+    body: 'Explore an event, inspect its child markets and outcome quotes, and request a signed market-integrity assessment.',
+    label: 'Event-level · Read-only assessment',
   },
   {
     href: '/peg-risk',
