@@ -1,7 +1,7 @@
 # Supabase + Turso + Cloudflare 三线并行：零成本分工与实施计划
 
 状态：当前架构与后续成本计划。全部账号按 **Free / Hobby** 档规划。
-2026-11-29 归档迁移更新：`snapshot_archives` 已从源项目 `Insight`（`naevwrexybqodxinkrug`）迁入同组织、同区域的新项目 `Insight Archive`（`oikujlppvmbpaucxgelv`）。生产读路径、15 分钟幂等转存和目标库备份均已发布。GitHub Actions run `46236761394` 在 165 个批次中搬完 16,429 个 archive chunk / 631,135 条 snapshot；源表归档数为 0，目标按 hourly 9,729 / 181,094、price 6,700 / 450,041 核对一致，行数与 checksum 不匹配均为 0。90 天清理截止日 `2026-08-31`，目标到期删除 0/0。种子 manifest SHA-256 为 `5b6710aace9f5a1826c26d7ae37e1151c1c3a2bcb3909886921b93fcbe5afaf0`。迁移前源表记录为 132 MB；搬迁后 `pg_total_relation_size('public.snapshot_archives')` 实测 8,224,768 bytes。此读数仅代表源表 relation 大小，不代表整个 Supabase 项目释放了同等磁盘空间。
+2026-11-29 归档迁移更新：`snapshot_archives` 已从源项目 `Insight`（`naevwrexybqodxinkrug`）迁入同组织、同区域的新项目 `Insight Archive`（`oikujlppvmbpaucxgelv`）。生产读路径、每日幂等转存和目标库备份均已发布。转存 workflow 每天 21:37 UTC（北京时间次日 05:37）运行，在 21:17 UTC 的归档维护之后执行；历史归档不需要小时内同步。GitHub Actions run `46236761394` 在 165 个批次中搬完 16,429 个 archive chunk / 631,135 条 snapshot；源表归档数为 0，目标按 hourly 9,729 / 181,094、price 6,700 / 450,041 核对一致，行数与 checksum 不匹配均为 0。90 天清理截止日 `2026-08-31`，目标到期删除 0/0。种子 manifest SHA-256 为 `5b6710aace9f5a1826c26d7ae37e1151c1c3a2bcb3909886921b93fcbe5afaf0`。迁移前源表记录为 132 MB；搬迁后 `pg_total_relation_size('public.snapshot_archives')` 实测 8,224,768 bytes。此读数仅代表源表 relation 大小，不代表整个 Supabase 项目释放了同等磁盘空间。
 目标项目现也按 90 天保留；用户于 2026-11-29 明确授权，转存任务会统计到期行数、分批核对删除 ID，并检查删除数与到期数一致。
 本文后续关于“`snapshot_archives` 是唯一冷存层、不能外置”的段落是 2026-11-08 的历史结论，已由本次授权覆盖；当前迁移流程以 [归档项目运行说明](supabase-archive-project.md) 为准。
 2026-11-25 覆盖更新：Insight `price_records` 依据最新 Supabase/D1 实测改为 Cloudflare D1 短缓存候选，按 [D1 迁移运行说明](d1-price-records.md) 先 shadow 24 h 再切主；下文 2026-11-08 对该表“D1/Turso 均不迁”的决定属于历史快照，以本更新为准。
