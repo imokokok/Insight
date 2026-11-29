@@ -17,7 +17,7 @@ type CronTimeoutReport = {
   };
 };
 
-test('cron startup timeout report separates the active 60m incident from 24h history', async () => {
+test('ordered migrations replace the old report with the 60m incident / 24h warning contract', async () => {
   const db = new PGlite();
   try {
     await db.exec(`
@@ -32,26 +32,40 @@ test('cron startup timeout report separates the active 60m incident from 24h his
       );
       INSERT INTO cron.job VALUES (1, 'nightly'), (2, 'capture'), (3, 'projection');
     `);
-    const migration = await readFile(
-      new URL('../../supabase/migrations/0150_cron_startup_timeout_report.sql', import.meta.url),
-      'utf8'
-    );
-    await db.exec(migration);
+    const [initial, replacement] = await Promise.all([
+      readFile(
+        new URL('../../supabase/migrations/0150_cron_startup_timeout_report.sql', import.meta.url),
+        'utf8'
+      ),
+      readFile(
+        new URL(
+          '../../supabase/migrations/0153_cron_startup_timeout_report_semantics.sql',
+          import.meta.url
+        ),
+        'utf8'
+      ),
+    ]);
     const report = async () =>
       (
-        await db.query<{ report: CronTimeoutReport }>(
+        await db.query<{ report: CronTimeoutReport & { warning?: boolean } }>(
           'SELECT public.cron_startup_timeout_report() AS report'
         )
       ).rows[0].report;
 
-    // Twelve failures spread across 24h with none in the active window: the
-    // history warns, but the hourly run must stay healthy.
+    // A fresh database runs 0150 first and still sees the original definition.
+    await db.exec(initial);
     await db.exec(`
       INSERT INTO cron.job_run_details(jobid, start_time, status, return_message)
       SELECT 1 + (v % 3), now() - interval '90 minutes' - (v * interval '1 hour'),
         'failed', 'job startup timeout'
       FROM generate_series(0, 11) v;
     `);
+    const oldReport = await report();
+    assert.equal(oldReport.healthy, false);
+    assert.equal('warning' in oldReport, false);
+
+    // 0151 is the replacement applied by the migration sequence.
+    await db.exec(replacement);
     let result = await report();
     assert.equal(result.healthy, true);
     assert.equal(result.warning, true);
