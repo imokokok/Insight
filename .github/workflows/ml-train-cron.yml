@@ -177,6 +177,10 @@ jobs:
       - name: Validate the model and generated bundles before publishing
         if: steps.model-diff.outputs.changed == 'true'
         env:
+          # Full-repository checks include a memory-heavy Prettier scan. Keep
+          # this infrequent model-promotion path within the hosted runner's
+          # memory budget while preserving every validation check.
+          CHECKS_PARALLEL_LIMIT: '1'
           NEXT_PUBLIC_SUPABASE_URL: https://example.supabase.co
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-anon-key
           SUPABASE_SERVICE_ROLE_KEY: ci-service-role-key
