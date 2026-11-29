@@ -25,7 +25,7 @@ Set the same high-entropy `TELEGRAM_INTEGRATION_SECRET` in the Insight deploymen
 - `POST /api/telegram/link/remove` — unlink that Telegram user ID.
 - `POST /api/telegram/account` — return linked state, wallet balance, readiness, and current Polymarket/scenario assessment prices; never return an API key or user ID.
 - `POST /api/telegram/usage` — return up to ten recent Telegram assessment charges for the linked account; never return user IDs, API keys, or unrelated ledger entries.
-- `POST /api/telegram/assessment` — assess one strictly validated Polymarket request, sign it, then charge the user's wallet idempotently.
+- `POST /api/telegram/assessment` — accept the legacy BTC price-guard request or a general binary-market `{ marketId, outcome }` request, sign the result, then charge the linked user's wallet idempotently.
 - `POST /api/telegram/scenario-assessment` — assess a strict Base lending, Hyperliquid perp, or reviewed Base Aerodrome DEX request, sign a canonical read-only report, then charge the user's wallet idempotently.
 - `POST /api/telegram/assessment/refund` — compensate an idempotent assessment charge when the worker cannot verify or deliver the signed report.
 

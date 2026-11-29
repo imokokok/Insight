@@ -7,6 +7,11 @@ import {
   assessPolymarketGuard,
 } from '@/lib/prediction/polymarketGuard';
 import { attestPolymarketGuardResult } from '@/lib/prediction/polymarketGuardAttestation';
+import { attestPolymarketMarketAssessment } from '@/lib/prediction/polymarketMarketAssessmentAttestation';
+import {
+  PolymarketAssessmentInputSchema,
+  assessPolymarketMarket,
+} from '@/lib/prediction/polymarketV2/market';
 import { createServiceRoleClient } from '@/lib/supabase/server';
 import {
   isTelegramServiceRequest,
@@ -37,8 +42,9 @@ export async function POST(request: Request) {
       { status: 400 }
     );
   }
-  const input = PolymarketGuardInputSchema.safeParse(body.input);
-  if (!input.success) {
+  const guardInput = PolymarketGuardInputSchema.safeParse(body.input);
+  const marketInput = PolymarketAssessmentInputSchema.safeParse(body.input);
+  if (!guardInput.success && !marketInput.success) {
     return NextResponse.json(
       { success: false, message: 'Invalid Polymarket assessment input' },
       { status: 400 }
@@ -88,10 +94,19 @@ export async function POST(request: Request) {
     );
   }
 
-  let decision;
+  let decision: unknown;
+  let verdict: string | null = null;
   try {
-    const guard = await assessPolymarketGuard(input.data);
-    decision = await attestPolymarketGuardResult(guard);
+    if (guardInput.success) {
+      const guard = await assessPolymarketGuard(guardInput.data);
+      decision = await attestPolymarketGuardResult(guard);
+      verdict = guard.verdict;
+    } else if (marketInput.success) {
+      const assessment = await assessPolymarketMarket(marketInput.data);
+      const attestation = await attestPolymarketMarketAssessment(assessment);
+      decision = attestation ? { assessment, attestation } : null;
+      verdict = assessment.verdict;
+    }
   } catch {
     decision = null;
   }
@@ -120,7 +135,10 @@ export async function POST(request: Request) {
     p_meta: {
       channel: 'telegram',
       product: 'polymarket_assessment',
-      verdict: decision.guard.verdict,
+      ...(verdict ? { verdict } : {}),
+      ...(marketInput.success
+        ? { marketId: marketInput.data.marketId, outcome: marketInput.data.outcome }
+        : {}),
     },
   });
   if (chargeError || !charge || typeof charge !== 'object' || typeof charge.ok !== 'boolean') {
