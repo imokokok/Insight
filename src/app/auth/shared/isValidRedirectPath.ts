@@ -15,6 +15,7 @@ const ALLOWED_REDIRECT_PATHS = [
   '/ai',
   '/sdk',
   '/verify',
+  '/telegram-link',
   '/docs',
   '/contact',
   '/privacy',
