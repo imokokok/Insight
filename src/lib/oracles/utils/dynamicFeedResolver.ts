@@ -6,6 +6,7 @@ import {
   readTursoPriceWriteMode,
 } from '@/lib/turso/price/client';
 import {
+  canonicalRegistry,
   publishTursoFeedRegistry,
   readTursoFeedRegistry,
 } from '@/lib/turso/price/controlPlaneRepository';
@@ -70,6 +71,7 @@ const providerCaches = new Map<string, FeedCacheEntry>();
 // TTL budget already used by `loadFeedsForProvider`.
 interface AllFeedsCacheEntry {
   feeds: OracleFeed[];
+  registryVersionHash: string;
   providers: string[];
   symbols: string[];
   chainCountByProvider: Map<string, number>;
@@ -109,6 +111,7 @@ function buildAllFeedsCacheEntry(feeds: OracleFeed[], timestamp: number): AllFee
 
   return {
     feeds,
+    registryVersionHash: canonicalRegistry(feeds).versionHash,
     providers: Array.from(providerSet).sort(),
     symbols: Array.from(symbolSet).sort(),
     chainCountByProvider: new Map(
@@ -510,10 +513,11 @@ export async function getAllActiveFeedsByProvider(): Promise<Map<string, OracleF
 export async function getAllActiveFeedsByProviderWithStatus(): Promise<{
   feeds: Map<string, OracleFeed[]>;
   errored: boolean;
+  registryVersionHash: string | null;
 }> {
   const entry = await loadAllActiveFeeds();
   const result = new Map<string, OracleFeed[]>();
-  if (!entry) return { feeds: result, errored: true };
+  if (!entry) return { feeds: result, errored: true, registryVersionHash: null };
   for (const feed of entry.feeds) {
     if (feed.provider === 'twap-token') continue;
     let list = result.get(feed.provider);
@@ -523,7 +527,7 @@ export async function getAllActiveFeedsByProviderWithStatus(): Promise<{
     }
     list.push(feed);
   }
-  return { feeds: result, errored: false };
+  return { feeds: result, errored: false, registryVersionHash: entry.registryVersionHash };
 }
 
 /**

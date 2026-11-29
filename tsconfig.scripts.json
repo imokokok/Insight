@@ -23,6 +23,7 @@
     "scripts/lib/migration-drift.ts",
     "scripts/verify-billing-a04.mts",
     "scripts/collect-market-reference.ts",
+    "scripts/export-ml-training-data.mts",
     "scripts/dev-test-alpaca-market-data.mts",
     "scripts/dev-test-chainlink-market-reference.mts",
     "scripts/dev-testnet-server.mts",

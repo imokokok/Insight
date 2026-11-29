@@ -2,7 +2,9 @@ name: Supabase archive transfer
 
 on:
   schedule:
-    - cron: '7,22,37,52 * * * *'
+    # Archive maintenance runs around 21:17 UTC. Copy once after maintenance;
+    # the archive has no consumer that needs sub-hour transfer freshness.
+    - cron: '37 21 * * *'
   workflow_dispatch: {}
 
 permissions:

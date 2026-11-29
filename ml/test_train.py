@@ -17,6 +17,7 @@ from ml.train import (
     build_fine_event_frame,
     build_flywheel_frame,
     build_hourly_frame,
+    combined_data_watermark,
     calibrate_by_asset_class,
     compute_calibration,
     count_positive_episodes,
@@ -28,6 +29,7 @@ from ml.train import (
     fetch_complete_snapshot_pages,
     lost_market_reference_coverage,
     merge_flywheel_examples,
+    merge_snapshot_sources,
     score_exported_horizon,
     select_operating_thresholds,
     split_validation_windows,
@@ -114,6 +116,36 @@ class LabelSemanticsTest(unittest.TestCase):
 
 
 class FeatureSemanticsTest(unittest.TestCase):
+    def test_snapshot_merge_uses_primary_supabase_for_duplicate_natural_key(self):
+        key = {
+            "snapshot_hour": pd.Timestamp("2026-11-20T12:00:00Z"),
+            "provider": "chainlink",
+            "symbol": "ETH",
+            "chain_id": 1,
+        }
+        exported = pd.DataFrame([{**key, "price": 100.0}])
+        project_a = pd.DataFrame([{**key, "price": 101.0}])
+
+        merged = merge_snapshot_sources(project_a, exported, "snapshot_hour")
+
+        self.assertEqual(len(merged), 1)
+        self.assertEqual(merged.iloc[0]["price"], 101.0)
+
+    def test_combined_watermark_is_order_independent_and_tracks_source_changes(self):
+        hourly = pd.DataFrame(
+            [
+                {"snapshot_hour": "2026-11-20T12:00:00Z", "provider": "b", "price": 2.0},
+                {"snapshot_hour": "2026-11-20T11:00:00Z", "provider": "a", "price": 1.0},
+            ]
+        )
+        first = combined_data_watermark("a" * 64, {"hourly": hourly})
+        reordered = combined_data_watermark("a" * 64, {"hourly": hourly.iloc[::-1]})
+        changed = hourly.copy()
+        changed.loc[0, "price"] = 3.0
+
+        self.assertEqual(first, reordered)
+        self.assertNotEqual(first, combined_data_watermark("a" * 64, {"hourly": changed}))
+
     def test_offset_pages_follow_server_capped_pages_and_validate_json_shape(self):
         responses = []
         for page in ([{"id": 1}, {"id": 2}], [{"id": 3}], []):
