@@ -105,9 +105,9 @@ describe('bazaar discovery extension', () => {
     expect(declared.info.input.type).toBe('http');
     expect(declared.info.input.queryParams).toEqual({
       asset: 'ETH',
-      chainId: 1,
+      chainId: 8453,
       action: 'swap',
-      tradeAmountUsd: 1000,
+      tradeAmountUsd: 1,
     });
     expect(declared.info.output.example).toHaveProperty('verdict');
     expect(declared.info.output.example).toHaveProperty('consensusPrice');

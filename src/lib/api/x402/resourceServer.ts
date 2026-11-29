@@ -267,17 +267,21 @@ class FacilitatorHintExactSvmScheme extends ExactSvmScheme {
 export const BAZAAR_DISCOVERY_EXTENSION = declareDiscoveryExtension({
   // No `method` here: the config type omits it and the registered
   // bazaarResourceServerExtension injects GET from each request context.
+  // Keep this canonical Base example aligned with the unpaid release smoke.
   input: {
     asset: 'ETH',
-    chainId: 1,
+    chainId: 8453,
     action: 'swap',
-    tradeAmountUsd: 1000,
+    tradeAmountUsd: 1,
   },
   inputSchema: {
     type: 'object',
     properties: {
       asset: { type: 'string', description: 'Asset symbol, e.g. ETH, BTC, USDC' },
-      chainId: { type: 'number', description: 'Chain ID, e.g. 1=Ethereum, 0=chain-agnostic' },
+      chainId: {
+        type: 'number',
+        description: 'Chain ID, e.g. 8453=Base, 1=Ethereum, 0=chain-agnostic',
+      },
       action: {
         type: 'string',
         enum: ['swap', 'borrow', 'lend', 'liquidate', 'repay'],
