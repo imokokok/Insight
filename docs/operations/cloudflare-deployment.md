@@ -35,9 +35,11 @@ and `service_role` has `EXECUTE`. The health advisor returned no lints. However,
 read-only PostgREST access to `rate_limits` timed out after 30 seconds with the
 local service-role configuration, and the SQL management query also timed
 out. Follow-up platform logs now confirm this is broader than the rate-limit
-RPC: PostgREST recorded repeated `Warp server error: Thread killed by timeout
-manager` events (895 in the available log window) and SQLSTATE `57014`
-statement timeouts; Supavisor recorded `EAUTHQUERY` failures stating that a
+RPC: PostgreSQL logged `FATAL` SQLSTATE `57P03` (`the database system is not
+accepting connections`) at 2026-11-28 20:05:55 UTC, followed by repeated
+SQLSTATE `57014` statement timeouts. PostgREST recorded 895 repeated
+`Warp server error: Thread killed by timeout manager` events in the available
+log window. Supavisor later recorded `EAUTHQUERY` failures stating that a
 connection to the database was not available. A read-only query of
 `pg_stat_activity` also ended with a database connection timeout. One
 `pg_cron` startup timeout was recorded for job 267
@@ -46,8 +48,9 @@ completed, so it is evidence of transient pressure, not proof that this job is
 the cause. The observed timestamps were 00:56 UTC for statement timeouts,
 01:06 UTC for the cron startup timeout, 02:14–02:54 UTC for repeated PostgREST
 timeouts, and 04:18–04:19 UTC for Supavisor connection failures on
-2026-11-29. The project control plane still reports `ACTIVE_HEALTHY`, and the
-health advisor has no lints. These signals establish a project-specific
+2026-11-29; the earlier `57P03` event is dated 2026-11-28 above. The project
+control plane still reports `ACTIVE_HEALTHY`, and the health advisor has no
+lints. These signals establish a project-specific
 database/data-plane connectivity incident, but they do not identify whether
 the underlying cause is database resource pressure, a provider-side connection
 path problem, or a particular query. [Supabase's global status page](https://status.supabase.com/)
