@@ -28,6 +28,7 @@ export const PolymarketEventSchema = z.object({
       outcomes: z.array(OutcomeSchema),
       liquidity: z.number().min(0).nullable(),
       volume: z.number().min(0).nullable(),
+      volume24hr: z.number().min(0).nullable(),
     })
   ),
 });

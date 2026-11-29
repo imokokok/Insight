@@ -1,12 +1,16 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 
 import { ArrowUpRight, ExternalLink, LoaderCircle, Search, ShieldCheck } from 'lucide-react';
 
+import {
+  verifyPolymarketAssessmentAttestation,
+  type AssessmentSignatureStatus,
+} from '@/lib/polymarket/assessment-attestation';
 import {
   PolymarketAssessmentPageSchema,
   PolymarketEventsPageSchema,
@@ -17,6 +21,10 @@ import { useSession } from '@/stores/authStore';
 
 type EventInput = { query?: string; slug?: string; offset?: number };
 type AssessmentEnvelope = { assessment: PolymarketAssessmentPage; attestation: unknown };
+type VerifiedAssessment = {
+  assessment: PolymarketAssessmentPage;
+  signature: AssessmentSignatureStatus;
+};
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -70,6 +78,10 @@ function verdictClasses(verdict: PolymarketAssessmentPage['verdict']): string {
   return 'border-amber-300 bg-amber-50 text-amber-900';
 }
 
+function verdictLabel(verdict: PolymarketAssessmentPage['verdict']): string {
+  return verdict === 'ALLOW' ? 'Checks passed' : verdict;
+}
+
 export function PolymarketEventExplorer() {
   const session = useSession();
   const router = useRouter();
@@ -80,10 +92,11 @@ export function PolymarketEventExplorer() {
   const [nextOffset, setNextOffset] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [assessments, setAssessments] = useState<Record<string, PolymarketAssessmentPage>>({});
+  const [assessments, setAssessments] = useState<Record<string, VerifiedAssessment>>({});
   const [assessing, setAssessing] = useState<string | null>(null);
+  const initialLoadStarted = useRef(false);
 
-  async function loadEvents(request: EventInput, append = false) {
+  const loadEvents = useCallback(async (request: EventInput, append = false) => {
     setLoading(true);
     setError('');
     const params = new URLSearchParams({ limit: '8' });
@@ -111,7 +124,13 @@ export function PolymarketEventExplorer() {
     } finally {
       setLoading(false);
     }
-  }
+  }, []);
+
+  useEffect(() => {
+    if (initialLoadStarted.current) return;
+    initialLoadStarted.current = true;
+    void loadEvents({});
+  }, [loadEvents]);
 
   function handleSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -161,7 +180,11 @@ export function PolymarketEventExplorer() {
       const parsed = PolymarketAssessmentPageSchema.safeParse(envelope.assessment);
       if (!parsed.success || !isRecord(envelope.attestation))
         throw new Error('The signed assessment response was incomplete.');
-      setAssessments((current) => ({ ...current, [key]: parsed.data }));
+      const signature = await verifyPolymarketAssessmentAttestation(
+        parsed.data,
+        envelope.attestation
+      );
+      setAssessments((current) => ({ ...current, [key]: { assessment: parsed.data, signature } }));
     } catch (assessmentError) {
       setError(
         assessmentError instanceof Error
@@ -316,7 +339,13 @@ export function PolymarketEventExplorer() {
                       )}
                       <dl className="mt-4 grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
                         <div>
-                          <dt className="text-xs text-slate-500">24h / total volume</dt>
+                          <dt className="text-xs text-slate-500">24h volume</dt>
+                          <dd className="mt-1 font-medium">
+                            {formatNumber(market.volume24hr, true)}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-xs text-slate-500">Total volume</dt>
                           <dd className="mt-1 font-medium">{formatNumber(market.volume, true)}</dd>
                         </div>
                         <div>
@@ -343,7 +372,7 @@ export function PolymarketEventExplorer() {
                       <div className="grid grid-cols-2 gap-2">
                         {market.outcomes.map((outcome) => {
                           const key = `${market.id}:${outcome.name}`;
-                          const result = assessments[key];
+                          const result = assessments[key]?.assessment;
                           return (
                             <div key={outcome.name} className="border border-slate-200 p-3">
                               <p className="text-xs text-slate-500">{outcome.name}</p>
@@ -368,7 +397,7 @@ export function PolymarketEventExplorer() {
                                 <p
                                   className={`mt-2 border px-2 py-1 text-center text-[11px] font-bold ${verdictClasses(result.verdict)}`}
                                 >
-                                  {result.verdict}
+                                  {verdictLabel(result.verdict)}
                                 </p>
                               )}
                             </div>
@@ -390,7 +419,8 @@ export function PolymarketEventExplorer() {
                           </p>
                         )}
                       {market.outcomes.map((outcome) => {
-                        const result = assessments[`${market.id}:${outcome.name}`];
+                        const verifiedResult = assessments[`${market.id}:${outcome.name}`];
+                        const result = verifiedResult?.assessment;
                         return result ? (
                           <div
                             key={`${market.id}:${outcome.name}:details`}
@@ -417,6 +447,21 @@ export function PolymarketEventExplorer() {
                               blocked checks
                             </p>
                             <p className="mt-1 text-slate-500">{result.disclosure}</p>
+                            {result.verdict === 'ALLOW' && (
+                              <p className="mt-1 font-medium text-slate-700">
+                                This read-only result is not trading permission.
+                              </p>
+                            )}
+                            <p className="mt-2 border-t border-slate-200 pt-2 text-slate-600">
+                              Insight signature verified · signer{' '}
+                              {verifiedResult.signature.signer.slice(0, 8)}…
+                              {verifiedResult.signature.signer.slice(-6)} · valid until{' '}
+                              {new Date(verifiedResult.signature.validUntil).toLocaleString(
+                                'en-US',
+                                { dateStyle: 'medium', timeStyle: 'medium', timeZone: 'UTC' }
+                              )}{' '}
+                              UTC
+                            </p>
                           </div>
                         ) : null;
                       })}

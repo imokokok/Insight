@@ -62,6 +62,7 @@ export type NormalizedPolymarketMarket = {
   outcomes: Array<{ name: string; assetId: string | null; probability: number | null }>;
   liquidity: number | null;
   volume: number | null;
+  volume24hr: number | null;
 };
 
 type MarketRuleFields = Pick<
@@ -204,6 +205,7 @@ export function normalizePolymarketMarket(value: unknown): NormalizedPolymarketM
     }),
     liquidity: nonNegative(raw.liquidityNum ?? raw.liquidity),
     volume: nonNegative(raw.volumeNum ?? raw.volume),
+    volume24hr: nonNegative(raw.volume24hr),
   };
   return { ...normalized, rulesDigest: polymarketMarketRulesDigest(normalized) };
 }
@@ -317,12 +319,24 @@ export async function discoverPolymarketEvents(input: PolymarketEventDiscoveryIn
     const params = new URLSearchParams({
       active: 'true',
       closed: 'false',
-      order: 'volume_24hr',
+      // The current Events API accepts `volume24hr`; some Gamma deployments
+      // still expose the documented `volume_24hr` alias, handled below.
+      order: 'volume24hr',
       ascending: 'false',
       limit: String(input.limit),
       offset: String(input.offset),
     });
-    const payload = await gamma('/events', params, deadlineAt);
+    let payload: unknown;
+    try {
+      payload = await gamma('/events', params, deadlineAt);
+    } catch (error) {
+      // Gamma has shipped both spellings. Retry only a query validation error;
+      // transient upstream or network failures must stay visible to callers.
+      if (!(error instanceof Error && /Gamma returned (?:400|422)$/.test(error.message)))
+        throw error;
+      params.set('order', 'volume_24hr');
+      payload = await gamma('/events', params, deadlineAt);
+    }
     if (!Array.isArray(payload))
       throw new Error('Polymarket Gamma returned a malformed event page');
     candidates = payload;

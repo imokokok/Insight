@@ -1,5 +1,6 @@
 import {
   assessPolymarketMarket,
+  discoverPolymarketEvents,
   discoverPolymarketMarkets,
   normalizePolymarketMarket,
 } from '../market';
@@ -53,6 +54,19 @@ describe('Polymarket V1/V2 market normalization', () => {
       ['no', '66666'],
     ]);
   });
+
+  it('keeps 24-hour volume separate from cumulative volume', () => {
+    const market = normalizePolymarketMarket({
+      id: '303',
+      outcomes: '["Yes","No"]',
+      clobTokenIds: '["123","456"]',
+      volumeNum: 10_300_000,
+      volume24hr: 370_000,
+    });
+
+    expect(market?.volume).toBe(10_300_000);
+    expect(market?.volume24hr).toBe(370_000);
+  });
 });
 
 describe('Polymarket discovery and read-only assessment', () => {
@@ -70,6 +84,63 @@ describe('Polymarket discovery and read-only assessment', () => {
     });
     return fetchMock;
   }
+
+  it('loads the default active event feed with Gamma’s supported sort and volume fields', async () => {
+    const fetchMock = replaceFetch(async (input) => {
+      const url = new URL(String(input));
+      expect(url.pathname).toBe('/events');
+      expect(url.searchParams.get('order')).toBe('volume24hr');
+      expect(url.searchParams.get('ascending')).toBe('false');
+      return mockResponse([
+        {
+          id: '900',
+          slug: 'event-example',
+          title: 'Example event',
+          active: true,
+          closed: false,
+          markets: [
+            {
+              id: '303',
+              slug: 'market-example',
+              question: 'Will X happen?',
+              outcomes: '["Yes","No"]',
+              clobTokenIds: '["123","456"]',
+              volumeNum: 10_300_000,
+              volume24hr: 370_000,
+              active: true,
+              closed: false,
+            },
+          ],
+        },
+      ]);
+    });
+
+    const page = await discoverPolymarketEvents({ limit: 8, offset: 0 });
+
+    expect(page.events).toHaveLength(1);
+    expect(page.events[0]?.markets[0]).toMatchObject({ volume: 10_300_000, volume24hr: 370_000 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries Gamma’s documented sort alias when the preferred event sort is rejected', async () => {
+    const fetchMock = replaceFetch(async (input) => {
+      const url = new URL(String(input));
+      if (url.searchParams.get('order') === 'volume24hr') {
+        return {
+          ...mockResponse({ type: 'validation error' }),
+          ok: false,
+          status: 400,
+        } as Response;
+      }
+      expect(url.searchParams.get('order')).toBe('volume_24hr');
+      return mockResponse([]);
+    });
+
+    const page = await discoverPolymarketEvents({ limit: 8, offset: 0 });
+
+    expect(page.events).toEqual([]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
 
   it('searches Gamma events and retrieves full market outcome IDs', async () => {
     const fetchMock = replaceFetch(async (input) => {
