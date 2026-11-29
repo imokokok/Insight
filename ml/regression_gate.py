@@ -66,6 +66,14 @@ def assess_candidate(candidate: dict, incumbent: dict | None) -> GateAssessment:
             result.invalid.append("No active candidate or incumbent model is available.")
         return result
 
+    incumbent_horizons = {}
+    if incumbent and incumbent.get("active"):
+        try:
+            incumbent_horizons = horizons(incumbent)
+        except ValueError as exc:
+            result.invalid.append(f"Active incumbent has invalid horizons: {exc}")
+            return result
+
     try:
         candidate_horizons = horizons(candidate)
     except ValueError as exc:
@@ -82,7 +90,21 @@ def assess_candidate(candidate: dict, incumbent: dict | None) -> GateAssessment:
     ):
         result.invalid.append(f"Active model has invalid evaluationSpecVersion: {evaluation_version}")
         return result
+    preserved = candidate.get("preservedHorizons", {})
+    if not isinstance(preserved, dict):
+        result.invalid.append("Candidate preservedHorizons must be an object when present.")
+        return result
     for name, payload in candidate_horizons.items():
+        if name in preserved:
+            if payload != incumbent_horizons.get(name):
+                result.invalid.append(
+                    f"Horizon {name} is marked preserved but does not exactly match the incumbent."
+                )
+                continue
+            result.info.append(
+                f"Horizon {name} preserved from the incumbent; candidate did not have enough support."
+            )
+            continue
         metrics = payload.get("metrics")
         thresholds = payload.get("riskThresholds")
         if not isinstance(metrics, dict):
@@ -151,11 +173,6 @@ def assess_candidate(candidate: dict, incumbent: dict | None) -> GateAssessment:
         result.info.append("Label specification changed; accepting a new comparison baseline.")
         return result
 
-    try:
-        incumbent_horizons = horizons(incumbent)
-    except ValueError as exc:
-        result.invalid.append(f"Active incumbent has invalid horizons: {exc}")
-        return result
     for name in sorted(set(incumbent_horizons) - set(candidate_horizons)):
         result.rejected.append(f"Horizon {name} disappeared from the active candidate model.")
     checks = (
@@ -165,16 +182,7 @@ def assess_candidate(candidate: dict, incumbent: dict | None) -> GateAssessment:
     )
     for name in sorted(set(candidate_horizons) & set(incumbent_horizons)):
         payload = candidate_horizons[name]
-        preserved = candidate.get("preservedHorizons")
-        if isinstance(preserved, dict) and name in preserved:
-            if payload != incumbent_horizons[name]:
-                result.invalid.append(
-                    f"Horizon {name} is marked preserved but does not exactly match the incumbent."
-                )
-                continue
-            result.info.append(
-                f"Horizon {name} preserved from the incumbent; candidate did not have enough support."
-            )
+        if name in preserved:
             continue
         comparison = payload.get("regressionComparison")
         if not isinstance(comparison, dict) or comparison.get("population") != "current_test_window":
