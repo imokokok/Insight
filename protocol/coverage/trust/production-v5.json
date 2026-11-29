@@ -1,0 +1,21 @@
+{
+  "schema": "insight.coverage-trust.v1",
+  "environment": "production",
+  "origin": "https://www.oracleinsight.xyz",
+  "policyId": "0x633ca10530e5e042cdb31518afc4e02891adcc22e072011f52891a708cafe54f",
+  "keys": [
+    {
+      "address": "0xc68181D91942e26725186519A41951AC3135F086",
+      "validFrom": 1789888800,
+      "validUntil": 1821398400,
+      "revoked": false
+    },
+    {
+      "address": "0xd27e0c700bB26968BF3C2D2239B656620d0396C0",
+      "validFrom": 1795956146,
+      "validUntil": 1827492146,
+      "revoked": false
+    }
+  ],
+  "notice": "Reference distribution only. Consumers must pin these bytes or the signer address through an independently authenticated deployment configuration; this hosted document is not its own trust root."
+}

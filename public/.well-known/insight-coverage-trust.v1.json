@@ -9,6 +9,12 @@
       "validFrom": 1789888800,
       "validUntil": 1821398400,
       "revoked": false
+    },
+    {
+      "address": "0xd27e0c700bB26968BF3C2D2239B656620d0396C0",
+      "validFrom": 1795956146,
+      "validUntil": 1827492146,
+      "revoked": false
     }
   ],
   "notice": "Reference distribution only. Consumers must pin these bytes or the signer address through an independently authenticated deployment configuration; this hosted document is not its own trust root."
