@@ -1,6 +1,7 @@
 # Supabase + Turso + Cloudflare 三线并行：零成本分工与实施计划
 
 状态：当前架构与后续成本计划。全部账号按 **Free / Hobby** 档规划。
+2026-12-01 settlement 写入迁 Neon：settlement 证据三表（`settlement_market_watch` / `settlement_window_candles` / `settlement_evidence_packs`）的**写入**已从 Turso 迁到 Neon（serverless Postgres，region `aws-ap-southeast-1`，db `settlement`）；Turso 仅在 Neon 写入失败时兜底（零写回退），读路径本阶段仍留 Turso（历史数据未迁）。代码已合入 main 并部署（PR #840）。剩余：① 注入 `NEON_SETTLEMENT_DATABASE_URL` secret（需用户本机执行，Agent 安全策略禁止代写 credential）→ cron 下次定时自动切 Neon、Worker 侧重部署后生效；② 迁 settlement\_\* 历史数据到 Neon（Turso 读配额封禁中，预计 2026-12-01 08:00 CST 恢复）；③ 切读路径到 Neon。本次新增第四存储 Neon（见 §1.2 结算行与下方「存储现有四样」）。
 2026-11-29 归档迁移更新：`snapshot_archives` 已从源项目 `Insight`（`naevwrexybqodxinkrug`）迁入同组织、同区域的新项目 `Insight Archive`（`oikujlppvmbpaucxgelv`）。生产读路径、每日幂等转存和目标库备份均已发布。转存 workflow 每天 21:37 UTC（北京时间次日 05:37）运行，在 21:17 UTC 的归档维护之后执行；历史归档不需要小时内同步。GitHub Actions run `46236761394` 在 165 个批次中搬完 16,429 个 archive chunk / 631,135 条 snapshot；源表归档数为 0，目标按 hourly 9,729 / 181,094、price 6,700 / 450,041 核对一致，行数与 checksum 不匹配均为 0。90 天清理截止日 `2026-08-31`，目标到期删除 0/0。种子 manifest SHA-256 为 `5b6710aace9f5a1826c26d7ae37e1151c1c3a2bcb3909886921b93fcbe5afaf0`。迁移前源表记录为 132 MB；搬迁后 `pg_total_relation_size('public.snapshot_archives')` 实测 8,224,768 bytes。此读数仅代表源表 relation 大小，不代表整个 Supabase 项目释放了同等磁盘空间。
 目标项目现也按 90 天保留；用户于 2026-11-29 明确授权，转存任务会统计到期行数、分批核对删除 ID，并检查删除数与到期数一致。
 本文后续关于“`snapshot_archives` 是唯一冷存层、不能外置”的段落是 2026-11-08 的历史结论，已由本次授权覆盖；当前迁移流程以 [归档项目运行说明](supabase-archive-project.md) 为准。
@@ -23,7 +24,7 @@ ML 双区间模型各自独立判断训练支持度。候选区间必须通过�
 2026-11-25 覆盖更新：Insight `price_records` 依据最新 Supabase/D1 实测改为 Cloudflare D1 短缓存候选，按 [D1 迁移运行说明](d1-price-records.md) 先 shadow 24 h 再切主；下文 2026-11-08 对该表“D1/Turso 均不迁”的决定属于历史快照，以本更新为准。
 本次用户明确授权 Insight `price_records` 的 D1 迁移；该授权覆盖本计划早前“不开生产写入/不部署”的通用限制，仅限新 D1 cache、迁移 schema 与其标准 GitHub release，不含其他数据库对象或套餐变更。
 2026-11-22 更新：Insight 网站/API 已在 Cloudflare Workers + vinext 生产运行；GitHub Actions 负责构建、门禁发布和长任务，Supabase 与 Turso 继续承担现有数据职责。生产 release gate 已验证 `www.oracleinsight.xyz` 自定义域名、release SHA 与支付 smoke。以下 2026-11-20 的资源与账号观测仍是当日快照，不代表本次更新后的账单或平台用量。
-存储只有三样：**Supabase、Turso、Cloudflare D1（PriorSeal 侧）**。**R2 已取消，不引入**（用户决定），本文不保留任何 R2 待办。
+存储现有四样：**Supabase、Turso、Cloudflare D1（PriorSeal 侧）、Neon（serverless Postgres，settlement 证据写入落点）**。**R2 已取消，不引入**（用户决定），本文不保留任何 R2 待办。
 2026-11-08 架构核对原有七项明确不做；其中 `price_records` 两条迁移判定由 2026-11-25 覆盖更新，其余五项和 §9–§11 的 ACK 压缩、保留期、清理定论仍有效。
 2026-11-08 采集断档事故（14 slot 永久丢失）与已落地缓解见 §12；§9.1 第 1、7 项（CF 派发时钟）进入待重新裁决状态。
 约束：不 push、不 `--no-verify`、不 deploy、不改生产环境变量、不对生产库写入；
@@ -78,7 +79,7 @@ C1–C4 档位基数与地板数值、运行时判词字面量均不在本计划
 | `snapshot_ingest_leases`                                                            | 采集器                  | 采集器/补偿             | 每 slot      | 短期                                                                      | 租约过期后可重取                                                                                         | 跨 runner 互斥；放 Supabase 会把并发协调变成网络事务                                       |
 | `feed_registry_snapshots`                                                           | 采集器发布              | 采集器                  | 每日/变更    | 24 h 信任窗                                                               | 回读 Supabase `oracle_feeds`                                                                             | 让 Supabase 故障不阻断原始采集                                                             |
 | `price_maintenance`                                                                 | 投影器                  | 投影器                  | 每日         | 永久                                                                      | 下一次运行重试                                                                                           | 维护水位；与 raw 表同库                                                                    |
-| `settlement_market_watch`、`settlement_window_candles`、`settlement_evidence_packs` | GitHub Actions 结算采集 | 证据交付 API            | 每小时       | 按市场生命周期                                                            | 保留上次证据包                                                                                           | 已有 Turso 控制面；签名包原文与索引同在 Turso，不再外置（R2 已取消）                       |
+| `settlement_market_watch`、`settlement_window_candles`、`settlement_evidence_packs` | GitHub Actions 结算采集 | 证据交付 API            | 每小时       | 按市场生命周期                                                            | 保留上次证据包                                                                                           | 写入已迁 Neon（Postgres）并部署，Turso 零写回退；读/历史仍在 Turso，待迁与切读             |
 | `price_records` cache → D1                                                          | 价格采集器              | Worker/API              | 每小时批量   | 24 h                                                                      | D1 miss/error 回 Supabase；shadow 对账后切主                                                             | 只迁短缓存；运行证据见 `d1-price-records.md`                                               |
 
 ### 1.3 Cloudflare
