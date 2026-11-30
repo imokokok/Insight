@@ -34,7 +34,7 @@ describe('Telegram read-only scenario contract', () => {
     ).toBe(true);
   });
 
-  it('accepts reviewed Base Aerodrome inputs and recipients only for exact guarded routes', () => {
+  it('accepts only read-only reviewed DEX inputs', () => {
     const valid = {
       scenario: 'dex_swap',
       input: {
@@ -49,14 +49,13 @@ describe('Telegram read-only scenario contract', () => {
         ...valid,
         input: { ...valid.input, recipient: '0x1111111111111111111111111111111111111111' },
       }).success
-    ).toBe(true);
+    ).toBe(false);
     expect(
       TelegramScenarioInputSchema.safeParse({
         ...valid,
         input: {
           ...valid.input,
-          profileId: 'base-weth-usdc',
-          recipient: '0x1111111111111111111111111111111111111111',
+          maxSlippageBps: 50,
         },
       }).success
     ).toBe(false);
