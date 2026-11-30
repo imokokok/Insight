@@ -5,7 +5,7 @@
   "evaluator": {
     "id": "insight-x402-stale-admissibility-evaluator",
     "version": "1.0.0",
-    "dependency": "viem@2.57.13",
+    "dependency": "viem@2.58.7",
     "source": "evaluate.mjs"
   },
   "signing": {
@@ -52,7 +52,7 @@
       },
       "expected": {
         "path": "expected/fresh-unsafe.json",
-        "sha256": "52213ecf0136b7726f513d8d2c3e7244b0cb82aa277fff19e612cc60576b2228"
+        "sha256": "d0ace24dc4c2d899bb9fed17298fd825375040871ce80ee51ec99f2a78a81353"
       }
     },
     "older-accurate": {
@@ -69,7 +69,7 @@
       },
       "expected": {
         "path": "expected/older-accurate.json",
-        "sha256": "f81458a427ec3ee4dc376f37446b216425357f4a88920ed0464354cb15404e9e"
+        "sha256": "63c9d7fbd1ca88a7ee8890a0b500df9d0676dc91a8ae5bc0690c56128d5fc514"
       }
     }
   }

@@ -32,7 +32,7 @@ The evaluator is a frozen portable example with one explicitly pinned dependency
 directory (or with equivalent absolute paths):
 
 ```bash
-npm install --no-save viem@2.57.13
+npm install --no-save viem@2.58.7
 node evaluate.mjs --manifest manifest.json --case fresh-unsafe --check
 node evaluate.mjs --manifest manifest.json --case older-accurate --check
 ```

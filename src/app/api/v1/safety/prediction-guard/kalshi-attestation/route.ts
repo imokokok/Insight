@@ -9,6 +9,7 @@ import {
 import { CACHE_PRESETS } from '@/lib/api/utils';
 import { KalshiGuardInputSchema, assessKalshiGuard } from '@/lib/prediction/kalshiGuard';
 import { attestKalshiGuardResult } from '@/lib/prediction/kalshiGuardAttestation';
+import { createTelegramAssessmentEvidenceContract } from '@/lib/telegram/evidence-contract';
 
 export const maxDuration = 30;
 export const OPTIONS = createOptionsHandler();
@@ -16,7 +17,15 @@ export const OPTIONS = createOptionsHandler();
 const handler = createApiHandler(
   async (_request, context) => {
     const input = context.validated!.query as ReturnType<typeof KalshiGuardInputSchema.parse>;
-    const guard = await assessKalshiGuard(input);
+    const rawGuard = await assessKalshiGuard(input);
+    const guard = {
+      ...rawGuard,
+      evidenceContract: createTelegramAssessmentEvidenceContract({
+        scenario: 'kalshi',
+        input,
+        assessment: rawGuard,
+      }),
+    };
     const decision = await attestKalshiGuardResult(guard);
     if (!decision) {
       return NextResponse.json(

@@ -13,6 +13,7 @@ import {
   type PolymarketGuardInput,
 } from '@/lib/prediction/polymarketGuard';
 import { attestPolymarketGuardResult } from '@/lib/prediction/polymarketGuardAttestation';
+import { createTelegramAssessmentEvidenceContract } from '@/lib/telegram/evidence-contract';
 
 export const maxDuration = 30;
 export const OPTIONS = createOptionsHandler();
@@ -20,7 +21,15 @@ export const OPTIONS = createOptionsHandler();
 const handler = createApiHandler(
   async (_request, context) => {
     const input = context.validated!.query as PolymarketGuardInput;
-    const guard = await assessPolymarketGuard(input);
+    const rawGuard = await assessPolymarketGuard(input);
+    const guard = {
+      ...rawGuard,
+      evidenceContract: createTelegramAssessmentEvidenceContract({
+        scenario: 'polymarket_binary',
+        input,
+        assessment: rawGuard as unknown as Record<string, unknown>,
+      }),
+    };
     const decision = await attestPolymarketGuardResult(guard);
     if (!decision) {
       return NextResponse.json(

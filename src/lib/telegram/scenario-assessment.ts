@@ -30,6 +30,10 @@ import {
   assessSolanaPerpGuard,
   SOLANA_PERP_GUARD_DRIFT_V2_PROTOCOL_ID,
 } from '@/lib/perps/solanaPerpGuard';
+import { importPosition } from '@/lib/protocols/importer';
+import { getBlockNumber } from '@/lib/protocols/importer/rpcClient';
+import { getProtocolById } from '@/lib/protocols/protocolRegistry';
+import { createTelegramAssessmentEvidenceContract } from '@/lib/telegram/evidence-contract';
 
 const TELEGRAM_LENDING_PROTOCOL_IDS = [
   'aave-v3-base',
@@ -78,6 +82,10 @@ const lending = z
       ])
       .optional(),
     protocolId: z.enum(TELEGRAM_LENDING_PROTOCOL_IDS),
+    accountAddress: z
+      .string()
+      .regex(/^0x[a-fA-F0-9]{40}$/)
+      .optional(),
     action: z.enum(['supply', 'borrow']),
     collateralSymbol: z.string().regex(/^[A-Za-z][A-Za-z0-9.-]{0,15}$/),
     loanSymbol: z.string().regex(/^[A-Za-z][A-Za-z0-9.-]{0,15}$/),
@@ -184,6 +192,10 @@ const perps = z
       MONAD_PERP_GUARD_PERPL_PROTOCOL_ID,
       SOLANA_PERP_GUARD_DRIFT_V2_PROTOCOL_ID,
     ]),
+    accountAddress: z
+      .string()
+      .regex(/^0x[a-fA-F0-9]{40}$/)
+      .optional(),
     action: z.enum(['open_long', 'open_short']),
     assetSymbol: z.string().regex(/^[A-Za-z][A-Za-z0-9.-]{0,15}$/),
     marginAssetSymbol: z.enum(['USDC', 'USDT', 'AUSD']),
@@ -192,6 +204,13 @@ const perps = z
   })
   .strict()
   .superRefine((input, context) => {
+    if (input.accountAddress && input.protocolId !== 'hyperliquid-perps-mainnet') {
+      context.addIssue({
+        code: 'custom',
+        path: ['accountAddress'],
+        message: 'Public account reads are currently supported only for Hyperliquid',
+      });
+    }
     const supportedAssets: Record<string, readonly string[]> = {
       'hyperliquid-perps-mainnet': ['BTC', 'ETH'],
       [SYNTHETIX_PERPS_V3_BASE_PROTOCOL_ID]: ['BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'PEPE'],
@@ -292,13 +311,127 @@ function canonical(value: unknown): string {
   throw new TypeError('Scenario assessment is not canonical JSON');
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function publicScenarioRequest(
+  request: z.infer<typeof TelegramScenarioInputSchema>
+): Record<string, unknown> {
+  const input = { ...request.input } as Record<string, unknown>;
+  const accountAddress = input.accountAddress;
+  delete input.accountAddress;
+  if (typeof accountAddress === 'string')
+    input.accountAddressHash = keccak256(toBytes(accountAddress.toLowerCase()));
+  return { scenario: request.scenario, input };
+}
+
+async function readBoundedJson(response: Response, maxBytes: number): Promise<unknown> {
+  const declared = Number(response.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > maxBytes) throw new Error('UPSTREAM_BODY_TOO_LARGE');
+  if (!response.body) throw new Error('UPSTREAM_BODY_MISSING');
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > maxBytes) {
+      await reader.cancel();
+      throw new Error('UPSTREAM_BODY_TOO_LARGE');
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as unknown;
+}
+
+async function readHyperliquidAccount(address: string): Promise<Record<string, unknown>> {
+  try {
+    const response = await fetch('https://api.hyperliquid.xyz/info', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({ type: 'clearinghouseState', user: address }),
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (!response.ok) throw new Error('HYPERLIQUID_ACCOUNT_HTTP');
+    const payload = await readBoundedJson(response, 128 * 1024);
+    if (
+      !isRecord(payload) ||
+      !Array.isArray(payload.assetPositions) ||
+      payload.assetPositions.length > 1000
+    ) {
+      throw new Error('HYPERLIQUID_ACCOUNT_SHAPE');
+    }
+    const positions = payload.assetPositions
+      .flatMap((item) => {
+        if (
+          !isRecord(item) ||
+          !isRecord(item.position) ||
+          typeof item.position.coin !== 'string' ||
+          item.position.coin.length > 64
+        )
+          return [];
+        const position = item.position;
+        const number = (value: unknown) =>
+          typeof value === 'string' && value.length <= 64 && Number.isFinite(Number(value))
+            ? Number(value)
+            : null;
+        const size = number(position.szi);
+        if (size === null) return [];
+        return [
+          {
+            asset: position.coin,
+            size,
+            positionValueUsd: number(position.positionValue),
+            entryPrice: number(position.entryPx),
+            unrealizedPnlUsd: number(position.unrealizedPnl),
+            liquidationPrice: number(position.liquidationPx),
+            marginUsedUsd: number(position.marginUsed),
+          },
+        ];
+      })
+      .slice(0, 100);
+    return {
+      status: 'observed',
+      provider: 'hyperliquid-info-api',
+      readAt: new Date().toISOString(),
+      addressHash: keccak256(toBytes(address.toLowerCase())),
+      openPositionCount: positions.filter((position) => position.size !== 0).length,
+      positions,
+    };
+  } catch {
+    return {
+      status: 'unavailable',
+      provider: 'hyperliquid-info-api',
+      readAt: new Date().toISOString(),
+      addressHash: keccak256(toBytes(address.toLowerCase())),
+      reason: 'public_account_read_unavailable',
+    };
+  }
+}
+
 export async function createTelegramScenarioAssessment(raw: unknown) {
   const request = TelegramScenarioInputSchema.parse(raw);
+  const safeRequest = publicScenarioRequest(request);
   let assessment: Record<string, unknown>;
   if (request.scenario === 'base_lending') {
     const input = request.input;
     const chainId = input.chainId ?? 8453;
-    const { chainId: _declaredChainId, ...guardInput } = input;
+    let startBlock: string | null = null;
+    try {
+      startBlock = (await getBlockNumber(chainId)).toString();
+    } catch {
+      // The guard still performs its own fail-closed source checks. Keep the
+      // missing snapshot boundary explicit in the signed provenance contract.
+    }
+    const { chainId: _declaredChainId, accountAddress: _accountAddress, ...guardInput } = input;
     const decision = BASE_LENDING_PROTOCOLS.has(input.protocolId as never)
       ? await assessBaseLendingGuard(guardInput as Parameters<typeof assessBaseLendingGuard>[0])
       : MONAD_LENDING_PROTOCOLS.has(input.protocolId as never)
@@ -310,10 +443,54 @@ export async function createTelegramScenarioAssessment(raw: unknown) {
           : await assessMultichainEvmLendingGuard({ ...input, chainId } as Parameters<
               typeof assessMultichainEvmLendingGuard
             >[0]);
+    let endBlock: string | null = null;
+    try {
+      endBlock = (await getBlockNumber(chainId)).toString();
+    } catch {
+      // Preserve a partial read window rather than imply a pinned snapshot.
+    }
+    let accountRead: Record<string, unknown> | null = null;
+    if (input.accountAddress) {
+      try {
+        const protocol = getProtocolById(input.protocolId);
+        if (!protocol) throw new Error('PROTOCOL_NOT_FOUND');
+        const imported = await importPosition(protocol, input.accountAddress as `0x${string}`);
+        const rows = (entries: typeof imported.collaterals) =>
+          entries.slice(0, 40).map((entry) => ({
+            symbol: entry.symbol,
+            amount: Number.isFinite(entry.amount) ? entry.amount : null,
+            valueUsd:
+              typeof entry.valueUsd === 'number' && Number.isFinite(entry.valueUsd)
+                ? entry.valueUsd
+                : null,
+          }));
+        accountRead = {
+          status: 'observed',
+          readAt: new Date(imported.importedAt).toISOString(),
+          addressHash: keccak256(toBytes(input.accountAddress.toLowerCase())),
+          protocolId: imported.protocolId,
+          collaterals: rows(imported.collaterals),
+          borrows: rows(imported.borrows),
+          skippedAssets: imported.skippedAssets.length,
+        };
+      } catch {
+        accountRead = {
+          status: 'unavailable',
+          readAt: new Date().toISOString(),
+          addressHash: keccak256(toBytes(input.accountAddress.toLowerCase())),
+          reason: 'protocol_reader_unavailable',
+        };
+      }
+    }
     assessment = {
       ...decision,
+      chainReadWindow: { chainId, startBlock, endBlock },
+      ...(accountRead ? { accountRead } : {}),
       schema: 'insight.telegram-lending-readonly-assessment.v1',
-      request: { scenario: request.scenario, input: { ...input, chainId } },
+      request: {
+        ...safeRequest,
+        input: { ...(safeRequest.input as Record<string, unknown>), chainId },
+      },
       scope: {
         ...decision.scope,
         chainId,
@@ -321,33 +498,47 @@ export async function createTelegramScenarioAssessment(raw: unknown) {
         transactionAuthority: 'none',
       },
       limitations: [
-        'No wallet or live position was read; USD values are user-declared. Token price integrity and depeg risk were not assessed.',
+        ...(accountRead?.status === 'observed'
+          ? [
+              'A temporary public-address read was used to show imported collateral and debt; the user-entered what-if values still drive this scenario. The address and imported position are not persisted by this assessment route.',
+            ]
+          : [
+              'No verified wallet position was used; USD values are user-declared. Token price integrity and depeg risk were not assessed.',
+            ]),
         'Live protocol parameters and oracle checks are chain-specific; an unavailable or inconsistent source fails closed.',
       ],
     };
   } else if (request.scenario === 'hyperliquid_perps') {
     const input = request.input;
+    const { accountAddress: _accountAddress, ...guardInput } = input;
     const decision =
       input.protocolId === 'hyperliquid-perps-mainnet'
         ? await assessHyperliquidPerpGuard(
-            input as Parameters<typeof assessHyperliquidPerpGuard>[0]
+            guardInput as Parameters<typeof assessHyperliquidPerpGuard>[0]
           )
         : input.protocolId === SYNTHETIX_PERPS_V3_BASE_PROTOCOL_ID
-          ? await assessBasePerpGuard(input as Parameters<typeof assessBasePerpGuard>[0], {
+          ? await assessBasePerpGuard(guardInput as Parameters<typeof assessBasePerpGuard>[0], {
               fetchLiquidityEvidence: fetchBasePerpLiquidityEvidence,
             })
           : input.protocolId === BNB_PERP_GUARD_ASTER_PROTOCOL_ID
-            ? await assessBnbPerpGuard(input as Parameters<typeof assessBnbPerpGuard>[0])
+            ? await assessBnbPerpGuard(guardInput as Parameters<typeof assessBnbPerpGuard>[0])
             : input.protocolId === MONAD_PERP_GUARD_PERPL_PROTOCOL_ID
-              ? await assessMonadPerpGuard(input as Parameters<typeof assessMonadPerpGuard>[0])
-              : await assessSolanaPerpGuard(input as Parameters<typeof assessSolanaPerpGuard>[0]);
+              ? await assessMonadPerpGuard(guardInput as Parameters<typeof assessMonadPerpGuard>[0])
+              : await assessSolanaPerpGuard(
+                  guardInput as Parameters<typeof assessSolanaPerpGuard>[0]
+                );
     assessment = {
       ...decision,
+      ...(input.protocolId === 'hyperliquid-perps-mainnet' && input.accountAddress
+        ? { accountRead: await readHyperliquidAccount(input.accountAddress) }
+        : {}),
       schema: 'insight.telegram-perps-readonly-assessment.v2',
-      request: { scenario: request.scenario, input },
+      request: safeRequest,
       scope: { ...decision.scope, protocolId: input.protocolId, transactionAuthority: 'none' },
       limitations: [
-        'This reads venue and oracle evidence, but not your wallet or open positions. Size and margin are your estimates; it does not predict the venue liquidation engine.',
+        input.protocolId === 'hyperliquid-perps-mainnet' && input.accountAddress
+          ? 'Hyperliquid public account positions were read once for this assessment; the address is not persisted. The proposed size and margin are still caller-declared, and this does not predict the venue liquidation engine.'
+          : 'This reads venue and oracle evidence, but not your wallet or open positions. Size and margin are your estimates; it does not predict the venue liquidation engine.',
         'This report does not construct, authorize, or submit an order. Any separate venue interaction happens outside this assessment.',
       ],
     };
@@ -390,7 +581,7 @@ export async function createTelegramScenarioAssessment(raw: unknown) {
     }
     assessment = {
       schema: 'insight.telegram-dex-readonly-assessment.v1',
-      request: { scenario: request.scenario, input: request.input },
+      request: safeRequest,
       verdict: 'CAUTION',
       evaluatedAt: evidence.observedAt,
       scope: {
@@ -425,6 +616,17 @@ export async function createTelegramScenarioAssessment(raw: unknown) {
   const verdict = assessment.verdict;
   if (verdict !== 'ALLOW' && verdict !== 'CAUTION' && verdict !== 'BLOCK')
     throw new Error('SCENARIO_ASSESSMENT_INVALID');
+  const assessmentRecord = isRecord(assessment) ? assessment : {};
+  const assessmentRequest = isRecord(assessmentRecord.request) ? assessmentRecord.request : null;
+  const normalizedInput =
+    assessmentRequest && isRecord(assessmentRequest.input)
+      ? assessmentRequest.input
+      : request.input;
+  assessment.evidenceContract = createTelegramAssessmentEvidenceContract({
+    scenario: request.scenario,
+    input: normalizedInput,
+    assessment,
+  });
   const account = await getAttesterAccount();
   if (!account) throw new Error('SCENARIO_ATTESTER_UNAVAILABLE');
   const issuedAt = Math.floor(Date.now() / 1000);
@@ -438,7 +640,7 @@ export async function createTelegramScenarioAssessment(raw: unknown) {
     verdict: verdict === 'ALLOW' ? 0 : verdict === 'CAUTION' ? 1 : 2,
     issuedAt: BigInt(issuedAt),
     validUntil: BigInt(issuedAt + ATTESTATION_VALID_FOR_SECONDS),
-    schemaVersion: 1n,
+    schemaVersion: 2n,
   };
   const typedData = {
     domain: DOMAIN,
@@ -448,12 +650,12 @@ export async function createTelegramScenarioAssessment(raw: unknown) {
   };
   const signature = await account.signTypedData(typedData);
   return {
-    schema: 'insight.telegram-scenario-assessment.v1',
+    schema: 'insight.telegram-scenario-assessment.v2',
     scenario: request.scenario,
     assessment,
     attestation: {
       type: 'TelegramScenarioAssessment',
-      schemaVersion: 1,
+      schemaVersion: 2,
       uid: hashTypedData(typedData),
       attester: account.address,
       signedAt: new Date(issuedAt * 1000).toISOString(),
@@ -465,7 +667,7 @@ export async function createTelegramScenarioAssessment(raw: unknown) {
         verdict: message.verdict,
         issuedAt,
         validUntil: issuedAt + ATTESTATION_VALID_FOR_SECONDS,
-        schemaVersion: 1,
+        schemaVersion: 2,
       },
       eip712: { domain: DOMAIN, types: TYPES, primaryType: 'TelegramScenarioAssessment' },
     },

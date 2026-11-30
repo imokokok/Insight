@@ -19,6 +19,7 @@ import {
   PredictionGuardInputSchema,
   type PredictionGuardInput,
 } from '@/lib/prediction/predictionGuard';
+import { createTelegramAssessmentEvidenceContract } from '@/lib/telegram/evidence-contract';
 
 /** The guard performs one live public venue metadata read. */
 export const maxDuration = 30;
@@ -48,7 +49,15 @@ async function executeMarketAssessment(
   input: ReturnType<typeof PolymarketAssessmentInputSchema.parse>,
   requestId: string
 ): Promise<NextResponse> {
-  const assessment = await assessPolymarketMarket(input);
+  const rawAssessment = await assessPolymarketMarket(input);
+  const assessment = {
+    ...rawAssessment,
+    evidenceContract: createTelegramAssessmentEvidenceContract({
+      scenario: 'polymarket_market',
+      input,
+      assessment: rawAssessment,
+    }),
+  };
   const attestation = await attestPolymarketMarketAssessment(assessment);
   return NextResponse.json(
     ApiResponseBuilder.success(
