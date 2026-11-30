@@ -1,6 +1,6 @@
 import { TelegramScenarioInputSchema } from '../scenario-assessment';
 
-describe('Telegram read-only scenario contract', () => {
+describe('Telegram scenario contract', () => {
   it('accepts declared Base Aave what-if values', () => {
     expect(
       TelegramScenarioInputSchema.safeParse({
@@ -120,7 +120,35 @@ describe('Telegram read-only scenario contract', () => {
     ).toBe(true);
   });
 
-  it('accepts only reviewed Base Aerodrome profile inputs without recipients', () => {
+  it('accepts each supported perpetual Guard venue only with its margin asset', () => {
+    const common = { action: 'open_long', sizeUsd: 600, marginValueUsd: 300 };
+    const cases = [
+      { protocolId: 'synthetix-perps-v3-base', assetSymbol: 'SOL', marginAssetSymbol: 'USDC' },
+      { protocolId: 'aster-perps-bnb-mainnet', assetSymbol: 'BTC', marginAssetSymbol: 'USDT' },
+      { protocolId: 'perpl-perps-monad-mainnet', assetSymbol: 'MON', marginAssetSymbol: 'AUSD' },
+      { protocolId: 'drift-v2-mainnet', assetSymbol: 'SOL', marginAssetSymbol: 'USDC' },
+    ];
+    for (const input of cases)
+      expect(
+        TelegramScenarioInputSchema.safeParse({
+          scenario: 'hyperliquid_perps',
+          input: { ...common, ...input },
+        }).success
+      ).toBe(true);
+    expect(
+      TelegramScenarioInputSchema.safeParse({
+        scenario: 'hyperliquid_perps',
+        input: {
+          ...common,
+          protocolId: 'aster-perps-bnb-mainnet',
+          assetSymbol: 'BTC',
+          marginAssetSymbol: 'USDC',
+        },
+      }).success
+    ).toBe(false);
+  });
+
+  it('accepts reviewed Base Aerodrome exact swap inputs with an EVM recipient', () => {
     const valid = {
       scenario: 'dex_swap',
       input: {
@@ -133,7 +161,31 @@ describe('Telegram read-only scenario contract', () => {
     expect(
       TelegramScenarioInputSchema.safeParse({
         ...valid,
-        input: { ...valid.input, recipient: '0x1111111111111111111111111111111111111111' },
+        input: {
+          ...valid.input,
+          recipient: '0x1111111111111111111111111111111111111111',
+          maxSlippageBps: 50,
+        },
+      }).success
+    ).toBe(true);
+    expect(
+      TelegramScenarioInputSchema.safeParse({
+        ...valid,
+        input: {
+          ...valid.input,
+          profileId: 'base-weth-usdc',
+          recipient: '0x1111111111111111111111111111111111111111',
+        },
+      }).success
+    ).toBe(false);
+    expect(
+      TelegramScenarioInputSchema.safeParse({
+        ...valid,
+        input: {
+          ...valid.input,
+          recipient: '0x1111111111111111111111111111111111111111',
+          maxSlippageBps: 51,
+        },
       }).success
     ).toBe(false);
     expect(
@@ -147,6 +199,29 @@ describe('Telegram read-only scenario contract', () => {
     ).toBe(false);
   });
 
+  it('allows recipient-bound Guard mode only on supported Base, BNB Chain, and Monad pools', () => {
+    for (const profileId of [
+      'base-aerodrome-slipstream-weth-usdc-cl100',
+      'base-aerodrome-slipstream-usdc-usdt-cl1',
+      'base-pancakeswap-v3-usdc-usdt',
+      'bnb-pancakeswap-v3-usdt-usdc',
+      'bnb-pancakeswap-v3-usdt-wbnb',
+      'monad-pancakeswap-v3-wmon-usdc-500',
+    ]) {
+      expect(
+        TelegramScenarioInputSchema.safeParse({
+          scenario: 'dex_swap',
+          input: {
+            profileId,
+            direction: 'token0-to-token1',
+            amountIn: '1',
+            recipient: '0x1111111111111111111111111111111111111111',
+          },
+        }).success
+      ).toBe(true);
+    }
+  });
+
   it('accepts only the reviewed DEX routes exposed by the Telegram form', () => {
     const profiles = [
       'base-aerodrome-slipstream-weth-usdc-cl100',
@@ -157,6 +232,7 @@ describe('Telegram read-only scenario contract', () => {
       'bnb-pancakeswap-v3-usdt-usdc',
       'bnb-pancakeswap-v3-usdt-wbnb',
       'monad-wmon-usdc',
+      'monad-pancakeswap-v3-wmon-usdc-500',
     ] as const;
     for (const profileId of profiles) {
       expect(
