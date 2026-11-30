@@ -11,6 +11,8 @@ export const runtime = 'nodejs';
 
 const ASSESSMENT_REASONS = [
   'telegram_polymarket_assessment',
+  'telegram_polymarket_assessment_assessment',
+  'telegram_kalshi_assessment',
   'telegram_base_lending_assessment',
   'telegram_hyperliquid_perps_assessment',
   'telegram_dex_swap_assessment',

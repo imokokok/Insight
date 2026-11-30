@@ -19,7 +19,12 @@ const CHAIN = [
   '0128_waiver_comment.sql',
   '0129_billing_schema_audit.sql',
   '0130_product_24h_concurrency_caps.sql',
+  '0151_telegram_account_linking.sql',
+  '0152_telegram_wallet_billing.sql',
   '0155_remove_oracle_watch_only_db_rpcs.sql',
+  '20261128124037_telegram_readonly_scenarios.sql',
+  '20261129124208_telegram_polymarket_source_evidence.sql',
+  '20261130133506_telegram_kalshi_assessment.sql',
 ];
 
 const CONTRACT = {
@@ -42,6 +47,11 @@ const CONTRACT = {
     args: 'p_key_id uuid, p_metering_key text, p_ref text, p_source text, p_reason text, p_request_id text, p_meta jsonb',
     result: 'jsonb',
     fields: ['balance', 'idempotent', 'ok', 'reason', 'waived'],
+  },
+  consume_telegram_credits: {
+    args: 'p_telegram_user_id text, p_cost numeric, p_metering_key text, p_request_id text, p_meta jsonb',
+    result: 'jsonb',
+    fields: ['balance', 'cost', 'idempotent', 'ok', 'reason'],
   },
   settle_pending_credits: {
     args: 'p_limit integer',

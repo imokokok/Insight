@@ -53,6 +53,8 @@ export async function POST(request: Request) {
   if (!charge) return NextResponse.json({ success: true, refunded: false, reason: 'NOT_CHARGED' });
   const allowedReasons = [
     'telegram_polymarket_assessment',
+    'telegram_polymarket_assessment_assessment',
+    'telegram_kalshi_assessment',
     'telegram_base_lending_assessment',
     'telegram_hyperliquid_perps_assessment',
     'telegram_dex_swap_assessment',
