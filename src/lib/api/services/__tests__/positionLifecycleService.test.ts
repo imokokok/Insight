@@ -138,6 +138,7 @@ describe('beginPositionLifecycle', () => {
   it('creates the lifecycle, returning the raw token exactly once', async () => {
     let lifecycleInsert: Record<string, unknown> | null = null;
     queueFrom([
+      builder({ count: 0 }),
       builder({
         value: { ...ROW, token_hash: 'stored-hash' },
         onMethod: (method, args) => {

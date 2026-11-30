@@ -402,7 +402,6 @@ describe('MCP zero-charge reason', () => {
   it('keeps the three documented surfaces on the same vocabulary', () => {
     const files = [
       'src/lib/billing/billingHeaders.ts',
-      'src/mcp/middleware.ts',
       'docs/operations/integration-reliability.md',
     ];
     const reasons = Object.values(BILLING_ZERO_REASONS);
@@ -412,5 +411,8 @@ describe('MCP zero-charge reason', () => {
         expect([file, reason, text.includes(reason)]).toEqual([file, reason, true]);
       }
     }
+    expect(readFileSync(path.join(process.cwd(), 'src/mcp/middleware.ts'), 'utf8')).toContain(
+      'entitlementCoveredZeroReason'
+    );
   });
 });

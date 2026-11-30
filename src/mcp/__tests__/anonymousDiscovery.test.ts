@@ -94,7 +94,7 @@ describe('anonymous MCP discovery', () => {
     const body = await readJson(response);
     const tools = (body.result as { tools?: Array<{ name: string }> }).tools ?? [];
     expect(tools).toEqual(MCP_TOOL_CATALOG);
-    expect(tools.length).toBe(4);
+    expect(tools.length).toBe(3);
     expect(tools.map((t) => t.name)).toContain('trade_guard');
     // Deprecated aliases stay resolvable via canonicalization but are no
     // longer advertised in tools/list.
