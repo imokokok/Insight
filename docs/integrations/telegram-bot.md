@@ -4,7 +4,7 @@
 
 Telegram is a read-only assessment and evidence channel. It must never connect to wallets, create an authorization, request a transaction signature, place an order, build or return executable calldata/order envelopes, submit or relay transactions, or reconcile a user transaction.
 
-The controlled pilot exposes Polymarket plus three linked-account-only assessment scenes: Aave V3 Base lending, Hyperliquid BTC/ETH perps, and quote-only Base Aerodrome DEX. The bot requires ordinary text inputs and a separate confirmation; the confirmation remains usable for seven days, and live market data is fetched only after the user confirms. The three scenes do not request JSON, timestamps, wallet addresses, signatures, orders, or transaction data. DEX V1 only shows a reviewed-pool quote/TWAP comparison and always returns `CAUTION` for human review. Linked users pay directly from their existing Insight credit balance only after a trusted signed assessment is produced; failures and undelivered reports are refunded idempotently.
+The controlled pilot exposes Polymarket plus three linked-account-only assessment scenes: multichain lending on reviewed Base, Polygon, Arbitrum, BNB Chain, Monad, and HyperEVM deployments; Hyperliquid BTC/ETH perps; and reviewed DEX routes. Lending dispatches to the existing chain-specific read-only guards and requests exact market identifiers only where required. The bot requires ordinary inputs and a separate confirmation; current market data is fetched only after the user confirms. The scenes do not request wallet addresses, signatures, orders, or transaction data. DEX assessments show reviewed-pool quote/TWAP evidence for human review. Linked users pay directly from their existing Insight credit balance only after a trusted signed assessment is produced; failures and undelivered reports are refunded idempotently.
 
 ## Account linking
 
@@ -26,7 +26,7 @@ Set the same high-entropy `TELEGRAM_INTEGRATION_SECRET` in the Insight deploymen
 - `POST /api/telegram/account` — return linked state, wallet balance, readiness, and current Polymarket/scenario assessment prices; never return an API key or user ID.
 - `POST /api/telegram/usage` — return up to ten recent Telegram assessment charges for the linked account; never return user IDs, API keys, or unrelated ledger entries.
 - `POST /api/telegram/assessment` — accept the legacy BTC price-guard request or a general binary-market `{ marketId, outcome }` request, sign the result, then charge the linked user's wallet idempotently.
-- `POST /api/telegram/scenario-assessment` — assess a strict Base lending, Hyperliquid perp, or reviewed Base Aerodrome DEX request, sign a canonical read-only report, then charge the user's wallet idempotently.
+- `POST /api/telegram/scenario-assessment` — assess strict reviewed multichain lending, Hyperliquid perp, or reviewed DEX requests, sign a canonical read-only report, then charge the user's wallet idempotently.
 - `POST /api/telegram/assessment/refund` — compensate an idempotent assessment charge when the worker cannot verify or deliver the signed report.
 
 `POST /api/telegram/link/claim` instead requires a normal authenticated Insight user session and an explicit confirmation from the account-link page.
@@ -41,11 +41,11 @@ The unlinked first sample uses the bot's configured Insight API key, a lifetime 
 
 ## Four scenario gates
 
-| Scenario          | Status           | Required before enablement                                                                                                                                                                                      |
-| ----------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Polymarket        | Controlled pilot | Guided direction buttons, fresh market selection, 120-second quote/review window plus latency-derived reserve, live price-drift recheck, user-linked credits after the sample, PriorSeal signature verification |
-| Base lending      | Assessment-only  | Aave V3 Base; caller-declared what-if values plus live on-chain risk parameters; no wallet/position/price-integrity/depeg check, calldata, or transaction envelope                                              |
-| Hyperliquid perps | Assessment-only  | BTC/ETH, caller-declared direction/size/margin with Hyperliquid-only venue context; no cross-venue consensus, account positions, IOC fields, or order envelope                                                  |
-| DEX swap          | Assessment-only  | Two reviewed Base Aerodrome Slipstream pairs; chain quote/TWAP evidence; no recipient/calldata; always `CAUTION`                                                                                                |
+| Scenario           | Status           | Required before enablement                                                                                                                                                                                                                                                            |
+| ------------------ | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Polymarket         | Controlled pilot | Guided direction buttons, fresh market selection, 120-second quote/review window plus latency-derived reserve, live price-drift recheck, user-linked credits after the sample, PriorSeal signature verification                                                                       |
+| Multichain lending | Assessment-only  | Existing read-only guards for Aave, Compound, Morpho, Moonwell, Venus, Lista Moolah, Euler, Dolomite, Fluid T1, and HyperLend on Base, Polygon, Arbitrum, BNB Chain, Monad, and HyperEVM; caller-declared what-if values; no wallet/position reads, calldata, or transaction envelope |
+| Hyperliquid perps  | Assessment-only  | BTC/ETH, caller-declared direction/size/margin with Hyperliquid-only venue context; no cross-venue consensus, account positions, IOC fields, or order envelope                                                                                                                        |
+| DEX swap           | Assessment-only  | Two reviewed Base Aerodrome Slipstream pairs; chain quote/TWAP evidence; no recipient/calldata; always `CAUTION`                                                                                                                                                                      |
 
 Every result is an assessment. `ALLOW` never authorizes execution. If its required source, billing, signature, or account service is unavailable, that request fails closed and returns no assessment. DEX `CAUTION` is an informational quote report, not a slippage guarantee.

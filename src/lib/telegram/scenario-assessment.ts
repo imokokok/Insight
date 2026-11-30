@@ -6,22 +6,162 @@ import { buildKeyRegistryConfig, trustedAttesterEntry } from '@/lib/attestations
 import { REVIEWED_AERODROME_SLIPSTREAM_PROFILE_IDS } from '@/lib/dex/aerodromeSlipstream';
 import { getReviewedAerodromeSlipstreamPreTradeEvidence } from '@/lib/dex/preTradeAerodromeSlipstream';
 import { getReviewedUniswapV3PreTradeEvidence } from '@/lib/dex/preTradeUniswapV3';
-import { canonicalAaveRiskSymbol } from '@/lib/lending/baseLendingAction';
+import { BaseLendingProtocolIdSchema } from '@/lib/lending/baseLendingAction';
+import { assessBaseLendingGuard } from '@/lib/lending/baseLendingGuard';
+import { assessHyperEvmLendingGuard } from '@/lib/lending/hyperEvmLendingGuard';
+import { HYPEREVM_CHAIN_ID } from '@/lib/lending/hyperEvmLendingProtocols';
+import { MonadLendingProtocolIdSchema } from '@/lib/lending/monadLendingAction';
+import { assessMonadLendingGuard } from '@/lib/lending/monadLendingGuard';
+import { MONAD_CHAIN_ID } from '@/lib/lending/monadLendingProtocols';
+import { assessMultichainEvmLendingGuard } from '@/lib/lending/multichainEvmLendingGuard';
+import { lendingProtocolChainId } from '@/lib/lending/multichainEvmLendingProtocols';
 import { assessHyperliquidPerpGuard } from '@/lib/perps/hyperliquidPerpGuard';
-import { fetchProtocolRiskParamsForId } from '@/lib/protocols/services/protocolRiskParamsService';
 
-const BASE_LENDING_PROTOCOLS = ['aave-v3-base', 'compound-v3-base'] as const;
+const TELEGRAM_LENDING_PROTOCOL_IDS = [
+  'aave-v3-base',
+  'morpho-blue-base',
+  'compound-v3-base',
+  'moonwell-base',
+  'aave-v3-polygon',
+  'aave-v3-arbitrum',
+  'aave-v3-bnb',
+  'venus-core-bnb',
+  'compound-v3-arbitrum',
+  'morpho-blue-arbitrum',
+  'morpho-blue-polygon',
+  'lista-moolah-bnb',
+  'euler-v2-base',
+  'euler-v2-arbitrum',
+  'dolomite-arbitrum',
+  'fluid-vault-t1-base',
+  'fluid-vault-t1-arbitrum',
+  'morpho-blue-hyperevm',
+  'euler-v2-hyperevm',
+  'aave-v3-monad',
+  'morpho-blue-monad',
+  'euler-v2-monad',
+  'hyperlend-core-hyperevm',
+] as const;
+const BASE_LENDING_PROTOCOLS = new Set(BaseLendingProtocolIdSchema.options);
+const MONAD_LENDING_PROTOCOLS = new Set(MonadLendingProtocolIdSchema.options);
+
+function expectedLendingChainId(protocolId: (typeof TELEGRAM_LENDING_PROTOCOL_IDS)[number]) {
+  if (BASE_LENDING_PROTOCOLS.has(protocolId as never)) return 8453;
+  if (MONAD_LENDING_PROTOCOLS.has(protocolId as never)) return MONAD_CHAIN_ID;
+  if (protocolId === 'hyperlend-core-hyperevm') return HYPEREVM_CHAIN_ID;
+  return lendingProtocolChainId(protocolId as Parameters<typeof lendingProtocolChainId>[0]);
+}
 
 const lending = z
   .object({
-    protocolId: z.enum(BASE_LENDING_PROTOCOLS),
+    chainId: z
+      .union([
+        z.literal(56),
+        z.literal(137),
+        z.literal(143),
+        z.literal(42161),
+        z.literal(8453),
+        z.literal(999),
+      ])
+      .optional(),
+    protocolId: z.enum(TELEGRAM_LENDING_PROTOCOL_IDS),
     action: z.enum(['supply', 'borrow']),
-    collateralSymbol: z.string().regex(/^[A-Za-z][A-Za-z0-9.-]{0,11}$/),
-    loanSymbol: z.string().regex(/^[A-Za-z][A-Za-z0-9.-]{0,11}$/),
+    collateralSymbol: z.string().regex(/^[A-Za-z][A-Za-z0-9.-]{0,15}$/),
+    loanSymbol: z.string().regex(/^[A-Za-z][A-Za-z0-9.-]{0,15}$/),
     collateralValueUsd: z.number().finite().positive().max(1_000_000_000_000),
     debtValueUsd: z.number().finite().min(0).max(1_000_000_000_000),
+    marketId: z
+      .string()
+      .regex(/^0x[a-fA-F0-9]{64}$/)
+      .optional(),
+    marketAddress: z
+      .string()
+      .regex(/^0x[a-fA-F0-9]{40}$/)
+      .optional(),
+    collateralVaultAddress: z
+      .string()
+      .regex(/^0x[a-fA-F0-9]{40}$/)
+      .optional(),
+    collateralMarketId: z
+      .string()
+      .regex(/^(?:0|[1-9][0-9]*)$/)
+      .optional(),
+    loanMarketId: z
+      .string()
+      .regex(/^(?:0|[1-9][0-9]*)$/)
+      .optional(),
+    accountNumber: z
+      .string()
+      .regex(/^(?:0|[1-9][0-9]*)$/)
+      .optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((input, context) => {
+    const expectedChainId = expectedLendingChainId(input.protocolId);
+    if (input.chainId !== undefined && input.chainId !== expectedChainId) {
+      context.addIssue({
+        code: 'custom',
+        path: ['chainId'],
+        message: 'Chain does not match protocol',
+      });
+    }
+    if (input.chainId === undefined && expectedChainId !== 8453) {
+      context.addIssue({
+        code: 'custom',
+        path: ['chainId'],
+        message: 'A chain ID is required outside Base',
+      });
+    }
+    if (
+      (input.protocolId.startsWith('morpho-blue-') || input.protocolId === 'lista-moolah-bnb') &&
+      !input.marketId
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['marketId'],
+        message: 'Select or enter a market ID',
+      });
+    }
+    if (
+      (input.protocolId.startsWith('euler-v2-') ||
+        input.protocolId.startsWith('fluid-vault-t1-')) &&
+      !input.marketAddress
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['marketAddress'],
+        message: 'A market address is required',
+      });
+    }
+    if (
+      input.protocolId.startsWith('euler-v2-') &&
+      input.action === 'borrow' &&
+      !input.collateralVaultAddress
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['collateralVaultAddress'],
+        message: 'A collateral vault address is required for this borrow scenario',
+      });
+    }
+    if (input.protocolId.startsWith('fluid-vault-t1-') && input.action !== 'supply') {
+      context.addIssue({
+        code: 'custom',
+        path: ['action'],
+        message: 'Fluid supports supply-only scenarios',
+      });
+    }
+    if (
+      input.protocolId === 'dolomite-arbitrum' &&
+      (!input.collateralMarketId || !input.loanMarketId || input.accountNumber === undefined)
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['collateralMarketId'],
+        message: 'Dolomite needs both market IDs and an account number',
+      });
+    }
+  });
 const perps = z
   .object({
     protocolId: z.literal('hyperliquid-perps-mainnet'),
@@ -109,63 +249,27 @@ export async function createTelegramScenarioAssessment(raw: unknown) {
   let assessment: Record<string, unknown>;
   if (request.scenario === 'base_lending') {
     const input = request.input;
-    const riskParams = await fetchProtocolRiskParamsForId(input.protocolId);
-    if (riskParams.source !== 'on-chain') throw new Error('SCENARIO_SOURCE_UNAVAILABLE');
-    const collateral = riskParams.params.find(
-      (asset) =>
-        canonicalAaveRiskSymbol(asset.symbol) === canonicalAaveRiskSymbol(input.collateralSymbol)
-    );
-    const loan = riskParams.params.find(
-      (asset) => canonicalAaveRiskSymbol(asset.symbol) === canonicalAaveRiskSymbol(input.loanSymbol)
-    );
-    if (!collateral || !loan || !(collateral.maxLtv > 0 && collateral.liquidationThreshold > 0))
-      throw new Error('SCENARIO_MARKET_UNSUPPORTED');
-    const ltv = input.debtValueUsd / input.collateralValueUsd;
-    const liquidationLtv = 1 / collateral.liquidationThreshold;
-    let verdict: 'ALLOW' | 'CAUTION' | 'BLOCK' = 'ALLOW';
-    const reasons: string[] = [];
-    if (ltv >= liquidationLtv) {
-      verdict = 'BLOCK';
-      reasons.push(
-        'Caller-declared debt is at or above the current protocol liquidation threshold.'
-      );
-    } else if (ltv >= collateral.maxLtv * 0.9) {
-      verdict = 'CAUTION';
-      reasons.push('Caller-declared debt uses at least 90% of the protocol maximum LTV.');
-    } else {
-      reasons.push('Caller-declared LTV is below the reviewed protocol guard band.');
-    }
+    const chainId = input.chainId ?? 8453;
+    const { chainId: _declaredChainId, ...guardInput } = input;
+    const decision = BASE_LENDING_PROTOCOLS.has(input.protocolId as never)
+      ? await assessBaseLendingGuard(guardInput as Parameters<typeof assessBaseLendingGuard>[0])
+      : MONAD_LENDING_PROTOCOLS.has(input.protocolId as never)
+        ? await assessMonadLendingGuard(guardInput as Parameters<typeof assessMonadLendingGuard>[0])
+        : input.protocolId === 'hyperlend-core-hyperevm'
+          ? await assessHyperEvmLendingGuard(
+              guardInput as Parameters<typeof assessHyperEvmLendingGuard>[0]
+            )
+          : await assessMultichainEvmLendingGuard({ ...input, chainId } as Parameters<
+              typeof assessMultichainEvmLendingGuard
+            >[0]);
     assessment = {
-      schema: 'insight.telegram-base-lending-readonly-assessment.v1',
-      verdict,
-      evaluatedAt: new Date().toISOString(),
-      scope: {
-        chainId: 8453,
-        protocolId: input.protocolId,
-        transactionAuthority: 'none',
-        valuation: 'caller_declared_post_action_usd',
-        priceIntegrity: 'not_assessed',
-        positionSource: 'caller_declared_what_if',
-      },
-      market: {
-        collateralSymbol: input.collateralSymbol,
-        loanSymbol: input.loanSymbol,
-        maxLtv: collateral.maxLtv,
-        liquidationLtv,
-        parameterSource: 'live_on_chain_protocol_risk_parameters',
-      },
-      projected: {
-        collateralValueUsd: input.collateralValueUsd,
-        debtValueUsd: input.debtValueUsd,
-        ltv,
-        liquidationBufferPct: Math.max(0, (1 - ltv / liquidationLtv) * 100),
-        conservativeMaxDebtUsd: input.collateralValueUsd * collateral.maxLtv * 0.9,
-      },
-      reasons,
+      ...decision,
+      schema: 'insight.telegram-lending-readonly-assessment.v1',
+      scope: { ...decision.scope, chainId, protocolId: input.protocolId },
       limitations: [
         'No wallet or live position was read; USD values are user-declared. Token price integrity and depeg risk were not assessed.',
+        'Live protocol parameters and oracle checks are chain-specific; an unavailable or inconsistent source fails closed.',
       ],
-      next: { execution: 'not_performed' },
     };
   } else if (request.scenario === 'hyperliquid_perps') {
     const input = request.input;

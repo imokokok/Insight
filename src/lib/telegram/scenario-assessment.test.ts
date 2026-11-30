@@ -6,6 +6,7 @@ describe('Telegram read-only scenario contract', () => {
       TelegramScenarioInputSchema.safeParse({
         scenario: 'base_lending',
         input: {
+          chainId: 8453,
           protocolId: 'aave-v3-base',
           action: 'borrow',
           collateralSymbol: 'WETH',
