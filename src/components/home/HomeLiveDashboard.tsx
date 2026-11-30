@@ -2,10 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { z } from 'zod';
-
 import { calculateConsensusPrice } from '@/lib/analytics/consensusPrice';
-import { parseApiEnvelope } from '@/lib/api/client/responseValidation';
 import { oracleColors } from '@/lib/constants';
 import { DASHBOARD_ASSETS } from '@/lib/home/dashboardConstants';
 import type { DashboardPriceItem, ServerDashboardData } from '@/lib/home/dashboardData';
@@ -20,46 +17,78 @@ import { OracleHealthGrid } from './OracleHealthGrid';
 
 import type { AssetConsensusData } from './types';
 
-const PriceDataSchema: z.ZodType<PriceData> = z
-  .object({
-    symbol: z.string(),
-    price: z.number(),
-    timestamp: z.number(),
-    provider: z.nativeEnum(OracleProvider),
-    chain: z.nativeEnum(Blockchain).optional(),
-  })
-  .passthrough();
+const ORACLES = new Set<string>(Object.values(OracleProvider));
+const BLOCKCHAINS = new Set<string>(Object.values(Blockchain));
 
-const DashboardPriceItemSchema: z.ZodType<DashboardPriceItem> = z.object({
-  provider: z.string(),
-  symbol: z.string(),
-  price: PriceDataSchema.nullable(),
-  error: z.string().nullable(),
-});
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
 
-const OracleReputationSchema: z.ZodType<OracleReputation> = z.object({
-  provider: z.nativeEnum(OracleProvider),
-  overall_score: z.number(),
-  accuracy_score: z.number(),
-  uptime_percentage: z.number(),
-  avg_latency_ms: z.number(),
-  avg_deviation_pct: z.number(),
-  reliability_score: z.number(),
-  freshness_score: z.number(),
-  total_queries: z.number(),
-  failed_queries: z.number(),
-  supported_symbols_count: z.number(),
-  supported_chains_count: z.number(),
-  last_calculated_at: z.string().nullable(),
-});
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
 
-const ServerDashboardDataSchema: z.ZodType<ServerDashboardData> = z.object({
-  prices: z.array(DashboardPriceItemSchema),
-  fetchedAt: z.number(),
-  hasError: z.boolean(),
-  mainOracles: z.array(z.nativeEnum(OracleProvider)),
-  reputations: z.array(OracleReputationSchema),
-});
+function isDashboardPrice(value: unknown): value is PriceData {
+  return (
+    isRecord(value) &&
+    typeof value.symbol === 'string' &&
+    isFiniteNumber(value.price) &&
+    isFiniteNumber(value.timestamp) &&
+    typeof value.provider === 'string' &&
+    ORACLES.has(value.provider) &&
+    (value.chain === undefined || (typeof value.chain === 'string' && BLOCKCHAINS.has(value.chain)))
+  );
+}
+
+function isDashboardPriceItem(value: unknown): value is DashboardPriceItem {
+  return (
+    isRecord(value) &&
+    typeof value.provider === 'string' &&
+    typeof value.symbol === 'string' &&
+    (value.price === null || isDashboardPrice(value.price)) &&
+    (value.error === null || typeof value.error === 'string')
+  );
+}
+
+function isOracleReputation(value: unknown): value is OracleReputation {
+  return (
+    isRecord(value) &&
+    typeof value.provider === 'string' &&
+    ORACLES.has(value.provider) &&
+    [
+      'overall_score',
+      'accuracy_score',
+      'uptime_percentage',
+      'avg_latency_ms',
+      'avg_deviation_pct',
+      'reliability_score',
+      'freshness_score',
+      'total_queries',
+      'failed_queries',
+      'supported_symbols_count',
+      'supported_chains_count',
+    ].every((key) => isFiniteNumber(value[key])) &&
+    (value.last_calculated_at === null || typeof value.last_calculated_at === 'string')
+  );
+}
+
+function parseDashboardResponse(payload: unknown): ServerDashboardData | null {
+  if (!isRecord(payload) || payload.success !== true || !isRecord(payload.data)) return null;
+  const data = payload.data;
+  if (
+    !Array.isArray(data.prices) ||
+    !data.prices.every(isDashboardPriceItem) ||
+    !isFiniteNumber(data.fetchedAt) ||
+    typeof data.hasError !== 'boolean' ||
+    !Array.isArray(data.mainOracles) ||
+    !data.mainOracles.every((value) => typeof value === 'string' && ORACLES.has(value)) ||
+    !Array.isArray(data.reputations) ||
+    !data.reputations.every(isOracleReputation)
+  ) {
+    return null;
+  }
+  return data as unknown as ServerDashboardData;
+}
 
 type DashboardRefreshDiagnostic =
   | { kind: 'http'; status: number }
@@ -89,33 +118,13 @@ async function fetchDashboardSnapshot(signal?: AbortSignal): Promise<ServerDashb
     throw new DashboardRefreshFailure({ kind: 'invalid_json' });
   }
 
-  let payload;
-  try {
-    payload = parseApiEnvelope(responseBody, 'Dashboard response');
-  } catch {
+  if (!isRecord(responseBody) || typeof responseBody.success !== 'boolean') {
     throw new DashboardRefreshFailure({ kind: 'invalid_envelope' });
   }
-  if (!payload.success) throw new DashboardRefreshFailure({ kind: 'api_failure' });
-
-  const parsed = ServerDashboardDataSchema.safeParse(payload.data);
-  if (!parsed.success) {
-    const paths = [
-      ...new Set(
-        parsed.error.issues.map((issue) => {
-          const path = issue.path
-            .map((part) => {
-              if (typeof part === 'number') return '[]';
-              if (typeof part === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(part)) return part;
-              return '?';
-            })
-            .join('.');
-          return path || '<root>';
-        })
-      ),
-    ].slice(0, 12);
-    throw new DashboardRefreshFailure({ kind: 'invalid_data', paths });
-  }
-  return parsed.data;
+  if (!responseBody.success) throw new DashboardRefreshFailure({ kind: 'api_failure' });
+  const data = parseDashboardResponse(responseBody);
+  if (!data) throw new DashboardRefreshFailure({ kind: 'invalid_data', paths: ['dashboard'] });
+  return data;
 }
 
 function computeAssetData(results: DashboardPriceItem[], symbol: string): AssetConsensusData {
