@@ -1,4 +1,5 @@
-import { HomeLiveDashboard } from '@/components/home/HomeLiveDashboard';
+import { DeferredHomeLiveDashboard } from '@/components/home/DeferredHomeLiveDashboard';
+import { HomeLiveDashboardFallback } from '@/components/home/HomeDashboardShell';
 import { createEmptyDashboardData } from '@/lib/home/dashboardData';
 
 /**
@@ -9,5 +10,10 @@ import { createEmptyDashboardData } from '@/lib/home/dashboardData';
  * regeneration cannot fan out to upstream price providers.
  */
 export function DashboardDataFetcher() {
-  return <HomeLiveDashboard initialData={createEmptyDashboardData()} />;
+  return (
+    <DeferredHomeLiveDashboard
+      initialData={createEmptyDashboardData()}
+      fallback={<HomeLiveDashboardFallback />}
+    />
+  );
 }
