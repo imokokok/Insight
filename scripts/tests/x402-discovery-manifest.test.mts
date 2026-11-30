@@ -122,7 +122,6 @@ test('runtime resources are declared in the template and never duplicated', () =
 test('plan-priced resources retain their fixed amounts across route scopes', () => {
   const manifest = buildX402DiscoveryManifest(config);
   const plans = [
-    ['/api/v1/safety/oracle-watch-window', 'POST', '500000'],
     ['/api/v1/safety/position-lifecycle', 'POST', '100000'],
     ['/api/v1/oracle-config/snapshot', 'POST', '500000'],
   ] as const;

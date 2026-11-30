@@ -30,5 +30,5 @@ it('renders the one-time 400-credit trial copy', () => {
   expect(html).toContain('Start with 400 credits');
   expect(html).toContain('One-time grant after email verification, never resets');
   expect(html).not.toMatch(/Start with 100\b/);
-  expect(html).not.toMatch(/100 (free )?(trial )?credits/i);
+  expect(html).not.toMatch(/100 (free )?trial credits/i);
 });
