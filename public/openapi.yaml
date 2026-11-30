@@ -4976,6 +4976,46 @@ paths:
         '400': { $ref: '#/components/responses/ValidationError' }
         '503': { description: Published Insight attester is not available. }
 
+  /safety/prediction-guard/kalshi-attestation:
+    get:
+      operationId: attestKalshiGuardDecision
+      tags: [Safety]
+      summary: Get a signed, read-only Kalshi screening decision
+      description: >-
+        Assesses one Kalshi binary market using its public market quote,
+        lifecycle, fee, and settlement metadata, then returns the complete
+        result with an Insight EIP-712 signature valid for at most 60 seconds.
+        The signature binds the market ticker, selected side, verdict, and
+        assessment hash. It does not forecast an outcome, place or authorize
+        an order, or independently verify Kalshi settlement. A published
+        attester must be configured or the endpoint returns 503.
+      security:
+        - apiKey: []
+      parameters:
+        - {
+            name: protocolId,
+            in: query,
+            required: true,
+            schema: { type: string, enum: [kalshi-prediction-mainnet] },
+          }
+        - {
+            name: action,
+            in: query,
+            required: true,
+            schema: { type: string, enum: [buy_yes, buy_no] },
+          }
+        - {
+            name: marketTicker,
+            in: query,
+            required: true,
+            schema: { type: string, minLength: 1, maxLength: 256 },
+          }
+      responses:
+        '200':
+          { description: Signed complete screening decision and short-lived EIP-712 attestation. }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '503': { description: Published Insight attester is not available. }
+
   /polymarket/data/bls:
     get:
       operationId: getPolymarketBlsSeriesEvidence

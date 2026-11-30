@@ -2,16 +2,19 @@ import { NextResponse } from 'next/server';
 
 import { getWalletBalance } from '@/lib/billing/creditWallet';
 import { getEndpointCreditCost } from '@/lib/billing/productPricing';
-import {
-  PolymarketGuardInputSchema,
-  assessPolymarketGuard,
-} from '@/lib/prediction/polymarketGuard';
+import { KALSHI_GUARD_PROTOCOL_ID } from '@/lib/prediction/kalshi';
+import type { KalshiGuardResult } from '@/lib/prediction/kalshiGuard';
+import { attestKalshiGuardResult } from '@/lib/prediction/kalshiGuardAttestation';
 import { attestPolymarketGuardResult } from '@/lib/prediction/polymarketGuardAttestation';
 import { attestPolymarketMarketAssessment } from '@/lib/prediction/polymarketMarketAssessmentAttestation';
 import {
   PolymarketAssessmentInputSchema,
   assessPolymarketMarket,
 } from '@/lib/prediction/polymarketV2/market';
+import {
+  PredictionGuardInputSchema,
+  assessPredictionGuard,
+} from '@/lib/prediction/predictionGuard';
 import { createServiceRoleClient } from '@/lib/supabase/server';
 import {
   isTelegramServiceRequest,
@@ -42,11 +45,11 @@ export async function POST(request: Request) {
       { status: 400 }
     );
   }
-  const guardInput = PolymarketGuardInputSchema.safeParse(body.input);
+  const guardInput = PredictionGuardInputSchema.safeParse(body.input);
   const marketInput = PolymarketAssessmentInputSchema.safeParse(body.input);
   if (!guardInput.success && !marketInput.success) {
     return NextResponse.json(
-      { success: false, message: 'Invalid Polymarket assessment input' },
+      { success: false, message: 'Invalid prediction-market assessment input' },
       { status: 400 }
     );
   }
@@ -98,8 +101,11 @@ export async function POST(request: Request) {
   let verdict: string | null = null;
   try {
     if (guardInput.success) {
-      const guard = await assessPolymarketGuard(guardInput.data);
-      decision = await attestPolymarketGuardResult(guard);
+      const guard = await assessPredictionGuard(guardInput.data);
+      decision =
+        guard.protocolId === KALSHI_GUARD_PROTOCOL_ID
+          ? await attestKalshiGuardResult(guard as KalshiGuardResult)
+          : await attestPolymarketGuardResult(guard);
       verdict = guard.verdict;
     } else if (marketInput.success) {
       const assessment = await assessPolymarketMarket(marketInput.data);
@@ -134,7 +140,11 @@ export async function POST(request: Request) {
     p_request_id: requestId,
     p_meta: {
       channel: 'telegram',
-      product: 'polymarket_assessment',
+      product: guardInput.success
+        ? guardInput.data.protocolId === KALSHI_GUARD_PROTOCOL_ID
+          ? 'kalshi'
+          : 'polymarket_assessment'
+        : 'polymarket_assessment',
       ...(verdict ? { verdict } : {}),
       ...(marketInput.success
         ? { marketId: marketInput.data.marketId, outcome: marketInput.data.outcome }
