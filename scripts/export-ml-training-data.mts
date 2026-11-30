@@ -146,58 +146,72 @@ async function readTursoHourly(): Promise<Record<string, unknown>[]> {
 
 async function readTursoFine(): Promise<Record<string, unknown>[]> {
   const rows: Record<string, unknown>[] = [];
-  let cursor: { slotMs: number; provider: string; symbol: string; chainId: number } | null = null;
-  for (;;) {
-    const cursorClause = cursor ? 'AND (slot_ms, provider, symbol, chain_id) > (?, ?, ?, ?)' : '';
-    const result = await client.execute({
-      sql: `SELECT slot_ms, provider, symbol, chain_id, price_e8, deviation_e4,
-                   data_age_seconds, is_success
-            FROM price_snapshots WHERE slot_ms >= ? AND slot_ms <= ?
-              AND is_success = 1 ${cursorClause}
-            ORDER BY slot_ms, provider, symbol, chain_id LIMIT ?`,
-      args: cursor
-        ? [
-            cutoffMs,
-            now.getTime(),
-            cursor.slotMs,
-            cursor.provider,
-            cursor.symbol,
-            cursor.chainId,
-            PAGE_SIZE,
-          ]
-        : [cutoffMs, now.getTime(), PAGE_SIZE],
-    });
-    const page = result.rows as unknown as Record<string, unknown>[];
-    for (const raw of page) {
-      rows.push({
-        snapshot_ts: new Date(Number(raw.slot_ms)).toISOString(),
-        provider: raw.provider,
-        symbol: raw.symbol,
-        chain_id: Number(raw.chain_id),
-        price: Number(raw.price_e8) / 1e8,
-        deviation_pct: raw.deviation_e4 == null ? null : Number(raw.deviation_e4) / 1e4,
-        data_age_seconds: raw.data_age_seconds == null ? null : Number(raw.data_age_seconds),
-        is_success: Number(raw.is_success) === 1,
-        id: Number(raw.slot_ms),
+  const endExclusiveMs = now.getTime() + 1;
+  const windowMs = 24 * 60 * 60 * 1000;
+
+  // Keep every keyset page inside a one-day range. Turso otherwise has to
+  // revisit a much larger historical range as pages advance, consuming a
+  // large share of the free daily row-read budget for this unchanged window.
+  for (let windowStartMs = cutoffMs; windowStartMs < endExclusiveMs; ) {
+    const windowEndMs = Math.min(windowStartMs + windowMs, endExclusiveMs);
+    let cursor: { slotMs: number; provider: string; symbol: string; chainId: number } | null = null;
+
+    for (;;) {
+      const cursorClause = cursor
+        ? 'AND (slot_ms, provider, symbol, chain_id) > (?, ?, ?, ?)'
+        : '';
+      const result = await client.execute({
+        sql: `SELECT slot_ms, provider, symbol, chain_id, price_e8, deviation_e4,
+                     data_age_seconds, is_success
+              FROM price_snapshots WHERE slot_ms >= ? AND slot_ms < ?
+                AND is_success = 1 ${cursorClause}
+              ORDER BY slot_ms, provider, symbol, chain_id LIMIT ?`,
+        args: cursor
+          ? [
+              windowStartMs,
+              windowEndMs,
+              cursor.slotMs,
+              cursor.provider,
+              cursor.symbol,
+              cursor.chainId,
+              PAGE_SIZE,
+            ]
+          : [windowStartMs, windowEndMs, PAGE_SIZE],
       });
+      const page = result.rows as unknown as Record<string, unknown>[];
+      for (const raw of page) {
+        rows.push({
+          snapshot_ts: new Date(Number(raw.slot_ms)).toISOString(),
+          provider: raw.provider,
+          symbol: raw.symbol,
+          chain_id: Number(raw.chain_id),
+          price: Number(raw.price_e8) / 1e8,
+          deviation_pct: raw.deviation_e4 == null ? null : Number(raw.deviation_e4) / 1e4,
+          data_age_seconds: raw.data_age_seconds == null ? null : Number(raw.data_age_seconds),
+          is_success: Number(raw.is_success) === 1,
+          id: Number(raw.slot_ms),
+        });
+      }
+      if (page.length < PAGE_SIZE) break;
+      const last = page.at(-1);
+      if (
+        !last ||
+        !Number.isSafeInteger(last.slot_ms) ||
+        typeof last.provider !== 'string' ||
+        typeof last.symbol !== 'string' ||
+        !Number.isSafeInteger(last.chain_id)
+      ) {
+        throw new Error('Invalid Turso 15-minute snapshot cursor');
+      }
+      cursor = {
+        slotMs: Number(last.slot_ms),
+        provider: last.provider,
+        symbol: last.symbol,
+        chainId: Number(last.chain_id),
+      };
     }
-    if (result.rows.length < PAGE_SIZE) break;
-    const last = page.at(-1);
-    if (
-      !last ||
-      !Number.isSafeInteger(last.slot_ms) ||
-      typeof last.provider !== 'string' ||
-      typeof last.symbol !== 'string' ||
-      !Number.isSafeInteger(last.chain_id)
-    ) {
-      throw new Error('Invalid Turso 15-minute snapshot cursor');
-    }
-    cursor = {
-      slotMs: Number(last.slot_ms),
-      provider: last.provider,
-      symbol: last.symbol,
-      chainId: Number(last.chain_id),
-    };
+
+    windowStartMs = windowEndMs;
   }
   return rows;
 }
