@@ -150,6 +150,7 @@
     "@coinbase/cdp-sdk": "1.62.0",
     "@libsql/client": "^0.18.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "@neondatabase/serverless": "^1.2.2",
     "@noble/curves": "^1.9.7",
     "@noble/hashes": "^1.8.0",
     "@redstone-finance/protocol": "1.0.0",

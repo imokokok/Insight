@@ -12,6 +12,7 @@ import { ensureTursoPriceSchema } from '@/lib/turso/price/schema';
 import { createLogger } from '@/lib/utils/logger';
 
 import { KRAKEN_CANDLE_INTERVAL_SECONDS, KRAKEN_CANDLE_VENUE } from './krakenCandles';
+import { getNeonSettlementSql, toPgPlaceholders } from './neonClient';
 import {
   SettlementEvidencePayloadSchema,
   type SettlementCandle,
@@ -68,6 +69,29 @@ function mapWatchRow(row: RawWatchRow): SettlementMarketWatchRow {
   };
 }
 
+type SettlementWriteStatement = { sql: string; args: (string | number | null)[] };
+
+/**
+ * Best-effort write to Neon. Returns true when Neon handled the statements
+ * (single write path). When Neon is unconfigured or the write throws, the
+ * caller falls back to Turso so a Neon outage never drops a settlement row.
+ */
+async function tryNeonSettlementWrite(statements: SettlementWriteStatement[]): Promise<boolean> {
+  const neonSql = getNeonSettlementSql();
+  if (!neonSql) return false;
+  try {
+    for (const statement of statements) {
+      await neonSql.query(toPgPlaceholders(statement.sql), statement.args);
+    }
+    return true;
+  } catch (error) {
+    logger.warn('Neon settlement write failed; falling back to Turso', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return false;
+  }
+}
+
 export async function ensureSettlementEvidenceSchema(): Promise<void> {
   const client = getTursoPriceClient();
   await ensureTursoPriceSchema(client);
@@ -75,10 +99,8 @@ export async function ensureSettlementEvidenceSchema(): Promise<void> {
 
 export async function upsertWatchMarkets(rows: SettlementMarketWatchRow[]): Promise<number> {
   if (rows.length === 0) return 0;
-  const client = getTursoPriceClient();
-  await ensureTursoPriceSchema(client);
   // first_seen_ms is preserved across updates by referencing the existing row.
-  const statements = rows.map((row) => ({
+  const statements: SettlementWriteStatement[] = rows.map((row) => ({
     sql: `INSERT INTO settlement_market_watch (
             market_slug, gamma_id, question, asset, window_seconds,
             window_start_ms, window_end_ms, settlement_venue, resolution_source_url,
@@ -114,6 +136,9 @@ export async function upsertWatchMarkets(rows: SettlementMarketWatchRow[]): Prom
       row.updatedAtMs,
     ],
   }));
+  if (await tryNeonSettlementWrite(statements)) return rows.length;
+  const client = getTursoPriceClient();
+  await ensureTursoPriceSchema(client);
   await client.batch(statements, 'write');
   return rows.length;
 }
@@ -159,9 +184,7 @@ export async function upsertSettlementCandles({
   nowMs,
 }: UpsertCandlesInput): Promise<number> {
   if (candles.length === 0) return 0;
-  const client = getTursoPriceClient();
-  await ensureTursoPriceSchema(client);
-  const statements = candles.map((candle) => ({
+  const statements: SettlementWriteStatement[] = candles.map((candle) => ({
     sql: `INSERT INTO settlement_window_candles (
             market_slug, venue, interval_seconds, bucket_ts,
             open, high, low, close, volume,
@@ -183,6 +206,9 @@ export async function upsertSettlementCandles({
       nowMs,
     ],
   }));
+  if (await tryNeonSettlementWrite(statements)) return statements.length;
+  const client = getTursoPriceClient();
+  await ensureTursoPriceSchema(client);
   await client.batch(statements, 'write');
   return statements.length;
 }
@@ -299,9 +325,7 @@ export async function upsertEvidencePack({
   grade,
   nowMs,
 }: PersistEvidencePackInput): Promise<void> {
-  const client = getTursoPriceClient();
-  await ensureTursoPriceSchema(client);
-  await client.execute({
+  const statement: SettlementWriteStatement = {
     sql: `INSERT INTO settlement_evidence_packs (
             market_slug, schema_version, canonical_payload, payload_hash,
             uid, attester, signature, grade, created_at_ms
@@ -326,7 +350,11 @@ export async function upsertEvidencePack({
       grade,
       nowMs,
     ],
-  });
+  };
+  if (await tryNeonSettlementWrite([statement])) return;
+  const client = getTursoPriceClient();
+  await ensureTursoPriceSchema(client);
+  await client.execute(statement);
 }
 
 function mapStoredPack(row: Record<string, unknown>): SettlementEvidencePack & {

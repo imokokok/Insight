@@ -137,6 +137,9 @@ jobs:
       # Settlement-evidence signing is optional: without the key, packs are
       # persisted unsigned and the collection run still succeeds.
       ATTESTATION_SIGNER_PRIVATE_KEY: ${{ secrets.ATTESTATION_SIGNER_PRIVATE_KEY }}
+      # Settlement writes target Neon (Postgres) when configured; without the
+      # connection string the collector falls back to Turso unchanged.
+      NEON_SETTLEMENT_DATABASE_URL: ${{ secrets.NEON_SETTLEMENT_DATABASE_URL }}
       POLYMARKET_GAMMA_BASE_URL: ${{ vars.POLYMARKET_GAMMA_BASE_URL || '' }}
       # Optional webhook (Slack-compatible `{ text }`) pinged when a graded
       # window resolves against Insight's independent verdict. Delivery is
