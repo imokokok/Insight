@@ -107,6 +107,7 @@ jobs:
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          ML_TRAINING_LOOKBACK_WEEKS: ${{ inputs.lookback_weeks || '8' }}
           ML_TRAINING_DATA_DIR: .ml-training-data
           ML_TRAINING_STATE_PATH: .ml-training-state/state.json
         run: |
