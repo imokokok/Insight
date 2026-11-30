@@ -178,9 +178,11 @@ jobs:
         if: steps.model-diff.outputs.changed == 'true'
         env:
           # Full-repository checks include a memory-heavy Prettier scan. Keep
-          # this infrequent model-promotion path within the hosted runner's
-          # memory budget while preserving every validation check.
+          # the scan below Node's default heap ceiling while keeping the
+          # infrequent model-promotion validation within the hosted runner's
+          # memory budget. Every validation check remains enabled.
           CHECKS_PARALLEL_LIMIT: '1'
+          NODE_OPTIONS: --max-old-space-size=6144
           NEXT_PUBLIC_SUPABASE_URL: https://example.supabase.co
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-anon-key
           SUPABASE_SERVICE_ROLE_KEY: ci-service-role-key
