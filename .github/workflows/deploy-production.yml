@@ -187,6 +187,7 @@ jobs:
           JUPITER_API_KEY: ${{ secrets.JUPITER_API_KEY }}
           JWT_SECRET: ${{ secrets.JWT_SECRET }}
           MPP_SECRET_KEY: ${{ secrets.MPP_SECRET_KEY }}
+          NEON_SETTLEMENT_DATABASE_URL: ${{ secrets.NEON_SETTLEMENT_DATABASE_URL }}
           NOWPAYMENTS_API_KEY: ${{ secrets.NOWPAYMENTS_API_KEY }}
           NOWPAYMENTS_IPN_SECRET: ${{ secrets.NOWPAYMENTS_IPN_SECRET }}
           OPENFDA_API_KEY: ${{ secrets.OPENFDA_API_KEY }}
