@@ -10,7 +10,11 @@ import {
 import { mapWithConcurrency } from '@/lib/utils/concurrency';
 import { createLogger } from '@/lib/utils/logger';
 
-import { ORACLE_WATCH_HISTORY_UNIVERSE, type OracleWatchTarget } from './oracleWatchUniverse';
+import {
+  ORACLE_WATCH_GLOBAL_HISTORY_SYMBOLS,
+  ORACLE_WATCH_HISTORY_UNIVERSE,
+  type OracleWatchTarget,
+} from './oracleWatchUniverse';
 
 const logger = createLogger('oracle-watch-collector');
 
@@ -35,27 +39,6 @@ export interface OracleWatchCollectionSummary {
   providerCoverage: OracleWatchProviderCoverage[];
 }
 
-/** Chain-agnostic symbols: one global cross-oracle view each. Kept curated to
- *  bound upstream provider-fetch cost at the hourly cadence. */
-const GLOBAL_TARGET_SYMBOLS = [
-  'BTC',
-  'ETH',
-  'SOL',
-  'BNB',
-  'XRP',
-  'ADA',
-  'AVAX',
-  'ARB',
-  'OP',
-  'LINK',
-  'UNI',
-  'AAVE',
-  'MATIC',
-  'USDC',
-  'USDT',
-  'DAI',
-] as const;
-
 /**
  * Every target the collector evaluates on each pass: the global spine PLUS the
  * per-chain pairs `/history` promises a curve for.
@@ -65,7 +48,7 @@ const GLOBAL_TARGET_SYMBOLS = [
  * which is a different question when one chain's feed is the broken one.
  */
 export const ORACLE_WATCH_TARGETS: OracleWatchTarget[] = [
-  ...GLOBAL_TARGET_SYMBOLS.map((symbol) => ({ symbol })),
+  ...ORACLE_WATCH_GLOBAL_HISTORY_SYMBOLS.map((symbol) => ({ symbol })),
   ...ORACLE_WATCH_HISTORY_UNIVERSE.map((t) => ({ symbol: t.symbol, chain: t.chain })),
 ];
 

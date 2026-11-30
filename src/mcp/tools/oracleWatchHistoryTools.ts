@@ -3,6 +3,7 @@ import type { OracleWatchInterval } from '@/lib/api/services/oracleWatchTrendSer
 import {
   HISTORY_UNIVERSE_NOTE,
   hasAnyHistoryCoverage,
+  hasPerChainHistoryCoverage,
   isInHistoryUniverse,
 } from '@/lib/reports/oracleWatchUniverse';
 
@@ -36,8 +37,7 @@ function shortStamp(iso: string): string {
  */
 export const oracleWatchHistoryTool: McpToolDefinition<typeof OracleWatchHistoryInputSchema> = {
   name: 'oracle_watch_history',
-  description:
-    'Retrospective Oracle Watch trend for an asset: verdict stability, degraded-time ratio, worst deviation and mean credibility over the last N days, plus the recent series. Use it to judge whether a feed has been dependable, not just whether it is healthy this instant. History is guaranteed only for the committed universe (ETH/BTC/USDC/USDT x ethereum/arbitrum/base); other pairs return a live point signal from oracle_watch but no curve.',
+  description: `Retrospective Oracle Watch trend for an asset: verdict stability, degraded-time ratio, worst deviation and mean credibility over the last N days, plus the recent series. Use it to judge whether a feed has been dependable, not just whether it is healthy this instant. ${HISTORY_UNIVERSE_NOTE}`,
   parameters: OracleWatchHistoryInputSchema,
   handler: async (args) => {
     const result = await getOracleWatchHistory({
@@ -66,9 +66,11 @@ export const oracleWatchHistoryTool: McpToolDefinition<typeof OracleWatchHistory
       } else {
         lines.push(
           `- This pair is OUTSIDE the committed history universe. ${HISTORY_UNIVERSE_NOTE}`,
-          hasAnyHistoryCoverage(result.symbol)
+          hasPerChainHistoryCoverage(result.symbol)
             ? `- ${result.symbol} IS covered on other chains — try passing one of them as \`chain\`.`
-            : `- ${result.symbol} has no per-chain history at all; only the global point signal is available.`
+            : hasAnyHistoryCoverage(result.symbol)
+              ? `- ${result.symbol} has global history only; omit the chain parameter to query it.`
+              : `- ${result.symbol} has no per-chain history at all; only the live point signal is available.`
         );
       }
       lines.push('- Use `oracle_watch` for the live point signal, which is unaffected.');

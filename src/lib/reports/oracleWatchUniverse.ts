@@ -1,6 +1,7 @@
 /**
- * @fileoverview The Oracle Watch history universe — the (symbol, chain) pairs
- * `/oracle-watch/history` GUARANTEES a retrospective curve for.
+ * @fileoverview The Oracle Watch history universe — the global and
+ * (symbol, chain) targets `/oracle-watch/history` GUARANTEES a retrospective
+ * curve for.
  *
  * Why this file exists: Oracle Watch is positioned as an "always-on" layer, but
  * the collector historically ran a fixed list of 16 GLOBAL symbols with no
@@ -9,13 +10,13 @@
  * answer a dependent agent must never be handed by accident.
  *
  * The fix is not to cover every market (upstream cost scales with the target
- * list at a 30-minute cadence). It is to publish an explicit, narrow promise
+ * list at an hourly cadence). It is to publish an explicit, narrow promise
  * and then keep it: these pairs have history, everything else is a point-in-
  * time signal only. A documented boundary is more trustworthy than an
  * undocumented gap.
  *
- * Adding a pair here is a commitment: the collector will start writing rows for
- * it every 30 minutes, and `/history` will claim coverage. Remove one only when
+ * Adding a target here is a commitment: the collector will start writing rows
+ * for it every hour, and `/history` will claim coverage. Remove one only when
  * its feeds are gone, not because a query returned empty once.
  */
 
@@ -31,12 +32,38 @@ export const ORACLE_WATCH_HISTORY_CHAINS = ['ethereum', 'arbitrum', 'base'] as c
 export type OracleWatchHistoryChain = (typeof ORACLE_WATCH_HISTORY_CHAINS)[number];
 
 /**
+ * Global history targets. Each produces one cross-provider health evaluation
+ * per hourly collector pass. PAXG/XAUT add tokenized-gold RWA coverage without
+ * multiplying the collector across every chain deployment.
+ */
+export const ORACLE_WATCH_GLOBAL_HISTORY_SYMBOLS = [
+  'BTC',
+  'ETH',
+  'SOL',
+  'BNB',
+  'XRP',
+  'ADA',
+  'AVAX',
+  'ARB',
+  'OP',
+  'LINK',
+  'UNI',
+  'AAVE',
+  'MATIC',
+  'USDC',
+  'USDT',
+  'DAI',
+  'PAXG',
+  'XAUT',
+] as const;
+
+/**
  * The committed per-chain universe: majors + stablecoins across the chains the
  * collector actually has feeds for.
  *
  * Deliberately small. Each entry costs one full cross-oracle evaluation every
- * 30 minutes, forever — 12 entries is ~576 rows/day, negligible; 200 would not
- * be, and would also mean most rows describe feeds nobody depends on.
+ * hour — 12 entries is ~288 rows/day, negligible; 200 would not be, and would
+ * also mean most rows describe feeds nobody depends on.
  */
 export const ORACLE_WATCH_HISTORY_UNIVERSE: ReadonlyArray<{
   symbol: string;
@@ -71,20 +98,38 @@ export const ORACLE_WATCH_HISTORY_UNIVERSE: ReadonlyArray<{
 export function isInHistoryUniverse(symbol: string, chain?: string | null): boolean {
   const s = symbol.toUpperCase();
   const c = chain?.toLowerCase() ?? null;
-  return ORACLE_WATCH_HISTORY_UNIVERSE.some((t) => t.symbol === s && (c === null || t.chain === c));
+  if (c === null) {
+    return (
+      ORACLE_WATCH_GLOBAL_HISTORY_SYMBOLS.includes(
+        s as (typeof ORACLE_WATCH_GLOBAL_HISTORY_SYMBOLS)[number]
+      ) || ORACLE_WATCH_HISTORY_UNIVERSE.some((t) => t.symbol === s)
+    );
+  }
+  return ORACLE_WATCH_HISTORY_UNIVERSE.some((t) => t.symbol === s && t.chain === c);
 }
 
 /**
- * True when the symbol is one we publish history for on ANY chain. Used to
- * distinguish "we cover this asset but not on that chain" from "we have never
- * heard of this asset" — different remediations for a dependent agent.
+ * True when the symbol has any committed history, global or chain-specific.
+ * Used to distinguish "we cover this asset, but not at this scope" from "we
+ * have never collected it" — different remediations for a dependent agent.
  */
 export function hasAnyHistoryCoverage(symbol: string): boolean {
+  const s = symbol.toUpperCase();
+  return (
+    ORACLE_WATCH_GLOBAL_HISTORY_SYMBOLS.includes(
+      s as (typeof ORACLE_WATCH_GLOBAL_HISTORY_SYMBOLS)[number]
+    ) || ORACLE_WATCH_HISTORY_UNIVERSE.some((t) => t.symbol === s)
+  );
+}
+
+/** True only for targets with chain-specific history rows. */
+export function hasPerChainHistoryCoverage(symbol: string): boolean {
   const s = symbol.toUpperCase();
   return ORACLE_WATCH_HISTORY_UNIVERSE.some((t) => t.symbol === s);
 }
 
 /** Human-readable statement of the promise, for API meta + MCP output. */
 export const HISTORY_UNIVERSE_NOTE =
-  'History is guaranteed for the committed universe (ETH/BTC/USDC/USDT × ethereum/arbitrum/base). ' +
-  'Other pairs still return a live point signal from oracle_watch, but no retrospective curve.';
+  `Global history is guaranteed for ${ORACLE_WATCH_GLOBAL_HISTORY_SYMBOLS.join(', ')}; ` +
+  'chain-specific history is guaranteed for ETH/BTC/USDC/USDT on ethereum/arbitrum/base. ' +
+  'PAXG and XAUT have global-only history. Other pairs still return a live point signal from oracle_watch, but no retrospective curve.';
