@@ -54,8 +54,10 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ml-training-state
-          key: ml-training-state-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: ml-training-state-
+          # v2 deliberately starts a fresh bounded-history watermark after
+          # earlier runs could advance it before candidate publication.
+          key: ml-training-state-v2-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ml-training-state-v2-
 
       - name: Verify required secrets
         env:
@@ -150,13 +152,6 @@ jobs:
             exit "$gate_status"
           fi
 
-      - name: Save the processed source watermark
-        if: steps.train.outputs.has_new_data == 'true' && steps.gate.conclusion == 'success'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .ml-training-state
-          key: ml-training-state-${{ github.run_id }}-${{ github.run_attempt }}
-
       # Oracle Watch's dependency-free runner contains the statically imported
       # model. Rebuild it only when training changed the model so scheduled
       # inference never lags behind the deployed application model.
@@ -207,7 +202,22 @@ jobs:
         run: npm run test:e2e -- --project=chromium
 
       - name: Publish the verified model as a pull request
+        id: publish
         if: steps.model-diff.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: npm run publish:automation-pr -- ml-model
+
+      # Declined/no-op candidates have completed processing, so advance their
+      # watermark. A promoted candidate advances it only after its model and
+      # bundles pass validation, browser smoke, and PR publication.
+      - name: Save the processed source watermark
+        if: >-
+          steps.train.outputs.has_new_data == 'true' &&
+          (steps.gate.outputs.promote == 'false' ||
+           steps.model-diff.outputs.changed == 'false' ||
+           steps.publish.outcome == 'success')
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ml-training-state
+          key: ml-training-state-v2-${{ github.run_id }}-${{ github.run_attempt }}
