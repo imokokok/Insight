@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -34,6 +35,7 @@ from ml.train import (
     select_operating_thresholds,
     split_validation_windows,
     train_horizon,
+    write_processed_watermark,
     walk_forward_folds,
 )
 
@@ -116,6 +118,33 @@ class LabelSemanticsTest(unittest.TestCase):
 
 
 class FeatureSemanticsTest(unittest.TestCase):
+    def test_processed_watermark_is_written_atomically_with_processing_time(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "state" / "watermark.json"
+            with patch("ml.train.WATERMARK_PATH", str(path)):
+                write_processed_watermark("a" * 64)
+
+            state = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(state["watermark"], "a" * 64)
+            self.assertIsInstance(state["processedAt"], str)
+            self.assertNotIn("trainedAt", state)
+            self.assertFalse(Path(f"{path}.tmp").exists())
+
+    def test_processed_watermark_replace_failure_preserves_previous_state(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "state" / "watermark.json"
+            path.parent.mkdir()
+            previous = {"watermark": "b" * 64, "processedAt": "2026-01-01T00:00:00+00:00"}
+            path.write_text(json.dumps(previous), encoding="utf-8")
+            with patch("ml.train.WATERMARK_PATH", str(path)), patch(
+                "ml.train.os.replace", side_effect=OSError("simulated replace failure")
+            ):
+                with self.assertRaises(OSError):
+                    write_processed_watermark("a" * 64)
+
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8")), previous)
+            self.assertFalse(Path(f"{path}.tmp").exists())
+
     def test_snapshot_merge_uses_primary_supabase_for_duplicate_natural_key(self):
         key = {
             "snapshot_hour": pd.Timestamp("2026-11-20T12:00:00Z"),
