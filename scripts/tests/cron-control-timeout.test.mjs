@@ -68,7 +68,7 @@ test('native fallback skips while a recent primary dispatch is in flight', async
     globalThis.fetch = async (input) => {
       const url = new URL(String(input));
       requests.push(url);
-      if (url.searchParams.get('status') === 'eq.succeeded') {
+      if (url.searchParams.get('status') === 'in.(succeeded,failed)') {
         return new Response('[]', { status: 200 });
       }
       return new Response('[{"id":"primary-run"}]', { status: 200 });
@@ -80,6 +80,51 @@ test('native fallback skips while a recent primary dispatch is in flight', async
     assert.equal(await readFile(process.env.GITHUB_OUTPUT, 'utf8'), 'should_run=false\n');
     assert.equal(requests.length, 2);
     assert.equal(requests[1].searchParams.get('status'), 'in.(dispatching,running)');
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const key of keys) {
+      const value = saved.get(key);
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+test('native fallback skips after a recent primary failure instead of repeating it', async () => {
+  const keys = [
+    'SUPABASE_URL',
+    'SUPABASE_SERVICE_ROLE_KEY',
+    'CRON_WORKFLOW',
+    'GITHUB_EVENT_NAME',
+    'FALLBACK_MAX_AGE_MINUTES',
+    'GITHUB_OUTPUT',
+  ];
+  const saved = new Map(keys.map((key) => [key, process.env[key]]));
+  const originalFetch = globalThis.fetch;
+  const outputDir = await mkdtemp(join(tmpdir(), 'cron-control-failed-primary-'));
+
+  try {
+    Object.assign(process.env, {
+      SUPABASE_URL: 'https://project.supabase.co',
+      SUPABASE_SERVICE_ROLE_KEY: 'test-service-key',
+      CRON_WORKFLOW: 'monad-dex-market.yml',
+      GITHUB_EVENT_NAME: 'schedule',
+      FALLBACK_MAX_AGE_MINUTES: '25',
+      GITHUB_OUTPUT: join(outputDir, 'output'),
+    });
+
+    const requests = [];
+    globalThis.fetch = async (input) => {
+      requests.push(new URL(String(input)));
+      return new Response('[{"status":"failed"}]', { status: 200 });
+    };
+
+    const { guard } = await import(`../cron-control.mjs?failed-primary=${Date.now()}`);
+    await guard();
+
+    assert.equal(await readFile(process.env.GITHUB_OUTPUT, 'utf8'), 'should_run=false\n');
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].searchParams.get('status'), 'in.(succeeded,failed)');
   } finally {
     globalThis.fetch = originalFetch;
     for (const key of keys) {
