@@ -19,23 +19,28 @@ env:
   # sessions, one_time_tokens, scim_users): low recovery value, security-
   # sensitive. Rebuildable telemetry (rate_limits, caches, cron ledgers) is
   # excluded too.
-  SUPABASE_ASSET_TABLES: >-
+  # Money path, identity, registries, and projection control: small, high
+  # recovery value, dumped daily.
+  SUPABASE_DAILY_TABLES: >-
     --table=x402_settlements
     --table=credit_ledger
     --table=api_keys
-    --table=api_key_usage
     --table=users
     --table=subscriptions
     --table=oracle_feeds
+    --table=turso_price_slot_receipts
+    --table=schema_migrations
+  # Audit/telemetry: append-only and larger (oracle_watch_checks holds 180d,
+  # api_key_usage 90d), dumped weekly (Sunday) to cut monthly egress.
+  SUPABASE_WEEKLY_TABLES: >-
+    --table=api_key_usage
     --table=pre_trade_checks
     --table=execution_receipts
-    --table=turso_price_slot_receipts
     --table=oracle_watch_checks
     --table=oracle_reputation
     --table=reputation_history
     --table=protocol_asset_risk_params
     --table=protocol_metrics
-    --table=schema_migrations
 jobs:
   dump:
     runs-on: ubuntu-24.04
@@ -51,6 +56,15 @@ jobs:
           set -euo pipefail
           BACKUP_DATE=$(date -u +%Y%m%d)
           BACKUP_FILE="/backup/supabase-assets-${BACKUP_DATE}.sql"
+          TABLES="${SUPABASE_DAILY_TABLES}"
+          # Full dump on Sundays (UTC) and on manual dispatch; money/registry
+          # tables only otherwise. This trims ~6/7 of the audit-table egress.
+          if [ "$(date -u +%u)" = "7" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TABLES="${SUPABASE_DAILY_TABLES} ${SUPABASE_WEEKLY_TABLES}"
+            echo "scope=full"
+          else
+            echo "scope=daily"
+          fi
           mkdir -p backup
           dump_succeeded=false
           for attempt in 1 2 3 4 5; do
@@ -62,7 +76,7 @@ jobs:
               pg_dump \
                 "postgresql://${SUPABASE_DB_USER}@${SUPABASE_DB_HOST}:5432/postgres" \
                 --no-owner --no-privileges \
-                ${SUPABASE_ASSET_TABLES} \
+                ${TABLES} \
                 --file "$BACKUP_FILE"; then
               dump_succeeded=true
               break
