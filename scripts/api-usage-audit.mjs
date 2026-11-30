@@ -155,7 +155,6 @@ async function main() {
   } else {
     console.log('  (no checks in window)');
   }
-
 }
 
 main().catch((e) => {
