@@ -12,7 +12,7 @@ import { ensureTursoPriceSchema } from '@/lib/turso/price/schema';
 import { createLogger } from '@/lib/utils/logger';
 
 import { KRAKEN_CANDLE_INTERVAL_SECONDS, KRAKEN_CANDLE_VENUE } from './krakenCandles';
-import { getNeonSettlementSql, toPgPlaceholders } from './neonClient';
+import { getNeonSettlementReadSql, getNeonSettlementSql, toPgPlaceholders } from './neonClient';
 import {
   SettlementEvidencePayloadSchema,
   type SettlementCandle,
@@ -92,6 +92,28 @@ async function tryNeonSettlementWrite(statements: SettlementWriteStatement[]): P
   }
 }
 
+type SettlementReadArgs = (string | number | null)[];
+
+/**
+ * Read settlement-table rows from Neon when the read migration flag is on,
+ * otherwise from Turso. Returns raw row objects either way so the mapping
+ * helpers stay backend-agnostic. Only the three settlement tables are routed
+ * here — the raw price stream (`price_snapshots`) stays on Turso.
+ */
+async function readSettlementRows(
+  sql: string,
+  args: SettlementReadArgs
+): Promise<Record<string, unknown>[]> {
+  const neonSql = getNeonSettlementReadSql();
+  if (neonSql) {
+    return (await neonSql.query(toPgPlaceholders(sql), args)) as Record<string, unknown>[];
+  }
+  const client = getTursoPriceClient();
+  await ensureTursoPriceSchema(client);
+  const result = await client.execute({ sql, args });
+  return result.rows as unknown as Record<string, unknown>[];
+}
+
 export async function ensureSettlementEvidenceSchema(): Promise<void> {
   const client = getTursoPriceClient();
   await ensureTursoPriceSchema(client);
@@ -149,25 +171,21 @@ export async function listRecentlySettledWatchMarkets(
   nowMs: number,
   lookbackMs: number
 ): Promise<SettlementMarketWatchRow[]> {
-  const client = getTursoPriceClient();
-  await ensureTursoPriceSchema(client);
-  const result = await client.execute({
-    sql: `SELECT * FROM settlement_market_watch
+  const rows = await readSettlementRows(
+    `SELECT * FROM settlement_market_watch
           WHERE window_end_ms >= ? AND window_end_ms <= ?
           ORDER BY window_end_ms ASC`,
-    args: [nowMs - lookbackMs, nowMs],
-  });
-  return result.rows.map((row) => mapWatchRow(row as unknown as RawWatchRow));
+    [nowMs - lookbackMs, nowMs]
+  );
+  return rows.map((row) => mapWatchRow(row as unknown as RawWatchRow));
 }
 
 export async function getWatchMarket(slug: string): Promise<SettlementMarketWatchRow | null> {
-  const client = getTursoPriceClient();
-  await ensureTursoPriceSchema(client);
-  const result = await client.execute({
-    sql: 'SELECT * FROM settlement_market_watch WHERE market_slug = ?',
-    args: [slug],
-  });
-  return result.rows.length > 0 ? mapWatchRow(result.rows[0] as unknown as RawWatchRow) : null;
+  const rows = await readSettlementRows(
+    'SELECT * FROM settlement_market_watch WHERE market_slug = ?',
+    [slug]
+  );
+  return rows.length > 0 ? mapWatchRow(rows[0] as unknown as RawWatchRow) : null;
 }
 
 export interface UpsertCandlesInput {
@@ -218,17 +236,15 @@ export async function getSettlementCandles(
   venue: string = KRAKEN_CANDLE_VENUE,
   intervalSeconds: number = KRAKEN_CANDLE_INTERVAL_SECONDS
 ): Promise<SettlementCandle[]> {
-  const client = getTursoPriceClient();
-  await ensureTursoPriceSchema(client);
-  const result = await client.execute({
-    sql: `SELECT bucket_ts, open, high, low, close, volume
+  const rows = await readSettlementRows(
+    `SELECT bucket_ts, open, high, low, close, volume
           FROM settlement_window_candles
           WHERE market_slug = ? AND venue = ? AND interval_seconds = ?
           ORDER BY bucket_ts ASC`,
-    args: [marketSlug, venue, intervalSeconds],
-  });
+    [marketSlug, venue, intervalSeconds]
+  );
   const candles: SettlementCandle[] = [];
-  for (const row of result.rows) {
+  for (const row of rows) {
     const open = Number(row.open);
     const high = Number(row.high);
     const low = Number(row.low);
@@ -251,15 +267,13 @@ export async function getSettlementCandles(
 export async function getCandleMeta(
   marketSlug: string
 ): Promise<{ rightsScope: string; deliveryPolicy: string; venue: string } | null> {
-  const client = getTursoPriceClient();
-  await ensureTursoPriceSchema(client);
-  const result = await client.execute({
-    sql: `SELECT venue, rights_scope, delivery_policy
+  const rows = await readSettlementRows(
+    `SELECT venue, rights_scope, delivery_policy
           FROM settlement_window_candles WHERE market_slug = ? LIMIT 1`,
-    args: [marketSlug],
-  });
-  if (result.rows.length === 0) return null;
-  const row = result.rows[0];
+    [marketSlug]
+  );
+  if (rows.length === 0) return null;
+  const row = rows[0];
   return {
     venue: String(row.venue),
     rightsScope: String(row.rights_scope),
@@ -391,15 +405,13 @@ export async function getEvidencePack(
 ): Promise<
   (SettlementEvidencePack & { grade: SettlementEvidenceGrade; createdAtMs: number }) | null
 > {
-  const client = getTursoPriceClient();
-  await ensureTursoPriceSchema(client);
-  const result = await client.execute({
-    sql: 'SELECT * FROM settlement_evidence_packs WHERE market_slug = ?',
-    args: [marketSlug],
-  });
-  if (result.rows.length === 0) return null;
+  const rows = await readSettlementRows(
+    'SELECT * FROM settlement_evidence_packs WHERE market_slug = ?',
+    [marketSlug]
+  );
+  if (rows.length === 0) return null;
   try {
-    return mapStoredPack(result.rows[0] as unknown as Record<string, unknown>);
+    return mapStoredPack(rows[0]);
   } catch (error) {
     logger.warn('Stored evidence pack failed schema validation', {
       marketSlug,
@@ -414,18 +426,16 @@ export async function listEvidencePacks(
 ): Promise<
   Array<SettlementEvidencePack & { grade: SettlementEvidenceGrade; createdAtMs: number }>
 > {
-  const client = getTursoPriceClient();
-  await ensureTursoPriceSchema(client);
-  const result = await client.execute({
-    sql: 'SELECT * FROM settlement_evidence_packs ORDER BY created_at_ms DESC LIMIT ?',
-    args: [Math.min(Math.max(limit, 1), 100)],
-  });
+  const rows = await readSettlementRows(
+    'SELECT * FROM settlement_evidence_packs ORDER BY created_at_ms DESC LIMIT ?',
+    [Math.min(Math.max(limit, 1), 100)]
+  );
   const packs: Array<
     SettlementEvidencePack & { grade: SettlementEvidenceGrade; createdAtMs: number }
   > = [];
-  for (const row of result.rows) {
+  for (const row of rows) {
     try {
-      packs.push(mapStoredPack(row as unknown as Record<string, unknown>));
+      packs.push(mapStoredPack(row));
     } catch (error) {
       logger.warn('Stored evidence pack failed schema validation', {
         error: error instanceof Error ? error.message : String(error),
@@ -443,13 +453,11 @@ export interface EvidenceCandidate {
 export async function listRecentEvidenceGrades(
   limit: number
 ): Promise<Array<{ marketSlug: string; grade: SettlementEvidenceGrade; createdAtMs: number }>> {
-  const client = getTursoPriceClient();
-  await ensureTursoPriceSchema(client);
-  const result = await client.execute({
-    sql: 'SELECT market_slug, grade, created_at_ms FROM settlement_evidence_packs ORDER BY created_at_ms DESC LIMIT ?',
-    args: [Math.min(Math.max(limit, 1), 100)],
-  });
-  return result.rows.map((row) => ({
+  const rows = await readSettlementRows(
+    'SELECT market_slug, grade, created_at_ms FROM settlement_evidence_packs ORDER BY created_at_ms DESC LIMIT ?',
+    [Math.min(Math.max(limit, 1), 100)]
+  );
+  return rows.map((row) => ({
     marketSlug: String(row.market_slug),
     grade: String(row.grade) as SettlementEvidenceGrade,
     createdAtMs: toNumber(row.created_at_ms as number) ?? 0,
