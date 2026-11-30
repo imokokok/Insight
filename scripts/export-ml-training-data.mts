@@ -157,9 +157,7 @@ async function readTursoFine(): Promise<Record<string, unknown>[]> {
     let cursor: { slotMs: number; provider: string; symbol: string; chainId: number } | null = null;
 
     for (;;) {
-      const cursorClause = cursor
-        ? 'AND (slot_ms, provider, symbol, chain_id) > (?, ?, ?, ?)'
-        : '';
+      const cursorClause = cursor ? 'AND (slot_ms, provider, symbol, chain_id) > (?, ?, ?, ?)' : '';
       const result = await client.execute({
         sql: `SELECT slot_ms, provider, symbol, chain_id, price_e8, deviation_e4,
                      data_age_seconds, is_success
