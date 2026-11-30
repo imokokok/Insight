@@ -61,10 +61,14 @@ export async function guard() {
   const cutoff = new Date(Date.now() - maxAgeMinutes * 60_000).toISOString();
 
   const query = new URL(`${baseUrl}/rest/v1/cron_dispatch_runs`);
-  query.searchParams.set('select', 'completed_at');
+  query.searchParams.set('select', 'status,completed_at');
   query.searchParams.set('workflow_file', `eq.${workflow}`);
   query.searchParams.set('source', 'eq.supabase_cron');
-  query.searchParams.set('status', 'eq.succeeded');
+  // A native schedule is a fallback for a missing primary dispatch, not a
+  // second attempt after the primary job already ran and failed. Retrying an
+  // exhausted dependency (for example Turso's daily read quota) only creates
+  // another identical failure and doubles the alert volume.
+  query.searchParams.set('status', 'in.(succeeded,failed)');
   query.searchParams.set('completed_at', `gte.${cutoff}`);
   query.searchParams.set('order', 'completed_at.desc');
   query.searchParams.set('limit', '1');
@@ -75,7 +79,9 @@ export async function guard() {
     const rows = await response.json();
     if (rows.length > 0) {
       await writeGithubFile('should_run', 'false');
-      console.log(`[cron-control] dispatcher is healthy for ${workflow}; fallback skipped`);
+      console.log(
+        `[cron-control] primary ${workflow} run already completed (${rows[0].status}); fallback skipped`
+      );
       return;
     }
 
@@ -114,7 +120,7 @@ export async function guard() {
     await writeGithubFile('should_run', String(shouldRun));
     console.log(
       shouldRun
-        ? `[cron-control] no successful ${workflow} run in ${maxAgeMinutes}m; fallback will run`
+        ? `[cron-control] no completed ${workflow} run in ${maxAgeMinutes}m; fallback will run`
         : `[cron-control] dispatcher is healthy for ${workflow}; fallback skipped`
     );
   } catch (error) {
