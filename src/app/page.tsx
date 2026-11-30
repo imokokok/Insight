@@ -1,6 +1,6 @@
 import { Suspense } from 'react';
 
-import { HomeLiveDashboardFallback } from '@/components/home/DashboardContent';
+import { HomeLiveDashboardFallback } from '@/components/home/HomeDashboardShell';
 
 import { DashboardDataFetcher } from './DashboardDataFetcher';
 import HomeContent from './HomeContent';
