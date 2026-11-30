@@ -81,7 +81,7 @@ describe('consumeMcpQuota', () => {
         keyId: 'key-1',
         meteringKey: 'metering-key',
         source: 'subscription',
-        reason: 'window_included',
+        reason: 'lifecycle_included',
       })
     );
   });

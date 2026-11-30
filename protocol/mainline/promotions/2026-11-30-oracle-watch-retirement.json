@@ -1,0 +1,60 @@
+{
+  "kind": "MainlineProtocolPromotion",
+  "promotionVersion": 44,
+  "effectiveFrom": "2026-11-30",
+  "classification": "Retires standalone Oracle Watch discovery and signing while preserving immutable historical schema bytes and shared feed-health inputs",
+  "registryReleaseId": "0xc90709876d4210c521d36a27171d4f45bca4a7b48e67658fac9c76c04ef50831",
+  "predecessorReleaseId": "0x6e3bd18c541cc80e326754a7743f05050df348257102b93f9a13bc82c7e69f6b",
+  "predecessorPromotionId": "0x12f64f6fd14313a66aa5e5d45a4276f574265dc6c3d806cd5628dd888715acc1",
+  "activationSetId": "0x32335b66b91bd4ab1742b86ffcaefa94bbfc063de5f9a1d51e0080df67896157",
+  "receiptImpact": "Removes Oracle Watch from live well-known schema discovery and retires its standalone signing and verification endpoints. Immutable historical registry bytes and Watch schema constants remain available for independent receipt inspection. Shared feed-health collection and pre-check signals are unchanged; no partner activation, execution permission, or shared receipt layout changes.",
+  "activationRule": "Oracle Watch is no longer a live product or signing surface. Consumers must not expect Watch polling, issuance, or online verification endpoints. Existing receipts may be inspected only against their exact immutable historical schema bytes; partner policies and activations remain unchanged.",
+  "compatibilityMatrix": [
+    {
+      "partnerId": "agent-passport",
+      "outcome": "unchanged",
+      "evidence": "Partner policies, activations, signing-key registry and receipt layouts are unchanged. Shared feed-health collection remains available to pre-check and ML training; standalone Watch APIs and signing are retired."
+    },
+    {
+      "partnerId": "andydgrea",
+      "outcome": "unchanged",
+      "evidence": "Partner policies, activations, signing-key registry and receipt layouts are unchanged. Shared feed-health collection remains available to pre-check and ML training; standalone Watch APIs and signing are retired."
+    },
+    {
+      "partnerId": "emilia",
+      "outcome": "unchanged",
+      "evidence": "Partner policies, activations, signing-key registry and receipt layouts are unchanged. Shared feed-health collection remains available to pre-check and ML training; standalone Watch APIs and signing are retired."
+    },
+    {
+      "partnerId": "frontier-compute",
+      "outcome": "unchanged",
+      "evidence": "Partner policies, activations, signing-key registry and receipt layouts are unchanged. Shared feed-health collection remains available to pre-check and ML training; standalone Watch APIs and signing are retired."
+    },
+    {
+      "partnerId": "headless",
+      "outcome": "unchanged",
+      "evidence": "Partner policies, activations, signing-key registry and receipt layouts are unchanged. Shared feed-health collection remains available to pre-check and ML training; standalone Watch APIs and signing are retired."
+    },
+    {
+      "partnerId": "interai",
+      "outcome": "unchanged",
+      "evidence": "Partner policies, activations, signing-key registry and receipt layouts are unchanged. Shared feed-health collection remains available to pre-check and ML training; standalone Watch APIs and signing are retired."
+    },
+    {
+      "partnerId": "raul",
+      "outcome": "unchanged",
+      "evidence": "Partner policies, activations, signing-key registry and receipt layouts are unchanged. Shared feed-health collection remains available to pre-check and ML training; standalone Watch APIs and signing are retired."
+    },
+    {
+      "partnerId": "vaara",
+      "outcome": "unchanged",
+      "evidence": "Partner policies, activations, signing-key registry and receipt layouts are unchanged. Shared feed-health collection remains available to pre-check and ML training; standalone Watch APIs and signing are retired."
+    },
+    {
+      "partnerId": "veritas",
+      "outcome": "unchanged",
+      "evidence": "Partner policies, activations, signing-key registry and receipt layouts are unchanged. Shared feed-health collection remains available to pre-check and ML training; standalone Watch APIs and signing are retired."
+    }
+  ],
+  "promotionId": "0x564ea5ae9006974b1fee88822a76f18ae766e23227bb2a514b8e1c88114f75b1"
+}
