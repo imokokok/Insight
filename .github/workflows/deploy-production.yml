@@ -7,6 +7,9 @@ name: Production deploy
 # re-executes the same tree, so waiting for it only delays users by minutes. This
 # workflow therefore releases immediately, and the live payment-rail smoke decides
 # whether the release stays or is rolled back automatically.
+# A manual dispatch may explicitly tolerate a sole failed CI `smoke` job after the
+# deploy verifier confirms every other job passed. Live smoke and automatic rollback
+# still apply to that release.
 #
 # It runs in its own workflow with `cancel-in-progress: false` on purpose. The
 # previous in-CI deploy job inherited `cancel-in-progress: true`: a newer push
@@ -27,6 +30,11 @@ on:
         type: string
       allow_unhealthy_baseline:
         description: 'Allow a manual release when the current production smoke is already failing; post-release smoke and rollback still apply'
+        required: false
+        type: boolean
+        default: false
+      allow_smoke_gate_failure:
+        description: 'Allow a manual release only when smoke is the sole failed job; validate, analyze, and post-release smoke/rollback still apply'
         required: false
         type: boolean
         default: false
@@ -112,6 +120,7 @@ jobs:
       - name: Verify the merged commit passed its pull-request checks
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ALLOW_SMOKE_GATE_FAILURE: ${{ github.event_name == 'workflow_dispatch' && inputs.allow_smoke_gate_failure }}
         run: node scripts/verify-merged-pr-checks.mts
       - name: Smoke the current production baseline
         id: baseline-smoke

@@ -5,7 +5,8 @@
  * pull request can reach `main`, so the post-merge suite is a canary and does not
  * need to sit in front of the deploy. This step replaces that serial wait with
  * evidence: it proves that the exact commit being released is the merge commit of
- * a pull request whose required checks are all green.
+ * a pull request with the required check evidence. All checks must be green except
+ * for the explicit, manually-dispatched smoke-only case described below.
  *
  * A check run only counts as evidence when it is attached to the pull request's
  * head commit AND was produced by this repository's own workflow file. An app id
@@ -14,8 +15,11 @@
  * repository and head SHA are verified as well. The newest run wins, so a failed
  * re-run cannot be hidden behind an earlier success.
  *
- * There is no "continue anyway" branch. Missing evidence, a mismatched SHA, or a
- * non-successful required check aborts the deploy before the Vercel hook fires.
+ * Manual releases can explicitly tolerate one narrowly-scoped condition: the CI
+ * workflow may fail only because its `smoke` job failed. The verifier checks the
+ * complete job list for that exact run before accepting the override. This does
+ * not bypass `validate`, `analyze`, commit/tree verification, or live post-deploy
+ * smoke and rollback.
  */
 
 const REQUIRED_CHECKS = [
@@ -29,9 +33,14 @@ const apiBase = process.env.GITHUB_API_URL ?? 'https://api.github.com';
 const repository = process.env.GITHUB_REPOSITORY;
 const deployedSha = process.env.GITHUB_SHA;
 const token = process.env.GITHUB_TOKEN;
+const allowSmokeGateFailure = process.env.ALLOW_SMOKE_GATE_FAILURE === 'true';
+const eventName = process.env.GITHUB_EVENT_NAME;
 
 if (!repository || !deployedSha || !token) {
   fail('GITHUB_REPOSITORY, GITHUB_SHA, and GITHUB_TOKEN must be set');
+}
+if (allowSmokeGateFailure && eventName !== 'workflow_dispatch') {
+  fail('ALLOW_SMOKE_GATE_FAILURE is available only to an explicit workflow_dispatch');
 }
 
 function fail(message: string): never {
@@ -72,6 +81,35 @@ async function workflowRun(runId: string): Promise<any> {
   const run = await api(`/repos/${repository}/actions/runs/${runId}`);
   workflowRunCache.set(runId, run);
   return run;
+}
+
+const smokeOnlyFailureCache = new Map<string, { valid: boolean; detail: string }>();
+async function smokeIsOnlyFailedJob(runId: string): Promise<{ valid: boolean; detail: string }> {
+  const cached = smokeOnlyFailureCache.get(runId);
+  if (cached) return cached;
+
+  const body = await api(`/repos/${repository}/actions/runs/${runId}/jobs?per_page=100`);
+  const jobs: any[] = Array.isArray(body.jobs) ? body.jobs : [];
+  const smokeFailures = jobs.filter(
+    (job) => job.name === 'smoke' && job.status === 'completed' && job.conclusion === 'failure'
+  );
+  const otherJobsPassed = jobs.every((job) =>
+    job.name === 'smoke'
+      ? job.status === 'completed' && job.conclusion === 'failure'
+      : job.status === 'completed' && job.conclusion === 'success'
+  );
+  const valid =
+    Number.isInteger(body.total_count) &&
+    body.total_count === jobs.length &&
+    jobs.length > 0 &&
+    smokeFailures.length === 1 &&
+    otherJobsPassed;
+  const detail = jobs
+    .map((job) => `${job.name ?? 'unknown'}=${job.status ?? 'unknown'}/${job.conclusion ?? 'none'}`)
+    .join(', ');
+  const result = { valid, detail: detail || 'no jobs returned' };
+  smokeOnlyFailureCache.set(runId, result);
+  return result;
 }
 
 function startedAt(run: any): number {
@@ -125,6 +163,7 @@ if (releasedTreeSha !== checkedTreeSha) {
 console.log(`Deploy tree gate OK: release and PR #${pull.number} use tree ${releasedTreeSha}.`);
 
 const failures: string[] = [];
+let smokeOverrideUsed = false;
 for (const check of REQUIRED_CHECKS) {
   const body = await api(
     `/repos/${repository}/commits/${headSha}/check-runs` +
@@ -160,7 +199,7 @@ for (const check of REQUIRED_CHECKS) {
       workflow.head_sha === headSha &&
       sameRepository
     ) {
-      latestExpected = { run, workflow, source };
+      latestExpected = { run, workflow, source, runId };
       break;
     }
   }
@@ -173,15 +212,55 @@ for (const check of REQUIRED_CHECKS) {
     continue;
   }
 
-  const { run, workflow, source } = latestExpected;
-  if (run.status !== 'completed' || run.conclusion !== 'success') {
+  const { run, workflow, source, runId } = latestExpected;
+  if (run.status !== 'completed') {
     failures.push(
       `${check.name}: newest run from ${source} is ${run.status ?? 'unknown'}/${run.conclusion ?? 'none'}` +
-        ` instead of completed/success`
+        ` instead of completed`
     );
     continue;
   }
+  if (run.conclusion !== 'success') {
+    const mayOverrideSmoke =
+      check.name === 'smoke' && allowSmokeGateFailure && run.conclusion === 'failure';
+    if (mayOverrideSmoke) {
+      const proof = await smokeIsOnlyFailedJob(runId);
+      if (!proof.valid) {
+        failures.push(
+          `${check.name}: manual override rejected; CI jobs are not green apart from smoke (${proof.detail})`
+        );
+        continue;
+      }
+      smokeOverrideUsed = true;
+      console.warn(`Manual smoke-gate override verified for ${source}; sole failed job: smoke.`);
+    } else {
+      failures.push(
+        `${check.name}: newest run from ${source} is ${run.status ?? 'unknown'}/${run.conclusion ?? 'none'}` +
+          ` instead of completed/success`
+      );
+      continue;
+    }
+  }
   if (workflow.status !== 'completed' || workflow.conclusion !== 'success') {
+    const mayOverrideWorkflowConclusion =
+      check.workflowPath === '.github/workflows/ci.yml' &&
+      allowSmokeGateFailure &&
+      workflow.status === 'completed' &&
+      workflow.conclusion === 'failure';
+    if (mayOverrideWorkflowConclusion) {
+      const proof = await smokeIsOnlyFailedJob(runId);
+      if (proof.valid) {
+        smokeOverrideUsed = true;
+        console.warn(
+          `Manual smoke-gate override verified for CI run ${workflow.id}; all jobs except smoke passed.`
+        );
+        continue;
+      }
+      failures.push(
+        `${check.name}: manual override rejected; CI jobs are not green apart from smoke (${proof.detail})`
+      );
+      continue;
+    }
     failures.push(
       `${check.name}: workflow run ${workflow.id} is ${workflow.status ?? 'unknown'}/${workflow.conclusion ?? 'none'}`
     );
@@ -195,8 +274,13 @@ if (failures.length > 0) {
   );
 }
 
+const acceptedChecks = REQUIRED_CHECKS.map((check) =>
+  check.name === 'smoke' && smokeOverrideUsed
+    ? 'smoke (sole failed job explicitly overridden)'
+    : check.name
+).join(', ');
 console.log(
   `Deploy gate OK: ${deployedSha} is the last rebased commit of PR #${pull.number}, ` +
-    `whose head ${headSha} passed ${REQUIRED_CHECKS.map((check) => check.name).join(', ')} ` +
+    `whose head ${headSha} passed ${acceptedChecks} ` +
     `from ${REQUIRED_CHECKS.map((check) => check.workflowPath).join(', ')}.`
 );
