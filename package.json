@@ -194,7 +194,7 @@
   },
   "devDependencies": {
     "@aave-dao/aave-address-book": "^4.77.13",
-    "@cloudflare/vite-plugin": "^2.0.0-rc.2",
+    "@cloudflare/vite-plugin": "^2.0.0-rc.5",
     "@electric-sql/pglite": "^0.6.0",
     "@next/bundle-analyzer": "^16.4.6",
     "@playwright/test": "^1.65.1",
