@@ -1,23 +1,11 @@
 'use client';
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 
-import {
-  Bot,
-  Brain,
-  Code2,
-  ExternalLink,
-  Eye,
-  Key,
-  Radar,
-  ShieldCheck,
-  Terminal,
-  TrendingUp,
-  Zap,
-} from 'lucide-react';
+import { Bot, Brain, Code2, ExternalLink, Key, ShieldCheck, Terminal, Zap } from 'lucide-react';
 import { z } from 'zod';
 
 import { ApiKeyManager } from '@/components/api-keys';
@@ -35,7 +23,6 @@ import { McpConfigGenerator } from '../mcp/components/McpConfigGenerator';
 import { McpPlayground } from '../mcp/components/McpPlayground';
 
 import { CodeSnippetGenerator } from './components/CodeSnippetGenerator';
-import { OracleWatchDemo } from './components/OracleWatchDemo';
 import { PreTradeSafetyDemo } from './components/PreTradeSafetyDemo';
 
 const logger = createLogger('ai-page');
@@ -46,7 +33,6 @@ interface ApiKeyItem {
   prefix: string;
   plainKey?: string;
 }
-
 const ApiKeyListSchema = z.object({
   keys: z.array(
     z.object({
@@ -75,9 +61,9 @@ const CAPABILITIES = [
   },
   {
     icon: Terminal,
-    title: 'Four MCP Product Tools',
+    title: 'Three MCP Product Tools',
     description:
-      'trade_guard, trade_proof, oracle_watch_window and position_lifecycle cover prices, consensus, risk summaries, position stress tests, Peg Risk, RWA diagnostics, reputation rankings and feed health — all callable by any MCP-compatible client. The 16 pre-consolidation names remain as deprecated aliases until 2027-01-06.',
+      'trade_guard, trade_proof and position_lifecycle cover prices, consensus, risk summaries, position stress tests, Peg Risk, RWA diagnostics, reputation rankings and feed health — all callable by any MCP-compatible client. The 13 pre-consolidation names remain as deprecated aliases until 2027-01-06.',
     accent: 'text-blue-600 bg-blue-50',
   },
   {
@@ -86,51 +72,6 @@ const CAPABILITIES = [
     description:
       'Every verdict ships with machine-readable factors AND a plain-English guidance line, so agents can both gate execution and explain decisions to humans.',
     accent: 'text-amber-600 bg-amber-50',
-  },
-];
-
-const AGENT_USE_CASES = [
-  {
-    icon: ShieldCheck,
-    title: 'Pre-trade gating',
-    prompt:
-      '"I want to borrow 500k USDC against ETH on Aave — assess oracle risk first, and abort if the verdict is DANGER or BLOCK."',
-  },
-  {
-    icon: TrendingUp,
-    title: 'Consensus & deviation',
-    prompt:
-      '"What\'s the latest Chainlink price for BTC, and how far is it from the cross-oracle consensus?"',
-  },
-  {
-    icon: Bot,
-    title: 'Automated risk briefing',
-    prompt:
-      '"Generate an oracle health report for the last 24 hours, focusing on depeg events and feed latency."',
-  },
-  {
-    icon: Radar,
-    title: 'Always-on monitoring',
-    prompt:
-      '"I run a yield strategy on ETH. Poll oracle_watch every 15 minutes and pause the strategy if the verdict ever turns DANGER."',
-  },
-];
-
-const INTEGRATION_STEPS = [
-  {
-    step: '1',
-    title: 'Create an API Key',
-    body: `Sign in, generate an API key. API access is credit-metered — subscriptions from ${PLANS.developer.priceMonthly} USDC/mo or prepaid top-up packs.`,
-  },
-  {
-    step: '2',
-    title: 'Add the MCP server to your client',
-    body: 'Copy the config for Claude Desktop, Cursor, or Windsurf and paste your key. One-click setup.',
-  },
-  {
-    step: '3',
-    title: 'Connect oracle assessments to your strategy',
-    body: 'Use pre_trade_safety_check for proposed trades and oracle_watch to monitor changing oracle risk. Your application decides how to enforce the returned signals.',
   },
 ];
 
@@ -262,7 +203,6 @@ export function AiPageContent() {
         >
           <span>Jump to</span>
           <a href="#pre-trade">Pre-trade assessment</a>
-          <a href="#oracle-watch-demo">Oracle Watch</a>
           <a href="#config">MCP config</a>
           <a href="#playground">Playground</a>
           <Link href="/pricing">Pricing</Link>
@@ -310,28 +250,6 @@ export function AiPageContent() {
                 <p className="text-sm text-slate-600 leading-relaxed">{cap.description}</p>
               </div>
             ))}
-
-            <a
-              href="#oracle-watch-demo"
-              className="flex flex-col gap-4 border-t border-blue-200 bg-blue-50/50 p-6 transition-colors hover:bg-blue-50 sm:col-span-2 sm:flex-row sm:items-center lg:col-span-4"
-            >
-              <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center bg-blue-700 text-white">
-                <Radar className="w-5 h-5" />
-              </div>
-              <div className="flex-1">
-                <h3 className="text-base font-semibold text-slate-900 mb-1">
-                  Oracle Watch — the always-on companion
-                </h3>
-                <p className="text-sm text-slate-600 leading-relaxed">
-                  Pre-trade checks a single moment; Oracle Watch keeps watching. A cross-oracle risk
-                  signal (NORMAL / CAUTION / DANGER) that agents can poll to monitor oracle
-                  conditions and pause strategies when their policy requires it.
-                </p>
-              </div>
-              <span className="whitespace-nowrap text-sm font-medium text-blue-700">
-                Try it live →
-              </span>
-            </a>
           </div>
         </div>
       </section>
@@ -371,122 +289,6 @@ export function AiPageContent() {
             </code>{' '}
             REST endpoint.
           </p>
-        </div>
-      </section>
-
-      {/* ===================== ORACLE WATCH DEMO ===================== */}
-      <span id="oracle-watch" className="block scroll-mt-20" aria-hidden="true" />
-      <section id="oracle-watch-demo" className="border-b border-slate-900/10 py-14 sm:py-20">
-        <div className="editorial-frame mx-auto max-w-[1240px] px-5 sm:px-8">
-          <div className="mb-10 border-b border-slate-900/15 pb-5">
-            <p className="editorial-index mb-4">03 — Watch between actions</p>
-            <div className="mb-4 inline-flex items-center gap-2 border-l-2 border-blue-600 bg-blue-50 px-3 py-1 text-xs font-medium text-blue-700">
-              <Radar className="w-3.5 h-3.5" />
-              Always-on · Direction 2
-            </div>
-            <h2 className="text-3xl font-bold text-slate-900 mb-4">Oracle Watch</h2>
-            <p className="max-w-3xl text-lg text-slate-600">
-              Pre-trade checks the moment before an action. Oracle Watch keeps watching between
-              actions — a live cross-oracle trust signal that running strategies can poll and gate
-              on, instead of trusting a price silently.
-            </p>
-          </div>
-
-          <div className="agent-demo-instrument border-y border-slate-900/15 bg-white/50 p-6 md:p-8">
-            <OracleWatchDemo apiKey={defaultApiKey} />
-          </div>
-
-          <div className="mt-6 grid grid-cols-1 md:grid-cols-3 gap-4">
-            <InfoTile
-              icon={<Eye className="w-4 h-4" />}
-              title="For running strategies"
-              body="Yield bots, keepers and portfolio managers poll the signal periodically and pause when it turns DANGER."
-            />
-            <InfoTile
-              icon={<Zap className="w-4 h-4" />}
-              title="One verdict, same language"
-              body="NORMAL / CAUTION / DANGER reuses the pre-trade severity thresholds (deviation 1%/3%, agreement 0.95/0.85), so agents speak one consistent risk language."
-            />
-            <InfoTile
-              icon={<Terminal className="w-4 h-4" />}
-              title="MCP + REST"
-              body="Call it from any MCP client as oracle_watch, or hit GET /api/v1/oracle-watch directly. No cross-oracle coverage degrades to DANGER, not an error."
-            />
-          </div>
-        </div>
-      </section>
-
-      {/* ======================= USE CASES ======================= */}
-      <UseCasesSection />
-
-      {/* ===================== INTEGRATION GUIDE ===================== */}
-      <section className="border-b border-slate-900/10 bg-white/45 py-14 sm:py-20">
-        <div className="editorial-frame mx-auto max-w-[1440px] px-5 sm:px-8 lg:px-12">
-          <div className="mb-10 grid gap-4 border-b border-slate-900/15 pb-5 lg:grid-cols-[0.8fr_1.7fr]">
-            <p className="editorial-index">05 — Connect the agent</p>
-            <div>
-              <h2 className="text-3xl font-bold text-slate-900 mb-4">
-                Connect an AI agent in 3 steps
-              </h2>
-              <p className="max-w-2xl text-lg text-slate-600">
-                Any MCP-compatible client works. The agent auto-discovers Insight&apos;s tools —
-                including the pre-trade risk verdict — and can start gating trades immediately.
-              </p>
-            </div>
-          </div>
-
-          <div className="agent-integration-sequence mb-12 grid grid-cols-1 border-y border-slate-900/15 md:grid-cols-3">
-            {INTEGRATION_STEPS.map((s) => (
-              <div
-                key={s.step}
-                className="agent-integration-step border-b border-r border-slate-900/10 bg-white/35 p-6"
-              >
-                <div className="mb-4 flex h-9 w-9 items-center justify-center bg-blue-700 text-sm font-bold text-white">
-                  {s.step}
-                </div>
-                <h3 className="text-base font-semibold text-slate-900 mb-2">{s.title}</h3>
-                <p className="text-sm text-slate-600 leading-relaxed">{s.body}</p>
-              </div>
-            ))}
-          </div>
-
-          <div className="grid grid-cols-1 gap-px bg-slate-800 lg:grid-cols-3">
-            <ConfigSnippetCard
-              title="Claude Desktop"
-              filename="claude_desktop_config.json"
-              snippet={`{
-  "mcpServers": {
-    "insight-oracle": {
-      "url": "https://www.oracleinsight.xyz/api/mcp"
-    }
-  }
-}`}
-            />
-            <ConfigSnippetCard
-              title="Cursor"
-              filename="~/.cursor/mcp.json"
-              snippet={`{
-  "mcpServers": {
-    "insight-oracle": {
-      "url": "https://www.oracleinsight.xyz/api/mcp"
-    }
-  }
-}`}
-            />
-            <ConfigSnippetCard
-              title="Agent prompt"
-              filename="system prompt"
-              snippet={`Before executing any on-chain trade,
-call pre_trade_safety_check with the
-asset, chainId, action and amount.
-If the verdict is DANGER or BLOCK,
-do NOT execute — report the risk
-factors to the user instead.
-For long-running strategies, poll
-oracle_watch periodically and pause
-when the verdict turns DANGER.`}
-            />
-          </div>
         </div>
       </section>
 
@@ -593,13 +395,13 @@ when the verdict turns DANGER.`}
             <div>
               <h2 className="text-3xl font-bold text-slate-900 mb-4">MCP Tool Playground</h2>
               <p className="max-w-2xl text-lg text-slate-600">
-                Test any of the four product tools — for example{' '}
+                Test any of the three product tools — for example{' '}
                 <code className="px-1.5 py-0.5 bg-white border border-slate-200 rounded font-mono text-sm text-slate-700">
                   trade_guard
                 </code>{' '}
                 with op check_safety, or{' '}
                 <code className="px-1.5 py-0.5 bg-white border border-slate-200 rounded font-mono text-sm text-slate-700">
-                  oracle_watch_window
+                  position_lifecycle
                 </code>{' '}
                 — without leaving the browser.
               </p>
@@ -617,80 +419,6 @@ when the verdict turns DANGER.`}
         subtitle={`MCP and safety-check calls share the same credit meter and billing as the REST API. New users get 400 free trial credits after email verification — ${PLANS.developer.name} from ${PLANS.developer.priceMonthly} USDC/mo (${PLANS.developer.monthlyQuota.toLocaleString()} credits) or pay-as-you-go top-up packs.`}
         buttonText="View Pricing"
       />
-    </div>
-  );
-}
-
-function UseCasesSection() {
-  return (
-    <section className="border-b border-slate-900/10 py-14 sm:py-20">
-      <div className="editorial-frame mx-auto max-w-[1440px] px-5 sm:px-8 lg:px-12">
-        <div className="mb-10 grid gap-4 border-b border-slate-900/15 pb-5 lg:grid-cols-[0.8fr_1.7fr]">
-          <p className="editorial-index">04 — Agent questions</p>
-          <div>
-            <h2 className="text-3xl font-bold text-slate-900 mb-4">What can your agent ask?</h2>
-            <p className="max-w-2xl text-lg text-slate-600">
-              Once connected, ask in plain language — the agent picks the right MCP tool and returns
-              the analysis, gating execution when risk is high.
-            </p>
-          </div>
-        </div>
-
-        <div className="agent-question-ledger grid grid-cols-1 border-y border-slate-900/15 md:grid-cols-2 lg:grid-cols-4">
-          {AGENT_USE_CASES.map((useCase, useCaseIndex) => (
-            <div
-              key={useCase.title}
-              className="agent-question-card border-b border-r border-slate-900/10 bg-white/35 p-6 transition-colors hover:bg-blue-50/35"
-            >
-              <span className="developer-record-index">
-                Q—{String(useCaseIndex + 1).padStart(2, '0')}
-              </span>
-              <div className="mb-4 flex h-10 w-10 items-center justify-center border border-blue-200 bg-blue-50 text-blue-700">
-                <useCase.icon className="w-5 h-5" />
-              </div>
-              <h3 className="text-base font-semibold text-slate-900 mb-3">{useCase.title}</h3>
-              <p className="border-l-2 border-blue-200 bg-slate-50/70 p-3 font-mono text-sm leading-relaxed text-slate-600">
-                {useCase.prompt}
-              </p>
-            </div>
-          ))}
-        </div>
-      </div>
-    </section>
-  );
-}
-
-function ConfigSnippetCard({
-  title,
-  filename,
-  snippet,
-}: {
-  title: string;
-  filename: string;
-  snippet: string;
-}) {
-  return (
-    <div className="agent-config-card overflow-hidden border border-slate-800 bg-slate-900">
-      <div className="px-4 py-2.5 border-b border-slate-800 flex items-center gap-2">
-        <Code2 className="w-4 h-4 text-slate-400" />
-        <span className="text-sm font-medium text-slate-200">{title}</span>
-        <span className="ml-auto text-xs font-mono text-slate-500">{filename}</span>
-      </div>
-      <pre className="p-4 text-xs font-mono text-slate-300 overflow-x-auto leading-relaxed">
-        {snippet}
-      </pre>
-    </div>
-  );
-}
-
-function InfoTile({ icon, title, body }: { icon: ReactNode; title: string; body: string }) {
-  return (
-    <div className="border-b border-r border-slate-900/10 bg-white/35 p-5">
-      <div className="mb-3 flex h-8 w-8 items-center justify-center border border-blue-200 bg-blue-50 text-blue-700">
-        {icon}
-      </div>
-      <h4 className="text-sm font-semibold text-slate-900 mb-1.5">{title}</h4>
-      <p className="text-xs text-slate-600 leading-relaxed">{body}</p>
     </div>
   );
 }

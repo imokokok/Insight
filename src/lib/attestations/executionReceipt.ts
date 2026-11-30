@@ -4,7 +4,7 @@
  *
  * Closes the one gap the existing receipt family leaves open. Pre-trade answers
  * "is this price trustworthy to act on right now?" and signs that answer.
- * Oracle Watch answers "can I keep depending on this feed?" Neither says
+ * Shared feed-health signals answer "can I keep depending on this feed?" Neither says
  * anything about what the agent DID after being told the price was safe, so a
  * principal holding both receipts still cannot tell a faithful fill from a
  * drifted one. This module signs that third fact.
@@ -178,8 +178,8 @@ export const SUPPORTED_EXECUTION_SCHEMA_VERSIONS = [
 ] as const;
 
 /**
- * How long an execution receipt is considered meaningful. Mirrors the pre-trade
- * and watch windows (600s): the receipt is a statement about a settlement that
+ * How long an execution receipt is considered meaningful. Mirrors the 600s
+ * safety-assessment freshness window: the receipt is a statement about a settlement that
  * already happened, not a live subscription.
  */
 export const EXECUTION_VALID_FOR_SECONDS = 600;

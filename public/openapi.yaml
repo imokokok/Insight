@@ -10,7 +10,7 @@ info:
     domain is oracle risk: prices with source metadata, cross-oracle consensus,
     deviation, freshness, source independence, feed health, protocol liquidation
     analysis, and unified Peg Risk. Price snapshots are collected every 15
-    minutes. Pre-trade assessments, Oracle Watch, and signed assessment/
+    minutes. Pre-trade assessments and signed assessment/
     execution-price evidence expose these capabilities to applications and
     agents. Insight does not authorize or submit transactions; PriorSeal is an
     optional, separate authorization and execution-evidence integration.
@@ -237,8 +237,6 @@ tags:
     description: Deviation, correlation, signals, latency, anomalies 🔒
   - name: Risk Signals
     description: Peg Risk for stablecoins and wrapped/LST assets, plus incidents
-  - name: Oracle Watch
-    description: Signed oracle monitoring signals and history
   - name: Data
     description: Snapshots, exports, and daily reports
   - name: Execution Evidence
@@ -2674,119 +2672,20 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
-  /safety/oracle-watch-window:
-    post:
-      operationId: purchaseOracleWatchWindow
-      tags: [Safety]
-      summary: Purchase a 24h Oracle Watch monitored window
-      description: >-
-        Pre-pays continuous Oracle Watch coverage for one (symbol, chain)
-        subject for 24 hours — the first non-per-call product. The purchase
-        returns a one-time window token (shown exactly once; only its SHA-256
-        hash is stored) used to poll and close the window. In-window signal
-        polls are token-authenticated and never charged per call, bounded by
-        the plan's poll cap (300 per window) and minimum poll interval (30s).
-        Per API key, at most 5 windows may be open at once and polls are capped
-        at 10 per rolling minute; exceeding either returns 429 (concurrency
-        refusals carry no Retry-After — close a window; poll-rate refusals carry
-        Retry-After until the minute resets). Keyless x402 buyers are bounded
-        per window instead. Assessment and evidence
-        only — no custody, no execution authority. API-key access (charged as
-        one product-priced credit debit) or x402 payment is accepted.
-      security:
-        - apiKey: []
-        - {}
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [symbol]
-              properties:
-                symbol: { type: string, description: Asset to monitor, example: ETH }
-                chain:
-                  {
-                    type: string,
-                    description: Optional chain scope fixed for the window,
-                    example: arbitrum,
-                  }
-      responses:
-        '200':
-          { description: Window opened, with the one-time window token and poll/close usage hints. }
-        '400': { $ref: '#/components/responses/ValidationError' }
-        '402': { $ref: '#/components/responses/CreditExhausted' }
-        '429':
-          description: >-
-            This API key already holds 5 open monitored windows. No Retry-After
-            header: a slot frees only when a window is closed or its 24h term
-            expires. The body carries scope, limit, current and a hint.
-
-  /safety/oracle-watch-window/{windowId}:
-    get:
-      operationId: pollOracleWatchWindow
-      tags: [Safety]
-      summary: Poll the current halt/proceed signal inside an open window
-      description: >-
-        Free in-window poll of the current Oracle Watch signal for the
-        monitored subject, authenticated by the one-time window token returned
-        at purchase (`Authorization: Bearer oww_<hex>`). Each poll is counted
-        against the window's poll budget and recorded as an auditable judgment.
-        Unknown window ids and wrong tokens are indistinguishable (401).
-      security: [{}]
-      parameters:
-        - in: path
-          name: windowId
-          required: true
-          schema: { type: string, format: uuid }
-      responses:
-        '200': { description: Current signal with window usage (polls used, poll cap). }
-        '401': { description: Invalid or missing window token. }
-        '404': { description: Monitored window not found. }
-        '410': { description: Window closed or expired. }
-        '429':
-          description: >-
-            Poll cap exhausted, polling before the minimum interval, or the
-            per-key limit of 10 polls per rolling minute. Only the rolling-minute
-            refusal carries Retry-After (seconds until the counter resets).
-    post:
-      operationId: closeOracleWatchWindow
-      tags: [Safety]
-      summary: Close the window early and return its coverage summary
-      description: >-
-        Idempotent close. Returns the summary rebuilt from the per-issuance
-        audit rows: verdict/recommendation counts, halt count, and first/last
-        halt timestamps. Works on an expired window — the summary is the record
-        of what the window covered. Authenticated by the one-time window token.
-      security: [{}]
-      parameters:
-        - in: path
-          name: windowId
-          required: true
-          schema: { type: string, format: uuid }
-      responses:
-        '200': { description: Window summary (polls issued, verdict counts, halt timeline). }
-        '401': { description: Invalid or missing window token. }
-        '404': { description: Monitored window not found. }
-
   /safety/position-lifecycle:
     post:
       operationId: purchasePositionLifecycle
       tags: [Safety]
       summary: Purchase a 24h Position Lifecycle Bundle
       description: >-
-        Pre-pays 24h of lifecycle coverage for one (symbol, chain) position
-        subject — the second non-per-call product, and the first bundle. One
-        purchase includes an embedded Oracle Watch monitored window (300 free
-        signal polls via the existing window routes with the same bearer
-        token), 4 bundled guard assessments across any position-guard family,
-        and 1 attested execution receipt. The purchase returns a one-time
-        lifecycle token (shown exactly once; only its SHA-256 hash is stored).
-        Per API key, at most 3 lifecycles and 5 monitored windows may be open
-        at once (the embedded window counts toward the window cap); polls on the
-        embedded window are capped at 10 per rolling minute. Exceeding a cap
-        returns 429; the response body names the scope, limit and current count,
-        and concurrency refusals carry no Retry-After (close one to free a slot).
+        Pre-pays 24h of lifecycle coverage for one (symbol, chain) position.
+        One purchase includes four bundled guard assessments across any
+        position-guard family and one attested execution receipt. The purchase
+        returns a one-time lifecycle token (shown exactly once; only its
+        SHA-256 hash is stored). Per API key, at most 3 lifecycles may be open
+        at once. Exceeding the cap returns 429 with the scope, limit, and
+        current count; concurrency refusals carry no Retry-After because a
+        slot frees only after a lifecycle closes or expires.
         Assessment and evidence only — no custody, no execution authority.
         API-key access (charged as one product-priced credit debit) or x402
         payment is accepted.
@@ -4501,110 +4400,6 @@ paths:
         '404': { description: Unknown journey or invalid caller capability. }
         '409': { description: Journey already has an execution or terminal state. }
 
-  /oracle-watch:
-    get:
-      operationId: oracleWatch
-      tags: [Safety]
-      summary: Oracle Watch — always-on cross-oracle trust signal 🔒
-      description: |
-        Always-on companion to the pre-trade safety check. Condenses live cross-oracle
-        consensus deviation, agreement, quorum, outliers and staleness into a single
-        `NORMAL` / `CAUTION` / `DANGER` verdict with a `proceed` / `proceed_with_caution` /
-        `halt` recommendation. Agents should poll this signal to monitor oracle risk for long-running strategies
-        (yield, keepers, portfolios) between trades and pause when the verdict turns
-        `DANGER`. When an asset has no cross-oracle coverage, the endpoint degrades to a
-        `DANGER` / `halt` verdict instead of erroring. Verdict thresholds reuse the pre-trade
-        rule set (deviation 1% / 3%, agreement 0.95 / 0.85) so both surfaces speak the same
-        severity language.
-
-        **Credit-metered** — any API key with sufficient credit balance.
-      security:
-        - apiKey: []
-      parameters:
-        - name: symbol
-          in: query
-          required: true
-          description: Asset symbol, e.g. ETH, BTC.
-          schema:
-            type: string
-            example: ETH
-        - name: chain
-          in: query
-          required: false
-          description: Optional blockchain filter, e.g. ethereum, arbitrum, base.
-          schema:
-            type: string
-            example: ethereum
-      responses:
-        '200':
-          description: Oracle Watch verdict
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/OracleWatchResponse'
-        '402':
-          $ref: '#/components/responses/CreditExhausted'
-
-  /oracle-watch/history:
-    get:
-      operationId: getOracleWatchHistory
-      tags: [Safety]
-      summary: Retrospective Oracle Watch credibility trend 🔒
-      description: |
-        Returns verdict stability, degraded-time ratio, worst deviation, mean credibility,
-        and a time series for Oracle Watch. API-key requests receive the full retained
-        90-day window on every paid plan. To keep responses bounded and complete, 30-minute
-        points are available for windows up to 7 days, 8–30 day windows are rolled up hourly,
-        and windows over 30 days are rolled up daily.
-
-        Omitting `chain` selects the global (`chain IS NULL`) series; it does not mix rows
-        from multiple blockchains.
-
-        **Credit-metered** — any API key with sufficient credit balance.
-      security:
-        - apiKey: []
-      parameters:
-        - name: symbol
-          in: query
-          required: true
-          description: Asset symbol, e.g. ETH, BTC.
-          schema:
-            type: string
-            example: ETH
-        - name: chain
-          in: query
-          required: false
-          description: Optional blockchain filter. Omit for the global series.
-          schema:
-            type: string
-            example: arbitrum
-        - name: days
-          in: query
-          required: false
-          description: Look-back window. API-key requests are capped at 90 days.
-          schema:
-            type: integer
-            minimum: 1
-            maximum: 365
-            default: 30
-        - name: interval
-          in: query
-          required: false
-          description: Requested grain; long windows are automatically rolled up as described above.
-          schema:
-            type: string
-            enum: [30min, hourly, daily]
-      responses:
-        '200':
-          description: Oracle Watch historical credibility trend
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/OracleWatchHistoryResponse'
-        '402':
-          $ref: '#/components/responses/CreditExhausted'
-
-  # ── Risk Signals ─────────────────────────────────────────
   /oracles/health:
     get:
       operationId: getOracleHealth
@@ -5618,31 +5413,6 @@ paths:
             application/json:
               schema: { type: object, additionalProperties: true }
         '400': { description: Malformed verification request }
-
-  /oracle-watch/attestation/verify:
-    get:
-      operationId: getOracleWatchAttestationVerificationSchema
-      tags: [Oracle Watch]
-      summary: Get Oracle Watch verification schema
-      security: []
-      responses:
-        '200': { description: Attester identity and supported EIP-712 schemas }
-    post:
-      operationId: verifyOracleWatchAttestation
-      tags: [Oracle Watch]
-      summary: Verify an Oracle Watch attestation
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [attestation]
-              properties:
-                attestation: { type: object, additionalProperties: true }
-      responses:
-        '200': { description: Cryptographic verification result }
 
   /safety/envelope:
     get:
@@ -8121,204 +7891,6 @@ components:
         meta:
           $ref: '#/components/schemas/ApiMeta'
 
-    OracleWatchResponse:
-      type: object
-      properties:
-        success:
-          type: boolean
-        data:
-          type: object
-          properties:
-            symbol:
-              type: string
-              description: Asset symbol.
-            chain:
-              type: string
-              nullable: true
-              description: Blockchain the signal was scoped to, if any.
-            verdict:
-              type: string
-              enum: [normal, caution, danger]
-              description: |
-                Always-on trust verdict. `danger` means pause dependent operations; it also
-                covers assets with no cross-oracle coverage.
-            recommendation:
-              type: string
-              enum: [proceed, proceed_with_caution, halt]
-              description: Actionable recommendation for an agent.
-            maxDeviationPct:
-              type: number
-              nullable: true
-              description: Max |deviation from consensus| across responding providers.
-            agreement:
-              type: number
-              minimum: 0
-              maximum: 1
-              description: Cross-provider agreement (1 = perfect agreement).
-            participantCount:
-              type: integer
-              description: Number of providers that contributed a price.
-            outlierCount:
-              type: integer
-              description: Number of responding providers flagged as outliers.
-            staleCount:
-              type: integer
-              description: Number of responding providers whose data is stale.
-            consensusPrice:
-              type: number
-              nullable: true
-              description: Cross-oracle consensus price for the asset.
-            reason:
-              type: string
-              description: Machine-readable reason for the verdict.
-            quorumSatisfied:
-              type: boolean
-              description: True when at least 3 independent providers are responding.
-            trustScore:
-              type: number
-              minimum: 0
-              maximum: 100
-              description: Composite 0-100 credibility rating an agent can gate on.
-            trustLevel:
-              type: string
-              enum: [low, medium, high]
-              description: Discrete credibility gate derived from trustScore.
-            providers:
-              type: array
-              items:
-                type: object
-                properties:
-                  provider:
-                    type: string
-                  status:
-                    type: string
-                    enum: [success, unsupported, error]
-                  deviationPct:
-                    type: number
-                    nullable: true
-                  isOutlier:
-                    type: boolean
-                  isStale:
-                    type: boolean
-            evaluatedAt:
-              type: string
-              format: date-time
-        meta:
-          $ref: '#/components/schemas/ApiMeta'
-
-    OracleWatchHistoryPoint:
-      type: object
-      properties:
-        evaluatedAt:
-          type: string
-          format: date-time
-          description: Start of the returned aggregation bucket.
-        verdict:
-          type: string
-          enum: [normal, caution, danger]
-        recommendation:
-          type: string
-        maxDeviationPct:
-          type: number
-          nullable: true
-        agreement:
-          type: number
-          minimum: 0
-          maximum: 1
-        participantCount:
-          type: integer
-        mlRiskScore:
-          type: number
-          nullable: true
-        mlRiskLevel:
-          type: string
-          nullable: true
-          enum: [low, medium, high]
-        trustScore:
-          type: number
-          nullable: true
-          minimum: 0
-          maximum: 100
-        trustLevel:
-          type: string
-          nullable: true
-          enum: [low, medium, high]
-
-    OracleWatchHistorySummary:
-      type: object
-      properties:
-        pointCount:
-          type: integer
-        currentVerdict:
-          type: string
-          nullable: true
-          enum: [normal, caution, danger]
-        normal:
-          type: integer
-        caution:
-          type: integer
-        danger:
-          type: integer
-        degradedRatio:
-          type: number
-          minimum: 0
-          maximum: 1
-        stabilityScore:
-          type: number
-          minimum: 0
-          maximum: 100
-        avgAgreement:
-          type: number
-          minimum: 0
-          maximum: 1
-        maxDeviationPct:
-          type: number
-          nullable: true
-        trustScore:
-          type: number
-          nullable: true
-          minimum: 0
-          maximum: 100
-        trustLevel:
-          type: string
-          nullable: true
-          enum: [low, medium, high]
-        lastCollectedAt:
-          type: string
-          format: date-time
-          nullable: true
-        spineStale:
-          type: boolean
-
-    OracleWatchHistoryResponse:
-      type: object
-      properties:
-        success:
-          type: boolean
-        data:
-          type: object
-          properties:
-            symbol:
-              type: string
-            chain:
-              type: string
-              nullable: true
-            days:
-              type: integer
-            grain:
-              type: string
-              enum: [30min, hourly, daily]
-              description: Effective grain after automatic long-window rollup.
-            series:
-              type: array
-              items:
-                $ref: '#/components/schemas/OracleWatchHistoryPoint'
-            summary:
-              $ref: '#/components/schemas/OracleWatchHistorySummary'
-        meta:
-          $ref: '#/components/schemas/ApiMeta'
-
-    # ── Oracle Health ─────────────────────────────────
     OracleHealthIssue:
       type: object
       properties:

@@ -330,9 +330,8 @@ export async function consumeMcpQuota(
       // from "never happened" during reconciliation.
       const waiverKey =
         options?.meteringKey ?? makeMeteringKey(`mcp:${auth.apiKey.keyId}:${toolName}`);
-      // Entitlement-covered product calls keep a product-family reason
-      // (`window_included` / `lifecycle_included`); never `tool_free`, which is
-      // reserved for tools that are free by design.
+      // Entitlement-covered lifecycle calls use their own ledger reason;
+      // never `tool_free`, which is reserved for tools free by design.
       const waivedReason = entitlementCoveredZeroReason(toolName, args);
       await recordWaivedCredit({
         keyId: auth.apiKey.keyId,

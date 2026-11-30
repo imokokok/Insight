@@ -21,14 +21,6 @@ const features = [
     glyph: 'fault' as const,
     tags: ['Pre-trade', 'Reason codes', 'Evidence'],
   },
-  {
-    title: 'Watch and preserve the record',
-    description:
-      'Monitor changing oracle conditions with Oracle Watch, retain optional attestations, and use your own policy to pause or continue.',
-    href: '/decision-integrity#oracle-watch-demo',
-    glyph: 'seal' as const,
-    tags: ['Oracle Watch', 'Attestations', 'Your policy'],
-  },
 ];
 
 const referenceLinks = [

@@ -22,13 +22,7 @@ export const metadata: Metadata = {
   title: 'Insight Guard SDK — Oracle Assessment & Evidence',
   description:
     'Assess oracle risk, monitor changing conditions, and retain signed price/fill evidence with a TypeScript SDK. Use assessment-only APIs or optional gated execution.',
-  keywords: [
-    'DeFi agent SDK',
-    'pre-trade risk SDK',
-    'oracle watch',
-    'execution receipt',
-    'AI agent safety',
-  ],
+  keywords: ['DeFi agent SDK', 'pre-trade risk SDK', 'execution receipt', 'AI agent safety'],
   openGraph: {
     title: 'Insight Guard SDK — Oracle Assessment & Evidence',
     description:
@@ -46,8 +40,6 @@ const workflow = [
   },
   {
     index: '02',
-    title: 'Watch while running',
-    body: 'Poll Oracle Watch at a bounded cadence and bind its halt signal to the strategy pause operation.',
     icon: CirclePause,
   },
   {
@@ -73,21 +65,12 @@ const result = await guard.executeSwap({
     asset: 'USDC', destinationAsset: 'ETH', chainId: 1,
     action: 'swap', tradeAmountUsd: 100_000,
   },
-  watchTarget: { symbol: 'ETH', chain: 'ethereum' },
   receipt: { settlementChainId: 1, maxSlippageBps: 50 },
   submitTransaction: async () => ({ txHash: await submitSwap() }),
 });
 
 if (result.status === 'blocked') return; // no transaction was submitted
 console.log(result.receipt.executionStatus);`;
-
-const watchCode = `const watch = guard.watch(
-  { symbol: 'ETH', chain: 'ethereum' },
-  {
-    onHalt: async (signal) => strategy.pause(signal.reason),
-    onError: (error) => logger.error(error),
-  }
-);`;
 
 export default function SdkPage() {
   return (
@@ -98,7 +81,7 @@ export default function SdkPage() {
           stage="Guard"
           eyebrow="Insight Guard SDK · Oracle intelligence for DeFi agents"
           title="Bring oracle evidence into agent decisions."
-          description="Assess oracle risk without submitting a transaction, monitor conditions with Oracle Watch, or use the optional gated swap workflow. Insight supplies assessments and price/fill evidence; your application owns its decisions, signer, and execution."
+          description="Assess oracle risk without submitting a transaction, or use the optional gated swap workflow. Insight supplies assessments and price/fill evidence; your application owns its decisions, signer, and execution."
           evidence={['Oracle assessment', 'Ongoing monitoring', 'Signed price/fill evidence']}
           action={
             <div className="flex flex-wrap items-center gap-2">
@@ -123,7 +106,7 @@ export default function SdkPage() {
           label="Guarded execution"
           items={[
             { label: 'Gate the intent', detail: 'Two-sided pre-trade proof' },
-            { label: 'Observe the run', detail: 'Watch · pause · resume' },
+            { label: 'Inspect the result', detail: 'Verdict · evidence · receipt' },
             { label: 'Prove settlement', detail: 'Transaction · signed receipt' },
           ]}
         />
@@ -205,7 +188,6 @@ export default function SdkPage() {
               {[
                 'Use v3 pre-trade attestations by default.',
                 'Pass both sides of a swap to receive a VERIFIED receipt.',
-                'Bind Oracle Watch onHalt to your strategy pause operation.',
               ].map((item) => (
                 <div key={item} className="flex gap-3 text-sm leading-relaxed text-slate-700">
                   <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
@@ -217,25 +199,6 @@ export default function SdkPage() {
           <div className="developer-terminal space-y-5">
             <CodeBlock code={installCode} label="Install" />
             <CodeBlock code={workflowCode} label="Guarded swap" />
-          </div>
-        </div>
-      </section>
-
-      <section className="sdk-watch-section py-14 sm:py-20">
-        <div className="editorial-frame mx-auto grid max-w-[1440px] gap-12 px-5 sm:px-8 lg:grid-cols-[0.8fr_1.2fr] lg:px-12">
-          <div>
-            <p className="editorial-index mb-5">03 — Between trades</p>
-            <h2 className="text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl">
-              Treat a halt signal as an operational event.
-            </h2>
-            <p className="mt-4 text-lg leading-relaxed text-slate-600">
-              Guard defaults to a 15-minute Watch cadence. A halt is remembered for that target;
-              pass the same target to <code>executeSwap</code> to prevent a new submission while the
-              halt is active.
-            </p>
-          </div>
-          <div className="developer-terminal">
-            <CodeBlock code={watchCode} label="Oracle Watch" />
           </div>
         </div>
       </section>

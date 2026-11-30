@@ -11,8 +11,6 @@ import type {
   ExecutionReceiptRequest,
   ExecutionReceiptResult,
   InsightClientOptions,
-  OracleWatchResult,
-  OracleWatchTarget,
   PreTradeRequest,
   PreTradeResult,
   PreTradeRecheckRequest,
@@ -229,14 +227,6 @@ export class InsightClient {
         return invalidApiResponse('recheck proof references do not match the original');
     }
     return data;
-  }
-
-  async oracleWatch(target: OracleWatchTarget, signal?: AbortSignal): Promise<OracleWatchResult> {
-    const result = await this.request<unknown>('GET', '/api/v1/oracle-watch', {
-      query: { symbol: target.symbol, chain: target.chain, attest: 'true' },
-      signal,
-    });
-    return validateOracleWatchResult(result);
   }
 
   async issueExecutionReceipt(
@@ -462,24 +452,6 @@ function validateDecisionInputRequest(value: NonNullable<PreTradeRequest['decisi
       );
     }
   }
-}
-
-function validateOracleWatchResult(value: unknown): OracleWatchResult {
-  const data = record(value);
-  if (!['normal', 'caution', 'danger'].includes(String(data.verdict))) {
-    return invalidApiResponse('unknown Oracle Watch verdict');
-  }
-  if (!['proceed', 'proceed_with_caution', 'halt'].includes(String(data.recommendation))) {
-    return invalidApiResponse('unknown Oracle Watch recommendation');
-  }
-  if (typeof data.symbol !== 'string' || typeof data.reason !== 'string') {
-    return invalidApiResponse('Oracle Watch symbol and reason must be strings');
-  }
-  stringArray(data.reasonCodes, 'reasonCodes');
-  if (typeof data.evaluatedAt !== 'string' || !Number.isFinite(Date.parse(data.evaluatedAt))) {
-    return invalidApiResponse('evaluatedAt must be an ISO timestamp');
-  }
-  return data as unknown as OracleWatchResult;
 }
 
 function readNumberHeader(response: Response, name: string): number | undefined {

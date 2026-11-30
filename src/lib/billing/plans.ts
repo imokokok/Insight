@@ -39,7 +39,7 @@
  *
  * Pricing model (2026-11-07 audit v2.1; 1 credit = $0.001):
  *   - x402 list price = API-key list price: C1 $0.002, C2 $0.004, C3 $0.02,
- *     C4 $0.04, watch window $0.50, position lifecycle $0.55.
+ *     C4 $0.04, position lifecycle $0.10.
  *   - Subscriptions are real discounts against credit face value, not face
  *     value itself. Face value = credits × $0.001 ($25.00 / $120.00 / $500.00):
  *     Starter $19/mo (−24.0%), Team $79/mo (−34.2%), Scale $299/mo (−40.2%).

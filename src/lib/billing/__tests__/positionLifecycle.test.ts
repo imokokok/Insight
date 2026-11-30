@@ -7,7 +7,6 @@
  */
 
 import { CREDIT_COST, getCreditCost } from '../metering';
-import { ORACLE_WATCH_WINDOW_CREDIT_COST, ORACLE_WATCH_WINDOW_PLAN } from '../oracleWatchWindow';
 import { USD_PER_CREDIT, usdToCredits } from '../plans';
 import {
   POSITION_LIFECYCLE_BEGIN_PATH,
@@ -25,17 +24,16 @@ describe('position lifecycle plan', () => {
   });
 
   it('is cheaper than buying the bundled coverage à la carte on both rails', () => {
-    // Credits: window (500) + 4 guard assessments (4 × C3) + 1 receipt (C4).
-    const aLaCarteCredits = ORACLE_WATCH_WINDOW_CREDIT_COST + 4 * CREDIT_COST.C3 + CREDIT_COST.C4;
-    expect(aLaCarteCredits).toBe(620);
+    // Credits: 4 guard assessments (4 × C3) + 1 receipt (C4).
+    const aLaCarteCredits = 4 * CREDIT_COST.C3 + CREDIT_COST.C4;
+    expect(aLaCarteCredits).toBe(120);
     expect(POSITION_LIFECYCLE_CREDIT_COST).toBeLessThan(aLaCarteCredits);
 
-    // x402: the flat per-call REST price applies to the guard/receipt calls;
-    // the window is its own product price.
+    // x402: the flat per-call REST price applies to each guard and receipt.
     const flatPerCallUsd = 0.02;
-    const aLaCarteUsd = ORACLE_WATCH_WINDOW_PLAN.priceUsd + 4 * flatPerCallUsd + flatPerCallUsd;
-    expect(aLaCarteUsd).toBeCloseTo(0.6, 10);
-    expect(POSITION_LIFECYCLE_PLAN.priceUsd).toBeLessThan(aLaCarteUsd);
+    const aLaCarteUsd = 4 * flatPerCallUsd + flatPerCallUsd;
+    expect(aLaCarteUsd).toBeCloseTo(0.1, 10);
+    expect(POSITION_LIFECYCLE_PLAN.priceUsd).toBe(aLaCarteUsd);
   });
 
   it('covers the nine position-guard families with a bounded budget', () => {

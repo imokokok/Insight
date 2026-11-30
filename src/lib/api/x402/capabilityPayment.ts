@@ -26,7 +26,6 @@ import {
   X402_EXECUTION_PREFLIGHT_ROUTE,
   X402_HYPERLIQUID_PERP_GUARD_ROUTE,
   X402_MULTICHAIN_EVM_LENDING_GUARD_ROUTE,
-  X402_ORACLE_WATCH_WINDOW_ROUTE,
   X402_POSITION_LIFECYCLE_ROUTE,
   X402_PRE_TRADE_ROUTE,
   X402_SWAP_INTENT_ROUTE,
@@ -118,8 +117,6 @@ export const X402_CONFIGURED_SCOPE_FALLBACK_PATHS: ReadonlySet<string> = new Set
   X402_HYPERLIQUID_PERP_GUARD_ROUTE,
   /** Two-gate swap lifecycle is chain-neutral at the manifest surface. */
   X402_SWAP_INTENT_ROUTE,
-  /** Monitored-window purchase is chain-neutral; polls are token-authenticated. */
-  X402_ORACLE_WATCH_WINDOW_ROUTE,
   /** Position-lifecycle bundle is chain-neutral; bundled calls are token-authenticated. */
   X402_POSITION_LIFECYCLE_ROUTE,
 ]);
@@ -192,17 +189,13 @@ const X402_CHAIN_NEUTRAL_MCP_PAYMENT_SCOPE_BY_TOOL = {
   get_stablecoin_peg: X402_PAYMENT_SCOPE.configured,
   get_symbols: X402_PAYMENT_SCOPE.configured,
   get_wrapped_asset_peg: X402_PAYMENT_SCOPE.configured,
-  oracle_watch: X402_PAYMENT_SCOPE.multichain,
-  oracle_watch_history: X402_PAYMENT_SCOPE.configured,
   // Product purchases are chain-neutral: the monitored subject is
   // optional-chain data scope, not an execution chain, so they quote every
   // configured rail (Base and BNB included) subject to each network's floor.
-  oracle_watch_window_begin: X402_PAYMENT_SCOPE.multichain,
   position_lifecycle_begin: X402_PAYMENT_SCOPE.multichain,
   // Canonical product names. trade_guard/trade_proof derive their realm from
   // the op selector and are therefore dynamic; the window/lifecycle products
   // are chain-neutral for their paid begin path (in-window ops are covered).
-  oracle_watch_window: X402_PAYMENT_SCOPE.multichain,
   position_lifecycle: X402_PAYMENT_SCOPE.multichain,
   pre_trade_safety_check: X402_PAYMENT_SCOPE.configured,
   recommend_oracle_setup: X402_PAYMENT_SCOPE.configured,

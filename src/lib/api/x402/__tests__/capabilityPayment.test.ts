@@ -108,8 +108,6 @@ describe('x402 capability payment bindings', () => {
       'get_oracle_health',
       'search_oracle_registry',
       'begin_trade_evidence',
-      'oracle_watch',
-      'oracle_watch_window_begin',
       'position_lifecycle_begin',
     ]) {
       expect(x402PaymentScopeForMcpTool(tool, {})).toEqual(X402_PAYMENT_SCOPE.multichain);
@@ -131,9 +129,8 @@ describe('x402 capability payment bindings', () => {
       'eip155:8453',
       'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
     ]);
-    // C3/C4 and the 24h products ($0.50 / $0.55 = 500000 / 550000 atomic)
-    // clear the floor and quote BNB as well.
-    for (const amountAtomic of ['20000', '40000', '500000', '550000']) {
+    // C3/C4 and the $0.10 lifecycle product clear the floor and quote BNB as well.
+    for (const amountAtomic of ['20000', '40000', '100000']) {
       expect(networksAt(amountAtomic)).toContain('eip155:56');
       expect(networksAt(amountAtomic)).toContain('eip155:8453');
     }

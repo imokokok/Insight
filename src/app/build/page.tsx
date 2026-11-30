@@ -37,7 +37,7 @@ const paths = [
     href: '/sdk',
     icon: ShieldCheck,
     title: 'Guard SDK',
-    body: 'Compose pre-trade assessments, Oracle Watch, and optional evidence retention into a TypeScript workflow.',
+    body: 'Compose pre-trade assessments and optional evidence retention into a TypeScript workflow.',
     detail: 'For evidence-aware application workflows',
   },
 ] as const;

@@ -72,7 +72,7 @@
             "kind": {
               "type": "string",
               "minLength": 1,
-              "description": "Receipt family, e.g. 'oracle-pretrade', 'execution', 'oracle-watch'. Free-form in v0; a registry of known kinds is expected at v1."
+              "description": "Receipt family, e.g. 'oracle-pretrade' or 'execution'. Free-form in v0; a registry of known kinds is expected at v1."
             },
             "uid": {
               "allOf": [{ "$ref": "#/$defs/bytes32" }],

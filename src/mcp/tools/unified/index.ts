@@ -6,7 +6,7 @@ import { LEGACY_MCP_TOOLS, LEGACY_TOOL_REMOVAL_DATE } from './runtime';
 import type { McpToolDefinition } from '../types';
 
 /**
- * The advertised surface is the 4 canonical product tools. The 16 deprecated
+ * The advertised surface is the 3 canonical product tools. The 13 deprecated
  * alias names stay resolvable at the JSON-RPC boundary (a caller that hardcodes
  * an old name is canonicalized onto its product tool until
  * `LEGACY_TOOL_REMOVAL_DATE`) but are no longer listed in `tools/list`:

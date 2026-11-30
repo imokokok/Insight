@@ -18,11 +18,9 @@ import {
 } from './oracleWatchTrust';
 
 /**
- * Oracle Watch — the always-on companion to Pre-Trade.
- *
- * Pre-trade answers "can I trade this price right now?" for a single moment;
- * Oracle Watch answers "can my strategy keep depending on this feed?" with a
- * consolidated, live cross-oracle trust signal any agent can gate on.
+ * Shared live cross-oracle feed-health signal engine used by Pulse and the
+ * retained feed-health/ML collector. Pre-trade consumes shared consensus and
+ * temporal-feature primitives for its point-in-time gate.
  *
  * The verdict thresholds deliberately mirror pre-trade's Phase 1 rule set
  * (maxProviderDeviationPct: caution 1.0 / danger 3.0 / block 8.0; agreement:

@@ -77,7 +77,7 @@ const docs: DocCard[] = [
     icon: <Bot className="w-6 h-6" />,
     title: 'AI / MCP Server',
     description:
-      'Connect Claude, Cursor, and other MCP clients to oracle prices, risk summaries, pre-trade risk verdicts, Oracle Watch monitoring, liquidation stress tests, and more.',
+      'Connect Claude, Cursor, and other MCP clients to oracle prices, risk summaries, pre-trade risk verdicts, liquidation stress tests, and more.',
     href: '/ai',
     tags: ['AI Agents', '4 Product Tools', 'MCP', 'Execution Preflight'],
     accent: 'blue',
@@ -86,7 +86,7 @@ const docs: DocCard[] = [
     icon: <ShieldCheck className="w-6 h-6" />,
     title: 'Guard SDK',
     description:
-      'Use the complete execution workflow: two-sided pre-trade gates, Oracle Watch halt handling, and VERIFIED execution receipts.',
+      'Use the complete execution workflow: two-sided pre-trade gates and VERIFIED execution receipts.',
     href: '/docs/sdk',
     tags: ['DeFi Agents', 'TypeScript', 'Execution Guard'],
     accent: 'emerald',

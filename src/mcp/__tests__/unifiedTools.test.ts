@@ -47,20 +47,15 @@ const OVERLAP_TOOL_NAMES = new Set(
 );
 
 describe('consolidated MCP surface', () => {
-  it('advertises 4 product tools; the 16 aliases stay resolvable but unlisted', () => {
+  it('advertises 3 product tools; the 13 aliases stay resolvable but unlisted', () => {
     expect(CORE_MCP_TOOLS).toHaveLength(11);
-    expect(LEGACY_PRODUCT_MCP_TOOLS).toHaveLength(5);
-    expect(ALIAS_MCP_TOOLS).toHaveLength(16);
-    expect(PRODUCT_MCP_TOOLS).toHaveLength(4);
-    expect(UNIFIED_MCP_TOOLS).toHaveLength(4);
+    expect(LEGACY_PRODUCT_MCP_TOOLS).toHaveLength(2);
+    expect(ALIAS_MCP_TOOLS).toHaveLength(13);
+    expect(PRODUCT_MCP_TOOLS).toHaveLength(3);
+    expect(UNIFIED_MCP_TOOLS).toHaveLength(3);
 
     const names = UNIFIED_MCP_TOOLS.map((tool) => tool.name);
-    expect(names).toEqual([
-      'trade_guard',
-      'trade_proof',
-      'oracle_watch_window',
-      'position_lifecycle',
-    ]);
+    expect(names).toEqual(['trade_guard', 'trade_proof', 'position_lifecycle']);
 
     const advertised = getToolDefinitions().map((tool) => tool.name);
     // tools/list no longer carries the deprecated alias names.
@@ -110,11 +105,6 @@ describe('consolidated MCP surface', () => {
         'prepare_perp_order',
       ],
       trade_proof: ['begin_trade_evidence', 'issue_execution_receipt', 'verify_evidence'],
-      oracle_watch_window: [
-        'oracle_watch',
-        'oracle_watch_window_begin',
-        'oracle_watch_window_control',
-      ],
       position_lifecycle: ['position_lifecycle_begin', 'position_lifecycle_step'],
     };
     for (const tool of PRODUCT_MCP_TOOLS) {
@@ -184,14 +174,9 @@ describe('consolidated MCP surface', () => {
   });
 
   it('keeps every legacy tool callable by its old name', async () => {
-    expect(LEGACY_TOOL_BY_NAME.size).toBe(87);
+    expect(LEGACY_TOOL_BY_NAME.size).toBe(new Set(LEGACY_MCP_TOOLS.map((tool) => tool.name)).size);
     expect(LEGACY_TOOL_BY_NAME.has('assess_rwa_evidence')).toBe(false);
-    for (const name of [
-      'get_symbols',
-      'pre_trade_safety_check',
-      'check_liquidation_risk',
-      'oracle_watch_window_poll',
-    ]) {
+    for (const name of ['get_symbols', 'pre_trade_safety_check', 'check_liquidation_risk']) {
       expect(LEGACY_TOOL_BY_NAME.has(name)).toBe(true);
     }
 
@@ -241,8 +226,6 @@ describe('profile-aware dispatch', () => {
     for (const name of [
       'get_oracle_price',
       'get_oracle_health',
-      'oracle_watch',
-      'oracle_watch_window_begin',
       'position_lifecycle_begin',
       'get_symbols',
     ]) {
@@ -250,12 +233,7 @@ describe('profile-aware dispatch', () => {
     }
     // Aliases with no legacy implementation stay unified and canonicalize onto
     // the product tool; canonical product names are always unified.
-    for (const name of [
-      'prepare_swap',
-      'oracle_watch_window_control',
-      'position_lifecycle_step',
-      'trade_guard',
-    ]) {
+    for (const name of ['prepare_swap', 'position_lifecycle_step', 'trade_guard']) {
       expect(resolveToolSource(name)).toBe('unified');
     }
   });

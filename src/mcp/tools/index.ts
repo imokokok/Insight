@@ -59,13 +59,10 @@ import {
   MonadDexMarketJsonSchema,
   OraclePriceJsonSchema,
   OracleSetupRecommendationJsonSchema,
-  OracleWatchHistoryJsonSchema,
-  OracleWatchJsonSchema,
   PositionLifecycleGuardJsonSchema,
   PositionLifecycleReceiptJsonSchema,
   LifecycleTokenJsonSchema,
   ProductBeginJsonSchema,
-  ProductTokenJsonSchema,
   PositionSafetyJsonSchema,
   PreTradeSafetyJsonSchema,
   PriceHistoryJsonSchema,
@@ -101,7 +98,7 @@ import type { McpToolCallContext, McpToolCallResult, McpToolDefinition } from '.
 const logger = createLogger(`mcp-tools`);
 
 /**
- * Default `core` advertises the 4 canonical product tools; the 16 deprecated
+ * Default `core` advertises the 3 canonical product tools; the 13 deprecated
  * alias spellings stay resolvable via canonicalization but are not listed.
  * `MCP_TOOL_PROFILE=legacy` re-exposes the 81 legacy tools for rollback only
  * until LEGACY_TOOL_REMOVAL_DATE.
@@ -512,31 +509,6 @@ const JSON_SCHEMA_MAP: Record<
     properties?: Record<string, unknown>;
     required?: string[];
   },
-  oracle_watch: OracleWatchJsonSchema.toJSONSchema() as {
-    type: 'object';
-    properties?: Record<string, unknown>;
-    required?: string[];
-  },
-  oracle_watch_history: OracleWatchHistoryJsonSchema.toJSONSchema() as {
-    type: 'object';
-    properties?: Record<string, unknown>;
-    required?: string[];
-  },
-  oracle_watch_window_begin: ProductBeginJsonSchema.toJSONSchema() as {
-    type: 'object';
-    properties?: Record<string, unknown>;
-    required?: string[];
-  },
-  oracle_watch_window_poll: ProductTokenJsonSchema.toJSONSchema() as {
-    type: 'object';
-    properties?: Record<string, unknown>;
-    required?: string[];
-  },
-  oracle_watch_window_close: ProductTokenJsonSchema.toJSONSchema() as {
-    type: 'object';
-    properties?: Record<string, unknown>;
-    required?: string[];
-  },
   position_lifecycle_begin: ProductBeginJsonSchema.toJSONSchema() as {
     type: 'object';
     properties?: Record<string, unknown>;
@@ -752,7 +724,6 @@ export async function executeTool(
  */
 const CHAIN_NAME_BRANCHES: Readonly<Record<string, readonly string[]>> = {
   trade_guard: ['oracle_price', 'price_analytics'],
-  oracle_watch_window: ['snapshot', 'history', 'begin'],
   position_lifecycle: ['begin'],
 };
 

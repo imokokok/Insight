@@ -961,31 +961,6 @@ test('executeSwap cannot be configured to submit a BLOCK verdict', async () => {
   assert.equal(submitted, false);
 });
 
-test('oracleWatch sends the attestation flag in the API query', async () => {
-  let requestUrl;
-  const guard = new InsightGuard({
-    apiKey: 'ins_test',
-    fetch: async (url) => {
-      requestUrl = new URL(url);
-      return api({
-        symbol: 'ETH',
-        chain: 'ethereum',
-        verdict: 'normal',
-        recommendation: 'proceed',
-        reason: 'healthy',
-        reasonCodes: [],
-        evaluatedAt: '2026-09-05T00:00:00.000Z',
-      });
-    },
-  });
-
-  const result = await guard.client.oracleWatch({ symbol: 'ETH', chain: 'ethereum' });
-
-  assert.equal(result.recommendation, 'proceed');
-  assert.equal(requestUrl.pathname, '/api/v1/oracle-watch');
-  assert.equal(requestUrl.searchParams.get('attest'), 'true');
-});
-
 test('SDK clients normalize trailing base URL slashes before joining request paths', async () => {
   let insightRequestUrl;
   const guard = new InsightGuard({
@@ -993,20 +968,12 @@ test('SDK clients normalize trailing base URL slashes before joining request pat
     baseUrl: 'https://insight.test////',
     fetch: async (url) => {
       insightRequestUrl = String(url);
-      return api({
-        symbol: 'ETH',
-        chain: 'ethereum',
-        verdict: 'normal',
-        recommendation: 'proceed',
-        reason: 'healthy',
-        reasonCodes: [],
-        evaluatedAt: '2026-09-05T00:00:00.000Z',
-      });
+      return api(preTrade('ETH'));
     },
   });
 
-  await guard.client.oracleWatch({ symbol: 'ETH', chain: 'ethereum' });
-  assert.match(insightRequestUrl, /^https:\/\/insight\.test\/api\/v1\/oracle-watch\?/);
+  await guard.client.preTrade(sourceRequest);
+  assert.match(insightRequestUrl, /^https:\/\/insight\.test\/api\/v1\/safety\/pre-trade\?/);
 
   let priorSealRequestUrl;
   const priorSeal = new PriorSealClient({

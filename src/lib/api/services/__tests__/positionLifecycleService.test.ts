@@ -5,15 +5,13 @@
  * ones: a wrong/unknown token is indistinguishable, guard/receipt budgets can
  * never be exceeded even under concurrency, a technical assessment or issuance
  * failure releases its budget slot while a BLOCK verdict consumes it, a failed
- * lifecycle insert never leaves an orphan paid window, and the close summary
- * rebuilds from the embedded window's audit rows.
+ * lifecycle insertion is durable, and close is idempotent.
  */
 
 import { createHash } from 'node:crypto';
 
 import { createServiceRoleClient } from '@/lib/supabase/server';
 
-import { closeOracleWatchWindow } from '../oracleWatchWindowService';
 import {
   beginPositionLifecycle,
   closePositionLifecycle,
@@ -23,9 +21,6 @@ import {
 } from '../positionLifecycleService';
 
 jest.mock('@/lib/supabase/server', () => ({ createServiceRoleClient: jest.fn() }));
-jest.mock('../oracleWatchWindowService', () => ({
-  closeOracleWatchWindow: jest.fn(),
-}));
 jest.mock('@/lib/execution/executionReceiptAudit', () => ({
   recordExecutionReceipt: jest.fn().mockResolvedValue(undefined),
 }));
@@ -36,7 +31,6 @@ jest.mock('@/lib/execution/executionReceiptService', () => ({
 const mockCreateClient = createServiceRoleClient as jest.MockedFunction<
   typeof createServiceRoleClient
 >;
-const mockCloseWindow = closeOracleWatchWindow as jest.Mock;
 const mockIssueReceipt = jest.mocked(
   jest.requireMock('@/lib/execution/executionReceiptService').issueExecutionReceipt
 );
@@ -107,7 +101,6 @@ function queueFrom(
 const RAW_TOKEN = 'b'.repeat(64);
 const TOKEN_HASH = createHash('sha256').update(RAW_TOKEN, 'utf8').digest('hex');
 const LIFECYCLE_ID = '22222222-2222-4222-8222-222222222222';
-const WINDOW_ID = '11111111-1111-4111-8111-111111111111';
 
 const ROW = {
   id: LIFECYCLE_ID,
@@ -123,7 +116,7 @@ const ROW = {
   guard_used: 0,
   receipt_state: 'available' as const,
   receipt_uid: null,
-  window_id: WINDOW_ID,
+  window_id: null,
 };
 
 function tokenOf(raw: string): string {
@@ -132,7 +125,6 @@ function tokenOf(raw: string): string {
 
 beforeEach(() => {
   mockCreateClient.mockReset();
-  mockCloseWindow.mockReset();
   mockIssueReceipt.mockReset();
   mockRecordReceipt.mockReset().mockResolvedValue(undefined);
   jest.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-11-03T06:00:00.000Z'));
@@ -143,18 +135,9 @@ afterEach(() => {
 });
 
 describe('beginPositionLifecycle', () => {
-  it('creates the embedded window and the lifecycle, returning the raw token exactly once', async () => {
-    let windowInsert: Record<string, unknown> | null = null;
+  it('creates the lifecycle, returning the raw token exactly once', async () => {
     let lifecycleInsert: Record<string, unknown> | null = null;
     queueFrom([
-      builder({ count: 0 }), // open windows for this key
-      builder({ count: 0 }), // open lifecycles for this key
-      builder({
-        value: { id: WINDOW_ID },
-        onMethod: (method, args) => {
-          if (method === 'insert') windowInsert = args[0] as Record<string, unknown>;
-        },
-      }),
       builder({
         value: { ...ROW, token_hash: 'stored-hash' },
         onMethod: (method, args) => {
@@ -170,30 +153,18 @@ describe('beginPositionLifecycle', () => {
       apiKeyId: 'key-1',
     });
 
-    // Both rows store only the token hash — the same one.
-    expect(windowInsert).toMatchObject({
-      token_hash: expect.any(String),
-      // A newly sold lifecycle must snapshot the current window plan rather
-      // than inherit the legacy 300/30 column defaults.
-      poll_cap: 48,
-      min_poll_interval_seconds: 1800,
-    });
     expect(lifecycleInsert).toMatchObject({
-      window_id: WINDOW_ID,
+      window_id: null,
       guard_budget: 4,
       receipt_state: 'available',
-      token_hash: (windowInsert as Record<string, unknown>).token_hash,
+      token_hash: expect.any(String),
     });
     expect(result.lifecycleToken).toMatch(/^plc_[0-9a-f]{64}$/);
-    expect(result.windowId).toBe(WINDOW_ID);
     expect(result.usage.guard.budget).toBe(4);
-    // Watch polls reuse the existing window routes with the SAME token.
-    expect(result.usage.watch.poll.url).toBe(`/api/v1/safety/oracle-watch-window/${WINDOW_ID}`);
   });
 
   it('refuses a 4th open lifecycle before writing either row', async () => {
     const from = queueFrom([
-      builder({ count: 0 }), // open windows for this key
       builder({ count: 3 }), // open lifecycles for this key
     ]);
 
@@ -205,33 +176,15 @@ describe('beginPositionLifecycle', () => {
       limit: 3,
       retryAfterBasis: 'recheck',
     });
-    // Only the two count queries ran; nothing was inserted.
-    expect(from).toHaveBeenCalledTimes(2);
-  });
-
-  it('refuses a 6th open window before checking the lifecycle cap', async () => {
-    const from = queueFrom([builder({ count: 5 })]);
-
-    await expect(
-      beginPositionLifecycle({ symbol: 'ETH', paymentMethod: 'credits', apiKeyId: 'key-1' })
-    ).rejects.toMatchObject({ scope: 'open_windows', limit: 5 });
     expect(from).toHaveBeenCalledTimes(1);
   });
 
-  it('removes the embedded window when the lifecycle insert fails (no orphan paid window)', async () => {
-    const methods: string[] = [];
-    queueFrom([
-      builder({ value: { id: WINDOW_ID } }),
-      builder({ dbError: { message: 'insert failed' } }),
-      builder({ value: null, onMethod: (method) => methods.push(`delete:${method}`) }),
-    ]);
+  it('reports a failed lifecycle insert without side records', async () => {
+    queueFrom([builder({ dbError: { message: 'insert failed' } })]);
 
     await expect(beginPositionLifecycle({ symbol: 'ETH', paymentMethod: 'x402' })).rejects.toThrow(
       'Position lifecycle persistence failed'
     );
-
-    // The third client.from() call is the cleanup delete on the window table.
-    expect(methods).toContain('delete:delete');
   });
 });
 
@@ -424,14 +377,8 @@ describe('issueBundledReceipt', () => {
 });
 
 describe('closePositionLifecycle', () => {
-  it('closes the lifecycle and the embedded window, returning the combined summary', async () => {
+  it('closes the lifecycle and returns guard and receipt usage', async () => {
     queueFrom([builder({ value: ROW }), builder({ value: { id: LIFECYCLE_ID } })]);
-    mockCloseWindow.mockResolvedValue({
-      windowId: WINDOW_ID,
-      status: 'closed',
-      pollsIssued: 12,
-      haltCount: 1,
-    });
 
     const summary = await closePositionLifecycle(LIFECYCLE_ID, tokenOf(RAW_TOKEN));
 
@@ -442,66 +389,17 @@ describe('closePositionLifecycle', () => {
       guardBudget: 4,
       receiptState: 'available',
     });
-    expect(summary.watch).toMatchObject({ windowId: WINDOW_ID, haltCount: 1 });
-    // The embedded window is closed with the SAME lifecycle token.
-    expect(mockCloseWindow).toHaveBeenCalledWith(WINDOW_ID, tokenOf(RAW_TOKEN));
   });
 
   it('is idempotent: closing a closed lifecycle returns the summary without error', async () => {
     queueFrom([
       builder({ value: { ...ROW, status: 'closed', closed_at: '2026-11-03T05:00:00.000Z' } }),
     ]);
-    mockCloseWindow.mockResolvedValue({ windowId: WINDOW_ID, status: 'closed', haltCount: 0 });
 
     const summary = await closePositionLifecycle(LIFECYCLE_ID, tokenOf(RAW_TOKEN));
 
     expect(summary.status).toBe('closed');
     expect(summary.closedAt).toBe('2026-11-03T05:00:00.000Z');
-  });
-
-  it('closes the embedded window before marking the lifecycle closed', async () => {
-    const order: string[] = [];
-    const windows = [{ id: WINDOW_ID, status: 'active' }];
-    queueFrom([
-      builder({ value: ROW }),
-      builder({
-        value: { id: LIFECYCLE_ID },
-        onMethod: (method) => {
-          if (method === 'update') order.push('lifecycle-update');
-        },
-      }),
-    ]);
-    mockCloseWindow.mockImplementation(async () => {
-      order.push('window-close');
-      windows[0].status = 'closed';
-      return { windowId: WINDOW_ID, status: 'closed', haltCount: 0 };
-    });
-
-    await closePositionLifecycle(LIFECYCLE_ID, tokenOf(RAW_TOKEN));
-
-    expect(order).toEqual(['window-close', 'lifecycle-update']);
-    // After a successful close the key has no active window left holding a slot.
-    expect(windows.filter((w) => w.status === 'active')).toHaveLength(0);
-  });
-
-  it('leaves the lifecycle open when the embedded window cannot be closed', async () => {
-    const lifecycleUpdates: unknown[] = [];
-    queueFrom([
-      builder({
-        value: ROW,
-        onMethod: (method, args) => {
-          if (method === 'update') lifecycleUpdates.push(args);
-        },
-      }),
-    ]);
-    mockCloseWindow.mockRejectedValue(new Error('window close failed'));
-
-    await expect(closePositionLifecycle(LIFECYCLE_ID, tokenOf(RAW_TOKEN))).rejects.toThrow(
-      'window close failed'
-    );
-
-    // The lifecycle must not be marked closed while its window still holds a slot.
-    expect(lifecycleUpdates).toHaveLength(0);
   });
 });
 

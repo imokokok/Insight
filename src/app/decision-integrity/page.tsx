@@ -1,8 +1,7 @@
 import Link from 'next/link';
 
-import { ArrowRight, BadgeCheck, CirclePause, Code2, Eye, Radar, ShieldCheck } from 'lucide-react';
+import { ArrowRight, BadgeCheck, CirclePause, Code2, Eye, ShieldCheck } from 'lucide-react';
 
-import { OracleWatchDemo } from '@/app/ai/components/OracleWatchDemo';
 import { PreTradeSafetyDemo } from '@/app/ai/components/PreTradeSafetyDemo';
 import { EditorialWorkspaceHeader, EvidenceProcessRail } from '@/components/editorial';
 
@@ -11,20 +10,19 @@ import type { Metadata } from 'next';
 export const metadata: Metadata = {
   title: 'Decision Integrity — Decision-Input Integrity for DeFi & AI Agents | Insight',
   description:
-    'Check the integrity of the oracle inputs a decision would trust—before the action. Inspect source evidence, run a pre-trade assessment, monitor changing conditions with Oracle Watch, and retain verifiable attestations.',
+    'Check the integrity of the oracle inputs a decision would trust—before the action. Inspect source evidence, run a pre-trade assessment, retain verifiable attestations.',
   keywords: [
     'decision integrity',
     'decision-input integrity',
     'oracle input integrity',
     'pre-trade assessment',
-    'oracle watch',
     'oracle risk',
     'AI agent safety',
   ],
   openGraph: {
     title: 'Decision Integrity — Decision-Input Integrity for DeFi & AI Agents | Insight',
     description:
-      'Verify the oracle inputs a decision would trust. Inspect the oracle record, assess input integrity, watch for changed conditions, and retain evidence.',
+      'Verify the oracle inputs a decision would trust. Inspect the oracle record, assess input integrity, and retain evidence.',
     type: 'website',
   },
 };
@@ -153,31 +151,6 @@ export default function DecisionIntegrityPage() {
           <p className="mt-4 text-center text-xs text-slate-500">
             The same assessment is available through the REST API, MCP tool, and Guard SDK.
           </p>
-        </div>
-      </section>
-
-      <section
-        id="oracle-watch-demo"
-        className="scroll-mt-20 border-y border-slate-900/10 bg-white/45 py-14 sm:py-20"
-      >
-        <div className="editorial-frame mx-auto max-w-[1240px] px-5 sm:px-8">
-          <div className="mb-10 border-b border-slate-900/15 pb-5">
-            <p className="editorial-index mb-4">03 — Watch between actions</p>
-            <div className="mb-4 inline-flex items-center gap-2 border-l-2 border-blue-600 bg-blue-50 px-3 py-1 text-xs font-medium text-blue-700">
-              <Radar className="h-3.5 w-3.5" />
-              Ongoing signal
-            </div>
-            <h2 className="text-3xl font-bold text-slate-900 mb-4">Oracle Watch</h2>
-            <p className="max-w-3xl text-lg text-slate-600">
-              A pre-trade assessment captures one moment. Oracle Watch exposes changed conditions
-              for long-running workflows so an operator or policy can choose to pause, continue, or
-              investigate.
-            </p>
-          </div>
-
-          <div className="agent-demo-instrument border-y border-slate-900/15 bg-white/50 p-6 md:p-8">
-            <OracleWatchDemo />
-          </div>
         </div>
       </section>
 

@@ -31,7 +31,10 @@ export type MigrationDrift = {
   nameMismatches: MigrationNameMismatch[];
 };
 
-const NUMBERED_MIGRATION = /^(\d{4})_/;
+// This repository contains both the legacy four-digit sequence and committed
+// Supabase timestamp versions. Compare both against the remote ledger; treating
+// timestamp files as absent creates a false "ledger ahead" report.
+const NUMBERED_MIGRATION = /^(\d{4}|\d{14})_/;
 
 function normalizeVersion(value: string): string | null {
   const digits = String(value).trim();

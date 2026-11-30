@@ -5,7 +5,7 @@
 /**
  * Guards every agent-facing discovery surface against drift from the live MCP
  * catalog. The failure mode this test targets is real: the tool code and
- * `tools/list` moved to the consolidated 4-name product catalog (with the 16
+ * `tools/list` moved to the consolidated 3-name product catalog (with the 13
  * deprecated aliases resolvable but unadvertised) and the
  * PASS/CAUTION/DANGER/BLOCK verdicts, while static copy (agent card, skill
  * manual, x402 manifest, server card, 402 bazaar descriptions) kept the older
@@ -29,7 +29,7 @@ type CatalogEntry = {
 
 const entries = catalog as CatalogEntry[];
 
-const PRODUCT_NAMES = ['trade_guard', 'trade_proof', 'oracle_watch_window', 'position_lifecycle'];
+const PRODUCT_NAMES = ['trade_guard', 'trade_proof', 'position_lifecycle'];
 
 const ALIAS_NAMES = [
   'get_oracle_price',
@@ -43,9 +43,6 @@ const ALIAS_NAMES = [
   'prepare_perp_order',
   'issue_execution_receipt',
   'verify_evidence',
-  'oracle_watch',
-  'oracle_watch_window_begin',
-  'oracle_watch_window_control',
   'position_lifecycle_begin',
   'position_lifecycle_step',
 ];
@@ -70,8 +67,8 @@ function expectNoStaleSafetyVerdicts(text: string, surface: string): void {
 }
 
 describe('MCP catalog shape', () => {
-  it('advertises exactly the 4 product tools; aliases are resolvable but unlisted', () => {
-    expect(entries).toHaveLength(4);
+  it('advertises exactly the 3 product tools; aliases are resolvable but unlisted', () => {
+    expect(entries).toHaveLength(3);
     expect(entries.map((entry) => entry.name).sort()).toEqual([...PRODUCT_NAMES].sort());
     // Nothing advertised is deprecated, and no alias name leaks into the list.
     expect(entries.filter((entry) => entry.deprecated)).toHaveLength(0);
@@ -90,12 +87,11 @@ describe('MCP catalog shape', () => {
     }
   });
 
-  it('prices the four MCP products without the REST C3 $0.02 price', () => {
+  it('prices the three MCP products without the REST C3 $0.02 price', () => {
     expect(PRODUCT_NAMES.map((name) => entryByName(name).pricing?.usd)).toEqual([
       '0.040',
       '0.040',
-      '0.500',
-      '0.550',
+      '0.100',
     ]);
     for (const name of PRODUCT_NAMES) {
       expect(entryByName(name).pricing?.usd).not.toBe('0.02');

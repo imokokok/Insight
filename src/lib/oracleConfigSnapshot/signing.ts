@@ -2,7 +2,7 @@
  * EIP-712 attestation for oracle config snapshots.
  *
  * Distinct domain name prevents a snapshot signature from being replayed on
- * the settlement-evidence, pre-trade, Oracle Watch or scenario-test surfaces.
+ * the settlement-evidence, pre-trade or scenario-test surfaces.
  *
  * Unlike the short-lived gate attestations, a snapshot is a HISTORICAL record:
  * the signed message carries observedAt / bucketStart and deliberately has NO

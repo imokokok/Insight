@@ -94,7 +94,7 @@ The retraining workflow exports its selected bounded window from Turso and
 Archive B to runner-local files, then merges it with any still-readable hot
 rows and compatible flywheel checks from primary Supabase project A. Scheduled
 runs use eight weeks. Turso supplies the
-current 15-minute stream, hourly projection, Oracle Watch history, and only
+current 15-minute stream, hourly projection, shared feed-health snapshot history, and only
 vendor-licensed market-reference observations. Archive B supplies cold hourly
 and fine-grained rows after transfer out of project A. The natural key is
 `(timestamp, provider, symbol, chain_id)`; project A has precedence for

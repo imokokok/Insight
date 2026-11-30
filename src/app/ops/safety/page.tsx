@@ -2,7 +2,7 @@ import Link from 'next/link';
 
 import { getMlOutcomeMetrics } from '@/lib/api/services/mlOutcomeMetrics';
 import { getModelStatus } from '@/lib/ml/inference';
-import { getOracleWatchIntegrity, getSigningIntegrity } from '@/lib/ops/opsQueries';
+import { getSigningIntegrity } from '@/lib/ops/opsQueries';
 
 import TrendChart from '../components/TrendChart';
 import { rangeLabel, rangeToHours } from '../range';
@@ -34,21 +34,18 @@ export default async function OpsSafetyPage({
   const { range } = await searchParams;
   const hours = rangeToHours(range);
   const label = rangeLabel(range);
-  const [{ summary, trend, unsignedBlocks }, watch, mlStatus, mlOutcome] = await Promise.all([
+  const [{ summary, trend, unsignedBlocks }, mlStatus, mlOutcome] = await Promise.all([
     getSigningIntegrity(hours),
-    getOracleWatchIntegrity(hours),
     Promise.resolve(getModelStatus()),
     getMlOutcomeMetrics(Math.max(hours, 24 * 7)),
   ]);
-  const w = watch.summary;
-
   return (
     <div className="ops-view ops-safety-view mx-auto max-w-[1280px] px-5 pb-14 pt-2 sm:px-8">
       <PageHeader
         index="07"
         context="Assurance systems"
         title="Safety & Attestation"
-        subtitle="Follow each safety decision from its signed check through Oracle Watch and realized model outcomes."
+        subtitle="Follow each safety decision from its signed check through realized model outcomes."
         updatedAt={new Date().toISOString()}
         actions={
           <div className="flex flex-wrap items-center gap-3">
@@ -62,8 +59,8 @@ export default async function OpsSafetyPage({
       />
 
       <OpsScopeNote label="Reading the windows">
-        The selected range applies to signing and Oracle Watch. Realized model outcomes use at least
-        seven days of completed labels; training metrics are shown separately from live outcomes.
+        The selected range applies to signing. Realized model outcomes use at least seven days of
+        completed labels; training metrics are shown separately from live outcomes.
       </OpsScopeNote>
 
       {summary.errored && <ErrorBanner message="签名数据查询失败，以下数字可能不完整或不可用。" />}
@@ -182,142 +179,6 @@ export default async function OpsSafetyPage({
 
       <OpsSectionHeading
         index="02"
-        title="Oracle Watch"
-        detail="Per-issuance receipts, independent-source gates, and collector spine freshness."
-      />
-
-      {w.errored && (
-        <ErrorBanner message="Oracle Watch 数据查询失败，以下数字可能不完整或不可用。" />
-      )}
-
-      <div className="ops-signal-grid grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat
-          label={`Watch signing rate (${label})`}
-          value={w.attestedRatePct != null ? `${w.attestedRatePct}%` : '—'}
-          tone={w.attestedRatePct == null ? 'default' : w.attestedRatePct < 100 ? 'warn' : 'good'}
-          hint={`${w.attested} / ${w.total} judgments`}
-          index="01"
-        />
-        <Stat
-          label="Unattested halts"
-          value={w.unattestedHalts}
-          tone={w.unattestedHalts > 0 ? 'bad' : 'good'}
-          hint={`of ${w.halts} halts issued`}
-          index="02"
-        />
-        <Stat
-          label="Independence failures"
-          value={w.independenceFailures}
-          tone={w.independenceFailures > 0 ? 'warn' : 'default'}
-          hint="non-derived group gate"
-          index="03"
-        />
-        <Stat
-          label="Quorum failures"
-          value={w.quorumFailures}
-          tone={w.quorumFailures > 0 ? 'warn' : 'default'}
-          hint="participant count gate"
-          index="04"
-        />
-      </div>
-
-      <div className="ops-secondary-grid mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat
-          label="Spine freshness"
-          value={w.spineAgeMinutes != null ? `${w.spineAgeMinutes}m` : '—'}
-          tone={w.spineStale ? 'bad' : 'good'}
-          hint={w.spineStale ? 'collector behind or down' : 'within 30-min cadence'}
-          index="05"
-        />
-        <Stat
-          label="Universe gaps"
-          value={w.universeGaps.length}
-          tone={w.universeGaps.length > 0 ? 'warn' : 'good'}
-          hint="committed pairs with no spine row"
-          index="06"
-        />
-        <Stat label="Distinct pairs" value={w.distinctPairs} hint="usage breadth" index="07" />
-        <Stat
-          label="Window"
-          value={`${w.windowHours}h`}
-          hint={
-            w.spineLastEvaluatedAt
-              ? `newest ${w.spineLastEvaluatedAt.slice(0, 16).replace('T', ' ')}`
-              : 'no spine rows'
-          }
-          index="08"
-        />
-      </div>
-
-      <Card title="Watch attention required" className="mt-5">
-        {w.universeGaps.length === 0 && watch.unattestedHalts.length === 0 ? (
-          <EmptyState message="spine complete and every halt carried a receipt" />
-        ) : (
-          <div className="space-y-4">
-            {w.universeGaps.length > 0 && (
-              <div>
-                <div className="text-xs font-medium text-gray-500 mb-2">
-                  Committed pairs with no spine row in the window — the collector is not writing
-                  them, so <code>/history</code> will return empty for these.
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {w.universeGaps.map((gap) => (
-                    <Badge key={gap} tone="warn">
-                      {gap}
-                    </Badge>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {watch.unattestedHalts.length > 0 && (
-              <div>
-                <div className="text-xs font-medium text-gray-500 mb-2">
-                  Halts issued without a receipt — we told an agent to stop and gave it nothing to
-                  prove later.
-                </div>
-                <p className="ops-table-scroll-hint lg:hidden">
-                  Scroll sideways to inspect every column →
-                </p>
-                <div className="ops-table-scroll overflow-x-auto">
-                  <table className={tableCls}>
-                    <thead>
-                      <tr>
-                        <th className={thCls}>Time</th>
-                        <th className={thCls}>Pair</th>
-                        <th className={thCls}>Verdict</th>
-                        <th className={thCls}>Reason codes</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {watch.unattestedHalts.map((h, i) => (
-                        <tr key={`${h.created_at}-${i}`} className={trCls}>
-                          <td className="py-2 pr-3 tabular-nums text-gray-500">
-                            {new Date(h.created_at).toISOString().slice(0, 16).replace('T', ' ')}
-                          </td>
-                          <td className="py-2 pr-3 font-medium text-gray-800">
-                            {h.symbol}
-                            {h.chain ? ` @ ${h.chain}` : ' (global)'}
-                          </td>
-                          <td className="py-2 pr-3">
-                            <Badge tone="bad">{h.verdict ?? '?'}</Badge>
-                          </td>
-                          <td className="py-2 pr-3 text-gray-600">
-                            {(h.reason_codes ?? []).join(', ') || '—'}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-      </Card>
-
-      <OpsSectionHeading
-        index="03"
         title="Model outcomes"
         detail="Training verification and realized results on labeled 1h and 6h checks."
       />

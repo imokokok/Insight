@@ -414,32 +414,6 @@ export const VerifyEvidenceInputSchema = z.object({
   expected_order: Snapshot.optional(),
 });
 
-/** 12. Oracle Watch snapshot/history. */
-export const OracleWatchInputSchema = z.object({
-  op: z.enum(['snapshot', 'history']).optional().default('snapshot'),
-  symbol: SafeSymbolSchema.describe('Asset symbol to watch'),
-  chain: SafeChainSchema.optional().describe(
-    'Chain-name filter (e.g. "ethereum", "base", "hyperevm"); not a numeric chain id'
-  ),
-  days: z.number().int().min(1).max(90).optional(),
-  interval: z.enum(['30min', 'hourly', 'daily']).optional(),
-});
-
-/** 13. Buy an Oracle Watch window. */
-export const OracleWatchWindowBeginInputSchema = z.object({
-  symbol: SafeSymbolSchema.describe('Asset to monitor for the window'),
-  chain: SafeChainSchema.optional().describe(
-    'Chain-name filter (e.g. "ethereum", "base", "hyperevm"); not a numeric chain id'
-  ),
-});
-
-/** 14. Poll/close an Oracle Watch window. */
-export const OracleWatchWindowControlInputSchema = z.object({
-  op: z.enum(['poll', 'close']).describe('poll issues a signal; close returns the summary'),
-  window_id: z.string().min(1),
-  window_token: z.string().min(1).describe('One-time oww_ token from the purchase'),
-});
-
 /** 15. Buy a Position Lifecycle bundle. */
 export const PositionLifecycleBeginInputSchema = z.object({
   symbol: SafeSymbolSchema.describe('Position subject for the lifecycle'),

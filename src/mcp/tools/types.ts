@@ -28,7 +28,7 @@ export interface McpToolDefinition<Args extends z.ZodTypeAny = z.ZodTypeAny> {
   name: string;
   description: string;
   parameters: Args;
-  /** Present on the four canonical product tools only. */
+  /** Present on the three canonical product tools only. */
   pricing?: McpToolPricing;
   /** Present on the sixteen deprecated alias names only. */
   deprecated?: McpToolDeprecation;

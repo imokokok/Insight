@@ -7,12 +7,7 @@ import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 
-const UNIFIED_TOOL_NAMES = [
-  'trade_guard',
-  'trade_proof',
-  'oracle_watch_window',
-  'position_lifecycle',
-];
+const UNIFIED_TOOL_NAMES = ['trade_guard', 'trade_proof', 'position_lifecycle'];
 
 describe('MCP Server end-to-end', () => {
   let client: Client;
@@ -34,9 +29,9 @@ describe('MCP Server end-to-end', () => {
     await client.close();
   });
 
-  it('lists exactly the 4 product tools with aliases unadvertised', async () => {
+  it('lists exactly the 3 product tools with aliases unadvertised', async () => {
     const tools = await client.listTools();
-    expect(tools.tools.length).toBe(4);
+    expect(tools.tools.length).toBe(3);
 
     const names = tools.tools.map((t) => t.name);
     expect(names).toEqual(UNIFIED_TOOL_NAMES);
@@ -130,15 +125,6 @@ describe('MCP Server end-to-end', () => {
     const text = extractText(result.content);
     expect(text).toContain('Stablecoin peg: USDC');
     expect(text).toContain('Target peg:');
-  });
-
-  it('calls oracle_watch snapshot', async () => {
-    const result = await client.callTool({
-      name: 'oracle_watch',
-      arguments: { symbol: 'BTC' },
-    });
-    const text = extractText(result.content);
-    expect(text.length).toBeGreaterThan(0);
   });
 });
 

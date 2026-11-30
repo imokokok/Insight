@@ -24,14 +24,6 @@ jest.mock('@/lib/api/services/consensusPriceService', () => ({
   getConsensusPrice: jest.fn(),
 }));
 
-jest.mock('@/lib/api/services/oracleWatchAudit', () => ({
-  recordOracleWatchCheck: jest.fn().mockResolvedValue(undefined),
-}));
-
-jest.mock('@/lib/attestations/oracleWatchAttestation', () => ({
-  signWatchAttestation: jest.fn().mockResolvedValue(null),
-}));
-
 jest.mock('@/lib/ml/inference', () => ({
   ...jest.requireActual('@/lib/ml/inference'),
   scorePreTradeMultiHorizon: jest.fn(),
@@ -120,9 +112,7 @@ beforeEach(() => {
 
 describe('numeric chain_id on chain-name branches', () => {
   it.each([
-    ['oracle_watch', { symbol: 'BTC', chain_id: 999 }],
     ['get_price_analytics', { assets: ['BTC'], chain_id: 999 }],
-    ['oracle_watch_window', { op: 'begin', symbol: 'BTC', chain_id: 999 }],
     ['position_lifecycle', { op: 'begin', symbol: 'BTC', chain_id: 999 }],
   ])('%s rejects chain_id with a structured error instead of dropping it', async (name, args) => {
     const result = await executeTool(name, args);
@@ -152,24 +142,6 @@ describe('numeric chain_id on chain-name branches', () => {
 });
 
 describe('chain 999 (hyperevm) data-plane behaviour', () => {
-  it('oracle_watch keeps the chain filter and returns DANGER / insufficient_cross_oracle_quorum', async () => {
-    mockGetConsensusPrice.mockResolvedValue(makeResponse({ participantCount: 1 }));
-
-    const result = await executeTool('oracle_watch', { symbol: 'BTC', chain: 'hyperevm' });
-
-    expect(result.isError).toBeFalsy();
-    const text = textOf(result);
-    expect(text).toContain('**Oracle Watch: BTC** on hyperevm');
-    expect(text).toContain('- Verdict: DANGER');
-    expect(text).toContain('- Reason: insufficient_cross_oracle_quorum');
-    expect(text).toContain('(quorum NOT met)');
-
-    // The chain must reach the provider resolver; an undefined chain would
-    // aggregate every chain and could report a healthy verdict.
-    expect(mockGetConsensusPrice.mock.calls[0]?.[0]).toBe('BTC');
-    expect(mockGetConsensusPrice.mock.calls[0]?.[1]).toBe('hyperevm');
-  });
-
   it('get_price_analytics reports participantCount for chain 999 without widening to all chains', async () => {
     mockGetConsensusPrice.mockResolvedValue(
       makeResponse({

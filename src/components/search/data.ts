@@ -183,7 +183,7 @@ function getPageSearchResults(): SearchResult[] {
       id: 'page-decision-integrity',
       title: 'Decision Integrity',
       description:
-        'Check the integrity of the oracle inputs a decision would trust: pre-trade assessment, Oracle Watch, and the evidence boundary',
+        'Check the integrity of the oracle inputs a decision would trust: pre-trade assessment and the evidence boundary',
       type: 'page',
       href: '/decision-integrity',
       icon: Shield,
@@ -193,7 +193,6 @@ function getPageSearchResults(): SearchResult[] {
         'input integrity',
         'pre-trade',
         'pre trade',
-        'oracle watch',
         'assessment',
         'agent safety',
       ],

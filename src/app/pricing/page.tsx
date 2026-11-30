@@ -73,7 +73,7 @@ const PRODUCT_PRICES = [
     unit: 'per call, op-priced',
     summary: 'Read-only checks and trade-safety checks have different rates.',
     detail:
-      'Read-only ops cost 2–4 credits ($0.002–$0.004). The trade-safety ops (check_safety, prepare_swap, prepare_perp_order) cost 40 credits ($0.040), which is both the per-call price and the product ceiling; the 16 deprecated alias spellings are callable at the same price until 2027-01-06. price_analytics batch mode is billed per asset at 2 credits each: MCP accepts at most 10 assets, so the op caps at 20 credits ($0.020). A 20-item cap applies only to get_oracle_prices_batch.queries and the REST /api/v1/prices/batch route, not to MCP price_analytics.',
+      'Read-only ops cost 2–4 credits ($0.002–$0.004). The trade-safety ops (check_safety, prepare_swap, prepare_perp_order) cost 40 credits ($0.040), which is both the per-call price and the product ceiling; the 13 deprecated alias spellings are callable at the same price until 2027-01-06. price_analytics batch mode is billed per asset at 2 credits each: MCP accepts at most 10 assets, so the op caps at 20 credits ($0.020). A 20-item cap applies only to get_oracle_prices_batch.queries and the REST /api/v1/prices/batch route, not to MCP price_analytics.',
     credits: '2–40 credits (40 = per trade-safety op, also the ceiling)',
   },
   {
@@ -86,22 +86,13 @@ const PRODUCT_PRICES = [
     credits: '40 credits',
   },
   {
-    name: 'Oracle Watch',
-    price: '$0.500',
-    unit: 'per 24h window',
-    summary: 'A monitoring window includes scheduled signal polls and reassessment.',
-    detail:
-      'Up to 48 signal polls per window, one full reassessment every 30 minutes, escalating to a full scan when the signal jumps. Polls inside a paid window are free.',
-    credits: '500 credits',
-  },
-  {
     name: 'Position Lifecycle',
-    price: '$0.550',
+    price: '$0.100',
     unit: 'per position',
-    summary: 'One position window with its bundled guard checks and receipt.',
+    summary: 'Four guard checks and one execution receipt for a single position.',
     detail:
-      'One window plus four guard checks and one execution receipt for a single position; in-bundle guards and receipts are not charged again.',
-    credits: '550 credits',
+      'Four bundled guard checks and one execution receipt for a single position; in-bundle calls are not charged again.',
+    credits: '100 credits',
   },
 ];
 
@@ -279,7 +270,7 @@ export default function PricingPage() {
                   <code className="font-mono text-base">check_safety</code>,{' '}
                   <code className="font-mono text-base">prepare_swap</code>,{' '}
                   <code className="font-mono text-base">prepare_perp_order</code>) are $0.040 each;
-                  read-only Trade Guard ops start at $0.002, and the 16 deprecated alias spellings
+                  read-only Trade Guard ops start at $0.002, and the 13 deprecated alias spellings
                   are charged the same as their canonical op. Humans and teams with ongoing volume
                   should use the credit plans above instead.
                 </p>

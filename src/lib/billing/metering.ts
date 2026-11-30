@@ -10,7 +10,7 @@
  * Classes (cost = supplier cost + value to the calling agent):
  *   C1 (2cr)    — foundational, cached data (prices, listings, reports)
  *   C2 (4cr)    — deep aggregation / analysis
- *   C3 (20cr)   — agent gating (pre-trade, oracle-watch)
+ *   C3 (20cr)   — agent gating (pre-trade)
  *   C4 (40cr)   — attested proofs & receipts (RPC read + KMS signing)
  *
  * One credit is $0.001 after the 2026-11 rebase. The USD list prices are
@@ -40,7 +40,7 @@ export const METERING_CLASS_ORDER: readonly MeteringClass[] = ['C1', 'C2', 'C3',
 export const METERING_CLASS_DESCRIPTION: Record<MeteringClass, string> = {
   C1: 'Foundational data — prices, listings, daily reports',
   C2: 'Deep analysis — deviation, correlation, risk, history',
-  C3: 'Agent gates — pre-trade safety and Oracle Watch across REST, MCP, or Guard',
+  C3: 'Agent gates — pre-trade safety across REST, MCP, or Guard',
   C4: 'Proofs & receipts — attested execution receipts across every integration surface',
 };
 
@@ -111,7 +111,6 @@ const ENDPOINT_RULES: Array<[RegExp, MeteringClass]> = [
   // productPricing.ts, decision in cb8cc1ed). The REST gate stays at C3 —
   // the two rails differ on purpose; do not "fix" one to match the other.
   [/\/safety\//, 'C3'],
-  [/\/oracle-watch/, 'C3'],
   // Settlement-evidence grading gates a release decision and is sold on the
   // x402 rail at $0.02 (C3). Without this rule the path matched no endpoint
   // rule and fell through to the C1 default, pricing the same call at $0.002.
@@ -201,7 +200,7 @@ const TOOL_RULES: Array<[RegExp, MeteringClass]> = [
 
   // C3 — agent gates.
   [
-    /pre_trade|oracle_watch|position_safety|liquidation|(?:base|monad|solana|multichain_evm|hyperevm)_lending_guard|base_perp_guard|loopscale_vault_deposit/,
+    /pre_trade|position_safety|liquidation|(?:base|monad|solana|multichain_evm|hyperevm)_lending_guard|base_perp_guard|loopscale_vault_deposit/,
     'C3',
   ],
 

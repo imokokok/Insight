@@ -29,7 +29,6 @@ const PLATFORM_LINKS = [
 const RISK_TOOL_LINKS = [
   ['Position Stress Test', '/safety-check'],
   ['Pre-Trade Assessment', '/decision-integrity#pre-trade'],
-  ['Oracle Watch', '/decision-integrity#oracle-watch-demo'],
   ['Peg Risk', '/peg-risk'],
 ] as const;
 

@@ -9,7 +9,7 @@
  * a receipt paired to the pre-trade via `preTradeUid` + `requestHash`, and
  * returns it.
  *
- * Pair it with `pre_trade_safety_check` (the decision moment) and `oracle_watch`
+ * Pair it with `pre_trade_safety_check`
  * (the long-running trust signal): together they answer "was the price
  * trustworthy?", "did it stay trustworthy?", and "did the agent actually fill
  * faithfully?" — the three questions a principal needs to trust an autonomous
@@ -26,7 +26,7 @@ import type { McpToolDefinition } from './types';
 export const executionReceiptTool: McpToolDefinition<typeof ExecutionReceiptInputSchema> = {
   name: 'execution_receipt',
   description:
-    'Issue signed execution-price evidence comparing an observed fill with the oracle-assessed quote and signed slippage band. Provide the pre-trade fields (preTradeUid, requestHash, asset ids, chain, oracle gate counts) plus the settlement txHash. Insight collects the on-chain fill, signs a receipt paired to the pre-trade via preTradeUid + requestHash, and returns a FAITHFUL / DEVIATED / NOT_EXECUTED / UNDETERMINED verdict. This reports supported price/fill fidelity, not principal authorization or overall transaction safety. Pair it with pre_trade_safety_check and oracle_watch.',
+    'Issue signed execution-price evidence comparing an observed fill with the oracle-assessed quote and signed slippage band. Provide the pre-trade fields (preTradeUid, requestHash, asset ids, chain, oracle gate counts) plus the settlement txHash. Insight collects the on-chain fill, signs a receipt paired to the pre-trade via preTradeUid + requestHash, and returns a FAITHFUL / DEVIATED / NOT_EXECUTED / UNDETERMINED verdict. This reports supported price/fill fidelity, not principal authorization or overall transaction safety. Pair it with pre_trade_safety_check.',
   parameters: ExecutionReceiptInputSchema,
   handler: async (args) => {
     const result = await issueExecutionReceipt({

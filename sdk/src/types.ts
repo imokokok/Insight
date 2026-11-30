@@ -3,8 +3,6 @@ import type { DecisionInputQuoteProvenance } from './decision-input-provenance';
 import type { SwapRiskReader, V3SwapRiskReport } from './swap-transaction-risk';
 
 export type SafetyVerdict = 'PASS' | 'CAUTION' | 'DANGER' | 'BLOCK';
-export type OracleWatchVerdict = 'normal' | 'caution' | 'danger';
-export type OracleWatchRecommendation = 'proceed' | 'proceed_with_caution' | 'halt';
 export type TradeAction = 'swap' | 'borrow' | 'lend' | 'liquidate' | 'repay';
 
 export interface DecisionInputRequest {
@@ -185,23 +183,6 @@ export interface PreTradeResult {
   [key: string]: unknown;
 }
 
-export interface OracleWatchTarget {
-  symbol: string;
-  chain?: string;
-}
-
-export interface OracleWatchResult {
-  symbol: string;
-  chain: string | null;
-  verdict: OracleWatchVerdict;
-  recommendation: OracleWatchRecommendation;
-  reason: string;
-  reasonCodes: string[];
-  evaluatedAt: string;
-  attestation?: SignedAttestation | null;
-  [key: string]: unknown;
-}
-
 export interface ExecutionReceiptRequest {
   preTradeUid: string;
   requestHash: string;
@@ -337,8 +318,6 @@ export interface InsightClientOptions {
 export interface GuardPolicy {
   /** Defaults to DANGER and BLOCK. */
   blockedPreTradeVerdicts?: readonly SafetyVerdict[];
-  /** Defaults to true. When enabled, a Watch `halt` is remembered by this Guard. */
-  blockOnWatchHalt?: boolean;
 }
 
 export interface GuardOptions extends InsightClientOptions {
@@ -369,7 +348,6 @@ export type TransactionRecommendation =
 export interface SwapAssessmentRequest {
   source: PreTradeRequest;
   destination: PreTradeRequest;
-  watchTarget?: OracleWatchTarget;
   receipt: SwapReceiptOptions;
   freshness?: FreshnessProfile;
 }
@@ -402,7 +380,6 @@ export interface SwapAssessment {
   reasonCodes: string[];
   sourcePreTrade: PreTradeResult | null;
   destinationPreTrade: PreTradeResult | null;
-  watchHalted: boolean;
   constraints: {
     maxSlippageBps: number;
     recommendedMaxPositionUsd: number | null;
@@ -595,8 +572,6 @@ export interface GuardedSwapRequest {
   source: PreTradeRequest;
   /** Destination-side gate. It must describe the inverse asset pair. */
   destination: PreTradeRequest;
-  /** Optional Watch target. When this Guard has recorded a `halt` for it, no transaction is submitted. */
-  watchTarget?: OracleWatchTarget;
   receipt: SwapReceiptOptions;
   freshness?: FreshnessProfile;
   submitTransaction(context: {
@@ -731,7 +706,7 @@ export type PriorSealGuardedSwapResult =
 export type GuardedSwapResult =
   | {
       status: 'blocked';
-      stage: 'source_pre_trade' | 'destination_pre_trade' | 'watch_halt';
+      stage: 'source_pre_trade' | 'destination_pre_trade';
       sourcePreTrade?: PreTradeResult;
       destinationPreTrade?: PreTradeResult;
     }
@@ -754,38 +729,6 @@ export type GuardedSwapResult =
       evidenceError: JointEvidenceError;
     };
 
-export interface WatchOptions {
-  /** Defaults to 15 minutes, matching Insight's published snapshot cadence. */
-  intervalMs?: number;
-  /** Faster polling is costly and generally cannot return fresher source data. */
-  allowFasterPolling?: boolean;
-  /** Defaults to true: stop polling after the first `halt` signal. */
-  stopOnHalt?: boolean;
-  signal?: AbortSignal;
-  onSignal?(signal: OracleWatchResult): void | Promise<void>;
-  /** Bind this to the agent's pause/cancel operation. */
-  onHalt?(signal: OracleWatchResult): void | Promise<void>;
-  onError?(error: unknown): void | Promise<void>;
-  stateAdapter?: WatchStateAdapter;
-  /** Defaults to 2 healthy observations. Recovery never clears an execution halt. */
-  recoveryHealthySamples?: number;
-  /** Defaults to twice intervalMs; a stale last-good sample becomes unavailable. */
-  unavailableAfterMs?: number;
-  onStateChange?(state: WatchState): void | Promise<void>;
-  onIncident?(state: WatchState): void | Promise<void>;
-  onRecoveryReady?(state: WatchState): void | Promise<void>;
-}
-
-export interface WatchHandle {
-  readonly target: OracleWatchTarget;
-  readonly done: Promise<void>;
-  refresh(): Promise<OracleWatchResult>;
-  getState(): WatchState;
-  /** Explicit acknowledgement; never calls a wallet or resumes a transaction. */
-  acknowledgeRecovery(): Promise<void>;
-  stop(): void;
-}
-
 /** JSON-safe evidence-only recovery input; never contains API keys or a submit callback. */
 export interface JointEvidenceCheckpoint {
   schema: 'insight.joint-evidence-checkpoint.v1';
@@ -802,25 +745,6 @@ export interface JointEvidenceCheckpoint {
   /** Retained for strict-path evidence-only recovery. */
   transactionRisk?: V3SwapRiskReport;
   decisionInputPairCommitment?: DecisionInputPairCommitment;
-}
-
-export interface WatchState {
-  schema: 'insight.watch-state.v1';
-  targetKey: string;
-  status: 'running' | 'degraded' | 'halted' | 'recovering' | 'monitor_unavailable';
-  halted: boolean;
-  incidentId: string | null;
-  incidentKind: 'market' | 'evidence' | 'budget' | 'service' | null;
-  consecutiveHealthy: number;
-  lastSuccessAt: number | null;
-  nextCheckAt: number | null;
-  lastSignalValidUntil: number | null;
-  updatedAt: number;
-}
-
-export interface WatchStateAdapter {
-  load(key: string): Promise<WatchState | null>;
-  save(key: string, state: WatchState): Promise<void>;
 }
 
 export interface CoverageRequest {

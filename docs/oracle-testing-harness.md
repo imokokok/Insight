@@ -2,7 +2,7 @@
 
 Deterministic replay of oracle failure scenarios against a detection policy,
 with EIP-712 signed test receipts. Ships the "oracle anomaly testing"
-capability announced for the pre-trade / Oracle Watch lines: incidents become
+capability for pre-trade and shared feed-health signals: incidents become
 replayable scenarios, and every run can produce a verifiable receipt.
 
 ## Components
@@ -53,10 +53,10 @@ Two local scripts check the harness against the live path. Both are internal
 verification tools: nothing they produce is billed, published, or sent to a
 partner.
 
-| Command                            | What it proves                                                                 |
-| ---------------------------------- | ------------------------------------------------------------------------------ |
-| `npm run oracle:test:replay-check` | Real captured snapshots replayed offline agree with what Watch reported live   |
-| `npm run oracle:test:verifier-e2e` | The PACKAGED verifier verifies test receipts, and v1 pre-trade is not diverted |
+| Command                            | What it proves                                                                     |
+| ---------------------------------- | ---------------------------------------------------------------------------------- |
+| `npm run oracle:test:replay-check` | Real captured snapshots replayed offline agree with the live feed-health evaluator |
+| `npm run oracle:test:verifier-e2e` | The PACKAGED verifier verifies test receipts, and v1 pre-trade is not diverted     |
 
 `replay-check` is a **consistency gate, not attack coverage**. Replaying
 observed data can only show that a healthy feed looks healthy; only the

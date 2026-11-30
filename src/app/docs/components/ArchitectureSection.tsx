@@ -82,9 +82,9 @@ const cronJobs = [
     purpose: 'Collect price snapshots from all oracle feeds (dual-writes hourly + 15-min tables)',
   },
   {
-    name: 'oracle-watch-collect',
+    name: 'feed-health-snapshot-collect',
     schedule: 'Hourly',
-    purpose: 'Persist the Oracle Watch credibility history and trust signal',
+    purpose: 'Persist feed-health snapshots used by shared ML training',
   },
   {
     name: 'reputation',

@@ -135,7 +135,7 @@ describe('credit and x402 channel cost policy', () => {
 
   it('keeps explicit free and entitlement-covered calls at zero credits', () => {
     expect(getMcpToolCreditCharge('verify_evidence', { kind: 'execution_pair' })).toBe(0);
-    expect(getMcpToolCreditCharge('oracle_watch_window_poll')).toBe(0);
+    expect(getMcpToolCreditCharge('position_lifecycle_guard')).toBe(0);
   });
 
   it('leaves the x402 quote untouched so the BNB floor challenge still refuses C1', () => {

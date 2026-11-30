@@ -24,7 +24,6 @@ import type {
   GuardedSwapResult,
   JointEvidenceCheckpoint,
   JointEvidenceError,
-  OracleWatchTarget,
   PreTradeRequest,
   PreTradeResult,
   PreparedExactCallTransaction,
@@ -38,7 +37,7 @@ import type {
 export type BlockedSwapResult = Extract<GuardedSwapResult, { status: 'blocked' }>;
 export type SwapGateRequest = Pick<
   GuardedSwapRequest,
-  'source' | 'destination' | 'watchTarget' | 'receipt' | 'freshness'
+  'source' | 'destination' | 'receipt' | 'freshness'
 >;
 export type SwapGateEvaluation =
   | { ready: false; result: BlockedSwapResult }
@@ -52,11 +51,10 @@ export type SwapGateEvaluation =
 export function recommendationFor(
   source: PreTradeResult | null,
   destination: PreTradeResult | null,
-  watchHalted: boolean,
   bindingInvalid: boolean
 ): TransactionRecommendation {
   if (!source || !destination || bindingInvalid) return 'UNASSESSABLE';
-  if (watchHalted || source.verdict === 'BLOCK' || destination.verdict === 'BLOCK') {
+  if (source.verdict === 'BLOCK' || destination.verdict === 'BLOCK') {
     return 'NOT_RECOMMENDED';
   }
   if (source.verdict === 'DANGER' || destination.verdict === 'DANGER') {
@@ -73,12 +71,10 @@ export function recommendationFor(
 export function assessmentReasonCodes(
   source: PreTradeResult | null,
   destination: PreTradeResult | null,
-  watchHalted: boolean,
   errors: { source?: unknown; destination?: unknown },
   bindingError?: unknown
 ): string[] {
   const codes: string[] = [];
-  if (watchHalted) codes.push('WATCH_HALT');
   if (source && source.verdict !== 'PASS') codes.push(`SOURCE_${source.verdict}`);
   if (destination && destination.verdict !== 'PASS') {
     codes.push(`DESTINATION_${destination.verdict}`);
@@ -153,7 +149,6 @@ export function requireAssessmentEvidence(
   const expectedRecommendation = recommendationFor(
     assessment.sourcePreTrade,
     assessment.destinationPreTrade,
-    assessment.watchHalted,
     false
   );
   if (assessment.recommendation !== expectedRecommendation) {
@@ -763,10 +758,6 @@ export function text(value: unknown): string {
 
 export function isExecutionAuthorised(verdict: string): boolean {
   return verdict === 'PASS' || verdict === 'CAUTION';
-}
-
-export function targetKey(target: OracleWatchTarget): string {
-  return `${target.symbol.trim().toUpperCase()}@${(target.chain ?? '').trim().toLowerCase()}`;
 }
 
 export function assertPairFreshness(

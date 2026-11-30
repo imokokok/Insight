@@ -48,16 +48,9 @@ describe('positionLifecycleBeginTool', () => {
         guardBudget: 4,
         guardUsed: 0,
         receiptState: 'available',
-        windowId: 'win-1',
       },
-      windowId: 'win-1',
       lifecycleToken: 'plc_abc',
       usage: {
-        watch: {
-          note: 'The embedded monitored window authenticates with the SAME lifecycle token.',
-          poll: { method: 'GET', url: '/w', authorization: 'Bearer <lifecycleToken>' },
-          close: { method: 'POST', url: '/w', authorization: 'Bearer <lifecycleToken>' },
-        },
         guard: {
           method: 'POST',
           url: '/g',
@@ -226,7 +219,7 @@ describe('positionLifecycleReceiptTool', () => {
 });
 
 describe('positionLifecycleCloseTool', () => {
-  it('returns the combined lifecycle and watch summary', async () => {
+  it('returns the lifecycle guard and receipt summary', async () => {
     mockClose.mockResolvedValueOnce({
       lifecycleId: 'lc-1',
       symbol: 'ETH',
@@ -240,23 +233,6 @@ describe('positionLifecycleCloseTool', () => {
       guardBudget: 4,
       receiptState: 'consumed',
       receiptUid: `0x${'a'.repeat(64)}`,
-      watch: {
-        windowId: 'win-1',
-        symbol: 'ETH',
-        chain: 'base',
-        status: 'closed',
-        expired: false,
-        openedAt: '2026-01-01T00:00:00Z',
-        closedAt: '2026-01-01T18:00:00Z',
-        expiresAt: '2026-01-02T00:00:00Z',
-        pollsIssued: 36,
-        pollCap: 300,
-        verdictCounts: { normal: 35, caution: 1, danger: 0 },
-        recommendationCounts: { proceed: 35, proceed_with_caution: 1, halt: 0 },
-        haltCount: 0,
-        firstHaltAt: null,
-        lastHaltAt: null,
-      },
     });
 
     const result = await positionLifecycleCloseTool.handler(TOKEN_ARGS);
@@ -265,7 +241,6 @@ describe('positionLifecycleCloseTool', () => {
     expect(result).toContain('Position lifecycle closed: ETH on base');
     expect(result).toContain('Guards: 3/4 used');
     expect(result).toContain('receipt: consumed');
-    expect(result).toContain('36/300 polls, 0 halts');
   });
 
   it('fails closed on a wrong token without revealing existence', async () => {
