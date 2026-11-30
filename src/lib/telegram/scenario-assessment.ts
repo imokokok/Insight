@@ -4,6 +4,11 @@ import { z } from 'zod';
 import { getAttesterAccount } from '@/lib/attestations/attesterAccount';
 import { buildKeyRegistryConfig, trustedAttesterEntry } from '@/lib/attestations/keyRegistryConfig';
 import { REVIEWED_AERODROME_SLIPSTREAM_PROFILE_IDS } from '@/lib/dex/aerodromeSlipstream';
+import {
+  BASE_AGENT_SWAP_GUARD_PROFILE_IDS,
+  prepareBaseAgentSwapGuard,
+} from '@/lib/dex/baseAgentSwapGuard';
+import { createBaseAgentSwapGuardDecision } from '@/lib/dex/baseAgentSwapGuardAttestation';
 import { getReviewedAerodromeSlipstreamPreTradeEvidence } from '@/lib/dex/preTradeAerodromeSlipstream';
 import { getReviewedUniswapV3PreTradeEvidence } from '@/lib/dex/preTradeUniswapV3';
 import { BaseLendingProtocolIdSchema } from '@/lib/lending/baseLendingAction';
@@ -15,7 +20,22 @@ import { assessMonadLendingGuard } from '@/lib/lending/monadLendingGuard';
 import { MONAD_CHAIN_ID } from '@/lib/lending/monadLendingProtocols';
 import { assessMultichainEvmLendingGuard } from '@/lib/lending/multichainEvmLendingGuard';
 import { lendingProtocolChainId } from '@/lib/lending/multichainEvmLendingProtocols';
+import {
+  assessBasePerpGuard,
+  SYNTHETIX_PERPS_V3_BASE_PROTOCOL_ID,
+} from '@/lib/perps/basePerpGuard';
+import { fetchBasePerpLiquidityEvidence } from '@/lib/perps/basePerpLiquidityEvidence';
+import { assessBnbPerpGuard, BNB_PERP_GUARD_ASTER_PROTOCOL_ID } from '@/lib/perps/bnbPerpGuard';
 import { assessHyperliquidPerpGuard } from '@/lib/perps/hyperliquidPerpGuard';
+import {
+  assessMonadPerpGuard,
+  MONAD_PERP_GUARD_PERPL_PROTOCOL_ID,
+} from '@/lib/perps/monadPerpGuard';
+import {
+  assessSolanaPerpGuard,
+  SOLANA_PERP_GUARD_DRIFT_V2_PROTOCOL_ID,
+} from '@/lib/perps/solanaPerpGuard';
+import { preTradeSafetyCheck } from '@/lib/safety/preTrade';
 
 const TELEGRAM_LENDING_PROTOCOL_IDS = [
   'aave-v3-base',
@@ -44,6 +64,12 @@ const TELEGRAM_LENDING_PROTOCOL_IDS = [
 ] as const;
 const BASE_LENDING_PROTOCOLS = new Set(BaseLendingProtocolIdSchema.options);
 const MONAD_LENDING_PROTOCOLS = new Set(MonadLendingProtocolIdSchema.options);
+const TELEGRAM_EXACT_SWAP_PROFILES = new Set<string>([
+  ...BASE_AGENT_SWAP_GUARD_PROFILE_IDS,
+  'base-pancakeswap-v3-usdc-usdt',
+  'bnb-pancakeswap-v3-usdt-usdc',
+  'bnb-pancakeswap-v3-usdt-wbnb',
+]);
 
 function expectedLendingChainId(protocolId: (typeof TELEGRAM_LENDING_PROTOCOL_IDS)[number]) {
   if (BASE_LENDING_PROTOCOLS.has(protocolId as never)) return 8453;
@@ -164,17 +190,53 @@ const lending = z
   });
 const perps = z
   .object({
-    protocolId: z.literal('hyperliquid-perps-mainnet'),
+    protocolId: z.enum([
+      'hyperliquid-perps-mainnet',
+      SYNTHETIX_PERPS_V3_BASE_PROTOCOL_ID,
+      BNB_PERP_GUARD_ASTER_PROTOCOL_ID,
+      MONAD_PERP_GUARD_PERPL_PROTOCOL_ID,
+      SOLANA_PERP_GUARD_DRIFT_V2_PROTOCOL_ID,
+    ]),
     action: z.enum(['open_long', 'open_short']),
-    assetSymbol: z.enum(['BTC', 'ETH']),
-    marginAssetSymbol: z.literal('USDC'),
+    assetSymbol: z.string().regex(/^[A-Za-z][A-Za-z0-9.-]{0,15}$/),
+    marginAssetSymbol: z.enum(['USDC', 'USDT', 'AUSD']),
     sizeUsd: z.number().finite().positive().max(1_000_000_000_000),
     marginValueUsd: z.number().finite().positive().max(1_000_000_000_000),
   })
-  .strict();
+  .strict()
+  .superRefine((input, context) => {
+    const supportedAssets: Record<string, readonly string[]> = {
+      'hyperliquid-perps-mainnet': ['BTC', 'ETH'],
+      [SYNTHETIX_PERPS_V3_BASE_PROTOCOL_ID]: ['BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'PEPE'],
+      [BNB_PERP_GUARD_ASTER_PROTOCOL_ID]: ['BTC', 'ETH'],
+      [MONAD_PERP_GUARD_PERPL_PROTOCOL_ID]: ['BTC', 'ETH', 'SOL', 'MON'],
+      [SOLANA_PERP_GUARD_DRIFT_V2_PROTOCOL_ID]: ['BTC', 'ETH', 'SOL'],
+    };
+    if (!supportedAssets[input.protocolId]?.includes(input.assetSymbol.toUpperCase())) {
+      context.addIssue({
+        code: 'custom',
+        path: ['assetSymbol'],
+        message: 'Asset is not in the reviewed market set',
+      });
+    }
+    const expectedMargin =
+      input.protocolId === BNB_PERP_GUARD_ASTER_PROTOCOL_ID
+        ? 'USDT'
+        : input.protocolId === MONAD_PERP_GUARD_PERPL_PROTOCOL_ID
+          ? 'AUSD'
+          : 'USDC';
+    if (input.marginAssetSymbol !== expectedMargin) {
+      context.addIssue({
+        code: 'custom',
+        path: ['marginAssetSymbol'],
+        message: 'Margin asset does not match venue',
+      });
+    }
+  });
 const dex = z
   .object({
     profileId: z.enum([
+      ...BASE_AGENT_SWAP_GUARD_PROFILE_IDS,
       ...REVIEWED_AERODROME_SLIPSTREAM_PROFILE_IDS,
       'base-weth-usdc',
       'base-uniswap-v3-weth-usdc-500',
@@ -188,8 +250,22 @@ const dex = z
       .string()
       .regex(/^(?:0\.(?:0*[1-9][0-9]*)|[1-9][0-9]*(?:\.[0-9]+)?)$/)
       .max(32),
+    recipient: z
+      .string()
+      .regex(/^0x[a-fA-F0-9]{40}$/)
+      .optional(),
+    maxSlippageBps: z.literal(50).optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((input, context) => {
+    if (input.recipient && !TELEGRAM_EXACT_SWAP_PROFILES.has(input.profileId)) {
+      context.addIssue({
+        code: 'custom',
+        path: ['profileId'],
+        message: 'This route has no reviewed exact-call guard',
+      });
+    }
+  });
 
 export const TelegramScenarioInputSchema = z.discriminatedUnion('scenario', [
   z.object({ scenario: z.literal('base_lending'), input: lending }).strict(),
@@ -273,86 +349,147 @@ export async function createTelegramScenarioAssessment(raw: unknown) {
     };
   } else if (request.scenario === 'hyperliquid_perps') {
     const input = request.input;
-    const decision = await assessHyperliquidPerpGuard({
-      protocolId: input.protocolId,
-      action: input.action,
-      assetSymbol: input.assetSymbol,
-      marginAssetSymbol: input.marginAssetSymbol,
-      sizeUsd: input.sizeUsd,
-      marginValueUsd: input.marginValueUsd,
-    });
+    const decision =
+      input.protocolId === 'hyperliquid-perps-mainnet'
+        ? await assessHyperliquidPerpGuard(
+            input as Parameters<typeof assessHyperliquidPerpGuard>[0]
+          )
+        : input.protocolId === SYNTHETIX_PERPS_V3_BASE_PROTOCOL_ID
+          ? await assessBasePerpGuard(input as Parameters<typeof assessBasePerpGuard>[0], {
+              fetchLiquidityEvidence: fetchBasePerpLiquidityEvidence,
+            })
+          : input.protocolId === BNB_PERP_GUARD_ASTER_PROTOCOL_ID
+            ? await assessBnbPerpGuard(input as Parameters<typeof assessBnbPerpGuard>[0])
+            : input.protocolId === MONAD_PERP_GUARD_PERPL_PROTOCOL_ID
+              ? await assessMonadPerpGuard(input as Parameters<typeof assessMonadPerpGuard>[0])
+              : await assessSolanaPerpGuard(input as Parameters<typeof assessSolanaPerpGuard>[0]);
     assessment = {
       ...decision,
-      schema: 'insight.telegram-hyperliquid-perps-readonly-assessment.v1',
+      schema: 'insight.telegram-perps-readonly-assessment.v2',
+      scope: { ...decision.scope, protocolId: input.protocolId },
       limitations: [
-        'This is a market and caller-declared leverage assessment. It does not read an account position or predict the venue liquidation engine.',
+        'This reads venue and oracle evidence, but not your wallet or open positions. Size and margin are your estimates; it does not predict the venue liquidation engine.',
+        'Telegram prepares no order or authorization. Exact order binding and execution must use the venue Guard and remain under your wallet control.',
       ],
     };
   } else {
     const profile = request.input.profileId;
     const forward = request.input.direction === 'token0-to-token1';
     const route = dexRoute(profile, forward);
-    const evidence =
-      route.venue === 'aerodrome-slipstream'
-        ? await getReviewedAerodromeSlipstreamPreTradeEvidence(
-            {
-              chainId: route.chainId,
-              profileId: profile as (typeof REVIEWED_AERODROME_SLIPSTREAM_PROFILE_IDS)[number],
-              asset: route.asset,
-              destinationAsset: route.destinationAsset,
-              amountIn: request.input.amountIn,
-            },
-            { signal: AbortSignal.timeout(15_000) }
-          )
-        : await getReviewedUniswapV3PreTradeEvidence(
-            {
-              chainId: route.chainId,
-              asset: route.asset,
-              destinationAsset: route.destinationAsset,
-              amountIn: request.input.amountIn,
-              ...(profile === 'base-uniswap-v3-weth-usdc-500'
-                ? { profileId: 'base-uniswap-v3-weth-usdc-500' as const }
-                : {}),
-            },
-            { signal: AbortSignal.timeout(15_000) }
-          );
-    if (
-      evidence.sourceFreshnessSeconds > 60 ||
-      !Number.isFinite(evidence.twapDeviationBpsFromSpot)
-    ) {
-      throw new Error('SCENARIO_SOURCE_UNAVAILABLE');
-    }
-    assessment = {
-      schema: 'insight.telegram-dex-readonly-assessment.v1',
-      verdict: 'CAUTION',
-      evaluatedAt: evidence.observedAt,
-      scope: {
-        chainId: route.chainId,
-        venue: evidence.venue,
-        transactionAuthority: 'none',
-        valuation: 'on_chain_quote_only',
-      },
-      market: {
-        profileId: evidence.profile,
-        market: evidence.market,
-        direction: evidence.direction,
-      },
-      quote: {
+    if (request.input.recipient) {
+      const maxSlippageBps = request.input.maxSlippageBps ?? 50;
+      const guardProfile =
+        profile === 'base-pancakeswap-v3-usdc-usdt'
+          ? 'base-pancakeswap-v3-usdc-usdt-100'
+          : profile === 'bnb-pancakeswap-v3-usdt-usdc'
+            ? 'bnb-pancakeswap-v3-usdt-usdc-100'
+            : profile === 'bnb-pancakeswap-v3-usdt-wbnb'
+              ? 'bnb-pancakeswap-v3-usdt-wbnb-100'
+              : profile;
+      const [sourcePrice, destinationPrice] = await Promise.all([
+        preTradeSafetyCheck({
+          asset: route.asset,
+          chainId: route.chainId,
+          action: 'swap',
+          tradeAmountUsd: 1,
+        }),
+        preTradeSafetyCheck({
+          asset: route.destinationAsset,
+          chainId: route.chainId,
+          action: 'swap',
+          tradeAmountUsd: 1,
+        }),
+      ]);
+      const guard = await prepareBaseAgentSwapGuard({
+        profileId: guardProfile as (typeof BASE_AGENT_SWAP_GUARD_PROFILE_IDS)[number],
+        direction: request.input.direction,
         amountIn: request.input.amountIn,
-        estimatedAmountOut: evidence.quote.amountOut,
-        sourceFreshnessSeconds: evidence.sourceFreshnessSeconds,
-        block: evidence.block,
-      },
-      priceIntegrity: {
-        spotToken1PerToken0: evidence.spotToken1PerToken0,
-        twapToken1PerToken0: evidence.twapToken1PerToken0,
-        deviationBps: evidence.twapDeviationBpsFromSpot,
-      },
-      reasons: [
-        'Quote and TWAP are shown for user review; no transaction-specific slippage or impact policy is applied in this Telegram read-only check.',
-      ],
-      next: { execution: 'not_performed' },
-    };
+        recipient: request.input.recipient,
+        deadlineUnixSeconds: Math.floor(Date.now() / 1000) + 120,
+        sourceDecisionPriceUsd: sourcePrice.consensusPrice,
+        destinationDecisionPriceUsd: destinationPrice.consensusPrice,
+        policy: {
+          maxSlippageBps,
+          maxPriceImpactBps: 100,
+          maxTwapDeviationBps: 100,
+          maxReferenceDeviationBps: 100,
+          maxQuoteAgeSeconds: 30,
+        },
+      });
+      const decision = await createBaseAgentSwapGuardDecision(guard);
+      assessment = {
+        ...decision.guard,
+        schema: 'insight.telegram-dex-exact-guard-assessment.v1',
+        decision,
+        scope: { ...decision.guard.scope, transactionAuthority: 'none' },
+        limitations: [
+          'This is an exact unsigned swap preparation. Review the token, recipient, approval and calldata in your wallet; Telegram does not sign or broadcast it.',
+          'The assessment expires with its quote. Refresh it immediately before any wallet signature.',
+        ],
+      };
+    } else {
+      const evidence =
+        route.venue === 'aerodrome-slipstream'
+          ? await getReviewedAerodromeSlipstreamPreTradeEvidence(
+              {
+                chainId: route.chainId,
+                profileId: profile as (typeof REVIEWED_AERODROME_SLIPSTREAM_PROFILE_IDS)[number],
+                asset: route.asset,
+                destinationAsset: route.destinationAsset,
+                amountIn: request.input.amountIn,
+              },
+              { signal: AbortSignal.timeout(15_000) }
+            )
+          : await getReviewedUniswapV3PreTradeEvidence(
+              {
+                chainId: route.chainId,
+                asset: route.asset,
+                destinationAsset: route.destinationAsset,
+                amountIn: request.input.amountIn,
+                ...(profile === 'base-uniswap-v3-weth-usdc-500'
+                  ? { profileId: 'base-uniswap-v3-weth-usdc-500' as const }
+                  : {}),
+              },
+              { signal: AbortSignal.timeout(15_000) }
+            );
+      if (
+        evidence.sourceFreshnessSeconds > 60 ||
+        !Number.isFinite(evidence.twapDeviationBpsFromSpot)
+      ) {
+        throw new Error('SCENARIO_SOURCE_UNAVAILABLE');
+      }
+      assessment = {
+        schema: 'insight.telegram-dex-readonly-assessment.v1',
+        verdict: 'CAUTION',
+        evaluatedAt: evidence.observedAt,
+        scope: {
+          chainId: route.chainId,
+          venue: evidence.venue,
+          transactionAuthority: 'none',
+          valuation: 'on_chain_quote_only',
+        },
+        market: {
+          profileId: evidence.profile,
+          market: evidence.market,
+          direction: evidence.direction,
+        },
+        quote: {
+          amountIn: request.input.amountIn,
+          estimatedAmountOut: evidence.quote.amountOut,
+          sourceFreshnessSeconds: evidence.sourceFreshnessSeconds,
+          block: evidence.block,
+        },
+        priceIntegrity: {
+          spotToken1PerToken0: evidence.spotToken1PerToken0,
+          twapToken1PerToken0: evidence.twapToken1PerToken0,
+          deviationBps: evidence.twapDeviationBpsFromSpot,
+        },
+        reasons: [
+          'Quote and TWAP are shown for user review; no transaction-specific slippage or impact policy is applied in this Telegram read-only check.',
+        ],
+        next: { execution: 'not_performed' },
+      };
+    }
   }
 
   const verdict = assessment.verdict;
