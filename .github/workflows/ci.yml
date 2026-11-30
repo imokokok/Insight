@@ -204,7 +204,7 @@ jobs:
         run: >-
           npm install --prefix "$RUNNER_TEMP/stale-admissibility-fixture"
           --no-save --no-package-lock --ignore-scripts --no-audit --no-fund
-          viem@2.57.13
+          viem@2.58.7
       - run: npm run build --prefix verifier
       - name: Run reliability tests
         env:
