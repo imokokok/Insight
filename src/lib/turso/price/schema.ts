@@ -9,10 +9,11 @@ import type { Client, InStatement } from '@libsql/client';
 // raw stream. Version 8 adds `feed_cadence_baselines`, the collector-side
 // mirror of oracle_feeds.observed_data_age_p90_s computed from the raw
 // stream (egress retirement: the Supabase RPC path is restricted). Version 9
-// applies the reduced adaptive persistence policy to secondary assets.
+// applies the reduced adaptive persistence policy to secondary assets. Version 10
+// moves the fiat stablecoins (DAI/USDC/USDT) from full to adaptive resolution.
 // Keep this local to Turso so a degraded Supabase control plane
 // cannot stop raw capture.
-export const TURSO_PRICE_SCHEMA_VERSION = 9;
+export const TURSO_PRICE_SCHEMA_VERSION = 10;
 
 export const DEFAULT_TURSO_PRICE_POLICIES = [
   {
@@ -23,7 +24,7 @@ export const DEFAULT_TURSO_PRICE_POLICIES = [
     dataAgeChangeSeconds: 300,
     confidenceChangeE4: 500,
   },
-  ...['BTC', 'ETH', 'SOL', 'DAI', 'USDC', 'USDT'].map((policyKey) => ({
+  ...['BTC', 'ETH', 'SOL'].map((policyKey) => ({
     policyKey,
     resolution: 'full' as const,
     priceChangeBps: 25,
@@ -39,14 +40,16 @@ export const DEFAULT_TURSO_PRICE_POLICIES = [
     dataAgeChangeSeconds: 300,
     confidenceChangeE4: 500,
   })),
-  ...['CBBTC', 'CBETH', 'STETH', 'TBTC', 'WBTC', 'WSTETH'].map((policyKey) => ({
-    policyKey,
-    resolution: 'adaptive' as const,
-    priceChangeBps: 5,
-    deviationChangeBps: 5,
-    dataAgeChangeSeconds: 300,
-    confidenceChangeE4: 500,
-  })),
+  ...['CBBTC', 'CBETH', 'STETH', 'TBTC', 'WBTC', 'WSTETH', 'DAI', 'USDC', 'USDT'].map(
+    (policyKey) => ({
+      policyKey,
+      resolution: 'adaptive' as const,
+      priceChangeBps: 5,
+      deviationChangeBps: 5,
+      dataAgeChangeSeconds: 300,
+      confidenceChangeE4: 500,
+    })
+  ),
 ] as const;
 
 const ddl: InStatement[] = [
@@ -410,6 +413,16 @@ const migrationStatements: Readonly<Record<number, readonly InStatement[]>> = {
        'ADA','BNB','CBBTC','CBETH','DOGE','LINK',
        'STETH','TBTC','WBTC','WSTETH','XRP'
      )`,
+  ],
+  10: [
+    `UPDATE persistence_policies
+     SET resolution='adaptive',
+         price_change_bps=5,
+         deviation_change_bps=5,
+         data_age_change_seconds=300,
+         confidence_change_e4=500,
+         updated_at_ms=CAST(strftime('%s','now') AS INTEGER) * 1000
+     WHERE policy_key IN ('DAI','USDC','USDT')`,
   ],
 };
 

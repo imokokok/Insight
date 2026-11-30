@@ -152,20 +152,25 @@ describe('Turso price-slot repository', () => {
         price_change_bps: 5,
         deviation_change_bps: 5,
       });
+      expect(rows.get('DAI')).toMatchObject({
+        resolution: 'adaptive',
+        price_change_bps: 5,
+        deviation_change_bps: 5,
+      });
       expect(rows.get('BTC')).toMatchObject({
         resolution: 'full',
         price_change_bps: 25,
         deviation_change_bps: 10,
       });
-      expect(Number(version.rows[0]?.version)).toBe(9);
+      expect(Number(version.rows[0]?.version)).toBe(10);
 
       const fresh = await client.execute(
         `SELECT resolution,count(*) AS count FROM persistence_policies GROUP BY resolution`
       );
       expect(fresh.rows).toEqual(
         expect.arrayContaining([
-          expect.objectContaining({ resolution: 'adaptive', count: 12 }),
-          expect.objectContaining({ resolution: 'full', count: 6 }),
+          expect.objectContaining({ resolution: 'adaptive', count: 15 }),
+          expect.objectContaining({ resolution: 'full', count: 3 }),
         ])
       );
     } finally {
