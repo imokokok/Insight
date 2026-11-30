@@ -28,6 +28,7 @@ const logger = createLogger('MarketReferenceClient');
 
 /** Rollup rows older than this are fail-closed absent (hours). */
 export const MAX_REF_AGE_HOURS = 3;
+const MARKET_REFERENCE_CACHE_TTL_MS = 5 * 60_000;
 
 const hourlyRefSchema = z.object({
   symbol: z.string(),
@@ -81,27 +82,48 @@ export async function getMarketReference(symbol: string): Promise<MarketReferenc
   // applied: a legacy rollup cannot be consumed while the local rights
   // register has no reviewed vendor source.
   if (customerEligibleMarketReferenceVenues().length === 0) return null;
+  let readMode: ReturnType<typeof readTursoMarketRefMode>;
+  try {
+    readMode = readTursoMarketRefMode();
+  } catch (error) {
+    logger.warn('market reference client failed', {
+      symbol: symbol.toUpperCase(),
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return null;
+  }
   const key = symbol.toUpperCase();
   const cached = cache.get<{ ref: MarketReference | null }>(key);
   if (cached !== null) return cached.ref && isFresh(cached.ref) ? cached.ref : null;
   const pending = inFlight.get(key);
   if (pending) return pending;
 
-  const request = loadMarketReference(key);
+  const request = loadMarketReference(key, readMode);
   inFlight.set(key, request);
   try {
     const ref = await request;
     // Brief negative caching absorbs unsupported-symbol polling and outages.
-    cache.set(key, { ref }, ref ? 60_000 : 15_000);
+    const remainingFreshMs = ref
+      ? MAX_REF_AGE_HOURS * 3_600_000 - (Date.now() - Date.parse(ref.refHour))
+      : 15_000;
+    const positiveCacheTtl = readMode === 'turso' ? MARKET_REFERENCE_CACHE_TTL_MS : 60_000;
+    cache.set(
+      key,
+      { ref },
+      ref ? Math.min(positiveCacheTtl, Math.max(0, remainingFreshMs)) : 15_000
+    );
     return ref;
   } finally {
     inFlight.delete(key);
   }
 }
 
-async function loadMarketReference(key: string): Promise<MarketReference | null> {
+async function loadMarketReference(
+  key: string,
+  readMode: ReturnType<typeof readTursoMarketRefMode>
+): Promise<MarketReference | null> {
   try {
-    if (readTursoMarketRefMode() === 'turso') {
+    if (readMode === 'turso') {
       const turso = getTursoOpsClient();
       await ensureTursoOpsSchema(turso);
       const row = await readTursoLatestMarketReference(turso, key);

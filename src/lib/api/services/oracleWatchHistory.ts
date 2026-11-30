@@ -103,6 +103,7 @@ export interface OracleWatchLiveState {
 
 const historyCache = new TTLCache({ maxSize: 128, cleanupIntervalMs: 0 });
 const historyReads = new Map<string, Promise<HourlyPoint[]>>();
+const COMPLETED_HISTORY_CACHE_TTL_MS = 5 * 60_000;
 const baselineSchema = z
   .array(
     z.object({
@@ -136,7 +137,8 @@ async function loadCompletedHistory(asset: string, now: number): Promise<HourlyP
     // locally (JS port of the get_oracle_history_baseline RPC) instead of via
     // the PostgREST gateway.
     let data: unknown;
-    if (readTursoPriceProjectionMode() === 'turso') {
+    const readMode = readTursoPriceProjectionMode();
+    if (readMode === 'turso') {
       data = await readTursoOracleHistoryBaseline(getTursoOpsClient(), symbol, since, hour);
     } else {
       const { createServiceRoleClient } = await import('@/lib/supabase/server');
@@ -167,8 +169,13 @@ async function loadCompletedHistory(asset: string, now: number): Promise<HourlyP
         };
       })
       .sort((a, b) => Date.parse(a.hour) - Date.parse(b.hour));
-    // Cache historical evidence only. Live features are evaluated per call.
-    historyCache.set(key, points, 60_000);
+    // These are completed-hour rows and the cache key includes the hour.
+    // Keep successful history warm across repeat assessments; the live
+    // features are still evaluated per call. Empty results expire sooner so
+    // a newly available history is picked up promptly.
+    const cacheTtl =
+      points.length > 0 && readMode === 'turso' ? COMPLETED_HISTORY_CACHE_TTL_MS : 60_000;
+    historyCache.set(key, points, cacheTtl);
     return points;
   })().finally(() => historyReads.delete(key));
   historyReads.set(key, read);

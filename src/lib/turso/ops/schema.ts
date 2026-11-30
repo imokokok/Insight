@@ -17,6 +17,9 @@ import type { Client } from '@libsql/client';
 
 export const TURSO_OPS_SCHEMA_VERSION = 10;
 
+const OPS_SCHEMA_RECHECK_MS = 5 * 60_000;
+const schemaEnsures = new WeakMap<Client, { promise: Promise<void>; expiresAt: number }>();
+
 const MARKET_REFERENCE_SNAPSHOTS_DDL = [
   `CREATE TABLE IF NOT EXISTS market_reference_snapshots (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -386,6 +389,23 @@ async function ensureHourlySourceMetadata(client: Client): Promise<void> {
  * the meta table is missing or behind.
  */
 export async function ensureTursoOpsSchema(client: Client): Promise<void> {
+  const existing = schemaEnsures.get(client);
+  if (existing && existing.expiresAt > Date.now()) return existing.promise;
+
+  const pending = applyTursoOpsSchema(client);
+  const entry = { promise: pending, expiresAt: Number.POSITIVE_INFINITY };
+  schemaEnsures.set(client, entry);
+  try {
+    await pending;
+    entry.expiresAt = Date.now() + OPS_SCHEMA_RECHECK_MS;
+  } catch (error) {
+    // Failed checks/migrations must stay retryable on the next request.
+    if (schemaEnsures.get(client) === entry) schemaEnsures.delete(client);
+    throw error;
+  }
+}
+
+async function applyTursoOpsSchema(client: Client): Promise<void> {
   // Column evolution runs even when the version marker looks current: a
   // previous release could have stamped the marker before its evolution step
   // existed (that is exactly how production lost the enrolled_at column).
