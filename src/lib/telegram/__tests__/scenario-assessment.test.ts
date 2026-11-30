@@ -148,7 +148,7 @@ describe('Telegram scenario contract', () => {
     ).toBe(false);
   });
 
-  it('accepts reviewed Base Aerodrome exact swap inputs with an EVM recipient', () => {
+  it('accepts reviewed Base Aerodrome read-only swap inputs', () => {
     const valid = {
       scenario: 'dex_swap',
       input: {
@@ -164,17 +164,6 @@ describe('Telegram scenario contract', () => {
         input: {
           ...valid.input,
           recipient: '0x1111111111111111111111111111111111111111',
-          maxSlippageBps: 50,
-        },
-      }).success
-    ).toBe(true);
-    expect(
-      TelegramScenarioInputSchema.safeParse({
-        ...valid,
-        input: {
-          ...valid.input,
-          profileId: 'base-weth-usdc',
-          recipient: '0x1111111111111111111111111111111111111111',
         },
       }).success
     ).toBe(false);
@@ -183,8 +172,7 @@ describe('Telegram scenario contract', () => {
         ...valid,
         input: {
           ...valid.input,
-          recipient: '0x1111111111111111111111111111111111111111',
-          maxSlippageBps: 51,
+          maxSlippageBps: 50,
         },
       }).success
     ).toBe(false);
@@ -199,29 +187,6 @@ describe('Telegram scenario contract', () => {
     ).toBe(false);
   });
 
-  it('allows recipient-bound Guard mode only on supported Base, BNB Chain, and Monad pools', () => {
-    for (const profileId of [
-      'base-aerodrome-slipstream-weth-usdc-cl100',
-      'base-aerodrome-slipstream-usdc-usdt-cl1',
-      'base-pancakeswap-v3-usdc-usdt',
-      'bnb-pancakeswap-v3-usdt-usdc',
-      'bnb-pancakeswap-v3-usdt-wbnb',
-      'monad-pancakeswap-v3-wmon-usdc-500',
-    ]) {
-      expect(
-        TelegramScenarioInputSchema.safeParse({
-          scenario: 'dex_swap',
-          input: {
-            profileId,
-            direction: 'token0-to-token1',
-            amountIn: '1',
-            recipient: '0x1111111111111111111111111111111111111111',
-          },
-        }).success
-      ).toBe(true);
-    }
-  });
-
   it('accepts only the reviewed DEX routes exposed by the Telegram form', () => {
     const profiles = [
       'base-aerodrome-slipstream-weth-usdc-cl100',
@@ -232,7 +197,6 @@ describe('Telegram scenario contract', () => {
       'bnb-pancakeswap-v3-usdt-usdc',
       'bnb-pancakeswap-v3-usdt-wbnb',
       'monad-wmon-usdc',
-      'monad-pancakeswap-v3-wmon-usdc-500',
     ] as const;
     for (const profileId of profiles) {
       expect(

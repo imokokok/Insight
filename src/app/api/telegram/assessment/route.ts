@@ -145,6 +145,9 @@ export async function POST(request: Request) {
           ? 'kalshi'
           : 'polymarket_assessment'
         : 'polymarket_assessment',
+      requestHash: await sha256Hex(
+        JSON.stringify(guardInput.success ? guardInput.data : marketInput.data)
+      ),
       ...(verdict ? { verdict } : {}),
       ...(marketInput.success
         ? { marketId: marketInput.data.marketId, outcome: marketInput.data.outcome }
@@ -160,6 +163,16 @@ export async function POST(request: Request) {
           'The assessment could not be delivered because the credit charge could not be confirmed.',
       },
       { status: 503 }
+    );
+  }
+  if (charge.ok && charge.idempotent === true) {
+    return NextResponse.json(
+      {
+        success: false,
+        code: 'TELEGRAM_UPDATE_ALREADY_CHARGED',
+        message: 'This Telegram update was already charged. Start a fresh confirmation.',
+      },
+      { status: 409, headers: { 'Cache-Control': 'no-store' } }
     );
   }
   if (!charge.ok) {

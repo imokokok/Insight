@@ -114,6 +114,7 @@ export async function POST(request: Request) {
       channel: 'telegram',
       product: 'polymarket_source_evidence',
       marketId: parsed.data.marketId,
+      requestHash: await sha256Hex(JSON.stringify(parsed.data)),
     },
   });
   if (chargeError || !charge || typeof charge !== 'object' || typeof charge.ok !== 'boolean')
@@ -124,6 +125,15 @@ export async function POST(request: Request) {
         message: 'Evidence could not be delivered because its charge could not be confirmed.',
       },
       { status: 503 }
+    );
+  if (charge.ok && charge.idempotent === true)
+    return NextResponse.json(
+      {
+        success: false,
+        code: 'TELEGRAM_UPDATE_ALREADY_CHARGED',
+        message: 'This Telegram update was already charged. Start a fresh confirmation.',
+      },
+      { status: 409, headers: { 'Cache-Control': 'no-store' } }
     );
   if (!charge.ok)
     return NextResponse.json(

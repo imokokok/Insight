@@ -105,10 +105,20 @@ export async function POST(request: Request) {
       channel: 'telegram',
       product: parsed.data.scenario,
       verdict: decision.assessment.verdict,
+      requestHash: await sha256Hex(JSON.stringify(parsed.data)),
     },
   });
   if (chargeError || !charge || typeof charge !== 'object' || typeof charge.ok !== 'boolean')
     return NextResponse.json({ success: false, code: 'BILLING_UNAVAILABLE' }, { status: 503 });
+  if (charge.ok && charge.idempotent === true)
+    return NextResponse.json(
+      {
+        success: false,
+        code: 'TELEGRAM_UPDATE_ALREADY_CHARGED',
+        message: 'This Telegram update was already charged. Start a fresh confirmation.',
+      },
+      { status: 409, headers: { 'Cache-Control': 'no-store' } }
+    );
   if (!charge.ok)
     return NextResponse.json(
       {

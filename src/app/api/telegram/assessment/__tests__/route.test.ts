@@ -143,6 +143,34 @@ describe('POST /api/telegram/assessment Kalshi support', () => {
     expect(mockRpc).not.toHaveBeenCalled();
   });
 
+  it('does not return a second assessment for an already charged Telegram update', async () => {
+    mockAssessPredictionGuard.mockResolvedValue({
+      schema: 'insight.kalshi-guard.v2',
+      verdict: 'CAUTION',
+      protocolId: 'kalshi-prediction-mainnet',
+      action: 'buy_yes',
+      market: { ticker: 'KXBTC-26JUN30-B100000' },
+    });
+    mockAttestKalshiGuardResult.mockResolvedValue({ schema: 'signed-decision' });
+    mockRpc.mockResolvedValue({ data: { ok: true, idempotent: true, balance: 95 }, error: null });
+
+    const response = await post(
+      request({
+        protocolId: 'kalshi-prediction-mainnet',
+        marketTicker: 'KXBTC-26JUN30-B100000',
+        action: 'buy_yes',
+      })
+    );
+
+    expect(response.status).toBe(409);
+    const payload = await response.json();
+    expect(payload).toMatchObject({
+      success: false,
+      code: 'TELEGRAM_UPDATE_ALREADY_CHARGED',
+    });
+    expect(payload).not.toHaveProperty('data');
+  });
+
   it('rejects unsupported input before account lookup or billing', async () => {
     const response = await post(
       request({ protocolId: 'unknown', marketTicker: 'bad', action: 'buy_yes' })
