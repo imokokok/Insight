@@ -49,31 +49,13 @@ no per-schema branch.
 
 ## Internal quality tooling (not a product surface)
 
-Two local scripts check the harness against the live path. Both are internal
-verification tools: nothing they produce is billed, published, or sent to a
-partner.
+One local script checks the harness against the standalone verifier. It is an
+internal verification tool: nothing it produces is billed, published, or sent
+to a partner.
 
-| Command                            | What it proves                                                                     |
-| ---------------------------------- | ---------------------------------------------------------------------------------- |
-| `npm run oracle:test:replay-check` | Real captured snapshots replayed offline agree with the live feed-health evaluator |
-| `npm run oracle:test:verifier-e2e` | The PACKAGED verifier verifies test receipts, and v1 pre-trade is not diverted     |
-
-`replay-check` is a **consistency gate, not attack coverage**. Replaying
-observed data can only show that a healthy feed looks healthy; only the
-injected-failure fixtures can speak to attack detection, and they say nothing
-about a real market. It runs in CI and **skips** when no snapshot file is
-supplied, so "skipped" must never be read as "agreed".
-
-One modelling gap remains, documented in
-`scripts/oracle-testing/watchReplayPolicy.ts`: the harness's `STALE_DATA` rule
-is age-only where the live rule is consensus-aware. Treat a lone `STALE_DATA`
-disagreement as a known gap, not automatically a bug. The independence gate is
-no longer a gap — the engine models it as production defines it (distinct
-non-derived operator groups, threshold 2, absent policy disables the gate).
-
-Snapshot input lives outside the repo at
-`~/.workbuddy/insight_oracle_testing/watch-snapshots.json`; point `--path` at a
-different file to replay another capture.
+| Command                            | What it proves                                                                 |
+| ---------------------------------- | ------------------------------------------------------------------------------ |
+| `npm run oracle:test:verifier-e2e` | The PACKAGED verifier verifies test receipts, and v1 pre-trade is not diverted |
 
 ## API surface
 
