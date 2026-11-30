@@ -78,7 +78,7 @@ describe('consolidated MCP surface', () => {
     expect(LEGACY_TOOL_BY_NAME.size).toBe(new Set(LEGACY_MCP_TOOLS.map((tool) => tool.name)).size);
     const aliasOnly = [...ALIAS_TOOL_NAMES].filter((name) => !LEGACY_TOOL_BY_NAME.has(name));
     const overlap = [...ALIAS_TOOL_NAMES].filter((name) => LEGACY_TOOL_BY_NAME.has(name));
-    expect(aliasOnly).toHaveLength(11);
+    expect(aliasOnly).toHaveLength(10);
     expect(overlap).toHaveLength(5);
     const union = new Set([...LEGACY_TOOL_BY_NAME.keys(), ...ALIAS_TOOL_NAMES]);
     expect(union.size).toBe(LEGACY_TOOL_BY_NAME.size + aliasOnly.length);

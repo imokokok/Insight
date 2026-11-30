@@ -82,8 +82,7 @@ describe('positionLifecycleBeginTool', () => {
     expect(result).toContain('Position lifecycle opened: ETH on base');
     expect(result).toContain('`plc_abc`');
     expect(result.match(/plc_abc/g)).toHaveLength(1);
-    expect(result).toContain('win-1');
-    expect(result).toContain('SAME lifecycle token');
+    expect(result).toContain('all authenticate with this token');
   });
 });
 

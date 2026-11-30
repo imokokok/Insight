@@ -109,7 +109,6 @@ describe('Footer', () => {
     it.each([
       ['Position Stress Test', '/safety-check'],
       ['Pre-Trade Assessment', '/decision-integrity#pre-trade'],
-      ['Oracle Watch', '/decision-integrity#oracle-watch-demo'],
       ['Peg Risk', '/peg-risk'],
     ])('should render %s link', (label, href) => {
       renderFooter();

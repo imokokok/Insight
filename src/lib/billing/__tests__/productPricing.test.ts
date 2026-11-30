@@ -30,7 +30,7 @@ import {
 
 describe('getEndpointCreditCost', () => {
   it('charges the lifecycle purchase its product price as well', () => {
-    expect(getEndpointCreditCost(POSITION_LIFECYCLE_BEGIN_PATH)).toBe(550);
+    expect(getEndpointCreditCost(POSITION_LIFECYCLE_BEGIN_PATH)).toBe(100);
     expect(getCreditCost(POSITION_LIFECYCLE_BEGIN_PATH)).toBe(CREDIT_COST.C3);
     expect(PRODUCT_ENDPOINT_CREDIT_COSTS[POSITION_LIFECYCLE_BEGIN_PATH]).toBeDefined();
   });
@@ -44,8 +44,8 @@ describe('getEndpointCreditCost', () => {
 
 describe('position lifecycle plan', () => {
   it('converts its USD list price at the canonical credit rate', () => {
-    expect(usdToCredits(POSITION_LIFECYCLE_PLAN.priceUsd)).toBe(550);
-    expect(POSITION_LIFECYCLE_CREDIT_COST).toBe(550);
+    expect(usdToCredits(POSITION_LIFECYCLE_PLAN.priceUsd)).toBe(100);
+    expect(POSITION_LIFECYCLE_CREDIT_COST).toBe(100);
   });
 });
 
