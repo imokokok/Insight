@@ -88,6 +88,7 @@ interface OracleWatchHistoryRpcRow {
 }
 
 const HISTORY_CACHE_TTL_MS = 5 * 60 * 1000;
+const TURSO_HISTORY_CACHE_TTL_MS = 15 * 60 * 1000;
 const historyRowsCache = new TTLCache({ maxSize: 256 });
 
 /** Severity rank used when collapsing a bucket to its worst verdict. */
@@ -276,13 +277,17 @@ async function fetchOracleWatchHistoryRows(args: {
   if (cached !== null) return cached;
 
   let rows: OracleWatchHistoryRpcRow[];
-  if (readTursoOracleWatchHistoryMode() === 'turso') {
+  const isTursoHistory = readTursoOracleWatchHistoryMode() === 'turso';
+  if (isTursoHistory) {
     // Egress-retired read path: the bounded rollup (TS port of the
     // get_oracle_watch_history RPC, migration 0048) runs against the Turso
     // ops feed_health_snapshots mirror, so history reads never touch
     // Supabase REST.
     const tursoDb = getTursoOpsClient();
     await ensureTursoOpsSchema(tursoDb);
+    // The collector runs hourly. Keep populated historical windows warm for
+    // only a quarter of that interval to avoid rescanning the same rows;
+    // the query key preserves its exact requested window and grain.
     rows = (await readTursoOracleWatchHistory(tursoDb, {
       symbol: args.symbol,
       chain: args.chain ?? null,
@@ -302,7 +307,11 @@ async function fetchOracleWatchHistoryRows(args: {
     }
     rows = (data ?? []) as OracleWatchHistoryRpcRow[];
   }
-  historyRowsCache.set(cacheKey, rows, HISTORY_CACHE_TTL_MS);
+  historyRowsCache.set(
+    cacheKey,
+    rows,
+    isTursoHistory && rows.length > 0 ? TURSO_HISTORY_CACHE_TTL_MS : HISTORY_CACHE_TTL_MS
+  );
   return rows;
 }
 

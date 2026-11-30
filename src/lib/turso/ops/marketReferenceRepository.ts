@@ -203,39 +203,48 @@ export async function readTursoLatestMarketReference(
   const nowMs = now.getTime();
   if (!Number.isFinite(nowMs)) throw new Error('Invalid market-reference clock');
   const currentHourMs = Math.floor(nowMs / 3_600_000) * 3_600_000;
-  // Match migration 0090's bounded three-hour search window exactly.
+  // Prefer the current hour because the rollup only consumes the latest
+  // available bucket. If it has no usable licensed observations, search the
+  // previous two hours to preserve the existing stale-data fallback.
   const lowerMs = Math.floor((nowMs - 3 * 3_600_000) / 3_600_000) * 3_600_000 + 3_600_000;
-  const result = await client.execute({
-    sql: `SELECT snapshot_ts, exchange, ref_price, bid_ask_spread_pct, volume
-          FROM market_reference_snapshots
-          WHERE symbol = ? AND is_success = 1 AND ref_price > 0
-            AND rights_scope = 'vendor-licensed'
-            AND snapshot_ts >= ? AND snapshot_ts < ?
-          ORDER BY snapshot_ts DESC`,
-    args: [
-      symbol.toUpperCase(),
-      new Date(lowerMs).toISOString(),
-      new Date(currentHourMs + 3_600_000).toISOString(),
-    ],
-  });
+  const readWindow = async (fromMs: number, beforeMs: number) => {
+    const result = await client.execute({
+      sql: `SELECT snapshot_ts, exchange, ref_price, bid_ask_spread_pct, volume
+            FROM market_reference_snapshots
+            WHERE symbol = ? AND is_success = 1 AND ref_price > 0
+              AND rights_scope = 'vendor-licensed'
+              AND snapshot_ts >= ? AND snapshot_ts < ?
+            ORDER BY snapshot_ts DESC`,
+      args: [
+        symbol.toUpperCase(),
+        new Date(fromMs).toISOString(),
+        new Date(beforeMs).toISOString(),
+      ],
+    });
 
-  const parsedRows = result.rows.flatMap((row) => {
-    const snapshotMs = Date.parse(String(row.snapshot_ts));
-    const price = Number(row.ref_price);
-    const exchange = String(row.exchange).trim();
-    if (
-      !Number.isFinite(snapshotMs) ||
-      snapshotMs < lowerMs ||
-      snapshotMs >= currentHourMs + 3_600_000 ||
-      !Number.isFinite(price) ||
-      price <= 0 ||
-      !exchange
-    ) {
-      return [];
-    }
-    const bucketMs = Math.floor(snapshotMs / 3_600_000) * 3_600_000;
-    return [{ bucketMs, exchange, price, bidAsk: row.bid_ask_spread_pct, volume: row.volume }];
-  });
+    return result.rows.flatMap((row) => {
+      const snapshotMs = Date.parse(String(row.snapshot_ts));
+      const price = Number(row.ref_price);
+      const exchange = String(row.exchange).trim();
+      if (
+        !Number.isFinite(snapshotMs) ||
+        snapshotMs < fromMs ||
+        snapshotMs >= beforeMs ||
+        !Number.isFinite(price) ||
+        price <= 0 ||
+        !exchange
+      ) {
+        return [];
+      }
+      const bucketMs = Math.floor(snapshotMs / 3_600_000) * 3_600_000;
+      return [{ bucketMs, exchange, price, bidAsk: row.bid_ask_spread_pct, volume: row.volume }];
+    });
+  };
+
+  let parsedRows = await readWindow(currentHourMs, currentHourMs + 3_600_000);
+  if (parsedRows.length === 0) {
+    parsedRows = await readWindow(lowerMs, currentHourMs);
+  }
   if (parsedRows.length === 0) return null;
 
   const latestHourMs = Math.max(...parsedRows.map((row) => row.bucketMs));
