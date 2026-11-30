@@ -322,13 +322,38 @@ async function readTursoMarket(): Promise<Record<string, unknown>[]> {
   });
 }
 
+function isTursoReadBlocked(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const candidate = error as { code?: unknown; message?: unknown };
+  return (
+    candidate.code === 'BLOCKED' &&
+    typeof candidate.message === 'string' &&
+    /SQL read operations are forbidden/i.test(candidate.message)
+  );
+}
+
+async function readTursoOrFallback(
+  name: string,
+  read: () => Promise<Record<string, unknown>[]>
+): Promise<Record<string, unknown>[]> {
+  try {
+    return await read();
+  } catch (error) {
+    if (!isTursoReadBlocked(error)) throw error;
+    console.warn(
+      `[ml-export] Turso ${name} reads are explicitly blocked; using verified Archive B and primary Supabase sources where available.`
+    );
+    return [];
+  }
+}
+
 const [archiveHourly, archiveFine, tursoHourly, tursoFine, health, market] = await Promise.all([
   readArchive('hourly'),
   readArchive('price'),
-  readTursoHourly(),
-  readTursoFine(),
-  readTursoHealth(),
-  readTursoMarket(),
+  readTursoOrFallback('hourly price history', readTursoHourly),
+  readTursoOrFallback('fine-grained price history', readTursoFine),
+  readTursoOrFallback('feed-health history', readTursoHealth),
+  readTursoOrFallback('market-reference history', readTursoMarket),
 ]);
 
 const hourly = [...archiveHourly, ...tursoHourly];
