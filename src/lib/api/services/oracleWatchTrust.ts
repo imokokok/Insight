@@ -1,9 +1,9 @@
 /**
- * Oracle Watch composite trust score — the machine-gateable credibility rating.
+ * Shared cross-feed composite trust score used by feed-health evaluation.
  *
  * The rule `verdict` (normal/caution/danger) is a conservative, human-readable
  * severity. `computeOracleWatchTrust` produces a SECOND, continuous signal that
- * is Oracle Watch's native output: a single 0-100 score folding in every signal
+ * is the feed-health evaluator's continuous output: a 0-100 score folding in signals
  * the credibility layer cares about — cross-oracle quorum, provider agreement,
  * deviation, forward-looking ML manipulation risk, provider reputation and
  * outlier/staleness cleanliness.

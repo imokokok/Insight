@@ -136,9 +136,9 @@ POST https://www.oracleinsight.xyz/api/mcp
 
 JSON-RPC `tools/call` access to the Insight tool catalog for x402-aware MCP clients. Each call is priced by its tool metering class; the 402 challenge carries the live quote.
 
-The catalog exposes 20 discoverable names: the product tools `trade_guard`, `trade_proof`, `oracle_watch_window` and `position_lifecycle`, plus 16 deprecated alias spellings — `get_oracle_price`, `get_price_analytics`, `get_oracle_health`, `search_oracle_registry`, `get_market_quote`, `check_trade_safety`, `begin_trade_evidence`, `prepare_swap`, `prepare_perp_order`, `issue_execution_receipt`, `verify_evidence`, `oracle_watch`, `oracle_watch_window_begin`, `oracle_watch_window_control`, `position_lifecycle_begin`, `position_lifecycle_step` — callable at the same price until 2027-01-06.
+The catalog exposes 16 discoverable names: the product tools `trade_guard`, `trade_proof` and `position_lifecycle`, plus 13 deprecated alias spellings — `get_oracle_price`, `get_price_analytics`, `get_oracle_health`, `search_oracle_registry`, `get_market_quote`, `check_trade_safety`, `begin_trade_evidence`, `prepare_swap`, `prepare_perp_order`, `issue_execution_receipt`, `verify_evidence`, `position_lifecycle_begin`, `position_lifecycle_step` — callable at the same price until 2027-01-06.
 
-MCP prices: `trade_guard` and `trade_proof` are $0.040; `oracle_watch_window` is $0.500; `position_lifecycle` is $0.550. The three `trade_guard` trade-safety ops (`check_safety`, `prepare_swap`, `prepare_perp_order`) are $0.040 each, while read-only `trade_guard` ops start at $0.002. The $0.02 C3 price is the REST `/api/v1/safety/pre-trade` route, not the MCP `trade_guard` price.
+MCP prices: `trade_guard` and `trade_proof` are $0.040; `position_lifecycle` is $0.100. The three `trade_guard` trade-safety ops (`check_safety`, `prepare_swap`, `prepare_perp_order`) are $0.040 each, while read-only `trade_guard` ops start at $0.002. The $0.02 C3 price is the REST `/api/v1/safety/pre-trade` route, not the MCP `trade_guard` price.
 
 #### MCP prepared execution outputs: `prepare_swap` and `prepare_perp_order`
 

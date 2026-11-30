@@ -9,7 +9,6 @@ import {
   GitCompare,
   Gauge,
   Layers,
-  Radar,
   Search,
   Shield,
   ShieldCheck,
@@ -33,7 +32,6 @@ const features: Feature[] = [
     href: '/decision-integrity',
     highlights: [
       'Pre-trade assessment of decision inputs with machine-readable factors',
-      'Oracle Watch for changing source conditions',
       'Clear boundary: your policy, signer, and execution remain yours',
     ],
     accent: 'blue',
@@ -51,20 +49,6 @@ const features: Feature[] = [
       'Pre-trade borrow check: buffer-consumption bar + freeze / wait / add-collateral actions',
     ],
     accent: 'emerald',
-  },
-  {
-    icon: <Radar className="w-6 h-6" />,
-    title: 'Oracle Watch',
-    description:
-      'Always-on cross-oracle trust signal (NORMAL / CAUTION / DANGER) that AI agents running long-lived strategies can poll and gate on between trades.',
-    href: '/decision-integrity#oracle-watch-demo',
-    highlights: [
-      'Live consensus deviation, agreement, quorum, outliers and staleness',
-      'proceed / proceed_with_caution / halt recommendation',
-      'Reuses the pre-trade severity thresholds for one consistent risk language',
-      'No cross-oracle coverage degrades to DANGER / halt — never errors',
-    ],
-    accent: 'blue',
   },
   {
     icon: <Gauge className="w-6 h-6" />,

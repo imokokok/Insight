@@ -1,8 +1,8 @@
 /**
  * @fileoverview Durable Execution Receipt per-issuance evidence store.
  *
- * Mirrors `oracleWatchAudit.ts` in purpose and contract: the signed receipt is
- * the durable, authoritative artifact, and this table is the forensics trail a
+ * The signed receipt is the durable, authoritative artifact, and this table is
+ * the forensics trail a
  * counterparty needs when it asks "this agent claims it filled faithfully —
  * WHICH receipt, and what did it say?"
  *

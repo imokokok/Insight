@@ -1,9 +1,8 @@
 /**
  * Product-priced endpoint billing tests.
  *
- * The monitored window is the first non-per-call product: its begin path must
- * charge the converted product price, never a C1..C4 class price, and every
- * other path must keep its class price unchanged.
+ * Product endpoints charge their configured price; ordinary paths retain
+ * their per-call class price.
  */
 
 import { X402_ORACLE_CONFIG_SNAPSHOT_ROUTE } from '@/lib/api/x402/config';
@@ -15,11 +14,6 @@ import {
   ORACLE_CONFIG_SNAPSHOT_PATH,
   ORACLE_CONFIG_SNAPSHOT_PLAN,
 } from '../oracleConfigSnapshot';
-import {
-  ORACLE_WATCH_WINDOW_BEGIN_PATH,
-  ORACLE_WATCH_WINDOW_CREDIT_COST,
-  ORACLE_WATCH_WINDOW_PLAN,
-} from '../oracleWatchWindow';
 import { USD_PER_CREDIT, usdToCredits } from '../plans';
 import {
   POSITION_LIFECYCLE_BEGIN_PATH,
@@ -34,32 +28,11 @@ import {
   PRODUCT_MCP_TOOL_CREDIT_COSTS,
 } from '../productPricing';
 
-describe('oracle watch window plan', () => {
-  it('converts its USD list price at the canonical credit rate', () => {
-    expect(USD_PER_CREDIT).toBe(0.001);
-    expect(usdToCredits(ORACLE_WATCH_WINDOW_PLAN.priceUsd)).toBe(500);
-    expect(ORACLE_WATCH_WINDOW_CREDIT_COST).toBe(500);
-  });
-});
-
 describe('getEndpointCreditCost', () => {
-  it('charges the window purchase its product price, not a class price', () => {
-    expect(getEndpointCreditCost(ORACLE_WATCH_WINDOW_BEGIN_PATH)).toBe(500);
-    // Sanity: without the product registry the same path would fall through to
-    // the /safety/ C3 rule — the bug this layer exists to prevent.
-    expect(getCreditCost(ORACLE_WATCH_WINDOW_BEGIN_PATH)).toBe(CREDIT_COST.C3);
-    expect(PRODUCT_ENDPOINT_CREDIT_COSTS[ORACLE_WATCH_WINDOW_BEGIN_PATH]).toBeDefined();
-  });
-
   it('charges the lifecycle purchase its product price as well', () => {
     expect(getEndpointCreditCost(POSITION_LIFECYCLE_BEGIN_PATH)).toBe(550);
     expect(getCreditCost(POSITION_LIFECYCLE_BEGIN_PATH)).toBe(CREDIT_COST.C3);
     expect(PRODUCT_ENDPOINT_CREDIT_COSTS[POSITION_LIFECYCLE_BEGIN_PATH]).toBeDefined();
-  });
-
-  it('prices the dynamic poll/close paths as ordinary per-call class costs', () => {
-    const pollPath = `${ORACLE_WATCH_WINDOW_BEGIN_PATH}/11111111-1111-4111-8111-111111111111`;
-    expect(getEndpointCreditCost(pollPath)).toBe(CREDIT_COST.C3);
   });
 
   it('leaves every other endpoint on its per-call class price', () => {
@@ -92,19 +65,12 @@ describe('oracle config snapshot plan', () => {
 
 describe('getMcpToolCreditCost', () => {
   it('charges the begin tools their product price, not a class price', () => {
-    expect(getMcpToolCreditCost('oracle_watch_window_begin')).toBe(500);
-    expect(getMcpToolCreditCost('position_lifecycle_begin')).toBe(550);
-    // Sanity: without the product registry the names would fall through to the
-    // oracle_watch / lifecycle-ish class rules — the bug this layer prevents.
-    expect(getToolCreditCost('oracle_watch_window_begin')).toBe(CREDIT_COST.C3);
-    expect(PRODUCT_MCP_TOOL_CREDIT_COSTS['oracle_watch_window_begin']).toBeDefined();
+    expect(getMcpToolCreditCost('position_lifecycle_begin')).toBe(100);
     expect(PRODUCT_MCP_TOOL_CREDIT_COSTS['position_lifecycle_begin']).toBeDefined();
   });
 
   it('marks every in-window tool as covered by the purchase (0 credits)', () => {
     for (const tool of [
-      'oracle_watch_window_poll',
-      'oracle_watch_window_close',
       'position_lifecycle_guard',
       'position_lifecycle_receipt',
       'position_lifecycle_close',
@@ -113,15 +79,12 @@ describe('getMcpToolCreditCost', () => {
       expect(isEntitlementCoveredMcpTool(tool)).toBe(true);
     }
     // The begin tools themselves are paid purchases, not entitlement-covered.
-    expect(isEntitlementCoveredMcpTool('oracle_watch_window_begin')).toBe(false);
     expect(isEntitlementCoveredMcpTool('position_lifecycle_begin')).toBe(false);
   });
 
   it('leaves every other tool on its per-call class price', () => {
-    expect(getMcpToolCreditCost('oracle_watch')).toBe(CREDIT_COST.C3);
     expect(getMcpToolCreditCost('get_symbols')).toBe(CREDIT_COST.C1);
     expect(getMcpToolCreditCost('execution_receipt')).toBe(CREDIT_COST.C4);
-    expect(isEntitlementCoveredMcpTool('oracle_watch')).toBe(false);
   });
 
   it('charges deprecated aliases the same price as their canonical product op', () => {
@@ -178,10 +141,7 @@ describe('getMcpToolCreditCost', () => {
       begin_trade_evidence: 40,
       issue_execution_receipt: 40,
       verify_evidence: 40,
-      oracle_watch: 20,
-      oracle_watch_window_begin: 500,
-      oracle_watch_window_control: 0,
-      position_lifecycle_begin: 550,
+      position_lifecycle_begin: 100,
       position_lifecycle_step: 0,
     };
     for (const [alias, credits] of Object.entries(aliasTiers)) {

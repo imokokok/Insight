@@ -84,7 +84,6 @@ const LIFECYCLE = {
   guardBudget: 4,
   guardUsed: 0,
   receiptState: 'available',
-  windowId: '11111111-1111-4111-8111-111111111111',
 };
 
 function makeRequest(
@@ -118,7 +117,6 @@ beforeEach(() => {
   mockHandleX402.mockResolvedValue(new Response('x402 handled', { status: 200 }));
   mockBegin.mockResolvedValue({
     lifecycle: LIFECYCLE,
-    windowId: LIFECYCLE.windowId,
     lifecycleToken: 'plc_' + 'b'.repeat(64),
     usage: {},
   });
@@ -131,15 +129,15 @@ describe('position-lifecycle begin route', () => {
   it('quotes the BUNDLE price — not the per-call price — on the x402 path', async () => {
     await POST(makeRequest(), routeContext());
 
-    expect(mockUsdToAtomic).toHaveBeenCalledWith(0.55);
+    expect(mockUsdToAtomic).toHaveBeenCalledWith(0.1);
     expect(mockHandleX402).toHaveBeenCalledWith(
       expect.anything(),
       X402_CONFIG,
       expect.any(Function),
-      { amountAtomic: '550000' }
+      { amountAtomic: '100000' }
     );
     // The merchant-wide per-call price must never leak into this product.
-    expect(X402_CONFIG.amountAtomic).not.toBe('550000');
+    expect(X402_CONFIG.amountAtomic).not.toBe('100000');
   });
 
   it('persists an x402-purchased lifecycle with no api key when the business callback runs', async () => {
@@ -159,7 +157,6 @@ describe('position-lifecycle begin route', () => {
     expect(payload).toMatchObject({
       product: 'position-lifecycle-24h',
       lifecycle: { lifecycleId: LIFECYCLE.lifecycleId },
-      windowId: LIFECYCLE.windowId,
       lifecycleToken: expect.stringMatching(/^plc_[0-9a-f]{64}$/),
     });
   });

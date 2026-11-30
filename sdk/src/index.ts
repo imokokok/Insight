@@ -102,8 +102,6 @@ export type {
   InsightClientOptions,
   JointAssuranceConclusion,
   JointAssuranceReport,
-  OracleWatchResult,
-  OracleWatchTarget,
   PreTradeRequest,
   PreTradeResult,
   PreparedExactCallTransaction,
@@ -128,8 +126,6 @@ export type {
   SwapAssessmentRequest,
   SwapReceiptOptions,
   TransactionRecommendation,
-  WatchHandle,
-  WatchOptions,
 } from './types';
 export type {
   InterAIExternalEvidenceRequestV0,
@@ -154,8 +150,6 @@ export type {
   PreTradeRecheckResult,
   RefreshedSwapAssessment,
   JointEvidenceCheckpoint,
-  WatchState,
-  WatchStateAdapter,
 } from './types';
 
 export type { CoverageRequest, CoverageResult } from './types';

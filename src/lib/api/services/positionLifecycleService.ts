@@ -4,16 +4,11 @@
  *
  * A lifecycle is the roadmap C2 product: one purchase (x402 USDC or credits,
  * see src/lib/billing/positionLifecycle.ts) pre-pays 24h of coverage for ONE
- * (symbol, chain) position subject — an embedded Oracle Watch monitored window
- * (the C1 machinery, reused verbatim), 4 guard assessments across any of the
- * six position-guard families, and 1 attested execution receipt.
+ * (symbol, chain) position subject — 4 guard assessments across any supported
+ * position-guard family and 1 attested execution receipt.
  *
- * Auth model mirrors the monitored window exactly: the purchase returns a
- * one-time bearer token exactly once (`plc_<64 hex>`); only its SHA-256 hash
- * is stored. The embedded window row stores the SAME hash, so the lifecycle
- * token also authenticates against the existing
- * /api/v1/safety/oracle-watch-window/{windowId} poll/close routes — watch
- * polling needs no new surface.
+ * The purchase returns a one-time bearer token exactly once
+ * (`plc_<64 hex>`); only its SHA-256 hash is stored.
  *
  * Failure semantics are fail-closed: unknown id, wrong token, closed or
  * expired lifecycle, and exhausted guard/receipt budgets all refuse to run.
@@ -24,7 +19,6 @@
 
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
-import { ORACLE_WATCH_WINDOW_PLAN } from '@/lib/billing/oracleWatchWindow';
 import { POSITION_LIFECYCLE_PLAN } from '@/lib/billing/positionLifecycle';
 import type { PositionLifecycleGuardFamily } from '@/lib/billing/positionLifecycle';
 import { recordExecutionReceipt } from '@/lib/execution/executionReceiptAudit';
@@ -35,20 +29,16 @@ import { createServiceRoleClient } from '@/lib/supabase/server';
 import { createLogger } from '@/lib/utils/logger';
 import type { Blockchain } from '@/types/oracle';
 
-import { closeOracleWatchWindow } from './oracleWatchWindowService';
 import {
   isLifecycleGuardFamily,
   POSITION_LIFECYCLE_GUARD_REGISTRY,
 } from './positionLifecycleGuards';
 import {
   assertOpenLifecycleSlot,
-  assertOpenWindowSlot,
   isConcurrencyTriggerError,
   ProductLimitError,
   PRODUCT_24H_LIMITS,
 } from './productLimits';
-
-import type { WindowSummary } from './oracleWatchWindowService';
 
 const logger = createLogger('position-lifecycle');
 
@@ -76,7 +66,6 @@ export interface PositionLifecycleView {
   guardBudget: number;
   guardUsed: number;
   receiptState: 'available' | 'consumed';
-  windowId: string;
 }
 
 export interface BeginLifecycleInput {
@@ -87,11 +76,6 @@ export interface BeginLifecycleInput {
 }
 
 export interface BeginLifecycleUsage {
-  watch: {
-    note: string;
-    poll: { method: 'GET'; url: string; authorization: string };
-    close: { method: 'POST'; url: string; authorization: string };
-  };
   guard: {
     method: 'POST';
     url: string;
@@ -110,8 +94,6 @@ export interface BeginLifecycleUsage {
 
 export interface BeginLifecycleResult {
   lifecycle: PositionLifecycleView;
-  /** The embedded monitored window id; poll it with the SAME bearer token. */
-  windowId: string;
   /** Raw bearer token, shown exactly once: `plc_<64 hex>`. */
   lifecycleToken: string;
   usage: BeginLifecycleUsage;
@@ -148,8 +130,6 @@ export interface LifecycleSummary {
   guardBudget: number;
   receiptState: 'available' | 'consumed';
   receiptUid: string | null;
-  /** Coverage summary of the embedded monitored window. */
-  watch: WindowSummary;
 }
 
 export type LifecycleFailureCode =
@@ -196,7 +176,7 @@ interface LifecycleRow {
   guard_used: number;
   receipt_state: 'available' | 'consumed';
   receipt_uid: string | null;
-  window_id: string;
+  window_id: string | null;
 }
 
 const LIFECYCLE_COLUMNS =
@@ -215,7 +195,6 @@ function toView(row: LifecycleRow): PositionLifecycleView {
     guardBudget: row.guard_budget,
     guardUsed: row.guard_used,
     receiptState: row.receipt_state,
-    windowId: row.window_id,
   };
 }
 
@@ -233,17 +212,12 @@ export interface PositionLifecycleDependencies {
 
 /**
  * Open a lifecycle. Called only after the purchase itself succeeded — an x402
- * settlement (keyless) or a wallet debit (API key). Creates the embedded
- * monitored window first; if the lifecycle insert then fails, the window row
- * is removed best-effort so no orphan paid window is left behind, and the
- * caller is never returned a lifecycleId without durable storage.
+ * settlement (keyless) or a wallet debit (API key). The caller is never
+ * returned a lifecycleId without durable storage.
  */
 export async function beginPositionLifecycle(
   input: BeginLifecycleInput
 ): Promise<BeginLifecycleResult> {
-  // A lifecycle embeds a window, so both inventory caps apply before any row
-  // is written. The DB trigger (migration 0122) re-checks them atomically.
-  await assertOpenWindowSlot(input.apiKeyId);
   await assertOpenLifecycleSlot(input.apiKeyId);
 
   const rawToken = randomBytes(RAW_TOKEN_HEX_LENGTH / 2).toString('hex');
@@ -253,45 +227,6 @@ export async function beginPositionLifecycle(
   const subjectChainId = chain ? (BLOCKCHAIN_TO_CHAIN_ID[chain as Blockchain] ?? null) : null;
 
   const client = createServiceRoleClient();
-  const { data: window, error: windowError } = await client
-    .from('oracle_watch_windows')
-    .insert({
-      symbol: input.symbol,
-      chain,
-      subject_chain_id: subjectChainId,
-      status: 'active',
-      token_hash: tokenHash,
-      expires_at: expiresAt,
-      payment_method: input.paymentMethod,
-      api_key_id: input.apiKeyId ?? null,
-      // Write the current window terms explicitly: without them the insert
-      // would silently inherit the column default, i.e. the legacy 300/30
-      // terms, for every newly sold lifecycle.
-      poll_cap: ORACLE_WATCH_WINDOW_PLAN.pollCap,
-      min_poll_interval_seconds: ORACLE_WATCH_WINDOW_PLAN.minPollIntervalSeconds,
-    })
-    .select('id')
-    .single();
-
-  if (windowError || !window) {
-    if (isConcurrencyTriggerError(windowError?.message)) {
-      throw new ProductLimitError(
-        'open_windows',
-        PRODUCT_24H_LIMITS.maxOpenWindowsPerKey,
-        PRODUCT_24H_LIMITS.maxOpenWindowsPerKey,
-        null,
-        'recheck'
-      );
-    }
-    logger.error(
-      'Embedded watch window insert failed',
-      new Error(windowError?.message ?? 'unknown supabase error'),
-      { symbol: input.symbol, chain }
-    );
-    throw new Error('Position lifecycle persistence failed', { cause: windowError });
-  }
-  const windowId = (window as { id: string }).id;
-
   const { data, error } = await client
     .from('position_lifecycles')
     .insert({
@@ -303,7 +238,7 @@ export async function beginPositionLifecycle(
       expires_at: expiresAt,
       guard_budget: POSITION_LIFECYCLE_PLAN.guardBudget,
       receipt_state: 'available',
-      window_id: windowId,
+      window_id: null,
       payment_method: input.paymentMethod,
       api_key_id: input.apiKeyId ?? null,
     })
@@ -312,11 +247,10 @@ export async function beginPositionLifecycle(
 
   if (error || !data) {
     logger.error(
-      'Position lifecycle insert failed; removing embedded window',
+      'Position lifecycle insert failed',
       new Error(error?.message ?? 'unknown supabase error'),
-      { symbol: input.symbol, chain, windowId }
+      { symbol: input.symbol, chain }
     );
-    await client.from('oracle_watch_windows').delete().eq('id', windowId);
     if (isConcurrencyTriggerError(error?.message)) {
       throw new ProductLimitError(
         'open_lifecycles',
@@ -331,7 +265,6 @@ export async function beginPositionLifecycle(
 
   logger.info('Position lifecycle opened', {
     lifecycleId: (data as LifecycleRow).id,
-    windowId,
     symbol: input.symbol,
     chain,
     paymentMethod: input.paymentMethod,
@@ -339,18 +272,11 @@ export async function beginPositionLifecycle(
   });
 
   const base = `/api/v1/safety/position-lifecycle/${(data as LifecycleRow).id}`;
-  const watchBase = `/api/v1/safety/oracle-watch-window/${windowId}`;
   const authorization = 'Bearer <lifecycleToken>';
   return {
     lifecycle: toView(data as LifecycleRow),
-    windowId,
     lifecycleToken: TOKEN_PREFIX + rawToken,
     usage: {
-      watch: {
-        note: 'The embedded monitored window authenticates with the SAME lifecycle token.',
-        poll: { method: 'GET', url: watchBase, authorization },
-        close: { method: 'POST', url: watchBase, authorization },
-      },
       guard: {
         method: 'POST',
         url: `${base}/guard`,
@@ -597,13 +523,10 @@ export async function issueBundledReceipt(
 }
 
 /**
- * Close a lifecycle (idempotent) and return the combined summary: guard and
- * receipt usage plus the embedded window's coverage summary. Closing an
- * already-closed lifecycle re-reads and re-returns the same summary rather
+ * Close a lifecycle (idempotent) and return guard and receipt usage. Closing
+ * an already-closed lifecycle re-reads and re-returns the same summary rather
  * than erroring, so a lost response is recoverable. Closing an expired
  * lifecycle is also allowed — the summary is the record of what it covered.
- * The embedded window is closed first, so a failure cannot leave a closed
- * lifecycle whose window still occupies a paid concurrency slot.
  */
 export async function closePositionLifecycle(
   lifecycleId: string,
@@ -612,8 +535,6 @@ export async function closePositionLifecycle(
   const client = createServiceRoleClient();
   const row = await loadLifecycle(client, lifecycleId, presentedToken);
   const expired = Date.parse(row.expires_at) <= Date.now();
-
-  const watch = await closeOracleWatchWindow(row.window_id, presentedToken);
 
   let closedAt = row.closed_at;
   if (row.status === 'active') {
@@ -634,7 +555,6 @@ export async function closePositionLifecycle(
     expired,
     guardUsed: row.guard_used,
     receiptState: row.receipt_state,
-    haltCount: watch.haltCount,
   });
 
   return {
@@ -650,7 +570,6 @@ export async function closePositionLifecycle(
     guardBudget: row.guard_budget,
     receiptState: row.receipt_state,
     receiptUid: row.receipt_uid,
-    watch,
   };
 }
 

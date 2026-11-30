@@ -55,31 +55,6 @@ export const ConsensusPriceJsonSchema = z.object({
     .describe('Consensus aggregation method'),
 });
 
-export const OracleWatchJsonSchema = z.object({
-  symbol: z.string().describe('Asset symbol, e.g. BTC, ETH'),
-  chain: chainEnum.optional().describe('Optional blockchain filter'),
-});
-
-/** `oracle_watch_history`. Defaults are documented rather than applied here so
- *  zod v4's toJSONSchema() stays happy (no `.default()` in the wire schema). */
-export const OracleWatchHistoryJsonSchema = z.object({
-  symbol: z.string().describe('Asset symbol, e.g. BTC, ETH'),
-  chain: chainEnum.optional().describe('Optional blockchain filter'),
-  days: z
-    .number()
-    .int()
-    .min(1)
-    .max(90)
-    .optional()
-    .describe('Look-back window in days (1-90, default 7)'),
-  interval: z
-    .enum(['30min', 'hourly', 'daily'])
-    .optional()
-    .describe(
-      'Aggregation grain: 30min, hourly, or daily. Default hourly; 8-30d raw requests roll up hourly and windows over 30d roll up daily'
-    ),
-});
-
 export const RiskSummaryJsonSchema = z.object({
   symbol: z.string().describe('Asset symbol, e.g. BTC, ETH'),
   providers: z
@@ -1011,17 +986,10 @@ export const VerifyExecutionPairJsonSchema = z.object({
     .describe('The Execution Receipt to check against the pre-trade attestation.'),
 });
 
-/** `oracle_watch_window_begin` / `position_lifecycle_begin`. Defaults are not
- *  applied so zod v4's toJSONSchema() stays happy. */
+/** Position Lifecycle begin input; defaults are deliberately not applied. */
 export const ProductBeginJsonSchema = z.object({
-  symbol: z.string().describe('Asset monitored for the whole coverage, e.g. ETH'),
-  chain: chainEnum.optional().describe('Optional chain scope fixed for the coverage'),
-});
-
-/** In-window token-authed operations: poll/close and the lifecycle equivalents. */
-export const ProductTokenJsonSchema = z.object({
-  windowId: z.string().describe('windowId returned at purchase'),
-  windowToken: z.string().describe('The one-time token returned at purchase (oww_<hex>)'),
+  symbol: z.string().describe('Position subject for the lifecycle, e.g. ETH'),
+  chain: chainEnum.optional().describe('Optional chain scope fixed for the lifecycle'),
 });
 
 export const LifecycleTokenJsonSchema = z.object({

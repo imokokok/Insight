@@ -1,10 +1,9 @@
 /**
  * MCP tools for the Position Lifecycle Bundle — the second non-per-call
  * Insight product (roadmap C2). `position_lifecycle_begin` sells one 24h
- * lifecycle for one (symbol, chain) position subject: an embedded Oracle
- * Watch monitored window (poll it with the SAME lifecycle token via the
- * oracle-watch-window tools), 4 bundled guard assessments across the six
- * position-guard families, and 1 attested execution receipt. The bundled
+ * lifecycle for one (symbol, chain) position subject: 4 bundled guard
+ * assessments across supported position-guard families and 1 attested
+ * execution receipt. The bundled
  * operations are covered by that purchase — never re-metered per call — and
  * authenticate with the one-time lifecycle token the purchase returned.
  *
@@ -54,11 +53,11 @@ export const positionLifecycleBeginTool: McpToolDefinition<
 > = {
   name: 'position_lifecycle_begin',
   description:
-    'Purchase a 24h Position Lifecycle Bundle for one position subject (optionally scoped to one chain): ONE product price covers an embedded Oracle Watch monitored window, 4 bundled guard assessments across base_perp, hyperliquid_perp, base_lending, monad_lending, multichain_evm_lending, or solana_lending, and 1 attested execution receipt. This tool charges the full bundle price once — it does not itself assess anything. The response includes a one-time lifecycle token shown exactly once; keep it, every bundled call authenticates with it (the embedded watch window accepts the SAME token).',
+    'Purchase a 24h Position Lifecycle Bundle for one position subject (optionally scoped to one chain): ONE product price covers 4 bundled guard assessments and 1 attested execution receipt. This tool charges the full bundle price once — it does not itself assess anything. The response includes a one-time lifecycle token shown exactly once; keep it because every bundled call authenticates with it.',
   parameters: PositionLifecycleBeginInputSchema,
   handler: async (args, context) => {
     try {
-      const { lifecycle, windowId, lifecycleToken, usage } = await beginPositionLifecycle({
+      const { lifecycle, lifecycleToken, usage } = await beginPositionLifecycle({
         symbol: args.symbol,
         chain: args.chain ?? null,
         paymentMethod: paymentMethodFor(context),
@@ -70,7 +69,6 @@ export const positionLifecycleBeginTool: McpToolDefinition<
         `- Lifecycle: ${lifecycle.lifecycleId} (status ${lifecycle.status})`,
         `- Coverage: ${lifecycle.openedAt} → ${lifecycle.expiresAt}`,
         `- Guard budget: ${lifecycle.guardUsed}/${lifecycle.guardBudget} used; receipt: ${lifecycle.receiptState}`,
-        `- Embedded watch window: ${windowId} (poll with oracle_watch_window_poll using the SAME lifecycle token)`,
         `- Payment: ${lifecycle.paymentMethod}`,
         '',
         '**Lifecycle token (shown exactly once — store it now):**',
@@ -161,7 +159,7 @@ export const positionLifecycleCloseTool: McpToolDefinition<
 > = {
   name: 'position_lifecycle_close',
   description:
-    "Close a Position Lifecycle early (idempotent; also works on an expired lifecycle) and return the combined summary: guard and receipt usage plus the embedded watch window's coverage summary (polls, verdict distribution, halts). Covered by the lifecycle purchase — no per-call charge. Authenticates with the one-time lifecycle token.",
+    'Close a Position Lifecycle early (idempotent; also works on an expired lifecycle) and return guard and receipt usage. Covered by the lifecycle purchase — no per-call charge. Authenticates with the one-time lifecycle token.',
   parameters: PositionLifecycleCloseInputSchema,
   handler: async (args) => {
     try {
@@ -171,7 +169,6 @@ export const positionLifecycleCloseTool: McpToolDefinition<
         `- Lifecycle: ${summary.lifecycleId} (${summary.expired ? 'expired' : 'closed early'})`,
         `- Coverage: ${summary.openedAt} → ${summary.closedAt}`,
         `- Guards: ${summary.guardUsed}/${summary.guardBudget} used; receipt: ${summary.receiptState}${summary.receiptUid ? ` (UID ${summary.receiptUid})` : ''}`,
-        `- Watch: ${summary.watch.pollsIssued}/${summary.watch.pollCap} polls, ${summary.watch.haltCount} halts`,
         '',
         '```json',
         JSON.stringify(summary),

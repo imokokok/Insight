@@ -22,7 +22,7 @@ import { handlePaidPreTradeRequest, hasAuthCredentials, isPaidRequest } from '@/
 import { POSITION_LIFECYCLE_PLAN } from '@/lib/billing/positionLifecycle';
 import { SafeChainSchema, SafeSymbolSchema } from '@/lib/security/validation';
 
-/** Two inserts plus the x402 verify/settle round trips. */
+/** One insert plus the x402 verify/settle round trips. */
 export const maxDuration = 30;
 export const OPTIONS = createOptionsHandler();
 
@@ -46,7 +46,7 @@ async function executeBegin(
   requestId: string
 ): Promise<NextResponse> {
   try {
-    const { lifecycle, windowId, lifecycleToken, usage } = await beginPositionLifecycle({
+    const { lifecycle, lifecycleToken, usage } = await beginPositionLifecycle({
       symbol: body.symbol,
       chain: body.chain ?? null,
       paymentMethod,
@@ -58,9 +58,7 @@ async function executeBegin(
         {
           product: POSITION_LIFECYCLE_PLAN.id,
           lifecycle,
-          windowId,
           // Shown exactly once — only the SHA-256 hash is stored server-side.
-          // The same token authenticates watch polling on the embedded window.
           lifecycleToken,
           usage,
         },
@@ -69,8 +67,8 @@ async function executeBegin(
       { headers: { 'Cache-Control': CACHE_PRESETS.noStore } }
     );
   } catch (error) {
-    // Both inventory caps are checked before either row is written; in the
-    // x402 path a non-2xx business response skips settlement.
+    // The lifecycle cap is checked before the row is written; in the x402
+    // path a non-2xx business response skips settlement.
     if (error instanceof ProductLimitError) return productLimitErrorResponse(error, requestId);
     throw error;
   }
@@ -91,8 +89,8 @@ const legacyPost = createApiHandler(
  * Purchase a position lifecycle. Keyless x402 callers settle the bundle price
  * once (a per-route amount override, NOT the per-call price); API-key callers
  * are charged the same value in credits by the quota middleware via the
- * product-priced endpoint registry. In-lifecycle guard, receipt, and watch
- * calls never pass through here.
+ * product-priced endpoint registry. In-lifecycle guard and receipt calls
+ * never pass through here.
  */
 export const POST = async (
   request: NextRequest,

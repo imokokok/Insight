@@ -75,7 +75,7 @@ import {
   WATCH_SCHEMA_VERSION,
   WATCH_TYPES,
   WATCH_TYPES_V2,
-} from './oracleWatchAttestation';
+} from './oracleWatchSchema';
 
 export const ORACLE_REGISTRY_RELEASE_2026_09_08_1 = {
   kind: 'OracleRegistryProtocolRelease',

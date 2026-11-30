@@ -1,7 +1,7 @@
 [
   {
     "name": "trade_guard",
-    "description": "Use it for every pre-execution trust decision: one oracle price, price analytics, oracle health, oracle registry search, a venue market quote, or the pre-trade safety gate including prepare_swap and prepare_perp_order. Each call selects the branch with \"op\". Do not use it to prove execution after the fact (use trade_proof), to poll a prepaid monitoring window (use oracle_watch_window), or to manage a position bundle (use position_lifecycle). Returns the op payload: price and analytics rows for read ops, a venue quote for market_quote, a PASS/CAUTION/DANGER/BLOCK verdict with reasons for check_safety, and an unsigned prepared transaction, Solana message, venue order or instruction for prepare_* ops. Absorbs the deprecated names get_oracle_price, get_price_analytics, get_oracle_health, search_oracle_registry, get_market_quote, check_trade_safety, prepare_swap and prepare_perp_order. Metering: oracle_price, market_quote and search_registry are 2 credits ($0.002); price_analytics and oracle_health are 4 credits ($0.004); check_safety, prepare_swap and prepare_perp_order are 40 credits ($0.040), which is both the per-call price and the product ceiling. Deprecated alias spellings are callable at the same price until 2027-01-06.",
+    "description": "Use it for every pre-execution trust decision: one oracle price, price analytics, oracle health, oracle registry search, a venue market quote, or the pre-trade safety gate including prepare_swap and prepare_perp_order. Each call selects the branch with \"op\". Do not use it to prove execution after the fact (use trade_proof) or to manage a position bundle (use position_lifecycle). Returns the op payload: price and analytics rows for read ops, a venue quote for market_quote, a PASS/CAUTION/DANGER/BLOCK verdict with reasons for check_safety, and an unsigned prepared transaction, Solana message, venue order or instruction for prepare_* ops. Absorbs the deprecated names get_oracle_price, get_price_analytics, get_oracle_health, search_oracle_registry, get_market_quote, check_trade_safety, prepare_swap and prepare_perp_order. Metering: oracle_price, market_quote and search_registry are 2 credits ($0.002); price_analytics and oracle_health are 4 credits ($0.004); check_safety, prepare_swap and prepare_perp_order are 40 credits ($0.040), which is both the per-call price and the product ceiling. Deprecated alias spellings are callable at the same price until 2027-01-06.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -762,52 +762,6 @@
     }
   },
   {
-    "name": "oracle_watch_window",
-    "description": "Oracle Watch for monitored trust signals. Use it to read one trust snapshot or history series, buy a 24h monitored window, or poll/close an already purchased window. Each call selects the branch with \"op\": snapshot, history, begin, poll or close. Do not use it for pre-trade safety (use trade_guard op check_safety), do not buy a second window for the same subject, and never reuse a token after close. Returns the trust signal or history series, the windowId plus one-time oww_ token and expiry for begin, and the poll signal or combined close summary for window ops. Absorbs the deprecated names oracle_watch, oracle_watch_window_begin and oracle_watch_window_control. Metering: begin is 500 credits / $0.500 for the 24h window; in-window poll and close are covered (0 credits); snapshot and history are C3 (20 credits / $0.020).",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "op": {
-          "type": "string",
-          "enum": ["snapshot", "history", "begin", "poll", "close"]
-        },
-        "symbol": {
-          "description": "Asset symbol to watch",
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 20
-        },
-        "chain": {
-          "description": "Chain-name filter (e.g. \"ethereum\", \"base\", \"hyperevm\"); not a numeric chain id",
-          "type": "string"
-        },
-        "days": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 90
-        },
-        "interval": {
-          "type": "string",
-          "enum": ["30min", "hourly", "daily"]
-        },
-        "window_id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "window_token": {
-          "type": "string",
-          "minLength": 1,
-          "description": "One-time oww_ token from the purchase"
-        }
-      },
-      "required": ["op"]
-    },
-    "pricing": {
-      "credits": 500,
-      "usd": "0.500"
-    }
-  },
-  {
     "name": "position_lifecycle",
     "description": "Use it to buy a 24h Position Lifecycle bundle and run the guard, receipt and close steps inside it. Each call selects the branch with \"op\": begin, guard, receipt or close. Do not use it for a single pre-trade guard (use trade_guard op check_safety), for unrelated positions, or with a token after close. Returns the lifecycleId plus one-time plc_ token and expiry for begin, and the guard verdict, signed execution receipt or combined lifecycle summary for the in-window steps. Absorbs the deprecated names position_lifecycle_begin and position_lifecycle_step.",
     "inputSchema": {
@@ -870,8 +824,8 @@
       "required": ["op"]
     },
     "pricing": {
-      "credits": 550,
-      "usd": "0.550"
+      "credits": 100,
+      "usd": "0.100"
     }
   }
 ]

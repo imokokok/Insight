@@ -428,7 +428,7 @@ const AGREEMENT_CV_SENSITIVITY = 10;
 
 /**
  * Cross-provider agreement from a price set, as a 0-1 score (higher = more
- * agreement). Exported for the Oracle Watch historical backfill so its
+ * agreement). Exported for historical feed-health feature backfills so their
  * agreement matches the live consensus engine exactly.
  * @param prices Non-empty array of provider prices.
  */

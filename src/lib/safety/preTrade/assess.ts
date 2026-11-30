@@ -412,7 +412,7 @@ async function logAudit(
 }
 
 /* Historical cross-oracle feature mining is extracted to ./oracleWatchHistory
- * and shared with the Oracle Watch signal. See that module for docs. */
+ * and shared with feed-health signals. See that module for docs. */
 
 // ---------------------------------------------------------------------------
 // Core logic
@@ -709,8 +709,8 @@ function computeManipulationRisk(args: {
       successfulProviders.length > 0
         ? successfulProviders.filter(mlStale).length / successfulProviders.length
         : 0;
-    // v3 governance features (the 30-min Oracle Watch model was trained on
-    // them). Live pre-trade supplies the same real-time semantics Oracle Watch
+    // v3 governance features (the shared feed-health model was trained on
+    // them). Live pre-trade supplies the same real-time semantics as collection
     // does — agreement from the consensus engine, reputation 0-100 -> 0-1,
     // outlier/stale counts from the successful provider set. Passing the
     // neutral defaults instead would be a train/serve skew: the model learned

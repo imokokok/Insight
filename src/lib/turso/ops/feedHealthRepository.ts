@@ -1,5 +1,5 @@
 // Feed-health write path on the Turso ops data plane (egress retirement v6).
-// The Oracle Watch collector appends to feed_health_snapshots; under
+// The shared hourly feed-health collector appends to feed_health_snapshots; under
 // TURSO_FEED_HEALTH_MODE=turso the insert lands here instead of Supabase.
 import { getTursoOpsClient } from './client';
 

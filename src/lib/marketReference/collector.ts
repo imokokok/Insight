@@ -1,7 +1,7 @@
 /**
  * Market-reference collector — the external truth layer.
  *
- * Fetches independent CEX spot prices for the Oracle Watch universe
+ * Fetches independent CEX spot prices for the shared feed-health universe
  * (the demand-led 13-asset set below, quote USD) every 15 minutes from GitHub Actions
  * (`market-reference-collect.yml`), writing one row per (symbol, exchange,
  * snapshot_ts) into `market_reference_snapshots` (migration 0038).
@@ -68,7 +68,7 @@ export const COLLECTOR_VERSION = '1.9.1'; // 1.9.1: dexscreener pair-staleness g
 /** Quote currency for all rows. */
 export const MARKET_REFERENCE_QUOTE = 'USD';
 
-/** The Oracle Watch universe symbols (asset-level; CEX prices are not chain-scoped). */
+/** Shared feed-health universe symbols (asset-level; CEX prices are not chain-scoped). */
 export const MARKET_REFERENCE_SYMBOLS = [
   'ETH',
   'BTC',

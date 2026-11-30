@@ -1,7 +1,7 @@
 /**
  * Legacy MCP tool registry kept for the 60-day compatibility window.
  *
- * `tools/list` advertises the four product tools only; the 16 deprecated alias
+ * `tools/list` advertises the three product tools only; the 13 deprecated alias
  * names stay resolvable through canonicalization until the removal date recorded
  * in `LEGACY_TOOL_REMOVAL_DATE`. Legacy calls run the original handler with the
  * original validator, so behaviour and pricing are unchanged.
@@ -75,13 +75,6 @@ import {
   getOracleHealthTool,
   getOraclePriceTool,
 } from '../oracleTools';
-import { oracleWatchHistoryTool } from '../oracleWatchHistoryTools';
-import { oracleWatchTool } from '../oracleWatchTools';
-import {
-  oracleWatchWindowBeginTool,
-  oracleWatchWindowCloseTool,
-  oracleWatchWindowPollTool,
-} from '../oracleWatchWindowTools';
 import { preparePancakeSwapV3SwapTool } from '../pancakeSwapV3Tools';
 import {
   positionLifecycleBeginTool,
@@ -204,11 +197,6 @@ export const LEGACY_MCP_TOOLS: McpToolDefinition[] = [
   loopscaleVaultDepositTool,
   checkPositionSafetyTool,
   preTradeSafetyCheckTool,
-  oracleWatchTool,
-  oracleWatchHistoryTool,
-  oracleWatchWindowBeginTool,
-  oracleWatchWindowPollTool,
-  oracleWatchWindowCloseTool,
   positionLifecycleBeginTool,
   positionLifecycleGuardTool,
   positionLifecycleReceiptTool,

@@ -32,33 +32,6 @@ export const ConsensusPriceInputSchema = z.object({
     .describe('Consensus aggregation method'),
 });
 
-export const OracleWatchInputSchema = z.object({
-  symbol: SafeSymbolSchema.describe('Asset symbol, e.g. BTC, ETH'),
-  chain: SafeChainSchema.optional().describe('Optional blockchain filter'),
-});
-
-/** History look-back for `oracle_watch_history`. Every credit-backed plan gets
- * the same 90-day archive across REST and MCP. */
-export const OracleWatchHistoryInputSchema = z.object({
-  symbol: SafeSymbolSchema.describe('Asset symbol, e.g. BTC, ETH'),
-  chain: SafeChainSchema.optional().describe('Optional blockchain filter'),
-  days: z
-    .number()
-    .int()
-    .min(1)
-    .max(90)
-    .optional()
-    .default(7)
-    .describe('Look-back window in days (1-90, default 7)'),
-  interval: z
-    .enum(['30min', 'hourly', 'daily'])
-    .optional()
-    .describe(
-      'Aggregation grain: 30min, hourly, or daily. Default hourly; 8-30d raw requests roll up hourly and windows over 30d roll up daily'
-    )
-    .default('hourly'),
-});
-
 export const RiskSummaryInputSchema = z.object({
   symbol: SafeSymbolSchema.describe('Asset symbol, e.g. BTC, ETH'),
   providers: z
@@ -872,21 +845,6 @@ export const VerifyExecutionPairInputSchema = z.object({
     .describe(
       'v3 only: the SECOND pre-trade gate (destination leg) when the Execution Receipt commits to one via data.destinationPreTradeUid. Required for v3 receipts signed with a two-gate VERIFIED binding; omitting it fails the destination-gate binding check.'
     ),
-});
-
-/** Purchase a 24h Oracle Watch monitored window (`oracle_watch_window_begin`). */
-export const OracleWatchWindowBeginInputSchema = z.object({
-  symbol: SafeSymbolSchema.describe('Asset to monitor for the whole window, e.g. ETH'),
-  chain: SafeChainSchema.optional().describe('Optional chain scope fixed for the window'),
-});
-
-/** In-window operations (`oracle_watch_window_poll` / `oracle_watch_window_close`). */
-export const OracleWatchWindowTokenInputSchema = z.object({
-  windowId: z.string().min(1).describe('windowId returned by oracle_watch_window_begin'),
-  windowToken: z
-    .string()
-    .min(1)
-    .describe('The one-time window token returned by oracle_watch_window_begin (oww_<hex>)'),
 });
 
 /** Purchase a 24h Position Lifecycle Bundle (`position_lifecycle_begin`). */

@@ -1,11 +1,10 @@
 # `oracle-insight-guard`
 
-The TypeScript SDK for Insight’s oracle risk assessments, monitoring, and signed price/fill evidence. Use assessment-only APIs to inform your own decisions, or choose the optional gated execution helper:
+The TypeScript SDK for Insight’s oracle risk assessments and signed price/fill evidence. Use assessment-only APIs to inform your own decisions, or choose the optional gated execution helper:
 
 ```text
 two-sided Pre-Trade gates → submit transaction → verified Execution Receipt
-                  ↑
-          Oracle Watch can halt the agent between trades
+
 ```
 
 Insight works independently of PriorSeal. The optional PriorSeal bridge connects principal authorization of the exact EVM call to observed execution, while Insight retains its separate oracle assessment and price/fill verification scope:
@@ -133,8 +132,6 @@ const result = await guard.executeSwap({
     action: 'swap',
     tradeAmountUsd: 100_000,
   },
-  // If a running Watch recorded `halt` for this target, do not submit.
-  watchTarget: { symbol: 'ETH', chain: 'ethereum' },
   receipt: {
     settlementChainId: 1,
     maxSlippageBps: 50,
@@ -381,36 +378,14 @@ const result = await guard.executeTrustedV3SwapWithPriorSeal({
 
 `exportReviewAttachments(checkpoint)` preserves the two original decision-input assessments, both signed pre-trade receipts, the signed execution receipt when available, and the unsigned local V3 risk report. Pass those attachments and PriorSeal's verification bundle to `buildReviewManifest()`. In PriorSeal's local verifier, supply the independently obtained Insight key registry and the same consumer policy, including `assetIds`; require `insightDecisionInputPair`, `insightDecisionInputAuthorizationBinding`, `insightTransactionRiskBinding`, `insightPair` and `transaction` to be true before treating the strict workflow evidence as complete. The strict path clamps the signed execution-receipt slippage ceiling to the lower of the requested limit and the consumer policy; the offline verifier checks that signed ceiling against the policy too. The V3 simulation remains an unsigned advisory whose digest is committed to the authorization. Quote freshness is rechecked locally before authorization and submission, and PriorSeal authorization expires no later than either signed quote's policy freshness deadline.
 
-## Watch a running strategy
-
-The default cadence is 15 minutes. Faster polling requires an explicit opt-in because it consumes more C3 calls and generally cannot provide fresher source data. Bind `onHalt` to the operation that pauses the strategy.
-
-```ts
-const watch = guard.watch(
-  { symbol: 'ETH', chain: 'ethereum' },
-  {
-    onHalt: async (signal) => {
-      await strategy.pause(`Oracle Watch: ${signal.reason}`);
-    },
-    onError: (error) => logger.error(error),
-  }
-);
-
-// Later, on shutdown:
-watch.stop();
-await watch.done;
-```
-
-When Watch returns `halt`, the Guard remembers the target as halted. Pass the same `watchTarget` to `executeSwap` to prevent a submission while that halt is active. Recovery requires consecutive fresh healthy samples and explicit `watch.acknowledgeRecovery()`; callers can inspect `guard.isHalted(target)` in their own executor policy.
-
 ## Billing and trust boundary
 
 This package does not add a second billing model. It uses the current API endpoints:
 
-- Pre-Trade and Oracle Watch are C3 credit-metered calls.
+- Pre-Trade is C3; Execution Receipt issuance is C4.
 - Execution Receipt issuance is a C4 credit-metered call.
 
-A successful `executeSwap()` makes two Pre-Trade checks and one receipt request, so its minimum API cost is **20 credits** at the current C3/C4 prices (2 × 5 + 10), excluding any optional Oracle Watch polling. A source-side block costs one C3 check; a destination-side block costs two C3 checks. The SDK has no separate fee or wallet: REST API, AI/MCP, and SDK activity all draw from the same API-key credit wallet.
+A successful `executeSwap()` makes two Pre-Trade checks and one receipt request, so its minimum API cost is **20 credits** at the current C3/C4 prices (2 × 5 + 10), with no monitoring charge. A source-side block costs one C3 check; a destination-side block costs two C3 checks. The SDK has no separate fee or wallet: REST API, AI/MCP, and SDK activity all draw from the same API-key credit wallet.
 
 A successful assessment-only `assessSwap()` makes two C3 checks and no C4
 request, so its API cost is **10 credits** at the current prices (2 × 5).
@@ -501,48 +476,6 @@ and service results. Use native offline verifiers and independently obtained
 trust roots for independent verification. Review attachments serialize the
 original proof fields without re-signing; if byte-for-byte transport identity
 matters, retain the original response bytes separately.
-
-## Durable Watch incidents and budget planning
-
-```ts
-const watch = guard.watch(
-  { symbol: 'ETH', chain: 'ethereum' },
-  {
-    stopOnHalt: false,
-    recoveryHealthySamples: 2,
-    stateAdapter: {
-      load: async (key) => readWatchState(key),
-      save: async (key, state) => writeWatchState(key, state),
-    },
-    onIncident: (state) => notifyOperator(state.incidentKind, state.incidentId),
-    onRecoveryReady: (state) => notifyOperator('Fresh healthy samples are ready for review', state),
-  }
-);
-// After independent operator review; this never calls a wallet or resumes funds.
-await watch.acknowledgeRecovery();
-```
-
-State distinguishes `running`, `degraded`, `halted`, `recovering`, and
-`monitor_unavailable`. Incidents are deduplicated; saved halts survive restart.
-A healthy sample does not clear a halt. Acknowledgement requires consecutive
-fresh healthy samples (default 2); only an explicit acknowledgement or the
-legacy explicit `clearHalt()` operation clears the execution latch. Use the
-handle acknowledgement with a state adapter so the decision is persisted.
-Storage failures leave monitoring unavailable and the local gate halted.
-Default `stopOnHalt: true` remains compatible: use `refresh()` to collect recovery
-samples or set it to false for continued observation. Budget failures are
-separate from market signals and respect the server's `Retry-After`.
-Replacing a target's Watch retires its previous handle: late loads and responses
-cannot change the new execution gate or emit old incidents. Writes already in
-progress finish before the replacement restores durable state. Use the current
-handle for manual refresh and recovery; replaced handles reject those operations.
-
-`estimateWorkflowBudget({balance, feedCount, intervalMs, reserveCredits})`
-returns credits per cycle/day/week, estimated remaining cycles and exhaustion
-time. The default Watch feed cost is 5 credits; callers may override their
-contract's cost. Successful BLOCK assessments can be charged. Concurrent usage,
-response loss, and retries affect estimates. Use `onResponseMeta` to refresh your
-budget view and warn before depletion; no recharge or fund execution is automatic.
 
 ## Workspace-only RWA additions
 

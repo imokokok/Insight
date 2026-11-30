@@ -361,23 +361,13 @@ const GUARD_QUICKSTARTS = [
     price: '$0.02 (C3)',
   },
   {
-    family: 'Oracle Watch Window (24h)',
-    path: '/api/v1/safety/oracle-watch-window',
-    method: 'POST',
-    query: '(POST body: {"symbol":"BTC","chain":"base"}; returns a one-time window token)',
-    mcp: 'REST-first (token-authed in-window polls)',
-    decides:
-      '24h of Oracle Watch monitoring for one position: up to 48 polls at least 30 minutes apart (one full reassessment every 30 minutes, escalating to a full scan when the signal jumps); 10 polls/min and 5 open windows per key',
-    price: '$0.50 per window',
-  },
-  {
     family: 'Position Lifecycle Bundle (24h)',
     path: '/api/v1/safety/position-lifecycle',
     method: 'POST',
     query: '(POST body: {"symbol":"BTC","chain":"base"}; returns a one-time lifecycle token)',
     mcp: 'REST-first (bundled calls are token-authed)',
-    decides: 'Embedded window + 4 guard assessments + 1 attested receipt',
-    price: '$0.55 per lifecycle',
+    decides: '4 guard assessments + 1 attested execution receipt',
+    price: '$0.10 per lifecycle',
   },
 ];
 
@@ -391,7 +381,7 @@ curl -sD - -o /dev/null -H 'X-Insight-Entry-Source: docs' \\
   "https://www.oracleinsight.xyz/api/v1/safety/hyperliquid-perp-guard?protocolId=hyperliquid-perps-mainnet&action=open_long&assetSymbol=BTC&marginAssetSymbol=USDC&sizeUsd=25000&marginValueUsd=5000" \\
   | grep -i '^payment-required' | cut -d' ' -f2- | base64 --decode | jq
 
-# Example: buy a 24h Position Lifecycle Bundle (POST, $0.55 flat)
+# Example: buy a 24h Position Lifecycle Bundle (POST, $0.10 flat)
 curl -sD - -o /dev/null -X POST \\
   "https://www.oracleinsight.xyz/api/v1/safety/position-lifecycle" \\
   -H 'Content-Type: application/json' \\
@@ -647,24 +637,22 @@ export default function X402QuickstartPage() {
             <p className="editorial-index">06 — MCP tools/call</p>
             <div>
               <h2 className="text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl">
-                Four product tools over MCP, paid per call.
+                Three product tools over MCP, paid per call.
               </h2>
               <p className="mt-4 max-w-2xl text-lg leading-relaxed text-slate-600">
                 The Model Context Protocol endpoint at{' '}
                 <code className="font-mono text-base">{MCP_ENDPOINT}</code> lets any agent browse
-                the 20 advertised names for free (initialize, tools/list, ping): the four product
+                the 16 advertised names for free (initialize, tools/list, ping): the three product
                 tools <code className="font-mono text-base">trade_guard</code>,{' '}
                 <code className="font-mono text-base">trade_proof</code>,{' '}
-                <code className="font-mono text-base">oracle_watch_window</code> and{' '}
-                <code className="font-mono text-base">position_lifecycle</code>, plus 16 deprecated
+                <code className="font-mono text-base">position_lifecycle</code>, plus 13 deprecated
                 aliases that are callable at the same price until 2027-01-06. Unauthenticated{' '}
                 <code className="font-mono text-base">tools/call</code> is priced by the tool&apos;s
                 metering class and settles through the same x402 rail. Product prices: Trade Guard
                 is op-priced at $0.002–$0.040 per call ($0.040 is both the trade-safety per-call
-                price and the product ceiling); Trade Proof is $0.040; Oracle Watch is $0.500 per
-                24h window; Position Lifecycle is $0.550. With an{' '}
-                <code className="font-mono text-base">X-API-Key</code>, calls draw from the credit
-                wallet instead. New accounts receive a one-time 400-credit grant after email
+                price and the product ceiling); Trade Proof is $0.040; Position Lifecycle is $0.100.
+                With an <code className="font-mono text-base">X-API-Key</code>, calls draw from the
+                credit wallet instead. New accounts receive a one-time 400-credit grant after email
                 verification, so an agent can start without a wallet. The MPP pilot at{' '}
                 <code className="font-mono text-base">{MCP_MPP_ENDPOINT}</code>
                 accepts only <code className="font-mono text-base">pre_trade_safety_check</code>;
@@ -847,7 +835,7 @@ export default function X402QuickstartPage() {
                 icon: KeyRound,
                 label: 'MCP server card',
                 href: 'https://www.oracleinsight.xyz/.well-known/mcp/server-card.json',
-                detail: 'Four product tools plus 16 deprecated aliases, no handshake needed',
+                detail: 'Three product tools plus 13 deprecated aliases, no handshake needed',
               },
               {
                 icon: Coins,

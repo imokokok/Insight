@@ -60,14 +60,12 @@ For authorization checkpoints and the local EVM recovery drill, see the
 
 ## Audit availability
 
-Pre-Trade and Oracle Watch now commit their per-issuance audit rows before
-returning a successful REST or MCP judgment. If `pre_trade_checks` or
-`oracle_watch_checks` cannot be written, the call fails closed; no verdict or
-receipt is issued and the REST success-only credit charge is not attempted.
-Treat audit-storage availability as part of these services' readiness and
-investigate write failures rather than interpreting missing rows as a healthy
-period with no usage. This deliberately favors evidence completeness over
-availability during a database incident.
+Pre-Trade commits per-issuance audit rows before returning a successful REST or
+MCP judgment. If `pre_trade_checks` cannot be written, the call fails closed;
+no verdict or receipt is issued and the REST success-only credit charge is not
+attempted. Treat audit-storage availability as part of readiness and investigate
+write failures rather than interpreting missing rows as a healthy period with
+no usage. Feed-health collection writes are tracked separately for ML freshness.
 
 ## Billing validation and reconciliation
 
@@ -99,8 +97,9 @@ response claimed `rejected` but omitted at least one of the five reproducibility
 items (`reason_code`, `input_digest`, `triggered_threshold`, `data_sources`,
 `risk_ruleset_version`), so the refusal was downgraded to `unavailable` and
 waived; `tool_free` means the tool or verification kind is zero-priced by design
-(offline verification); `window_included` and `lifecycle_included` mean the call
-is covered by a prior oracle-watch or position-lifecycle purchase; `timeout`,
+(offline verification); `lifecycle_included` means the call is covered by a
+prior position-lifecycle purchase. `window_included` remains only in historical
+ledger rows from the retired Oracle Watch window. `timeout`,
 `free`, `replay` and `unconfirmed` cover the remaining zero-charge outcomes.
 Keeping the first two apart lets reconciliation tell "the market had no data"
 from "our upstreams were down", and the entitlement reasons apart from both let
@@ -187,12 +186,10 @@ are exhausted. Reconciliation should treat `NULL` as "before bucketing"
 (`meta IS NULL`), or "attribution unavailable / legacy lot" (`meta.allocations`
 present with a null source), never as a fourth funding bucket.
 
-Entitlement-covered MCP calls (a product-priced tool whose per-call cost is 0
-because the purchase already happened) now write an audit row instead of
-disappearing: `kind = waiver`, `delta = 0`, `source = subscription`,
-`reason = window_included` for oracle-watch coverage and
-`reason = lifecycle_included` for position-lifecycle coverage. The wallet is
-untouched. This uses the existing
+Entitlement-covered Position Lifecycle MCP calls (a product-priced tool whose
+per-call cost is 0 because the purchase already happened) write an audit row:
+`kind = waiver`, `delta = 0`, `source = subscription`,
+`reason = lifecycle_included`. The wallet is untouched. This uses the existing
 `record_waived_credit` RPC and the same `waive:`-prefixed key as every other
 zero-charge outcome, so it remains idempotent and never blocks a later charge.
 

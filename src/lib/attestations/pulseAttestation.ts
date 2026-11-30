@@ -3,7 +3,7 @@
  * cross-oracle health, intended for public trail consumption (GitHub +
  * OpenTimestamps).
  *
- * Pulse is deliberately smaller than Oracle Watch: the trail needs one
+ * Pulse is deliberately smaller than the shared feed-health evaluator: the trail needs one
  * compact, human-readable record per run, not the full 22-field Watch
  * envelope. It reuses the SAME attester account and the SAME
  * providerObservationsHash evidence-binding primitive as the other

@@ -1,14 +1,16 @@
-name: Oracle Watch Collect
+name: Feed Health Snapshot Collection
 
-# Low-frequency feed-health snapshot collection for the Oracle Watch time-series
-# spine (feed_health_snapshots). Runs DIRECTLY on the GitHub runner (not a curl
+# Low-frequency shared feed-health snapshot collection
+# (feed_health_snapshots). This workflow keeps its established filename because
+# the database scheduler dispatches it by that identifier. Runs directly on
+# the GitHub runner (not a curl
 # to a Vercel function) so it escapes the 60s serverless timeout — a collection
 # pass fans out live cross-oracle fetches across ~16 symbols.
 #
 # Every 60 minutes (reduced from 30 to halve write load on the Supabase nano
-# instance): evaluates each target through getOracleWatchSignal (live
-# consensus + ML manipulation risk + provider reputation) and appends one row
-# per symbol to feed_health_snapshots, which powers /api/v1/oracle-watch/history.
+# instance): evaluates each target through the shared cross-oracle health
+# signal (live consensus + ML manipulation risk + provider reputation) and
+# appends rows used by ML training and shared safety assessments.
 
 on:
   schedule:
@@ -84,7 +86,7 @@ jobs:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
         run: node scripts/cron-control.mjs start
 
-      - name: Collect Oracle Watch snapshots
+      - name: Collect feed-health snapshots
         if: steps.guard.outputs.should_run == 'true'
         run: node .github/cron-dist/collect-oracle-watch.mjs
 

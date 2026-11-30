@@ -1,20 +1,9 @@
 import { z } from 'zod';
 
-import {
-  ORACLE_WATCH_WINDOW_OPS,
-  POSITION_LIFECYCLE_OPS,
-  TRADE_GUARD_OPS,
-  TRADE_PROOF_OPS,
-} from './aliases';
+import { POSITION_LIFECYCLE_OPS, TRADE_GUARD_OPS, TRADE_PROOF_OPS } from './aliases';
 import { CORE_MCP_TOOLS } from './coreTools';
 import { callLegacy } from './runtime';
-import {
-  OracleWatchInputSchema,
-  OracleWatchWindowBeginInputSchema,
-  OracleWatchWindowControlInputSchema,
-  PositionLifecycleBeginInputSchema,
-  PositionLifecycleStepInputSchema,
-} from './schemas';
+import { PositionLifecycleBeginInputSchema, PositionLifecycleStepInputSchema } from './schemas';
 import { defineTool, jsonSchema } from './tool';
 
 import type { McpToolCallContext, McpToolDefinition } from '../types';
@@ -25,54 +14,6 @@ import type { McpToolCallContext, McpToolDefinition } from '../types';
  * they are no longer advertised as canonical names.
  */
 export const LEGACY_PRODUCT_MCP_TOOLS: McpToolDefinition[] = [
-  defineTool({
-    name: 'oracle_watch',
-    description:
-      'Read one oracle-trust snapshot or historical series for an asset. Use it for a one-off check of whether a symbol is currently trustworthy or how its recent history looks. Do not use it for continuous monitoring — buy a 24h window with oracle_watch_window_begin. Returns the current trust signal (or the requested history series) with provider participation and freshness.',
-    parameters: OracleWatchInputSchema,
-    inputSchema: jsonSchema(OracleWatchInputSchema),
-    handler: async (args, context) =>
-      args.op === 'history'
-        ? callLegacy(
-            'oracle_watch_history',
-            {
-              symbol: args.symbol,
-              chain: args.chain,
-              days: args.days ?? 7,
-              interval: args.interval ?? 'hourly',
-            },
-            context
-          )
-        : callLegacy('oracle_watch', { symbol: args.symbol, chain: args.chain }, context),
-  }),
-  defineTool({
-    name: 'oracle_watch_window_begin',
-    description:
-      'Buy a 24h Oracle Watch window for one asset and return the one-time control token. Use it when an agent will poll throughout a window instead of paying per snapshot. Do not use it repeatedly for the same window and never share the token. Returns windowId, the oww_ token, the covered expiry and the credits charged.',
-    parameters: OracleWatchWindowBeginInputSchema,
-    inputSchema: jsonSchema(OracleWatchWindowBeginInputSchema),
-    handler: async (args, context) =>
-      callLegacy('oracle_watch_window_begin', { symbol: args.symbol, chain: args.chain }, context),
-  }),
-  defineTool({
-    name: 'oracle_watch_window_control',
-    description:
-      'Poll or close an already purchased Oracle Watch window using its one-time oww_ token. Poll returns a fresh signal at zero extra credits; close returns the complete window summary and the final signal. Use it only with a window token from oracle_watch_window_begin. Do not use it for a one-off snapshot (oracle_watch) and never reuse a token after close. Returns the signal (poll) or the combined summary (close).',
-    parameters: OracleWatchWindowControlInputSchema,
-    inputSchema: jsonSchema(OracleWatchWindowControlInputSchema),
-    handler: async (args, context) =>
-      args.op === 'poll'
-        ? callLegacy(
-            'oracle_watch_window_poll',
-            { windowId: args.window_id, windowToken: args.window_token },
-            context
-          )
-        : callLegacy(
-            'oracle_watch_window_close',
-            { windowId: args.window_id, windowToken: args.window_token },
-            context
-          ),
-  }),
   defineTool({
     name: 'position_lifecycle_begin',
     description:
@@ -220,14 +161,6 @@ const TRADE_PROOF_IMPLEMENTATION: Readonly<Record<string, string>> = {
   verify_evidence: 'verify_evidence',
 };
 
-const ORACLE_WATCH_WINDOW_IMPLEMENTATION: Readonly<Record<string, string>> = {
-  snapshot: 'oracle_watch',
-  history: 'oracle_watch',
-  begin: 'oracle_watch_window_begin',
-  poll: 'oracle_watch_window_control',
-  close: 'oracle_watch_window_control',
-};
-
 const POSITION_LIFECYCLE_IMPLEMENTATION: Readonly<Record<string, string>> = {
   begin: 'position_lifecycle_begin',
   guard: 'position_lifecycle_step',
@@ -249,7 +182,7 @@ async function dispatchByOp(
 }
 
 /**
- * The four consolidated product tools. Each one is a thin op dispatcher over
+ * The three consolidated product tools. Each one is a thin op dispatcher over
  * the implementations above — no business logic is duplicated here.
  */
 export const PRODUCT_MCP_TOOLS: McpToolDefinition[] = [
@@ -257,7 +190,7 @@ export const PRODUCT_MCP_TOOLS: McpToolDefinition[] = [
     name: 'trade_guard',
     pricing: { credits: 40, usd: '0.040', minCredits: 2, minUsd: '0.002' },
     description:
-      'Use it for every pre-execution trust decision: one oracle price, price analytics, oracle health, oracle registry search, a venue market quote, or the pre-trade safety gate including prepare_swap and prepare_perp_order. Each call selects the branch with "op". Do not use it to prove execution after the fact (use trade_proof), to poll a prepaid monitoring window (use oracle_watch_window), or to manage a position bundle (use position_lifecycle). Returns the op payload: price and analytics rows for read ops, a venue quote for market_quote, a PASS/CAUTION/DANGER/BLOCK verdict with reasons for check_safety, and an unsigned prepared transaction, Solana message, venue order or instruction for prepare_* ops. Absorbs the deprecated names get_oracle_price, get_price_analytics, get_oracle_health, search_oracle_registry, get_market_quote, check_trade_safety, prepare_swap and prepare_perp_order. Metering: oracle_price, market_quote and search_registry are 2 credits ($0.002); price_analytics and oracle_health are 4 credits ($0.004); check_safety, prepare_swap and prepare_perp_order are 40 credits ($0.040), which is both the per-call price and the product ceiling. Deprecated alias spellings are callable at the same price until 2027-01-06.',
+      'Use it for every pre-execution trust decision: one oracle price, price analytics, oracle health, oracle registry search, a venue market quote, or the pre-trade safety gate including prepare_swap and prepare_perp_order. Each call selects the branch with "op". Do not use it to prove execution after the fact (use trade_proof) or to manage a position bundle (use position_lifecycle). Returns the op payload: price and analytics rows for read ops, a venue quote for market_quote, a PASS/CAUTION/DANGER/BLOCK verdict with reasons for check_safety, and an unsigned prepared transaction, Solana message, venue order or instruction for prepare_* ops. Absorbs the deprecated names get_oracle_price, get_price_analytics, get_oracle_health, search_oracle_registry, get_market_quote, check_trade_safety, prepare_swap and prepare_perp_order. Metering: oracle_price, market_quote and search_registry are 2 credits ($0.002); price_analytics and oracle_health are 4 credits ($0.004); check_safety, prepare_swap and prepare_perp_order are 40 credits ($0.040), which is both the per-call price and the product ceiling. Deprecated alias spellings are callable at the same price until 2027-01-06.',
     parameters: productParameters(TRADE_GUARD_OPS),
     inputSchema: productInputSchema(TRADE_GUARD_OPS, Object.values(TRADE_GUARD_IMPLEMENTATION)),
     handler: async (args, context) =>
@@ -274,21 +207,8 @@ export const PRODUCT_MCP_TOOLS: McpToolDefinition[] = [
       dispatchByOp('trade_proof', TRADE_PROOF_IMPLEMENTATION, args, context),
   }),
   defineTool({
-    name: 'oracle_watch_window',
-    pricing: { credits: 500, usd: '0.500' },
-    description:
-      'Oracle Watch for monitored trust signals. Use it to read one trust snapshot or history series, buy a 24h monitored window, or poll/close an already purchased window. Each call selects the branch with "op": snapshot, history, begin, poll or close. Do not use it for pre-trade safety (use trade_guard op check_safety), do not buy a second window for the same subject, and never reuse a token after close. Returns the trust signal or history series, the windowId plus one-time oww_ token and expiry for begin, and the poll signal or combined close summary for window ops. Absorbs the deprecated names oracle_watch, oracle_watch_window_begin and oracle_watch_window_control. Metering: begin is 500 credits / $0.500 for the 24h window; in-window poll and close are covered (0 credits); snapshot and history are C3 (20 credits / $0.020).',
-    parameters: productParameters(ORACLE_WATCH_WINDOW_OPS),
-    inputSchema: productInputSchema(
-      ORACLE_WATCH_WINDOW_OPS,
-      Object.values(ORACLE_WATCH_WINDOW_IMPLEMENTATION)
-    ),
-    handler: async (args, context) =>
-      dispatchByOp('oracle_watch_window', ORACLE_WATCH_WINDOW_IMPLEMENTATION, args, context),
-  }),
-  defineTool({
     name: 'position_lifecycle',
-    pricing: { credits: 550, usd: '0.550' },
+    pricing: { credits: 100, usd: '0.100' },
     description:
       'Use it to buy a 24h Position Lifecycle bundle and run the guard, receipt and close steps inside it. Each call selects the branch with "op": begin, guard, receipt or close. Do not use it for a single pre-trade guard (use trade_guard op check_safety), for unrelated positions, or with a token after close. Returns the lifecycleId plus one-time plc_ token and expiry for begin, and the guard verdict, signed execution receipt or combined lifecycle summary for the in-window steps. Absorbs the deprecated names position_lifecycle_begin and position_lifecycle_step.',
     parameters: productParameters(POSITION_LIFECYCLE_OPS),

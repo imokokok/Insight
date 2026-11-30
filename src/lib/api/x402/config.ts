@@ -801,16 +801,6 @@ export const X402_ORACLE_CONFIG_SNAPSHOT_ROUTE = '/api/v1/oracle-config/snapshot
 export const X402_SWAP_INTENT_ROUTE = '/api/v1/safety/swap-intent';
 
 /**
- * Oracle Watch monitored-window purchase (POST): one settlement buys a 24 h
- * continuous-signal window for one (symbol, chain). Unlike every other REST
- * paid tier it is NOT priced at the configured per-call amount — the route
- * quotes the window plan price (see src/lib/billing/oracleWatchWindow.ts) via
- * a per-route amount override in resourceServer.ts. In-window polls are
- * token-authenticated and never pass through this paid tier.
- */
-export const X402_ORACLE_WATCH_WINDOW_ROUTE = '/api/v1/safety/oracle-watch-window';
-
-/**
  * Position Lifecycle Bundle purchase (POST): one settlement buys 24 h of
  * lifecycle coverage for one (symbol, chain) position — an embedded monitored
  * window, 4 bundled guard assessments, and 1 attested execution receipt. Like
@@ -855,7 +845,6 @@ export const X402_PAID_REST_ROUTE_PATHS = [
   X402_TOKENIZED_STOCK_GUARD_ROUTE,
   X402_LOOPSCALE_VAULT_DEPOSIT_ROUTE,
   X402_SWAP_INTENT_ROUTE,
-  X402_ORACLE_WATCH_WINDOW_ROUTE,
   X402_POSITION_LIFECYCLE_ROUTE,
   X402_SETTLEMENT_EVIDENCE_GRADE_ROUTE,
   X402_ORACLE_CONFIG_SNAPSHOT_ROUTE,

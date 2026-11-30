@@ -124,8 +124,7 @@ export const navigationConfig: NavStructure = [
         label: 'Guard SDK',
         icon: Code,
         badge: 'Recommended',
-        description:
-          'One guarded workflow for pre-trade gates, Oracle Watch halts, and VERIFIED execution receipts',
+        description: 'One guarded workflow for pre-trade gates and VERIFIED execution receipts',
       },
       {
         href: '/api',

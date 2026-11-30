@@ -78,4 +78,4 @@ allowlist 发布。本文的 Vercel env 类型表和线上变量读数只用于�
 - 代码侧 src/lib/api/x402/config.ts 的 parseEvmNetworks 与 SUPPORTED_NETWORKS 完整支持 Base。该次核对时是否接回属于生产部署配置问题；当前配置由 Cloudflare Worker runtime secrets/vars 提供，应按当前 Cloudflare release runbook 核验，不能据此历史快照推断现状。本次未擅自改动生产环境变量。
 - 对外口径已改为「以实时 402 accepts[] 为准」：public/.well-known/agent-card.json（v1.4.0）不再硬编码七链广告。
 - /.well-known/x402 的 resources 比 discoveryManifest.template.json 少 1 条，是 buildX402DiscoveryManifest 把 /api/v1/safety/multichain-evm-lending-guard 归入 requestBoundResources，不是丢数据。scripts/tests/x402-discovery-manifest.test.mts 有回归断言。
-- 本次修正：/api/v1/oracle-config/snapshot 的 POST 之前没有把 0.50 美元档的 amountAtomic 传给 handlePaidPreTradeRequest，导致 HyperCore 动态报价回落到 0.02 美元。已按 oracle-watch-window 的写法补上并新增路由测试。
+- 历史修正记录：/api/v1/oracle-config/snapshot 的 POST 之前没有把 0.50 美元档的 amountAtomic 传给 handlePaidPreTradeRequest，导致 HyperCore 动态报价回落到 0.02 美元。当时参照了 Oracle Watch window；该产品现已退役，此记录不代表当前路由或价格。

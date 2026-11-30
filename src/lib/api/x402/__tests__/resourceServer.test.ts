@@ -22,7 +22,6 @@ import {
   X402_MONAD_PERP_GUARD_ROUTE,
   X402_MULTICHAIN_EVM_LENDING_GUARD_ROUTE,
   X402_PAID_REST_ROUTE_PATHS,
-  X402_ORACLE_WATCH_WINDOW_ROUTE,
   X402_POSITION_LIFECYCLE_ROUTE,
   X402_PRE_TRADE_ROUTE,
   X402_PREDICTION_GUARD_ROUTE,
@@ -298,8 +297,7 @@ describe('x402 SVM resource-server registration', () => {
       { path: X402_ORACLE_CONFIG_SNAPSHOT_ROUTE, method: 'POST', amount: '500000' },
       { path: X402_LOOPSCALE_VAULT_DEPOSIT_ROUTE, method: 'POST', amount: '20000' },
       { path: X402_SWAP_INTENT_ROUTE, method: 'GET', amount: '20000' },
-      { path: X402_ORACLE_WATCH_WINDOW_ROUTE, method: 'POST', amount: '500000' },
-      { path: X402_POSITION_LIFECYCLE_ROUTE, method: 'POST', amount: '550000' },
+      { path: X402_POSITION_LIFECYCLE_ROUTE, method: 'POST', amount: '100000' },
     ];
 
     // Every chain-scoped route registered in the payment-scope map must have a

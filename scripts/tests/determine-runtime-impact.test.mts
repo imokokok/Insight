@@ -34,7 +34,7 @@ test('does not deploy the app for database migrations and release-classifier cha
   assert.equal(
     requiresRuntimeBuild([
       'supabase/migrations/0146_atomic_24h_product_usage_reservations.sql',
-      'src/lib/api/services/oracleWatchWindowService.ts',
+      'src/lib/api/services/positionLifecycleService.ts',
     ]),
     true
   );

@@ -47,8 +47,7 @@ const resources: Resource[] = [
   {
     icon: <Code2 className="w-6 h-6" />,
     title: 'Guard SDK',
-    description:
-      'Add two-sided pre-trade gates, Oracle Watch halt handling, and verified execution receipts to a DeFi agent.',
+    description: 'Add two-sided pre-trade gates and verified execution receipts to a DeFi agent.',
     href: '/docs/sdk',
     accent: 'blue',
   },
@@ -63,7 +62,7 @@ const resources: Resource[] = [
     icon: <Bot className="w-6 h-6" />,
     title: 'AI / MCP Server',
     description:
-      'Connect AI agents like Claude and Cursor via the Model Context Protocol — with pre-trade oracle safety checks and the always-on Oracle Watch signal.',
+      'Connect AI agents like Claude and Cursor via the Model Context Protocol — with pre-trade oracle safety checks.',
     href: '/ai',
     accent: 'blue',
   },

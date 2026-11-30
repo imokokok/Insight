@@ -1,5 +1,5 @@
 /**
- * @fileoverview Deprecated-name aliases for the four consolidated product tools.
+ * @fileoverview Deprecated-name aliases for the consolidated product tools.
  *
  * Deliberately kept OUT of `LEGACY_MCP_TOOLS` in ./runtime.ts: that registry is
  * removed wholesale on `LEGACY_TOOL_REMOVAL_DATE` (2027-01-06) and carries the
@@ -14,11 +14,7 @@
  * be canonicalized at the JSON-RPC boundary instead.
  */
 
-export type ProductToolName =
-  | 'trade_guard'
-  | 'trade_proof'
-  | 'oracle_watch_window'
-  | 'position_lifecycle';
+export type ProductToolName = 'trade_guard' | 'trade_proof' | 'position_lifecycle';
 
 export const TRADE_GUARD_OPS = [
   'oracle_price',
@@ -33,14 +29,11 @@ export const TRADE_GUARD_OPS = [
 
 export const TRADE_PROOF_OPS = ['begin_evidence', 'issue_receipt', 'verify_evidence'] as const;
 
-export const ORACLE_WATCH_WINDOW_OPS = ['snapshot', 'history', 'begin', 'poll', 'close'] as const;
-
 export const POSITION_LIFECYCLE_OPS = ['begin', 'guard', 'receipt', 'close'] as const;
 
 export const PRODUCT_TOOL_OPS: Readonly<Record<ProductToolName, readonly string[]>> = {
   trade_guard: TRADE_GUARD_OPS,
   trade_proof: TRADE_PROOF_OPS,
-  oracle_watch_window: ORACLE_WATCH_WINDOW_OPS,
   position_lifecycle: POSITION_LIFECYCLE_OPS,
 };
 
@@ -63,23 +56,6 @@ function fixedOp(op: string): (args: unknown) => string {
   return () => op;
 }
 
-/**
- * `oracle_watch` folded a `snapshot`|`history` selector into one tool. Preserve
- * the caller's selector; an omitted selector defaults to `snapshot`, matching
- * the old schema. Anything unknown is passed through so validation rejects it.
- */
-function oracleWatchOp(args: unknown): string {
-  const op = recordOf(args).op;
-  if (op === undefined) return 'snapshot';
-  return typeof op === 'string' ? op : 'snapshot';
-}
-
-/** `oracle_watch_window_control` required `poll`|`close`; never invent an op. */
-function oracleWatchControlOp(args: unknown): string {
-  const op = recordOf(args).op;
-  return typeof op === 'string' && op.length > 0 ? op : '__missing_op__';
-}
-
 /** `position_lifecycle_step` required `guard`|`receipt`|`close`. */
 function positionLifecycleStepOp(args: unknown): string {
   const op = recordOf(args).op;
@@ -87,10 +63,9 @@ function positionLifecycleStepOp(args: unknown): string {
 }
 
 /**
- * The 16 deprecated names, each mapped to its product tool and op selector.
- * Five names also exist in the legacy registry (`get_oracle_price`,
- * `get_oracle_health`, `oracle_watch`, `oracle_watch_window_begin`,
- * `position_lifecycle_begin`); the legacy profile routes those to the real
+ * Deprecated names, each mapped to its product tool and op selector.
+ * Three names also exist in the legacy registry (`get_oracle_price`,
+ * `get_oracle_health`, `position_lifecycle_begin`); the legacy profile routes those to the real
  * legacy implementation before canonicalization is considered.
  */
 export const MCP_TOOL_ALIASES: Readonly<Record<string, ToolAlias>> = {
@@ -144,17 +119,6 @@ export const MCP_TOOL_ALIASES: Readonly<Record<string, ToolAlias>> = {
     tool: 'trade_proof',
     op: fixedOp('verify_evidence'),
     preferredOp: 'verify_evidence',
-  },
-  oracle_watch: { tool: 'oracle_watch_window', op: oracleWatchOp, preferredOp: 'snapshot' },
-  oracle_watch_window_begin: {
-    tool: 'oracle_watch_window',
-    op: fixedOp('begin'),
-    preferredOp: 'begin',
-  },
-  oracle_watch_window_control: {
-    tool: 'oracle_watch_window',
-    op: oracleWatchControlOp,
-    preferredOp: 'poll',
   },
   position_lifecycle_begin: {
     tool: 'position_lifecycle',

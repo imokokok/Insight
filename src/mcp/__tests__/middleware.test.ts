@@ -68,7 +68,7 @@ describe('consumeMcpQuota', () => {
           rateLimit: 100,
         },
       } as never,
-      'oracle_watch_window_poll'
+      'position_lifecycle_guard'
     );
 
     expect(result).toEqual(

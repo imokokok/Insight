@@ -19,6 +19,7 @@ const CHAIN = [
   '0128_waiver_comment.sql',
   '0129_billing_schema_audit.sql',
   '0130_product_24h_concurrency_caps.sql',
+  '0155_remove_oracle_watch_only_db_rpcs.sql',
 ];
 
 const CONTRACT = {
@@ -215,20 +216,14 @@ test('no migration after the chain redefines the contract behind its back', asyn
   }
 });
 
-test('0130 caps match the service constants and fire only on INSERT', async () => {
+test('lifecycle cap matches the service constant; Oracle Watch window cap is retired', async () => {
   const codeLimits = await readFile(
     new URL('../../src/lib/api/services/productLimits.ts', import.meta.url),
     'utf8'
   );
-  const codeCap = (name) => {
-    const match = codeLimits.match(new RegExp(`${name}:\\s*(\\d+)`));
-    assert.ok(match, `productLimits.ts: missing ${name}`);
-    return Number(match[1]);
-  };
-  const limits = {
-    enforce_product_window_cap: codeCap('maxOpenWindowsPerKey'),
-    enforce_product_lifecycle_cap: codeCap('maxOpenLifecyclesPerKey'),
-  };
+  const lifecycleMatch = codeLimits.match(/maxOpenLifecyclesPerKey:\s*(\d+)/);
+  assert.ok(lifecycleMatch, 'productLimits.ts: missing maxOpenLifecyclesPerKey');
+  const lifecycleCap = Number(lifecycleMatch[1]);
 
   const db = await boot(CHAIN);
   try {
@@ -236,14 +231,21 @@ test('0130 caps match the service constants and fire only on INSERT', async () =
       SELECT t.tgname, t.tgtype, pg_get_triggerdef(t.oid) AS def, p.prosrc
         FROM pg_trigger t
         JOIN pg_proc p ON p.oid = t.tgfoid
-       WHERE t.tgrelid IN ('public.oracle_watch_windows'::regclass, 'public.position_lifecycles'::regclass)
+       WHERE t.tgrelid = 'public.position_lifecycles'::regclass
          AND NOT t.tgisinternal
        ORDER BY t.tgname`);
 
-    assert.equal(rows.length, 2, 'expected exactly the two product-cap triggers');
-    for (const [name, cap] of Object.entries(limits)) {
-      const trigger = rows.find((row) => row.tgname === name);
-      assert.ok(trigger, `missing trigger ${name}`);
+    assert.equal(rows.length, 1, 'expected only the position lifecycle cap trigger');
+    const retiredWindowCap = await db.query(`
+      SELECT to_regprocedure('public.enforce_product_window_cap()') AS function_oid,
+             EXISTS (
+               SELECT 1 FROM pg_trigger
+                WHERE tgname = 'enforce_product_window_cap' AND NOT tgisinternal
+             ) AS trigger_exists`);
+    assert.equal(retiredWindowCap.rows[0].function_oid, null);
+    assert.equal(retiredWindowCap.rows[0].trigger_exists, false);
+    for (const trigger of rows) {
+      const { tgname: name } = trigger;
       // tgtype bits: 1 = ROW, 2 = BEFORE, 4 = INSERT, 8 = DELETE, 16 = UPDATE, 32 = TRUNCATE.
       assert.equal(trigger.tgtype & 1, 1, `${name}: must be FOR EACH ROW`);
       assert.equal(trigger.tgtype & 2, 2, `${name}: must be BEFORE`);
@@ -264,42 +266,19 @@ test('0130 caps match the service constants and fire only on INSERT', async () =
       assert.match(trigger.prosrc, /ERRCODE = 'check_violation'/, `${name}: error code changed`);
       assert.match(
         trigger.prosrc,
-        new RegExp(`active_count >= ${cap}\\b`),
-        `${name}: cap drifted from productLimits.ts (${cap})`
+        new RegExp(`active_count >= ${lifecycleCap}\\b`),
+        `${name}: cap drifted from productLimits.ts (${lifecycleCap})`
       );
     }
 
     const key = '11111111-1111-4111-8111-111111111111';
-    const insertWindow = (apiKeyId) =>
-      db.query(
-        `INSERT INTO public.oracle_watch_windows(id, api_key_id, status, expires_at)
-         VALUES (gen_random_uuid(), $1, 'active', now() + interval '24 hours')`,
-        [apiKeyId]
-      );
-
-    // Expired rows do not occupy a slot, even while status stays 'active'.
-    for (let i = 0; i < 10; i++) {
-      await db.query(
-        `INSERT INTO public.oracle_watch_windows(id, api_key_id, status, expires_at)
-         VALUES (gen_random_uuid(), $1, 'active', now() - interval '1 hour')`,
-        [key]
-      );
-    }
-
-    // Five is the promise: five concurrent windows are accepted, the sixth is refused.
-    for (let i = 0; i < limits.enforce_product_window_cap; i++) await insertWindow(key);
-    await assert.rejects(insertWindow(key), /product_concurrency_limit: open_windows limit 5/);
-
-    // Keyless x402 buyers are pre-paid per window and carry no key-level inventory.
-    for (let i = 0; i < 10; i++) await insertWindow(null);
-
     const insertLifecycle = (apiKeyId) =>
       db.query(
         `INSERT INTO public.position_lifecycles(id, api_key_id, status, expires_at)
          VALUES (gen_random_uuid(), $1, 'active', now() + interval '24 hours')`,
         [apiKeyId]
       );
-    for (let i = 0; i < limits.enforce_product_lifecycle_cap; i++) await insertLifecycle(key);
+    for (let i = 0; i < lifecycleCap; i++) await insertLifecycle(key);
     await assert.rejects(
       insertLifecycle(key),
       /product_concurrency_limit: open_lifecycles limit 3/

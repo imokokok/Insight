@@ -24,13 +24,6 @@ const steps = [
     href: '/decision-integrity#pre-trade',
     label: 'Decision Integrity',
   },
-  {
-    number: '04',
-    title: 'Watch & verify',
-    text: 'Monitor changing conditions and preserve the assessment record when needed.',
-    href: '/decision-integrity#oracle-watch-demo',
-    label: 'Oracle Watch',
-  },
 ] as const;
 
 const proofPoints = [

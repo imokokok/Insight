@@ -20,7 +20,6 @@ import { BILLING_ZERO_REASONS } from './exemptions';
 import { isFreeVerifyCall } from './freeVerify';
 import {
   BATCH_UNIT_CREDITS,
-  CREDIT_COST,
   getCreditCost,
   getMcpToolBillableItems,
   getToolCreditCost,
@@ -30,11 +29,6 @@ import {
   ORACLE_CONFIG_SNAPSHOT_CREDIT_COST,
   ORACLE_CONFIG_SNAPSHOT_PATH,
 } from './oracleConfigSnapshot';
-import {
-  ORACLE_WATCH_WINDOW_BEGIN_PATH,
-  ORACLE_WATCH_WINDOW_CREDIT_COST,
-  ORACLE_WATCH_WINDOW_PLAN,
-} from './oracleWatchWindow';
 import {
   POSITION_LIFECYCLE_BEGIN_PATH,
   POSITION_LIFECYCLE_CREDIT_COST,
@@ -46,7 +40,6 @@ import {
  * the full product price instead of a per-call class cost.
  */
 export const PRODUCT_ENDPOINT_CREDIT_COSTS: Readonly<Record<string, number>> = {
-  [ORACLE_WATCH_WINDOW_BEGIN_PATH]: ORACLE_WATCH_WINDOW_CREDIT_COST,
   [POSITION_LIFECYCLE_BEGIN_PATH]: POSITION_LIFECYCLE_CREDIT_COST,
   [ORACLE_CONFIG_SNAPSHOT_PATH]: ORACLE_CONFIG_SNAPSHOT_CREDIT_COST,
 };
@@ -67,16 +60,10 @@ export function getEndpointCreditCost(path: string): number {
  * operations, which are covered by that purchase (0 credits) and authenticate
  * with the one-time token it returned — never re-metered per call.
  */
-export const ORACLE_WATCH_WINDOW_BEGIN_MCP_TOOL = 'oracle_watch_window_begin';
 export const POSITION_LIFECYCLE_BEGIN_MCP_TOOL = 'position_lifecycle_begin';
 
 /** MCP tool → credit cost, consulted before the per-call class rules. */
 export const PRODUCT_MCP_TOOL_CREDIT_COSTS: Readonly<Record<string, number>> = {
-  [ORACLE_WATCH_WINDOW_BEGIN_MCP_TOOL]: ORACLE_WATCH_WINDOW_CREDIT_COST,
-  // Consolidated control tool: poll and close are both covered by the purchase.
-  oracle_watch_window_control: 0,
-  oracle_watch_window_poll: 0,
-  oracle_watch_window_close: 0,
   [POSITION_LIFECYCLE_BEGIN_MCP_TOOL]: POSITION_LIFECYCLE_CREDIT_COST,
   // Consolidated step tool: guard, receipt and close are all covered.
   position_lifecycle_step: 0,
@@ -87,13 +74,11 @@ export const PRODUCT_MCP_TOOL_CREDIT_COSTS: Readonly<Record<string, number>> = {
 
 /** MCP tool → x402 USD list price (begin tools only; in-window tools are 0). */
 export const PRODUCT_MCP_TOOL_USD_PRICES: Readonly<Record<string, number>> = {
-  [ORACLE_WATCH_WINDOW_BEGIN_MCP_TOOL]: ORACLE_WATCH_WINDOW_PLAN.priceUsd,
   [POSITION_LIFECYCLE_BEGIN_MCP_TOOL]: POSITION_LIFECYCLE_PLAN.priceUsd,
 };
 
 const C1 = getToolCreditCost('get_symbols');
 const C2 = getToolCreditCost('get_price_analytics');
-const C3 = CREDIT_COST.C3;
 const C4 = getToolCreditCost('begin_trade_evidence');
 
 /**
@@ -127,13 +112,6 @@ const PRODUCT_MCP_TOOL_OP_CREDIT_COSTS: Readonly<Record<string, Readonly<Record<
       issue_receipt: C4,
       verify_evidence: C4,
     },
-    oracle_watch_window: {
-      snapshot: C3,
-      history: C3,
-      begin: ORACLE_WATCH_WINDOW_CREDIT_COST,
-      poll: 0,
-      close: 0,
-    },
     position_lifecycle: {
       begin: POSITION_LIFECYCLE_CREDIT_COST,
       guard: 0,
@@ -146,7 +124,6 @@ const PRODUCT_MCP_TOOL_OP_CREDIT_COSTS: Readonly<Record<string, Readonly<Record<
 const DEFAULT_PRODUCT_OP: Readonly<Record<string, string>> = {
   trade_guard: 'oracle_price',
   trade_proof: 'begin_evidence',
-  oracle_watch_window: 'snapshot',
   position_lifecycle: 'begin',
 };
 
@@ -158,7 +135,6 @@ function callOp(args: unknown): string | undefined {
 
 /** Product purchases priced in USD, including the canonical product spelling. */
 const PRODUCT_MCP_TOOL_OP_USD_PRICES: Readonly<Record<string, number>> = {
-  'oracle_watch_window:begin': ORACLE_WATCH_WINDOW_PLAN.priceUsd,
   'position_lifecycle:begin': POSITION_LIFECYCLE_PLAN.priceUsd,
 };
 
@@ -273,16 +249,12 @@ export function isEntitlementCoveredMcpTool(toolName: string, args?: unknown): b
 }
 
 /**
- * Ledger reason for a 0-cost call covered by a prior product purchase. The
- * covered product family decides the vocabulary; `tool_free` stays reserved for
- * tools that are free by design and must never mask a product call.
+ * Ledger reason for a 0-cost call covered by the active Position Lifecycle
+ * purchase. `tool_free` stays reserved for tools free by design.
  */
 export function entitlementCoveredZeroReason(
-  toolName: string,
-  args?: unknown
-): typeof BILLING_ZERO_REASONS.windowIncluded | typeof BILLING_ZERO_REASONS.lifecycleIncluded {
-  const { name } = canonicalCall(toolName, args);
-  return name === 'position_lifecycle' || name.startsWith('position_lifecycle_')
-    ? BILLING_ZERO_REASONS.lifecycleIncluded
-    : BILLING_ZERO_REASONS.windowIncluded;
+  _toolName: string,
+  _args?: unknown
+): typeof BILLING_ZERO_REASONS.lifecycleIncluded {
+  return BILLING_ZERO_REASONS.lifecycleIncluded;
 }

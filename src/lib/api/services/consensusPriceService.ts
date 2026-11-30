@@ -423,7 +423,7 @@ export async function getConsensusPrice(
     signal?: AbortSignal;
     /**
      * Cap the number of providers read in this call. Used by monitored
-     * Oracle Watch refreshes to bound upstream spend; callers that need the
+     * shared feed-health collector refreshes to bound upstream spend; callers that need the
      * full breadth (or a jump escalation) leave it undefined.
      */
     maxProviders?: number;

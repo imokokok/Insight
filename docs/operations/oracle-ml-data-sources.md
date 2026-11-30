@@ -6,14 +6,14 @@ Use the existing stores according to their current role. The scheduled model
 training job reads a bounded eight-week window and merges records by
 `(timestamp, provider, symbol, chain_id)`:
 
-| Data                                   | Primary location                                                                               | Training use                                                                             |
-| -------------------------------------- | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| 15-minute raw price observations       | Turso Price `price_snapshots`                                                                  | Fine-grained future-event labels                                                         |
-| Hourly oracle observations             | Turso Ops `hourly_price_snapshots`                                                             | Training features and outcome labels                                                     |
-| Cold hourly and 15-minute observations | Archive Supabase project B, `snapshot_archive_exports`                                         | Rebuild the eight-week window beyond Turso's raw retention                               |
-| Feed health                            | Turso Ops `feed_health_snapshots`; primary Supabase project A during the migration window      | Optional Oracle Watch features, neutral-filled if genuinely absent                       |
-| Licensed market reference              | Turso Ops `market_reference_snapshots`; primary Supabase project A during the migration window | Independent market features and Track-B labels; only `vendor-licensed` rows are eligible |
-| Version-compatible live checks         | Primary Supabase project A, `pre_trade_checks`                                                 | De-duplicated flywheel examples                                                          |
+| Data                                   | Primary location                                                                               | Training use                                                                                     |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| 15-minute raw price observations       | Turso Price `price_snapshots`                                                                  | Fine-grained future-event labels                                                                 |
+| Hourly oracle observations             | Turso Ops `hourly_price_snapshots`                                                             | Training features and outcome labels                                                             |
+| Cold hourly and 15-minute observations | Archive Supabase project B, `snapshot_archive_exports`                                         | Rebuild the eight-week window beyond Turso's raw retention                                       |
+| Feed health                            | Turso Ops `feed_health_snapshots`; primary Supabase project A during the migration window      | Shared ML feed-health features; hourly collection continues independently of the removed product |
+| Licensed market reference              | Turso Ops `market_reference_snapshots`; primary Supabase project A during the migration window | Independent market features and Track-B labels; only `vendor-licensed` rows are eligible         |
+| Version-compatible live checks         | Primary Supabase project A, `pre_trade_checks`                                                 | De-duplicated flywheel examples                                                                  |
 
 The exporter is `scripts/export-ml-training-data.mts`. It runs only during the
 three-day model-retraining workflow. It verifies Archive B chunk checksums and

@@ -10,8 +10,7 @@ import { closePositionLifecycle } from '@/lib/api/services/positionLifecycleServ
 import { CACHE_PRESETS } from '@/lib/api/utils';
 
 /**
- * Close the lifecycle (idempotent) and return the combined summary: guard and
- * receipt usage plus the embedded monitored window's coverage summary. Also
+ * Close the lifecycle (idempotent) and return guard and receipt usage. Also
  * works on an expired lifecycle — the summary is the record of what the
  * lifecycle covered.
  */
@@ -35,7 +34,6 @@ export const POST = async (
         requestId,
         meta: {
           lifecycleId: summary.lifecycleId,
-          haltCount: summary.watch.haltCount,
           guardUsed: summary.guardUsed,
           receiptState: summary.receiptState,
         },

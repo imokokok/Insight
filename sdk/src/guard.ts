@@ -28,7 +28,6 @@ import {
   recommendationFor,
   assessmentReasonCodes,
   requireAssessmentEvidence,
-  targetKey,
   verifyDecisionInputPair,
   requestedScopeAvailable,
   type BlockedSwapResult,
@@ -47,7 +46,6 @@ import {
   type V3SwapRiskRequest,
   type V3SwapRiskReport,
 } from './swap-transaction-risk';
-import { createWatch } from './watch';
 
 import type {
   FreshnessProfile,
@@ -65,7 +63,6 @@ import type {
   GuardedSwapRequest,
   GuardedSwapResult,
   GuardOptions,
-  OracleWatchTarget,
   PreTradeRequest,
   PreTradeResult,
   PreparedExactCallTransaction,
@@ -79,8 +76,6 @@ import type {
   TrustedV3PriorSealGuardedSwapRequest,
   TrustedV3SwapRiskOptions,
   TrustedV3SwapAuthorizationRequest,
-  WatchHandle,
-  WatchOptions,
 } from './types';
 
 export { exportReviewAttachments } from './guard-helpers';
@@ -116,14 +111,9 @@ const BLOCKED_BY_DEFAULT = new Set(['DANGER', 'BLOCK']);
 export class InsightGuard {
   readonly client: InsightClient;
   private readonly blockedVerdicts: ReadonlySet<string>;
-  private readonly blockOnWatchHalt: boolean;
   private readonly freshness: FreshnessProfile;
   private readonly coverage: GuardOptions['coverage'];
   private readonly decisionInputTrust: DecisionInputTrust | undefined;
-  private readonly haltedTargets = new Set<string>();
-  private readonly watchHandles = new Map<string, WatchHandle>();
-  private readonly watchGenerations = new Map<string, symbol>();
-  private readonly watchStateWrites = new Map<string, Promise<void>>();
 
   constructor(options: GuardOptions) {
     this.client = new InsightClient(options);
@@ -134,7 +124,6 @@ export class InsightGuard {
     this.freshness = options.freshness ?? {};
     validateFreshnessProfile(this.freshness);
     this.blockedVerdicts = new Set(options.policy?.blockedPreTradeVerdicts ?? BLOCKED_BY_DEFAULT);
-    this.blockOnWatchHalt = options.policy?.blockOnWatchHalt ?? true;
   }
 
   async check(request: PreTradeRequest, signal?: AbortSignal): Promise<GuardDecision> {
@@ -347,7 +336,6 @@ export class InsightGuard {
       binding?: JointEvidenceError;
     } = {}
   ): SwapAssessment {
-    const watchHalted = Boolean(request.watchTarget && this.isHalted(request.watchTarget));
     const profile = { ...this.freshness, ...request.freshness };
     const freshness = {
       source: sourcePreTrade ? evaluateFreshness(sourcePreTrade, profile) : null,
@@ -389,13 +377,11 @@ export class InsightGuard {
     const recommendation = recommendationFor(
       sourcePreTrade,
       destinationPreTrade,
-      watchHalted,
       Boolean(bindingError)
     );
     const reasonCodes = assessmentReasonCodes(
       sourcePreTrade,
       destinationPreTrade,
-      watchHalted,
       errors,
       bindingError
     );
@@ -440,7 +426,6 @@ export class InsightGuard {
       reasonCodes,
       sourcePreTrade,
       destinationPreTrade,
-      watchHalted,
       constraints: {
         maxSlippageBps: request.receipt.maxSlippageBps ?? 50,
         recommendedMaxPositionUsd: minimumKnownNonNegative([
@@ -832,13 +817,6 @@ export class InsightGuard {
       ...this.freshness,
       ...request.freshness,
     });
-    if (this.blockOnWatchHalt && request.watchTarget && this.isHalted(request.watchTarget))
-      return {
-        status: 'blocked',
-        stage: 'watch_halt',
-        sourcePreTrade: gated.sourcePreTrade,
-        destinationPreTrade: gated.destinationPreTrade,
-      };
     const transaction = await request.submitTransaction({
       sourcePreTrade: gated.sourcePreTrade,
       destinationPreTrade: gated.destinationPreTrade,
@@ -1044,8 +1022,7 @@ export class InsightGuard {
       ...(transactionRisk ? { transactionRisk } : {}),
       ...(decisionInputPairCommitment ? { decisionInputPairCommitment } : {}),
     };
-    const blocked = this.watchHaltResult(context);
-    return blocked ?? context;
+    return context;
   }
 
   private async preparePriorSealAuthorization(
@@ -1145,8 +1122,6 @@ export class InsightGuard {
       ],
     });
     const window = { issuedAt, validUntil };
-    const blockedBeforePrepare = this.watchHaltResult(context);
-    if (blockedBeforePrepare) return blockedBeforePrepare;
     const preparedAuthorization = await request.priorSeal.client.prepareAuthorization(
       {
         intent,
@@ -1173,8 +1148,6 @@ export class InsightGuard {
       'Decision Input evidence changed after authorization preparation.'
     );
     await this.checkSwapCoverage(coverage, preparedAuthorization.authorization.intent);
-    const blockedAfterPrepare = this.watchHaltResult(context);
-    if (blockedAfterPrepare) return blockedAfterPrepare;
     const signature = await request.priorSeal.signAuthorization(preparedAuthorization);
     if (!/^0x[0-9a-fA-F]+$/.test(signature)) {
       throw new ReceiptConfigurationError('PriorSeal signer returned no hex signature.');
@@ -1190,8 +1163,6 @@ export class InsightGuard {
       window,
       'Decision Input evidence expired or changed before authorization acceptance.'
     );
-    const blockedAfterSigning = this.watchHaltResult(context);
-    if (blockedAfterSigning) return blockedAfterSigning;
     return {
       ...context,
       ...window,
@@ -1235,8 +1206,6 @@ export class InsightGuard {
       { ...this.freshness, ...request.freshness },
       priorSealAuthorization.authorization
     );
-    const blocked = this.watchHaltResult(context);
-    if (blocked) return blocked;
     await this.checkSwapCoverage(coverage, priorSealAuthorization.authorization.intent);
     await this.assertPriorSealEvidenceCurrent(
       context,
@@ -1289,18 +1258,6 @@ export class InsightGuard {
     ) {
       throw new ReceiptConfigurationError(errorMessage);
     }
-  }
-
-  private watchHaltResult(context: PriorSealSwapWorkflowContext): BlockedSwapResult | undefined {
-    const { request, gated } = context;
-    if (!(this.blockOnWatchHalt && request.watchTarget && this.isHalted(request.watchTarget)))
-      return undefined;
-    return {
-      status: 'blocked',
-      stage: 'watch_halt',
-      sourcePreTrade: gated.sourcePreTrade,
-      destinationPreTrade: gated.destinationPreTrade,
-    };
   }
 
   private async collectPriorSealSwapEvidence(
@@ -1460,10 +1417,6 @@ export class InsightGuard {
   }
 
   private async evaluateSwapGates(request: SwapGateRequest): Promise<SwapGateEvaluation> {
-    if (this.blockOnWatchHalt && request.watchTarget && this.isHalted(request.watchTarget)) {
-      return { ready: false, result: { status: 'blocked', stage: 'watch_halt' } };
-    }
-
     const sourceDecision = await this.check({
       ...request.source,
       schemaVersion: request.source.schemaVersion ?? 3,
@@ -1513,61 +1466,5 @@ export class InsightGuard {
         request.receipt
       ),
     };
-  }
-
-  /** Starts a bounded-cadence Watch loop. Bind `onHalt` to pause your strategy. */
-  watch(target: OracleWatchTarget, options: WatchOptions = {}): WatchHandle {
-    const key = targetKey(target);
-    const generation = Symbol(key);
-    this.watchGenerations.set(key, generation);
-    this.watchHandles.get(key)?.stop();
-    const isCurrent = () => this.watchGenerations.get(key) === generation;
-    const adapter = options.stateAdapter;
-    const watchOptions: WatchOptions = adapter
-      ? {
-          ...options,
-          stateAdapter: {
-            load: async (stateKey) => {
-              // A previous generation's already-started write must finish before restore.
-              await this.watchStateWrites.get(key)?.catch(() => undefined);
-              return adapter.load(stateKey);
-            },
-            save: async (stateKey, state) => {
-              const previous = this.watchStateWrites.get(key) ?? Promise.resolve();
-              const write = previous
-                .catch(() => undefined)
-                .then(async () => {
-                  if (isCurrent()) await adapter.save(stateKey, state);
-                });
-              this.watchStateWrites.set(key, write);
-              await write;
-            },
-          },
-        }
-      : options;
-    const handle = createWatch(
-      this.client,
-      target,
-      watchOptions,
-      (halted) => {
-        if (!isCurrent()) return;
-        if (halted) this.haltedTargets.add(key);
-        else this.haltedTargets.delete(key);
-      },
-      isCurrent
-    );
-    this.watchHandles.set(key, handle);
-    return handle;
-  }
-
-  isHalted(target: OracleWatchTarget): boolean {
-    return (
-      this.haltedTargets.has(targetKey(target)) ||
-      this.watchHandles.get(targetKey(target))?.getState().status === 'monitor_unavailable'
-    );
-  }
-
-  clearHalt(target: OracleWatchTarget): void {
-    this.haltedTargets.delete(targetKey(target));
   }
 }

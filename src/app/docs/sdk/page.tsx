@@ -1,6 +1,6 @@
 import Link from 'next/link';
 
-import { ArrowRight, BookOpen, CircleAlert, ShieldCheck } from 'lucide-react';
+import { ArrowRight, BookOpen } from 'lucide-react';
 
 import { EditorialWorkspaceHeader, EvidenceProcessRail } from '@/components/editorial';
 import { CodeBlock } from '@/components/shared/CodeBlock';
@@ -11,7 +11,7 @@ import type { Metadata } from 'next';
 export const metadata: Metadata = {
   title: 'Guard SDK Documentation — Insight',
   description:
-    'Integrate oracle risk assessments, Oracle Watch monitoring, and signed price/fill evidence. Choose assessment-only APIs or an optional gated execution helper.',
+    'Integrate oracle risk assessments and signed price/fill evidence. Choose assessment-only APIs or an optional gated execution helper.',
 };
 
 const installCode = `npm install oracle-insight-guard`;
@@ -54,7 +54,7 @@ export default function SdkDocsPage() {
           stage="Integrate"
           eyebrow="Guard SDK reference · Server-side workflow orchestration"
           title="Build oracle assessment into your agent."
-          description="Guard is a TypeScript client for Insight’s oracle assessments, monitoring, and price/fill evidence. Use assessSwap() without a transaction callback, or the optional executeSwap() helper to gate your own submitter. Risk rules, attestation signing, and credit metering remain on Insight."
+          description="Guard is a TypeScript client for Insight’s oracle assessments and price/fill evidence. Use assessSwap() without a transaction callback, or the optional executeSwap() helper to gate your own submitter. Risk rules, attestation signing, and credit metering remain on Insight."
           evidence={['Typed workflow', 'Server-side key use', 'Verifiable receipts']}
           action={
             <Link
@@ -70,7 +70,7 @@ export default function SdkDocsPage() {
           label="Reference path"
           items={[
             { label: 'Install securely', detail: 'Server runtime · key boundary' },
-            { label: 'Gate execution', detail: 'Check · assert · watch' },
+            { label: 'Gate execution', detail: 'Check · assert · receipt' },
             { label: 'Retain proof', detail: 'Pair · settle · verify' },
           ]}
         />
@@ -117,9 +117,6 @@ export default function SdkDocsPage() {
             </a>
             <a href="#receipt">
               <span>03</span> Verified receipt
-            </a>
-            <a href="#watch">
-              <span>04</span> Oracle Watch
             </a>
             <a href="#billing">
               <span>05</span> Billing & verification
@@ -184,42 +181,15 @@ export default function SdkDocsPage() {
             </div>
           </section>
 
-          <section id="watch" className="manual-chapter py-14">
-            <p className="editorial-index mb-4">04 — Oracle Watch</p>
-            <h2 className="text-3xl font-bold tracking-tight text-slate-900">
-              Wire halt to a real pause action.
-            </h2>
-            <div className="mt-6 grid gap-4 md:grid-cols-2">
-              <div className="border-b border-slate-900/10 bg-white/55 p-6">
-                <ShieldCheck className="mb-4 h-6 w-6 text-emerald-600" />
-                <h3 className="font-bold text-slate-900">Normal cadence</h3>
-                <p className="mt-2 text-sm leading-relaxed text-slate-600">
-                  <code>watch()</code> defaults to 15 minutes. Faster polling needs an explicit
-                  opt-in because it consumes more C3 calls and usually yields no fresher data.
-                </p>
-              </div>
-              <div className="border-b border-slate-900/10 bg-white/55 p-6">
-                <CircleAlert className="mb-4 h-6 w-6 text-amber-600" />
-                <h3 className="font-bold text-slate-900">Halt semantics</h3>
-                <p className="mt-2 text-sm leading-relaxed text-slate-600">
-                  Bind <code>onHalt</code> to pause your executor. Pass the same{' '}
-                  <code>watchTarget</code>
-                  to <code>executeSwap</code> to prevent a new submission while that halt is active.
-                </p>
-              </div>
-            </div>
-          </section>
-
           <section id="billing" className="manual-chapter border-t border-slate-900/15 pt-10">
             <h2 className="text-2xl font-bold text-slate-900">Billing and verification boundary</h2>
             <p className="mt-3 max-w-3xl leading-relaxed text-slate-600">
-              Guard uses the same API key and credit wallet as direct API calls. Pre-Trade and
-              Oracle Watch are C3 calls; execution receipt issuance is C4. A successful two-sided
+              Guard uses the same API key and credit wallet as direct API calls. Pre-Trade is C3;
+              execution receipt issuance is C4. A successful two-sided
               <code>executeSwap()</code> uses two C3 calls and one C4 call (20 credits at current
-              prices), before optional Watch polling. REST API, AI/MCP, and Guard are distinct
-              integration surfaces that draw from the same wallet. A valid signed receipt proves the
-              issuer and integrity of its bytes; it is not a guarantee that the market price or
-              trade was correct.
+              prices). REST API, AI/MCP, and Guard are distinct integration surfaces that draw from
+              the same wallet. A valid signed receipt proves the issuer and integrity of its bytes;
+              it is not a guarantee that the market price or trade was correct.
             </p>
             <div className="mt-7 flex flex-wrap gap-3">
               <Link

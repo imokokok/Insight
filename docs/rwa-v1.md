@@ -1,7 +1,7 @@
 # RWA / tokenized-equity integration v1 (unreleased, opt-in)
 
 This is an additive EVM integration layer. Existing crypto price APIs, Pre-Trade,
-Oracle Watch, coverage, execution receipts and partner contracts remain unchanged.
+shared feed-health collection, coverage, execution receipts and partner contracts remain unchanged.
 It is not a live stock feed subscription, an issuer attestation service, or legal
 verification of token ownership. No production RWA signer or policy is activated.
 

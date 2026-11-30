@@ -84,7 +84,7 @@
     {
       "url": "https://www.oracleinsight.xyz/api/mcp",
       "method": "POST",
-      "description": "Unified MCP entry to Insight's four product functions — Oracle Evidence, Risk Intelligence, Decision Integrity, and Verify (verify itself is free and off-catalog) — via tools/call over JSON-RPC (streamable HTTP): pay-per-call access to the Insight MCP catalog for x402 agents without an API key. The catalog exposes 20 discoverable names: the product tools trade_guard, trade_proof, oracle_watch_window and position_lifecycle, plus 16 deprecated alias spellings callable at the same price until 2027-01-06. trade_guard's check_safety op returns a PASS, CAUTION, DANGER or BLOCK verdict with reasons; prepare_swap and prepare_perp_order return an unsigned exchange payload. MCP prices are $0.040 per trade_guard or trade_proof call, $0.500 per oracle_watch_window and $0.550 per position_lifecycle. The shelf amount below is $0.040 (40000 atomic units), the trade_guard safety-op price that Bazaar indexes; the live 402 quote is authoritative and prices each call from its tool metering class (C1=2000, C2=4000, C3=20000, C4=40000 atomic). The C3 $0.02 price is the REST /api/v1/safety/pre-trade route, not the MCP trade_guard safety-op price.",
+      "description": "Unified MCP entry to Insight's four product functions — Oracle Evidence, Risk Intelligence, Decision Integrity, and Verify (verify itself is free and off-catalog) — via tools/call over JSON-RPC (streamable HTTP): pay-per-call access to the Insight MCP catalog for x402 agents without an API key. The catalog exposes 16 discoverable names: the product tools trade_guard, trade_proof and position_lifecycle, plus 13 deprecated alias spellings callable at the same price until 2027-01-06. trade_guard's check_safety op returns a PASS, CAUTION, DANGER or BLOCK verdict with reasons; prepare_swap and prepare_perp_order return an unsigned exchange payload. MCP prices are $0.040 per trade_guard or trade_proof call, $0.100 per position_lifecycle. The shelf amount below is $0.040 (40000 atomic units), the trade_guard safety-op price that Bazaar indexes; the live 402 quote is authoritative and prices each call from its tool metering class (C1=2000, C2=4000, C3=20000, C4=40000 atomic). The C3 $0.02 price is the REST /api/v1/safety/pre-trade route, not the MCP trade_guard safety-op price.",
       "accepts": [
         {
           "scheme": "exact",
@@ -388,35 +388,14 @@
       ]
     },
     {
-      "url": "https://www.oracleinsight.xyz/api/v1/safety/oracle-watch-window",
-      "method": "POST",
-      "description": "Risk Intelligence — Oracle Watch Monitored Window (24h): one settlement pre-pays continuous Oracle Watch halt/proceed signal coverage for one (symbol, chain) position for 24 hours. The purchase returns a one-time window token; in-window signal polls are token-authenticated and never charged per call. Assessment and evidence only — no custody, no execution authority.",
-      "accepts": [
-        {
-          "scheme": "exact",
-          "network": "eip155:999",
-          "amount": "500000",
-          "asset": "0xb88339CB7199b77E23DB6E890353E22632Ba630f",
-          "assetSymbol": "USDC",
-          "assetDecimals": 6,
-          "payTo": "0x5FBbbCbF2Ade44F5c604E5E55f11945E1ADdD231",
-          "maxTimeoutSeconds": 60,
-          "extra": {
-            "name": "USDC",
-            "version": "2"
-          }
-        }
-      ]
-    },
-    {
       "url": "https://www.oracleinsight.xyz/api/v1/safety/position-lifecycle",
       "method": "POST",
-      "description": "Risk Intelligence — Position Lifecycle Bundle (24h): one settlement pre-pays a full monitored lifecycle for one (symbol, chain) position — an embedded Oracle Watch window (48 free signal polls), 4 bundled guard assessments across any position-guard family, and 1 attested execution receipt. The purchase returns a one-time lifecycle token; bundled calls are token-authenticated and never charged per call. Assessment and evidence only — no custody, no execution authority.",
+      "description": "Risk Intelligence — Position Lifecycle Bundle (24h): one settlement pre-pays four guard assessments across any position-guard family and one attested execution receipt for one (symbol, chain) position. The purchase returns a one-time lifecycle token; bundled calls are token-authenticated and never charged per call. Assessment and evidence only — no custody, no execution authority.",
       "accepts": [
         {
           "scheme": "exact",
           "network": "eip155:999",
-          "amount": "550000",
+          "amount": "100000",
           "asset": "0xb88339CB7199b77E23DB6E890353E22632Ba630f",
           "assetSymbol": "USDC",
           "assetDecimals": 6,

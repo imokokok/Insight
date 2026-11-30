@@ -552,7 +552,7 @@ describe('handleMcpPaidToolCall settlement gating', () => {
   });
 });
 
-describe('product-priced tools (monitored window / position lifecycle)', () => {
+describe('product-priced tools (position lifecycle)', () => {
   beforeEach(() => {
     mockedServerFactory
       .mockReset()
@@ -578,9 +578,8 @@ describe('product-priced tools (monitored window / position lifecycle)', () => {
 
   it('quotes a begin tool at the plan list price, not a per-call class price', async () => {
     const { priceAtomicForTool } = await import('../mcpBridge');
-    // $0.50 window / $0.55 lifecycle, in USDC atomic units.
-    expect(priceAtomicForTool('oracle_watch_window_begin')).toBe('500000');
-    expect(priceAtomicForTool('position_lifecycle_begin')).toBe('550000');
+    // $0.10 lifecycle bundle, in USDC atomic units.
+    expect(priceAtomicForTool('position_lifecycle_begin')).toBe('100000');
   });
 
   it('quotes trade-safety ops at $0.040 for both canonical and alias spellings', async () => {
@@ -596,26 +595,6 @@ describe('product-priced tools (monitored window / position lifecycle)', () => {
       expect(priceAtomicForTool('trade_guard', { op: canonicalOp })).toBe('40000');
       expect(priceAtomicForTool(alias, {})).toBe('40000');
     }
-  });
-
-  it('dispatches an in-window tool without any x402 lifecycle', async () => {
-    const res = await handleMcpPaidToolCall(
-      input(
-        async () => jsonRpcResult({ content: [{ type: 'text', text: 'signal' }] }),
-        undefined,
-        'oracle_watch_window_poll'
-      )
-    );
-
-    expect(res.status).toBe(200);
-    await expect(res.json()).resolves.toMatchObject({
-      result: { content: [{ type: 'text', text: 'signal' }] },
-    });
-    // No quote, no verify, no settle: the window token is the entitlement.
-    expect(mockedServerFactory).not.toHaveBeenCalled();
-    expect(fakeServer.processHTTPRequest).not.toHaveBeenCalled();
-    expect(fakeServer.processSettlement).not.toHaveBeenCalled();
-    expect(mockedRecord).not.toHaveBeenCalled();
   });
 
   it('dispatches lifecycle bundled tools without payment as well', async () => {
