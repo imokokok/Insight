@@ -3,7 +3,7 @@
   "evaluator": {
     "id": "insight-x402-stale-admissibility-evaluator",
     "version": "1.0.0",
-    "dependency": "viem@2.57.13",
+    "dependency": "viem@2.58.7",
     "source": "evaluate.mjs"
   },
   "caseId": "older-accurate",

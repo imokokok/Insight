@@ -5,6 +5,7 @@ import { getEndpointCreditCost } from '@/lib/billing/productPricing';
 import { KALSHI_GUARD_PROTOCOL_ID } from '@/lib/prediction/kalshi';
 import type { KalshiGuardResult } from '@/lib/prediction/kalshiGuard';
 import { attestKalshiGuardResult } from '@/lib/prediction/kalshiGuardAttestation';
+import type { PolymarketGuardResult } from '@/lib/prediction/polymarketGuard';
 import { attestPolymarketGuardResult } from '@/lib/prediction/polymarketGuardAttestation';
 import { attestPolymarketMarketAssessment } from '@/lib/prediction/polymarketMarketAssessmentAttestation';
 import {
@@ -16,6 +17,7 @@ import {
   assessPredictionGuard,
 } from '@/lib/prediction/predictionGuard';
 import { createServiceRoleClient } from '@/lib/supabase/server';
+import { createTelegramAssessmentEvidenceContract } from '@/lib/telegram/evidence-contract';
 import {
   isTelegramServiceRequest,
   readTelegramJson,
@@ -102,13 +104,33 @@ export async function POST(request: Request) {
   try {
     if (guardInput.success) {
       const guard = await assessPredictionGuard(guardInput.data);
+      const scenario =
+        guard.protocolId === KALSHI_GUARD_PROTOCOL_ID ? 'kalshi' : 'polymarket_binary';
+      const guardWithEvidence = {
+        ...guard,
+        evidenceContract: createTelegramAssessmentEvidenceContract({
+          scenario,
+          input: guardInput.data,
+          assessment: guard as unknown as Record<string, unknown>,
+        }),
+      };
       decision =
         guard.protocolId === KALSHI_GUARD_PROTOCOL_ID
-          ? await attestKalshiGuardResult(guard as KalshiGuardResult)
-          : await attestPolymarketGuardResult(guard);
+          ? await attestKalshiGuardResult(guardWithEvidence as KalshiGuardResult)
+          : await attestPolymarketGuardResult(
+              guardWithEvidence as unknown as PolymarketGuardResult
+            );
       verdict = guard.verdict;
     } else if (marketInput.success) {
-      const assessment = await assessPolymarketMarket(marketInput.data);
+      const rawAssessment = await assessPolymarketMarket(marketInput.data);
+      const assessment = {
+        ...rawAssessment,
+        evidenceContract: createTelegramAssessmentEvidenceContract({
+          scenario: 'polymarket_market',
+          input: marketInput.data,
+          assessment: rawAssessment,
+        }),
+      };
       const attestation = await attestPolymarketMarketAssessment(assessment);
       decision = attestation ? { assessment, attestation } : null;
       verdict = assessment.verdict;

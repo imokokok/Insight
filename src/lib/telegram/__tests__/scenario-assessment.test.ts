@@ -18,6 +18,53 @@ describe('Telegram scenario contract', () => {
     ).toBe(true);
   });
 
+  it('accepts an optional public address only for supported account-read lanes', () => {
+    const address = `0x${'1'.repeat(40)}`;
+    expect(
+      TelegramScenarioInputSchema.safeParse({
+        scenario: 'base_lending',
+        input: {
+          chainId: 8453,
+          protocolId: 'aave-v3-base',
+          action: 'borrow',
+          collateralSymbol: 'WETH',
+          loanSymbol: 'USDC',
+          collateralValueUsd: 5_000,
+          debtValueUsd: 1_200,
+          accountAddress: address,
+        },
+      }).success
+    ).toBe(true);
+    expect(
+      TelegramScenarioInputSchema.safeParse({
+        scenario: 'hyperliquid_perps',
+        input: {
+          protocolId: 'hyperliquid-perps-mainnet',
+          action: 'open_long',
+          assetSymbol: 'BTC',
+          marginAssetSymbol: 'USDC',
+          sizeUsd: 600,
+          marginValueUsd: 300,
+          accountAddress: address,
+        },
+      }).success
+    ).toBe(true);
+    expect(
+      TelegramScenarioInputSchema.safeParse({
+        scenario: 'hyperliquid_perps',
+        input: {
+          protocolId: 'drift-v2-mainnet',
+          action: 'open_long',
+          assetSymbol: 'BTC',
+          marginAssetSymbol: 'USDC',
+          sizeUsd: 600,
+          marginValueUsd: 300,
+          accountAddress: address,
+        },
+      }).success
+    ).toBe(false);
+  });
+
   it('accepts Compound V3 Base what-if values', () => {
     expect(
       TelegramScenarioInputSchema.safeParse({

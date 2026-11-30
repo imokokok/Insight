@@ -110,7 +110,23 @@ describe('POST /api/telegram/assessment Kalshi support', () => {
       marketTicker: 'KXBTC-26JUN30-B100000',
       action: 'buy_yes',
     });
-    expect(mockAttestKalshiGuardResult).toHaveBeenCalledWith(guard);
+    expect(mockAttestKalshiGuardResult).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ...guard,
+        evidenceContract: expect.objectContaining({
+          schema: 'insight.telegram-assessment-evidence.v2',
+          accountState: 'not_read',
+          request: {
+            scenario: 'kalshi',
+            input: {
+              protocolId: 'kalshi-prediction-mainnet',
+              marketTicker: 'KXBTC-26JUN30-B100000',
+              action: 'buy_yes',
+            },
+          },
+        }),
+      })
+    );
     expect(mockRpc).toHaveBeenCalledWith(
       'consume_telegram_credits',
       expect.objectContaining({
