@@ -8,6 +8,20 @@ on:
     # GitHub cron load peak.
     - cron: '0 7 */3 * *'
   workflow_dispatch:
+    inputs:
+      lookback_weeks:
+        description: Training window for a manual run
+        required: true
+        type: choice
+        options:
+          - '8'
+          - '12'
+        default: '8'
+      evaluation_only:
+        description: Evaluate the candidate without opening a model PR or saving its watermark
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   actions: write
@@ -82,7 +96,7 @@ jobs:
           TURSO_PRICE_DATABASE_URL: libsql://insight-imokokok.aws-ap-southeast-1.turso.io
           TURSO_PRICE_AUTH_TOKEN: ${{ secrets.TURSO_PRICE_AUTH_TOKEN }}
           ML_TRAINING_DATA_DIR: .ml-training-data
-          ML_TRAINING_LOOKBACK_WEEKS: '8'
+          ML_TRAINING_LOOKBACK_WEEKS: ${{ inputs.lookback_weeks || '8' }}
         run: node --import tsx scripts/export-ml-training-data.mts
 
       - name: Test training data semantics
@@ -155,9 +169,34 @@ jobs:
       # Oracle Watch's dependency-free runner contains the statically imported
       # model. Rebuild it only when training changed the model so scheduled
       # inference never lags behind the deployed application model.
+      - name: Summarize evaluation-only candidate
+        if: inputs.evaluation_only == true && steps.train.outputs.has_new_data == 'true'
+        run: |
+          python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          model = json.load(open("ml/models/oracle_risk_model.json", encoding="utf-8"))
+          print("### Evaluation-only model candidate")
+          print(f"- Active: {model.get('active')}")
+          if model.get("inactiveReason"):
+              print(f"- Inactive reason: {model['inactiveReason']}")
+          print("\n| Horizon | Test rows | Test positives | Positive episodes | AP | AUC | Calibrated Brier |")
+          print("| --- | ---: | ---: | ---: | ---: | ---: | ---: |")
+          for horizon, payload in (model.get("horizons") or {}).items():
+              metrics = payload.get("metrics") or {}
+              print(
+                  f"| {horizon} | {metrics.get('n_test', 0)} | "
+                  f"{metrics.get('n_positive_test', 0)} | "
+                  f"{metrics.get('n_positive_episodes_test', 0)} | "
+                  f"{metrics.get('average_precision', 'n/a')} | "
+                  f"{metrics.get('auc', 'n/a')} | "
+                  f"{metrics.get('brier_calibrated', 'n/a')} |"
+              )
+          print("\nThis run does not publish a model or advance the training watermark.")
+          PY
+
       - name: Check whether model changed
         id: model-diff
-        if: steps.gate.outputs.promote == 'true'
+        if: steps.gate.outputs.promote == 'true' && inputs.evaluation_only != true
         run: |
           if git diff --quiet -- ml/models/oracle_risk_model.json; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
@@ -214,6 +253,7 @@ jobs:
       - name: Save the processed source watermark
         if: >-
           steps.train.outputs.has_new_data == 'true' &&
+          inputs.evaluation_only != true &&
           (steps.gate.outputs.promote == 'false' ||
            steps.model-diff.outputs.changed == 'false' ||
            steps.publish.outcome == 'success')

@@ -16,6 +16,18 @@ the regression gate. A trained candidate is not automatically a better model.
 - **Workflow failed:** the model export or same-window comparison is invalid,
   or a training/dependency/validation step fails. Investigate before rerunning.
 
+## Controlled lookback experiments
+
+Scheduled runs use an eight-week window. A manual dispatch can select 8 or 12
+weeks. Use `evaluation_only` for a longer-window comparison: it runs the
+same data checks, training, and regression gate, writes the candidate metrics
+to the run summary, and skips model PR creation and watermark caching. This
+keeps the experiment from changing the production model or suppressing a later
+scheduled run. Compare per-horizon calibration support, independent positive
+episodes, market-reference coverage, and same-window incumbent metrics before
+changing the scheduled window. Keep the current eight-week schedule until a
+candidate is supported and passes the existing promotion gate.
+
 The gate does not relax AUC, average precision, calibrated Brier, recall, or
 threshold requirements when a candidate is rejected. To investigate repeated
 retentions, compare train/validation/test positive counts and label prevalence,
@@ -78,9 +90,10 @@ statistical precision: overlapping rows can come from the same incident.
 
 ## Data-source routing and unchanged windows
 
-The retraining workflow exports an eight-week window from Turso and Archive B
-to runner-local files, then merges it with any still-readable hot rows and
-compatible flywheel checks from primary Supabase project A. Turso supplies the
+The retraining workflow exports its selected bounded window from Turso and
+Archive B to runner-local files, then merges it with any still-readable hot
+rows and compatible flywheel checks from primary Supabase project A. Scheduled
+runs use eight weeks. Turso supplies the
 current 15-minute stream, hourly projection, Oracle Watch history, and only
 vendor-licensed market-reference observations. Archive B supplies cold hourly
 and fine-grained rows after transfer out of project A. The natural key is
@@ -90,7 +103,7 @@ is in [Oracle ML data sources](oracle-ml-data-sources.md).
 
 Archive B chunks are read by increasing `archive_id`, with every payload
 checked against its SHA-256 checksum and declared row count. Turso reads are
-bounded to the same eight-week UTC window and fetched in pages. Supabase
+bounded to the selected UTC window and fetched in pages. Supabase
 PostgREST reads retain timestamp and primary-key pagination. An empty hourly
 or 15-minute union, invalid manifest/checksum, or insufficient raw rows fails
 training; it cannot be reported as a successful inactive-model write. A

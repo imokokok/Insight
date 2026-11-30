@@ -1264,6 +1264,35 @@ def write_null_model(reason: str) -> int:
     return 0
 
 
+def write_processed_watermark(watermark: str) -> None:
+    """Atomically record a source window after it has been evaluated.
+
+    The workflow only saves this runner-local state after the regression gate
+    has safely retained or accepted the candidate. Keeping it on the
+    insufficient-support path avoids reprocessing an unchanged window without
+    advancing the cache when a later validation step fails.
+    """
+    state_dir = os.path.dirname(WATERMARK_PATH) or "."
+    os.makedirs(state_dir, exist_ok=True)
+    temporary_path = f"{WATERMARK_PATH}.tmp"
+    try:
+        with open(temporary_path, "w", encoding="utf-8") as state_file:
+            json.dump(
+                {
+                    "watermark": watermark,
+                    "processedAt": datetime.now(timezone.utc).isoformat(),
+                },
+                state_file,
+            )
+            state_file.write("\n")
+            state_file.flush()
+            os.fsync(state_file.fileno())
+        os.replace(temporary_path, WATERMARK_PATH)
+    finally:
+        if os.path.exists(temporary_path):
+            os.unlink(temporary_path)
+
+
 def score_exported_horizon(horizon: dict, frame: pd.DataFrame) -> np.ndarray:
     """Score a committed JSON horizon on a current evaluation frame.
 
@@ -1910,6 +1939,7 @@ def main() -> int:
 
     # Must have at least the 6h model, else the whole model is inactive.
     if not horizons.get("6h"):
+        write_processed_watermark(watermark)
         return write_null_model("6h horizon failed to train (insufficient positives)")
 
     # Aggregate metrics for quick status display.
@@ -1936,9 +1966,7 @@ def main() -> int:
     os.makedirs(os.path.dirname(MODEL_PATH), exist_ok=True)
     with open(MODEL_PATH, "w") as f:
         json.dump(model_json, f, indent=2)
-    os.makedirs(os.path.dirname(WATERMARK_PATH), exist_ok=True)
-    with open(WATERMARK_PATH, "w", encoding="utf-8") as state_file:
-        json.dump({"watermark": watermark, "trainedAt": model_json["trainedAt"]}, state_file)
+    write_processed_watermark(watermark)
     active_horizons = [k for k, v in horizons.items() if v]
     log(f"Wrote model to {MODEL_PATH} (horizons: {active_horizons}).")
     return 0
