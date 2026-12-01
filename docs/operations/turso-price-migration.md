@@ -88,6 +88,39 @@ TURSO_FEED_REGISTRY_MAX_AGE_SECONDS=86400
 `TURSO_PRICE_WRITE_MODE` defaults to `legacy`. It is intentionally not
 advanced by database creation or deployment.
 
+## Settlement evidence and quota controls
+
+The three `settlement_*` tables are Neon-backed after the settlement read
+cutover; raw price capture remains on Turso. The settlement collector is the
+only Neon writer. Each repository write batch is submitted through Neon's HTTP
+transaction API as one non-interactive transaction, then falls back to the
+same idempotent Turso upserts if Neon rejects it. The settlement API read path
+is the expected read consumer. Do not add a separate Neon database health
+probe or connection-pool check; those would create extra compute wakeups.
+
+`settlement_evidence_packs` contains signed evidence and currently has no TTL.
+Keep those records; do not add automatic deletion or expiry without an
+explicit retention policy and authorization. Watch storage growth through the
+Neon project dashboard.
+
+Turso's Starter write quota is account-scoped and hard-capped at 10 million
+rows per billing period. The operational target is to stay below 7 million
+writes (70%). The existing hourly GitHub control-plane alert checks service
+readiness and backup freshness, not account quota. A local Codex thread monitor
+is configured daily at 08:22 Asia/Shanghai. It reads `turso plan show` and
+alerts when displayed usage reaches 70%; because the CLI rounds large counts,
+it treats 65% as an early-warning level. It must not run SQL or change the
+database.
+
+Neon's current Free plan has 100 CU-hours per project each month. The
+invoice-aligned consumption API is not available on Free, so project API
+fields that show zero are not proof of zero consumption. Check CU-hour usage
+in the Neon dashboard; use read-only project/endpoint metadata only for
+detecting whether compute remains active. Neon endpoint metadata currently
+shows a 0.25 CU minimum and maximum and the endpoint returns to idle after
+scheduled activity. Official references: [Neon plans and limits](https://neon.com/docs/introduction/plans)
+and [consumption API plan availability](https://neon.com/platforms#tracking-usage-at-scale).
+
 `TURSO_PRICE_RAW_RETENTION_DAYS` accepts 1–3650 and defaults to 30. It applies
 only to Turso fine-grained event rows; it never deletes `price_latest`, an
 unacknowledged Turso slot payload, or Supabase hourly business data.

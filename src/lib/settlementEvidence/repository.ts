@@ -79,10 +79,14 @@ type SettlementWriteStatement = { sql: string; args: (string | number | null)[] 
 async function tryNeonSettlementWrite(statements: SettlementWriteStatement[]): Promise<boolean> {
   const neonSql = getNeonSettlementSql();
   if (!neonSql) return false;
+  if (statements.length === 0) return true;
   try {
-    for (const statement of statements) {
-      await neonSql.query(toPgPlaceholders(statement.sql), statement.args);
-    }
+    // Submit the entire batch as one HTTP transaction instead of one request
+    // per row, and give the Turso fallback a clean all-or-nothing boundary if
+    // Neon rejects the batch.
+    await neonSql.transaction(
+      statements.map((statement) => neonSql.query(toPgPlaceholders(statement.sql), statement.args))
+    );
     return true;
   } catch (error) {
     logger.warn('Neon settlement write failed; falling back to Turso', {
