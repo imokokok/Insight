@@ -12,7 +12,7 @@ import {
 } from '@/lib/turso/price/client';
 import { loadTursoPriceHistoryPage } from '@/lib/turso/price/historyRepository';
 
-import { loadSnapshotHistoryPage } from '../snapshotHistory';
+import { loadSnapshotHistoryPage, loadSnapshotHistoryRange } from '../snapshotHistory';
 
 jest.mock('@/lib/turso/price/client', () => ({
   getTursoPriceClient: jest.fn(),
@@ -157,5 +157,90 @@ it('merges legacy and Turso price ranges at the recorded cutover', async () => {
     Date.parse(cutover),
     Date.parse(before),
     expect.objectContaining({ ascending: true })
+  );
+});
+
+it('uses keyset cursors when a Turso-only range spans more than one page', async () => {
+  const startMs = Date.parse(cutover);
+  const rowCount = 10_001;
+  const rows = Array.from({ length: rowCount }, (_, index) => ({
+    ...tursoRow,
+    id: 1_800_000_000_000_000 + index,
+    snapshot_ts: new Date(startMs + index * 900_000).toISOString(),
+    symbol: 'BTC',
+  }));
+  mockedTursoHistory
+    .mockResolvedValueOnce(rows.slice(0, 10_000) as never)
+    .mockResolvedValueOnce(rows.slice(10_000) as never);
+
+  const result = await loadSnapshotHistoryRange(
+    {} as never,
+    'price',
+    cutover,
+    new Date(startMs + rowCount * 900_000).toISOString(),
+    ['price'],
+    { ascending: true }
+  );
+
+  expect(result).toHaveLength(rowCount);
+  expect(result[0]).toEqual({ price: rows[0].price });
+  expect(result[rowCount - 1]).toEqual({ price: rows[rowCount - 1].price });
+  expect(mockedTursoHistory).toHaveBeenCalledTimes(2);
+  expect(mockedTursoHistory).toHaveBeenNthCalledWith(
+    2,
+    expect.anything(),
+    startMs,
+    startMs + rowCount * 900_000,
+    expect.objectContaining({
+      ascending: true,
+      limit: 10_000,
+      offset: 0,
+      cursor: {
+        slotMs: Date.parse(rows[9_999].snapshot_ts),
+        provider: 'dia',
+        symbol: 'BTC',
+        chainId: 1,
+      },
+    })
+  );
+});
+
+it('continues a Turso-only range from a caller-provided cursor', async () => {
+  const nextRow = {
+    ...tursoRow,
+    id: tursoRow.id + 1,
+    snapshot_ts: '2026-09-02T00:15:00.000Z',
+    price: 2_002,
+  };
+  mockedTursoHistory.mockResolvedValueOnce([nextRow] as never);
+
+  const result = await loadSnapshotHistoryRange({} as never, 'price', cutover, before, ['price'], {
+    ascending: true,
+    limit: 1,
+    cursor: {
+      slotMs: Date.parse(tursoRow.snapshot_ts),
+      id: tursoRow.id,
+      provider: tursoRow.provider,
+      symbol: tursoRow.symbol,
+      chainId: tursoRow.chain_id,
+    },
+  });
+
+  expect(result).toEqual([{ price: nextRow.price }]);
+  expect(mockedTursoHistory).toHaveBeenCalledTimes(1);
+  expect(mockedTursoHistory).toHaveBeenCalledWith(
+    expect.anything(),
+    Date.parse(cutover),
+    Date.parse(before),
+    expect.objectContaining({
+      limit: 1,
+      offset: 0,
+      cursor: expect.objectContaining({
+        slotMs: Date.parse(tursoRow.snapshot_ts),
+        provider: tursoRow.provider,
+        symbol: tursoRow.symbol,
+        chainId: tursoRow.chain_id,
+      }),
+    })
   );
 });
