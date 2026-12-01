@@ -2,6 +2,7 @@ import { getAdminQueries } from '@/lib/supabase/server';
 
 import {
   getActiveFeedsMap,
+  getAllActiveFeedRowsWithStatus,
   getAllActiveFeedsByProviderWithStatus,
   invalidateAllFeedsCache,
 } from '../dynamicFeedResolver';
@@ -43,6 +44,21 @@ describe('dynamicFeedResolver cache invalidation', () => {
     invalidateAllFeedsCache();
     expect(Array.from((await getActiveFeedsMap('redstone')).values())[0].symbol).toBe('BTC');
     expect(getOracleFeeds).toHaveBeenCalledTimes(2);
+  });
+
+  it('shares complete raw registry rows with catalog consumers', async () => {
+    const rows = [feed('chainlink', 'BTC', 0, 'btc'), feed('twap-token', 'WETH', 1, 'weth')];
+    const getOracleFeedsWithStatus = jest.fn().mockResolvedValue({ feeds: rows, errored: false });
+    mockedGetAdminQueries.mockReturnValue({ getOracleFeedsWithStatus } as never);
+
+    await expect(getAllActiveFeedRowsWithStatus()).resolves.toEqual({
+      feeds: rows,
+      errored: false,
+    });
+    await expect(getAllActiveFeedsByProviderWithStatus()).resolves.toMatchObject({
+      errored: false,
+    });
+    expect(getOracleFeedsWithStatus).toHaveBeenCalledTimes(1);
   });
 
   it('distinguishes a successful empty registry from a database failure', async () => {

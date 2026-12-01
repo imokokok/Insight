@@ -496,6 +496,20 @@ export async function getAllActiveSymbols(fallback: readonly string[]): Promise<
 }
 
 /**
+ * Get the complete active feed rows from the shared registry cache. Unlike
+ * the grouped oracle-provider view below, this preserves sync-only rows such
+ * as `twap-token` for catalog consumers that expose every active registry
+ * provider.
+ */
+export async function getAllActiveFeedRowsWithStatus(): Promise<{
+  feeds: readonly OracleFeed[];
+  errored: boolean;
+}> {
+  const entry = await loadAllActiveFeeds();
+  return entry ? { feeds: entry.feeds, errored: false } : { feeds: [], errored: true };
+}
+
+/**
  * Get all active feeds grouped by provider, backed by the single
  * cross-provider cache (`loadAllActiveFeeds`). This lets callers that
  * need every provider's feeds (e.g. the daily-report cron, which

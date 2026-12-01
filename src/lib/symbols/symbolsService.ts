@@ -3,7 +3,7 @@ import {
   getAssetClass,
   oracleSupportedSymbols,
 } from '@/lib/oracles/constants/supportedSymbols';
-import { getAdminQueries } from '@/lib/supabase/server';
+import { getAllActiveFeedRowsWithStatus } from '@/lib/oracles/utils/dynamicFeedResolver';
 import { createLogger, normalizeError } from '@/lib/utils/logger';
 import { ORACLE_PROVIDER_VALUES } from '@/types/oracle';
 
@@ -24,8 +24,8 @@ interface SymbolCache {
 
 let symbolCache: SymbolCache | null = null;
 
-// Single-flight: deduplicate concurrent cache-miss DB queries so that
-// N simultaneous requests only trigger one DB call instead of N.
+// Single-flight: share concurrent cache misses while the resolver's
+// aggregate cache also deduplicates registry reads across in-process callers.
 let loadPromise: Promise<SymbolsData> | null = null;
 
 /**
@@ -47,15 +47,14 @@ export async function loadSymbolsFromDatabase(): Promise<SymbolsData> {
 
   loadPromise = (async () => {
     try {
-      const queries = getAdminQueries();
-      // Use the status-preserving read: getOracleFeeds() discards the errored
-      // bit, so a failed registry read (egress cap, pooler timeout, paging
-      // mismatch) would surface as a legitimately empty catalog and get cached
-      // for the full TTL with no fallback engaged. The registry is never
-      // legitimately empty in production, so treat both a reported read error
-      // and a zero-row read as a database failure and fall through to the
+      // Reuse the feed resolver's complete aggregate cache. In Turso-primary
+      // mode this also reads its bounded last-known-good registry mirror before
+      // falling back to Supabase, avoiding a second full registry read in the
+      // same isolate and reducing Supabase reads from cold app instances.
+      const { feeds, errored } = await getAllActiveFeedRowsWithStatus();
+      // The registry is never legitimately empty in production, so treat both
+      // a reported read error and a zero-row read as a failure and use the
       // reviewed fallback below.
-      const { feeds, errored } = await queries.getOracleFeedsWithStatus('');
       if (errored || feeds.length === 0) {
         throw new Error(
           `oracle feed registry read returned no usable rows (errored=${errored}, rows=${feeds.length})`
