@@ -121,6 +121,14 @@ function finiteAge(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
 }
 
+function observedTime(value: unknown, retrievedAt: string) {
+  const observedAt = validDate(value);
+  if (!observedAt) return { observedAt: null, freshnessSeconds: null };
+  const freshnessSeconds = (Date.parse(retrievedAt) - Date.parse(observedAt)) / 1_000;
+  if (freshnessSeconds < 0) return { observedAt: null, freshnessSeconds: null };
+  return { observedAt, freshnessSeconds };
+}
+
 function sourceRow(
   kind: TelegramAssessmentEvidenceContract['observations'][number]['kind'],
   provider: string,
@@ -160,22 +168,22 @@ function inputSources(
 ): TelegramAssessmentEvidenceContract['inputSources'] {
   if (scenario === 'polymarket_market') {
     return [
-      { path: '/marketId', kind: 'user_selected' },
-      { path: '/outcome', kind: 'user_selected' },
+      { path: '/input/marketId', kind: 'user_selected' },
+      { path: '/input/outcome', kind: 'user_selected' },
     ];
   }
   if (scenario === 'polymarket_binary') {
     return [
-      { path: '/protocolId', kind: 'reviewed_configuration' },
-      { path: '/marketSlug', kind: 'user_selected' },
-      { path: '/action', kind: 'user_declared' },
+      { path: '/input/protocolId', kind: 'reviewed_configuration' },
+      { path: '/input/marketSlug', kind: 'user_selected' },
+      { path: '/input/action', kind: 'user_declared' },
     ];
   }
   if (scenario === 'kalshi') {
     return [
-      { path: '/protocolId', kind: 'reviewed_configuration' },
-      { path: '/marketTicker', kind: 'user_selected' },
-      { path: '/action', kind: 'user_declared' },
+      { path: '/input/protocolId', kind: 'reviewed_configuration' },
+      { path: '/input/marketTicker', kind: 'user_selected' },
+      { path: '/input/action', kind: 'user_declared' },
     ];
   }
   if (scenario === 'base_lending') {
@@ -219,18 +227,14 @@ function polymarketMarketObservations(
 ): ObservationRows {
   const market = isRecord(assessment.market) ? assessment.market : {};
   const quotes = isRecord(assessment.quotes) ? assessment.quotes : {};
-  const observedAt = validDate(quotes.timestamp);
-  const elapsed = observedAt
-    ? Math.max(0, (Date.parse(retrievedAt) - Date.parse(observedAt)) / 1_000)
-    : null;
+  const timing = observedTime(quotes.timestamp, retrievedAt);
   return [
     sourceRow('venue_market', 'polymarket-gamma', retrievedAt, {
       status: typeof market.id === 'string' ? 'observed' : 'unavailable',
     }),
     sourceRow('venue_market', 'polymarket-clob', retrievedAt, {
-      status: observedAt && typeof quotes.hash === 'string' ? 'observed' : 'unavailable',
-      observedAt,
-      freshnessSeconds: elapsed,
+      status: timing.observedAt && typeof quotes.hash === 'string' ? 'observed' : 'unavailable',
+      ...timing,
     }),
   ];
 }
@@ -241,18 +245,14 @@ function polymarketBinaryObservations(
 ): ObservationRows {
   const market = isRecord(assessment.market) ? assessment.market : {};
   const quotes = isRecord(assessment.quotes) ? assessment.quotes : {};
-  const observedAt = validDate(quotes.orderBookTimestamp);
-  const elapsed = observedAt
-    ? Math.max(0, (Date.parse(retrievedAt) - Date.parse(observedAt)) / 1_000)
-    : null;
+  const timing = observedTime(quotes.orderBookTimestamp, retrievedAt);
   return [
     sourceRow('venue_market', 'polymarket-gamma', retrievedAt, {
       status: typeof market.marketSlug === 'string' ? 'observed' : 'unavailable',
     }),
     sourceRow('venue_market', 'polymarket-clob', retrievedAt, {
-      status: observedAt ? 'observed' : 'unavailable',
-      observedAt,
-      freshnessSeconds: elapsed,
+      status: timing.observedAt ? 'observed' : 'unavailable',
+      ...timing,
     }),
   ];
 }
