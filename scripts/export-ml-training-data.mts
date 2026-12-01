@@ -246,9 +246,7 @@ async function readTursoMarket(): Promise<Record<string, unknown>[]> {
   const rows: Record<string, unknown>[] = [];
   let cursor: { snapshotTs: string; id: number } | null = null;
   for (;;) {
-    const cursorClause = cursor
-      ? 'AND (snapshot_ts < ? OR (snapshot_ts = ? AND id > ?))'
-      : '';
+    const cursorClause = cursor ? 'AND (snapshot_ts < ? OR (snapshot_ts = ? AND id > ?))' : '';
     const result = await client.execute({
       // Match the snapshot_ts index so pagination only visits the requested
       // training window; an id-only cursor walks older, filtered-out rows.
@@ -260,14 +258,7 @@ async function readTursoMarket(): Promise<Record<string, unknown>[]> {
             AND snapshot_ts >= ? AND snapshot_ts <= ? ${cursorClause}
           ORDER BY snapshot_ts DESC, id ASC LIMIT ?`,
       args: cursor
-        ? [
-            cutoffIso,
-            now.toISOString(),
-            cursor.snapshotTs,
-            cursor.snapshotTs,
-            cursor.id,
-            PAGE_SIZE,
-          ]
+        ? [cutoffIso, now.toISOString(), cursor.snapshotTs, cursor.snapshotTs, cursor.id, PAGE_SIZE]
         : [cutoffIso, now.toISOString(), PAGE_SIZE],
     });
     const page = result.rows as unknown as Record<string, unknown>[];
@@ -282,8 +273,10 @@ async function readTursoMarket(): Promise<Record<string, unknown>[]> {
       !Number.isSafeInteger(nextId) ||
       Number(nextId) < 1 ||
       (cursor !== null &&
-        !(nextSnapshotTs < cursor.snapshotTs ||
-          (nextSnapshotTs === cursor.snapshotTs && Number(nextId) > cursor.id)))
+        !(
+          nextSnapshotTs < cursor.snapshotTs ||
+          (nextSnapshotTs === cursor.snapshotTs && Number(nextId) > cursor.id)
+        ))
     ) {
       throw new Error('Invalid Turso market-reference cursor');
     }
