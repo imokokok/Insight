@@ -357,9 +357,10 @@ function chunks<T>(values: readonly T[], size: number): T[][] {
 }
 
 /**
- * Read all adaptive baselines in a handful of statements, rather than one
- * remote SELECT per asset. Missing keys intentionally stay absent from the
- * map and are treated as an initial observation by the planner.
+ * Read adaptive baselines from the indexed raw event stream, falling back to
+ * persistence_state for keys whose raw history has expired or was rebaselined.
+ * Checkpoint rows are kept for rollback compatibility, but are not the hot
+ * path for every adaptive event. Missing keys stay absent and are initial.
  */
 async function readStates(
   transaction: Transaction,
@@ -369,15 +370,60 @@ async function readStates(
   const statements: InStatement[] = inputGroups.map((group) => ({
     sql: `WITH requested(provider,symbol,chain_id) AS (
       VALUES ${group.map(() => '(?,?,?)').join(',')}
+    ), latest_raw AS (
+      SELECT snapshot.provider,snapshot.symbol,snapshot.chain_id,
+        snapshot.slot_ms AS raw_snapshot_ms,snapshot.price_e8 AS raw_price_e8,
+        snapshot.deviation_e4 AS raw_deviation_e4,
+        snapshot.data_age_seconds AS raw_data_age_seconds,
+        snapshot.confidence_e4 AS raw_confidence_e4,
+        snapshot.is_success AS raw_is_success,snapshot.error_message AS raw_error_message
+      FROM requested
+      INNER JOIN price_snapshots AS snapshot
+        ON snapshot.provider=requested.provider
+        AND snapshot.symbol=requested.symbol
+        AND snapshot.chain_id=requested.chain_id
+        AND snapshot.slot_ms=(
+          SELECT MAX(latest.slot_ms)
+          FROM price_snapshots AS latest
+          WHERE latest.provider=requested.provider
+            AND latest.symbol=requested.symbol
+            AND latest.chain_id=requested.chain_id
+        )
+    ), candidates AS (
+      SELECT requested.provider,requested.symbol,requested.chain_id,
+        state.last_snapshot_ms AS state_snapshot_ms,state.last_price_e8 AS state_price_e8,
+        state.last_deviation_e4 AS state_deviation_e4,
+        state.last_data_age_seconds AS state_data_age_seconds,
+        state.last_confidence_e4 AS state_confidence_e4,
+        state.last_is_success AS state_is_success,
+        state.last_error_message AS state_error_message,
+        latest_raw.raw_snapshot_ms,latest_raw.raw_price_e8,
+        latest_raw.raw_deviation_e4,latest_raw.raw_data_age_seconds,
+        latest_raw.raw_confidence_e4,latest_raw.raw_is_success,latest_raw.raw_error_message,
+        CASE WHEN latest_raw.raw_snapshot_ms IS NOT NULL
+          AND (state.last_snapshot_ms IS NULL
+            OR latest_raw.raw_snapshot_ms >= state.last_snapshot_ms)
+          THEN 1 ELSE 0 END AS use_raw
+      FROM requested
+      LEFT JOIN persistence_state AS state
+        ON state.provider=requested.provider
+        AND state.symbol=requested.symbol
+        AND state.chain_id=requested.chain_id
+      LEFT JOIN latest_raw
+        ON latest_raw.provider=requested.provider
+        AND latest_raw.symbol=requested.symbol
+        AND latest_raw.chain_id=requested.chain_id
+      WHERE state.last_snapshot_ms IS NOT NULL OR latest_raw.raw_snapshot_ms IS NOT NULL
     )
-    SELECT state.provider,state.symbol,state.chain_id,state.last_snapshot_ms,state.last_price_e8,
-      state.last_deviation_e4,state.last_data_age_seconds,state.last_confidence_e4,
-      state.last_is_success,state.last_error_message
-    FROM persistence_state AS state
-    INNER JOIN requested
-      ON requested.provider=state.provider
-      AND requested.symbol=state.symbol
-      AND requested.chain_id=state.chain_id`,
+    SELECT provider,symbol,chain_id,
+      CASE WHEN use_raw=1 THEN raw_snapshot_ms ELSE state_snapshot_ms END AS last_snapshot_ms,
+      CASE WHEN use_raw=1 THEN raw_price_e8 ELSE state_price_e8 END AS last_price_e8,
+      CASE WHEN use_raw=1 THEN raw_deviation_e4 ELSE state_deviation_e4 END AS last_deviation_e4,
+      CASE WHEN use_raw=1 THEN raw_data_age_seconds ELSE state_data_age_seconds END AS last_data_age_seconds,
+      CASE WHEN use_raw=1 THEN raw_confidence_e4 ELSE state_confidence_e4 END AS last_confidence_e4,
+      CASE WHEN use_raw=1 THEN raw_is_success ELSE state_is_success END AS last_is_success,
+      CASE WHEN use_raw=1 THEN raw_error_message ELSE state_error_message END AS last_error_message
+    FROM candidates`,
     args: group.flatMap((input) => [input.provider, input.symbol, input.chainId]),
   }));
   const results = await transaction.batch(statements);
@@ -498,7 +544,11 @@ function stateUpsertStatements(
       last_is_success=excluded.last_is_success,
       last_error_message=excluded.last_error_message,
       updated_at_ms=excluded.updated_at_ms
-    WHERE persistence_state.last_snapshot_ms < excluded.last_snapshot_ms`,
+    -- Keep at most one compatibility checkpoint per feed and UTC hour. The
+    -- indexed raw event remains the authoritative adaptive baseline between
+    -- checkpoints, so frequent adaptive changes do not rewrite this row.
+    WHERE persistence_state.last_snapshot_ms <
+      (CAST(excluded.last_snapshot_ms / 3600000 AS INTEGER) * 3600000)`,
     args: group.flatMap((row) => [
       row.input.provider,
       row.input.symbol,
