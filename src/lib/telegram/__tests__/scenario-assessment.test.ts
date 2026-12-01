@@ -265,7 +265,6 @@ describe('Telegram scenario contract', () => {
       { protocolId: 'synthetix-perps-v3-base', assetSymbol: 'SOL', marginAssetSymbol: 'USDC' },
       { protocolId: 'aster-perps-bnb-mainnet', assetSymbol: 'BTC', marginAssetSymbol: 'USDT' },
       { protocolId: 'perpl-perps-monad-mainnet', assetSymbol: 'MON', marginAssetSymbol: 'AUSD' },
-      { protocolId: 'drift-v2-mainnet', assetSymbol: 'SOL', marginAssetSymbol: 'USDC' },
     ];
     for (const input of cases)
       expect(
@@ -281,6 +280,17 @@ describe('Telegram scenario contract', () => {
           ...common,
           protocolId: 'aster-perps-bnb-mainnet',
           assetSymbol: 'BTC',
+          marginAssetSymbol: 'USDC',
+        },
+      }).success
+    ).toBe(false);
+    expect(
+      TelegramScenarioInputSchema.safeParse({
+        scenario: 'hyperliquid_perps',
+        input: {
+          ...common,
+          protocolId: 'drift-v2-mainnet',
+          assetSymbol: 'SOL',
           marginAssetSymbol: 'USDC',
         },
       }).success
@@ -324,6 +334,26 @@ describe('Telegram scenario contract', () => {
           ...valid.input,
           transaction: { to: '0x1111111111111111111111111111111111111111', data: '0x' },
         },
+      }).success
+    ).toBe(false);
+  });
+
+  it('accepts Solana Jupiter exact-input quotes only with a nonzero slippage bound', () => {
+    const valid = {
+      scenario: 'dex_swap',
+      input: {
+        profileId: 'solana-jupiter-sol-usdc',
+        direction: 'token0-to-token1',
+        amountIn: '0.1',
+        maxSlippageBps: 50,
+        deadlineUnixSeconds: Math.floor(Date.now() / 1_000) + 600,
+      },
+    };
+    expect(TelegramScenarioInputSchema.safeParse(valid).success).toBe(true);
+    expect(
+      TelegramScenarioInputSchema.safeParse({
+        ...valid,
+        input: { ...valid.input, maxSlippageBps: 0 },
       }).success
     ).toBe(false);
   });

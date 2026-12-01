@@ -6,6 +6,8 @@ import { buildKeyRegistryConfig, trustedAttesterEntry } from '@/lib/attestations
 import { REVIEWED_AERODROME_SLIPSTREAM_PROFILE_IDS } from '@/lib/dex/aerodromeSlipstream';
 import { getReviewedAerodromeSlipstreamPreTradeEvidence } from '@/lib/dex/preTradeAerodromeSlipstream';
 import { getReviewedUniswapV3PreTradeEvidence } from '@/lib/dex/preTradeUniswapV3';
+import { SOLANA_USDC, SOLANA_WRAPPED_SOL } from '@/lib/dex/solanaJupiterRoute';
+import { quoteSolanaJupiterSwap } from '@/lib/dex/solanaJupiterSwap';
 import { BaseLendingProtocolIdSchema } from '@/lib/lending/baseLendingAction';
 import { assessBaseLendingGuard } from '@/lib/lending/baseLendingGuard';
 import { assessHyperEvmLendingGuard } from '@/lib/lending/hyperEvmLendingGuard';
@@ -26,10 +28,6 @@ import {
   assessMonadPerpGuard,
   MONAD_PERP_GUARD_PERPL_PROTOCOL_ID,
 } from '@/lib/perps/monadPerpGuard';
-import {
-  assessSolanaPerpGuard,
-  SOLANA_PERP_GUARD_DRIFT_V2_PROTOCOL_ID,
-} from '@/lib/perps/solanaPerpGuard';
 import { importPosition } from '@/lib/protocols/importer';
 import { getBlockNumber } from '@/lib/protocols/importer/rpcClient';
 import { getProtocolById } from '@/lib/protocols/protocolRegistry';
@@ -208,7 +206,6 @@ const perps = z
       SYNTHETIX_PERPS_V3_BASE_PROTOCOL_ID,
       BNB_PERP_GUARD_ASTER_PROTOCOL_ID,
       MONAD_PERP_GUARD_PERPL_PROTOCOL_ID,
-      SOLANA_PERP_GUARD_DRIFT_V2_PROTOCOL_ID,
     ]),
     accountAddress: z
       .string()
@@ -237,7 +234,6 @@ const perps = z
       [SYNTHETIX_PERPS_V3_BASE_PROTOCOL_ID]: ['BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'PEPE'],
       [BNB_PERP_GUARD_ASTER_PROTOCOL_ID]: ['BTC', 'ETH'],
       [MONAD_PERP_GUARD_PERPL_PROTOCOL_ID]: ['BTC', 'ETH', 'SOL', 'MON'],
-      [SOLANA_PERP_GUARD_DRIFT_V2_PROTOCOL_ID]: ['BTC', 'ETH', 'SOL'],
     };
     if (!supportedAssets[input.protocolId]?.includes(input.assetSymbol.toUpperCase())) {
       context.addIssue({
@@ -270,6 +266,7 @@ const dex = z
       'bnb-pancakeswap-v3-usdt-usdc',
       'bnb-pancakeswap-v3-usdt-wbnb',
       'monad-wmon-usdc',
+      'solana-jupiter-sol-usdc',
     ]),
     direction: z.enum(['token0-to-token1', 'token1-to-token0']),
     amountIn: z
@@ -282,6 +279,13 @@ const dex = z
   .strict()
   .superRefine((input, context) => {
     const now = Math.floor(Date.now() / 1_000);
+    if (input.profileId === 'solana-jupiter-sol-usdc' && input.maxSlippageBps < 1) {
+      context.addIssue({
+        code: 'custom',
+        path: ['maxSlippageBps'],
+        message: 'Solana Jupiter quotes require at least 1 basis point of slippage',
+      });
+    }
     if (input.deadlineUnixSeconds <= now || input.deadlineUnixSeconds > now + 30 * 60) {
       context.addIssue({
         code: 'custom',
@@ -297,7 +301,10 @@ export const TelegramScenarioInputSchema = z.discriminatedUnion('scenario', [
   z.object({ scenario: z.literal('dex_swap'), input: dex }).strict(),
 ]);
 
-function dexRoute(profileId: z.infer<typeof dex>['profileId'], forward: boolean) {
+function dexRoute(
+  profileId: Exclude<z.infer<typeof dex>['profileId'], 'solana-jupiter-sol-usdc'>,
+  forward: boolean
+) {
   const aerodrome = profileId.startsWith('base-aerodrome-slipstream-');
   const [asset, destinationAsset, chainId] = profileId.includes('weth-usdc')
     ? [forward ? 'WETH' : 'USDC', forward ? 'USDC' : 'WETH', 8453]
@@ -346,6 +353,22 @@ function canonical(value: unknown): string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function rawAmountToDecimal(rawAmount: string, decimals: number): string {
+  if (
+    !/^\d+$/.test(rawAmount) ||
+    !Number.isSafeInteger(decimals) ||
+    decimals < 0 ||
+    decimals > 18
+  ) {
+    throw new Error('SCENARIO_AMOUNT_INVALID');
+  }
+  if (decimals === 0) return rawAmount;
+  const padded = rawAmount.padStart(decimals + 1, '0');
+  const whole = padded.slice(0, -decimals);
+  const fraction = padded.slice(-decimals).replace(/0+$/, '');
+  return fraction ? `${whole}.${fraction}` : whole;
 }
 
 function publicScenarioRequest(
@@ -636,11 +659,7 @@ export async function createTelegramScenarioAssessment(raw: unknown) {
             })
           : input.protocolId === BNB_PERP_GUARD_ASTER_PROTOCOL_ID
             ? await assessBnbPerpGuard(guardInput as Parameters<typeof assessBnbPerpGuard>[0])
-            : input.protocolId === MONAD_PERP_GUARD_PERPL_PROTOCOL_ID
-              ? await assessMonadPerpGuard(guardInput as Parameters<typeof assessMonadPerpGuard>[0])
-              : await assessSolanaPerpGuard(
-                  guardInput as Parameters<typeof assessSolanaPerpGuard>[0]
-                );
+            : await assessMonadPerpGuard(guardInput as Parameters<typeof assessMonadPerpGuard>[0]);
     assessment = {
       ...decision,
       ...(input.accountAddress
@@ -666,78 +685,147 @@ export async function createTelegramScenarioAssessment(raw: unknown) {
   } else {
     const profile = request.input.profileId;
     const forward = request.input.direction === 'token0-to-token1';
-    const route = dexRoute(profile, forward);
-    const evidence =
-      route.venue === 'aerodrome-slipstream'
-        ? await getReviewedAerodromeSlipstreamPreTradeEvidence(
-            {
-              chainId: route.chainId,
-              profileId: profile as (typeof REVIEWED_AERODROME_SLIPSTREAM_PROFILE_IDS)[number],
-              asset: route.asset,
-              destinationAsset: route.destinationAsset,
-              amountIn: request.input.amountIn,
-            },
-            { signal: AbortSignal.timeout(15_000) }
-          )
-        : await getReviewedUniswapV3PreTradeEvidence(
-            {
-              chainId: route.chainId,
-              asset: route.asset,
-              destinationAsset: route.destinationAsset,
-              amountIn: request.input.amountIn,
-              ...(profile === 'base-uniswap-v3-weth-usdc-500'
-                ? { profileId: 'base-uniswap-v3-weth-usdc-500' as const }
-                : {}),
-            },
-            { signal: AbortSignal.timeout(15_000) }
-          );
-    if (evidence.profile !== profile || evidence.direction !== request.input.direction) {
-      throw new Error('SCENARIO_INPUT_MISMATCH');
+    if (profile === 'solana-jupiter-sol-usdc') {
+      const quote = await quoteSolanaJupiterSwap(
+        {
+          inputMint: forward ? SOLANA_WRAPPED_SOL : SOLANA_USDC,
+          outputMint: forward ? SOLANA_USDC : SOLANA_WRAPPED_SOL,
+          amount: request.input.amountIn,
+          slippageBps: request.input.maxSlippageBps,
+          maxSlippageBps: request.input.maxSlippageBps,
+          quoteTtlSeconds: 60,
+        },
+        { signal: AbortSignal.timeout(15_000) }
+      );
+      const sourceFreshnessSeconds = Math.max(
+        0,
+        (Date.now() - Date.parse(quote.quote.quotedAt)) / 1_000
+      );
+      if (!Number.isFinite(sourceFreshnessSeconds) || sourceFreshnessSeconds > 60) {
+        throw new Error('SCENARIO_SOURCE_UNAVAILABLE');
+      }
+      assessment = {
+        schema: 'insight.telegram-dex-readonly-assessment.v1',
+        request: safeRequest,
+        verdict: 'CAUTION',
+        evaluatedAt: quote.quote.quotedAt,
+        scope: {
+          network: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
+          venue: 'jupiter',
+          transactionAuthority: 'none',
+          valuation: 'aggregator_quote_only',
+        },
+        market: {
+          profileId: profile,
+          market: forward ? 'SOL/USDC' : 'USDC/SOL',
+          direction: request.input.direction,
+        },
+        quote: {
+          amountIn: quote.quote.amountIn,
+          estimatedAmountOut: quote.quote.amountOut,
+          minimumAmountOut: rawAmountToDecimal(
+            quote.quote.minimumOutRaw,
+            quote.quote.outputDecimals
+          ),
+          amountOutRaw: quote.quote.amountOutRaw,
+          minimumOutRaw: quote.quote.minimumOutRaw,
+          priceImpactPct: quote.quote.priceImpactPct,
+          sourceFreshnessSeconds,
+          observedAt: quote.quote.quotedAt,
+          contextSlot: quote.quote.contextSlot,
+          finalizedSlot: quote.finalizedSlot,
+          route: quote.quote.route.slice(0, 12).map((step) => ({
+            label: step.label,
+            inputMint: step.inputMint,
+            outputMint: step.outputMint,
+            percent: step.percent,
+          })),
+        },
+        transactionIntent: {
+          maxSlippageBps: request.input.maxSlippageBps,
+          deadlineUnixSeconds: request.input.deadlineUnixSeconds,
+          recipientBinding: 'not_collected',
+          execution: 'not_performed',
+        },
+        reasons: [
+          'This is a current Jupiter route quote for the exact input amount. It is not a pool-state simulation or execution guarantee and does not construct, authorize, sign, or submit a swap.',
+        ],
+        next: { execution: 'not_performed' },
+      };
+    } else {
+      const route = dexRoute(profile, forward);
+      const evidence =
+        route.venue === 'aerodrome-slipstream'
+          ? await getReviewedAerodromeSlipstreamPreTradeEvidence(
+              {
+                chainId: route.chainId,
+                profileId: profile as (typeof REVIEWED_AERODROME_SLIPSTREAM_PROFILE_IDS)[number],
+                asset: route.asset,
+                destinationAsset: route.destinationAsset,
+                amountIn: request.input.amountIn,
+              },
+              { signal: AbortSignal.timeout(15_000) }
+            )
+          : await getReviewedUniswapV3PreTradeEvidence(
+              {
+                chainId: route.chainId,
+                asset: route.asset,
+                destinationAsset: route.destinationAsset,
+                amountIn: request.input.amountIn,
+                ...(profile === 'base-uniswap-v3-weth-usdc-500'
+                  ? { profileId: 'base-uniswap-v3-weth-usdc-500' as const }
+                  : {}),
+              },
+              { signal: AbortSignal.timeout(15_000) }
+            );
+      if (evidence.profile !== profile || evidence.direction !== request.input.direction) {
+        throw new Error('SCENARIO_INPUT_MISMATCH');
+      }
+      if (
+        evidence.sourceFreshnessSeconds > 60 ||
+        !Number.isFinite(evidence.twapDeviationBpsFromSpot)
+      ) {
+        throw new Error('SCENARIO_SOURCE_UNAVAILABLE');
+      }
+      assessment = {
+        schema: 'insight.telegram-dex-readonly-assessment.v1',
+        request: safeRequest,
+        verdict: 'CAUTION',
+        evaluatedAt: evidence.observedAt,
+        scope: {
+          chainId: route.chainId,
+          venue: evidence.venue,
+          transactionAuthority: 'none',
+          valuation: 'on_chain_quote_only',
+        },
+        market: {
+          profileId: evidence.profile,
+          market: evidence.market,
+          direction: evidence.direction,
+        },
+        quote: {
+          amountIn: request.input.amountIn,
+          estimatedAmountOut: evidence.quote.amountOut,
+          sourceFreshnessSeconds: evidence.sourceFreshnessSeconds,
+          block: evidence.block,
+        },
+        transactionIntent: {
+          maxSlippageBps: request.input.maxSlippageBps,
+          deadlineUnixSeconds: request.input.deadlineUnixSeconds,
+          recipientBinding: 'not_collected',
+          execution: 'not_performed',
+        },
+        priceIntegrity: {
+          spotToken1PerToken0: evidence.spotToken1PerToken0,
+          twapToken1PerToken0: evidence.twapToken1PerToken0,
+          deviationBps: evidence.twapDeviationBpsFromSpot,
+        },
+        reasons: [
+          'The signed assessment binds the reviewed route, input amount, maximum slippage, and expiry. It does not bind a recipient, construct wallet calls, authorize, sign, or submit a swap.',
+        ],
+        next: { execution: 'not_performed' },
+      };
     }
-    if (
-      evidence.sourceFreshnessSeconds > 60 ||
-      !Number.isFinite(evidence.twapDeviationBpsFromSpot)
-    ) {
-      throw new Error('SCENARIO_SOURCE_UNAVAILABLE');
-    }
-    assessment = {
-      schema: 'insight.telegram-dex-readonly-assessment.v1',
-      request: safeRequest,
-      verdict: 'CAUTION',
-      evaluatedAt: evidence.observedAt,
-      scope: {
-        chainId: route.chainId,
-        venue: evidence.venue,
-        transactionAuthority: 'none',
-        valuation: 'on_chain_quote_only',
-      },
-      market: {
-        profileId: evidence.profile,
-        market: evidence.market,
-        direction: evidence.direction,
-      },
-      quote: {
-        amountIn: request.input.amountIn,
-        estimatedAmountOut: evidence.quote.amountOut,
-        sourceFreshnessSeconds: evidence.sourceFreshnessSeconds,
-        block: evidence.block,
-      },
-      transactionIntent: {
-        maxSlippageBps: request.input.maxSlippageBps,
-        deadlineUnixSeconds: request.input.deadlineUnixSeconds,
-        recipientBinding: 'not_collected',
-        execution: 'not_performed',
-      },
-      priceIntegrity: {
-        spotToken1PerToken0: evidence.spotToken1PerToken0,
-        twapToken1PerToken0: evidence.twapToken1PerToken0,
-        deviationBps: evidence.twapDeviationBpsFromSpot,
-      },
-      reasons: [
-        'The signed assessment binds the reviewed route, input amount, maximum slippage, and expiry. It does not bind a recipient, construct wallet calls, authorize, sign, or submit a swap.',
-      ],
-      next: { execution: 'not_performed' },
-    };
   }
 
   const verdict = assessment.verdict;
