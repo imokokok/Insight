@@ -154,11 +154,14 @@ describe('Turso price history repository', () => {
 
   it('coalesces identical in-flight history reads without sharing callers mutable rows', async () => {
     const execute = jest.spyOn(client, 'execute');
+    const batch = jest.spyOn(client, 'batch');
     const [first, second] = await Promise.all([
       loadTursoPriceHistoryPage(client, 0, 7_200_000, { ascending: true }),
       loadTursoPriceHistoryPage(client, 0, 7_200_000, { ascending: true }),
     ]);
-    expect(execute).toHaveBeenCalledTimes(1);
+    // One page read: one probe round trip and one block round trip.
+    expect(batch).toHaveBeenCalledTimes(2);
+    expect(execute).not.toHaveBeenCalled();
     expect(first).toEqual(second);
     expect(first).not.toBe(second);
     first[0].price = 0;

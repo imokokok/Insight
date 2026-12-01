@@ -18,6 +18,7 @@ import {
   expectedRecentSlotMs,
   type CaptureContinuity,
 } from '@/lib/supabase/captureContinuity';
+import { loadSlotAlignedPage } from '@/lib/turso/slotAlignedPage';
 
 import type { Client, InStatement, InValue } from '@libsql/client/web';
 
@@ -312,6 +313,12 @@ export const TURSO_HOURLY_HISTORY_FIELDS = [
 
 export type TursoHourlyHistoryField = (typeof TURSO_HOURLY_HISTORY_FIELDS)[number];
 
+export interface TursoHourlyHistoryCursor {
+  /** Stored snapshot_hour text of the last row of the previous page. */
+  snapshotHour: string;
+  id: number;
+}
+
 export interface TursoHourlyHistoryPageOptions {
   providers?: string[];
   symbol?: string;
@@ -321,6 +328,8 @@ export interface TursoHourlyHistoryPageOptions {
   limit?: number;
   offset?: number;
   inclusiveBefore?: boolean;
+  /** Keyset cursor; requires `offset` 0 (see historyRepository for the rationale). */
+  cursor?: TursoHourlyHistoryCursor;
 }
 
 /**
@@ -374,7 +383,12 @@ export async function loadTursoHourlyHistoryPage(
     !Number.isSafeInteger(offset) ||
     offset < 0 ||
     selected.length === 0 ||
-    selected.some((field) => !TURSO_HOURLY_HISTORY_FIELDS.includes(field))
+    selected.some((field) => !TURSO_HOURLY_HISTORY_FIELDS.includes(field)) ||
+    (options.cursor !== undefined &&
+      (offset !== 0 ||
+        !Number.isSafeInteger(options.cursor.id) ||
+        options.cursor.id < 1 ||
+        options.cursor.snapshotHour.trim().length === 0))
   ) {
     throw new Error('Invalid Turso hourly history page');
   }
@@ -402,20 +416,34 @@ export async function loadTursoHourlyHistoryPage(
   if (options.successOnly) where.push('is_success = 1 AND price > 0');
 
   const uniqueFields = [...new Set<TursoHourlyHistoryField>(selected)];
-  const order = options.ascending ? 'ASC' : 'DESC';
   const selectFields = uniqueFields.map((field) =>
     field === 'is_success' ? 'is_success = 1 AS is_success' : field
   );
-  const result = await client.execute({
-    sql: `SELECT ${selectFields.join(', ')}
-          FROM hourly_price_snapshots
-          WHERE ${where.join(' AND ')}
-          ORDER BY snapshot_hour ${order}, id ${order}
-          LIMIT ? OFFSET ?`,
-    args: [...args, limit, offset],
+
+  // Slot-aligned read (see slotAlignedPage.ts): the page is ordered by
+  // snapshot_hour then id, but no index carries both in that direction, so a
+  // plain ORDER BY sorted every row of the window before LIMIT applied. The
+  // probes run on the covering snapshot_hour index; the block read then
+  // covers only the hours the page touches, in full, so ties on id resolve
+  // exactly as before. `id` and `snapshot_hour` are always read because the
+  // page order and cursor need them.
+  const page = await loadSlotAlignedPage(client, {
+    table: 'hourly_price_snapshots',
+    slotColumn: 'snapshot_hour',
+    keyColumns: ['id'],
+    selectColumns: [...new Set([...selectFields, 'snapshot_hour', 'id'])],
+    where: where.join(' AND '),
+    args,
+    limit,
+    offset,
+    ascending: options.ascending ?? false,
+    cursor: options.cursor && { slot: options.cursor.snapshotHour, key: [options.cursor.id] },
+    // A single hour holds at most one row per (provider, symbol, chain_id):
+    // well under this bound; exceeding it is a defect, not a page.
+    maxSlotRows: 8192,
   });
 
-  return result.rows.map((row) => {
+  return page.rows.map((row) => {
     const value = { ...row } as Record<string, unknown>;
     value.id = historyInteger(value.id, 'hourly history id');
     value.chain_id = historyInteger(value.chain_id, 'hourly history chain id');

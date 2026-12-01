@@ -1,8 +1,28 @@
 import { z } from 'zod';
 
+import { loadSlotAlignedPage } from '@/lib/turso/slotAlignedPage';
+
 import { CONFIDENCE_SCALE, DEVIATION_SCALE, PRICE_SCALE } from './decimal';
 
 import type { Client } from '@libsql/client';
+
+const PRICE_HISTORY_KEY_COLUMNS = ['provider', 'symbol', 'chain_id'] as const;
+const PRICE_HISTORY_ROW_COLUMNS = [
+  'slot_ms',
+  'snapshot_hour_ms',
+  'provider',
+  'symbol',
+  'chain_id',
+  'price_e8',
+  'consensus_price_e8',
+  'deviation_e4',
+  'latency_ms',
+  'data_age_seconds',
+  'confidence_e4',
+  'is_success',
+  'error_message',
+  'created_at_ms',
+] as const;
 
 export const TURSO_PRICE_HISTORY_FIELDS = [
   'id',
@@ -24,6 +44,14 @@ export const TURSO_PRICE_HISTORY_FIELDS = [
 
 export type TursoPriceHistoryField = (typeof TURSO_PRICE_HISTORY_FIELDS)[number];
 
+export interface TursoPriceHistoryCursor {
+  /** Slot timestamp (ms) of the last row of the previous page. */
+  slotMs: number;
+  provider: string;
+  symbol: string;
+  chainId: number;
+}
+
 export interface TursoPriceHistoryPageOptions {
   providers?: string[];
   symbol?: string;
@@ -33,6 +61,12 @@ export interface TursoPriceHistoryPageOptions {
   limit?: number;
   offset?: number;
   inclusiveBefore?: boolean;
+  /**
+   * Keyset cursor: return the rows strictly after this key in page order.
+   * Sequential pages then cost `limit` reads each instead of re-reading
+   * `offset + limit` rows. Requires `offset` 0.
+   */
+  cursor?: TursoPriceHistoryCursor;
 }
 
 export type TursoPriceHistoryRecord = Record<
@@ -154,7 +188,18 @@ function validatePage(
     (options.chainId !== undefined &&
       (!Number.isSafeInteger(options.chainId) || options.chainId < 0)) ||
     (options.providers !== undefined &&
-      options.providers.some((provider) => provider.trim().length === 0))
+      options.providers.some((provider) => provider.trim().length === 0)) ||
+    (options.cursor !== undefined &&
+      (offset !== 0 ||
+        !Number.isSafeInteger(options.cursor.slotMs) ||
+        options.cursor.slotMs < fromMs ||
+        (options.inclusiveBefore
+          ? options.cursor.slotMs > beforeMs
+          : options.cursor.slotMs >= beforeMs) ||
+        options.cursor.provider.trim().length === 0 ||
+        options.cursor.symbol.trim().length === 0 ||
+        !Number.isSafeInteger(options.cursor.chainId) ||
+        options.cursor.chainId < 0))
   ) {
     throw new Error('Invalid Turso price history page');
   }
@@ -238,22 +283,30 @@ async function queryTursoPriceHistoryPage(
   }
   if (options.successOnly) conditions.push("is_success = 1 AND price_e8 <> '0'");
 
-  const direction = page.ascending ? 'ASC' : 'DESC';
-  const result = await client.execute({
-    sql: `SELECT slot_ms,snapshot_hour_ms,provider,symbol,chain_id,price_e8,consensus_price_e8,
-      deviation_e4,latency_ms,data_age_seconds,confidence_e4,is_success,error_message,created_at_ms,
-      ROW_NUMBER() OVER (PARTITION BY slot_ms ORDER BY provider ASC,symbol ASC,chain_id ASC) - 1 AS row_ordinal
-      FROM price_snapshots
-      WHERE ${conditions.join(' AND ')}
-      ORDER BY slot_ms ${direction},provider ${direction},symbol ${direction},chain_id ${direction}
-      LIMIT ? OFFSET ?`,
-    args: [...args, page.limit, page.offset],
+  // Slot-aligned read: probes locate the page's first/last slot on the
+  // covering index, then only those slots are read in full. Same rows, same
+  // order and same within-slot ordinals as the former ROW_NUMBER() query,
+  // without sorting the whole time window (see slotAlignedPage.ts).
+  const pageRows = await loadSlotAlignedPage(client, {
+    table: 'price_snapshots',
+    slotColumn: 'slot_ms',
+    keyColumns: PRICE_HISTORY_KEY_COLUMNS,
+    selectColumns: PRICE_HISTORY_ROW_COLUMNS,
+    where: conditions.join(' AND '),
+    args,
+    limit: page.limit,
+    offset: page.offset,
+    ascending: page.ascending,
+    cursor: options.cursor && {
+      slot: options.cursor.slotMs,
+      key: [options.cursor.provider, options.cursor.symbol, options.cursor.chainId],
+    },
+    maxSlotRows: ROWS_PER_SLOT,
   });
 
-  return result.rows.map((raw) => {
-    const row = raw as Record<string, unknown>;
+  return pageRows.rows.map((row, index) => {
     const slotMs = asNonnegativeInteger(row.slot_ms, 'slot timestamp');
-    const ordinal = asNonnegativeInteger(row.row_ordinal, 'slot ordinal');
+    const ordinal = pageRows.ordinals[index];
     if (ordinal >= ROWS_PER_SLOT || slotMs > maxSlotMsForSyntheticId) {
       throw new Error('Invalid Turso price history cursor');
     }
