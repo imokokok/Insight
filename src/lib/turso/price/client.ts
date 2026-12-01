@@ -69,13 +69,14 @@ export function readTursoPriceConfig(env: NodeJS.ProcessEnv = process.env): Turs
 
 /**
  * Fine-grained Turso events are a short-lived operational/audit layer. The
- * durable long-range business projection remains in Supabase. Keeping this
- * bounded prevents the raw table and its indexes from growing linearly.
+ * durable long-range business projection remains in hourly snapshots. The
+ * 7-day window bounds storage and index size; exports and latency queries that
+ * read the raw 15-minute stream cannot return older observations.
  */
 export function readTursoPriceRetentionPolicy(
   env: NodeJS.ProcessEnv = process.env
 ): TursoPriceRetentionPolicy {
-  const raw = env.TURSO_PRICE_RAW_RETENTION_DAYS ?? '30';
+  const raw = env.TURSO_PRICE_RAW_RETENTION_DAYS ?? '7';
   if (!/^\d+$/.test(raw)) throw new Error('Invalid TURSO_PRICE_RAW_RETENTION_DAYS');
   const rawRetentionDays = Number(raw);
   if (!Number.isSafeInteger(rawRetentionDays) || rawRetentionDays < 1 || rawRetentionDays > 3_650) {
@@ -117,23 +118,20 @@ export function readTursoPriceRecordsFallbackOnMiss(
 }
 
 /**
- * Raw slots stay for the full raw-retention window so quarantined or
- * unacknowledged slots can still be replayed. ACKed payloads are only needed
- * until the projector has consumed them, so their compact summary can replace
- * the 83 KB body earlier. Defaults to the raw window to preserve today's
- * behaviour; setting it to 7 caps payload storage at roughly 7 days.
+ * Raw event rows and ACKed canonical slot payloads have independent retention
+ * windows. Unacknowledged payloads remain available for replay; ACKed payloads
+ * keep their current 30-day recovery window by default before compaction.
  */
 export function readTursoPricePayloadCompactionPolicy(
-  env: NodeJS.ProcessEnv = process.env,
-  retention: TursoPriceRetentionPolicy = readTursoPriceRetentionPolicy(env)
+  env: NodeJS.ProcessEnv = process.env
 ): TursoPricePayloadCompactionPolicy {
-  const raw = env.TURSO_PRICE_ACKED_PAYLOAD_RETENTION_DAYS ?? String(retention.rawRetentionDays);
+  const raw = env.TURSO_PRICE_ACKED_PAYLOAD_RETENTION_DAYS ?? '30';
   if (!/^\d+$/.test(raw)) throw new Error('Invalid TURSO_PRICE_ACKED_PAYLOAD_RETENTION_DAYS');
   const ackedPayloadRetentionDays = Number(raw);
   if (
     !Number.isSafeInteger(ackedPayloadRetentionDays) ||
     ackedPayloadRetentionDays < 1 ||
-    ackedPayloadRetentionDays > retention.rawRetentionDays
+    ackedPayloadRetentionDays > 3_650
   ) {
     throw new Error('Invalid TURSO_PRICE_ACKED_PAYLOAD_RETENTION_DAYS');
   }

@@ -446,8 +446,10 @@ describe('Turso price-slot repository', () => {
   });
 
   it('prunes only expired raw events while preserving slot audit payloads and latest prices', async () => {
-    const previous = process.env.TURSO_PRICE_RAW_RETENTION_DAYS;
+    const previousRawRetention = process.env.TURSO_PRICE_RAW_RETENTION_DAYS;
+    const previousAckedPayloadRetention = process.env.TURSO_PRICE_ACKED_PAYLOAD_RETENTION_DAYS;
     process.env.TURSO_PRICE_RAW_RETENTION_DAYS = '1';
+    process.env.TURSO_PRICE_ACKED_PAYLOAD_RETENTION_DAYS = '1';
     try {
       const first = await captureTursoPriceSlot(client, [input({ snapshotHourMs: 0 })], 0, 1);
       const latest = await captureTursoPriceSlot(
@@ -476,8 +478,13 @@ describe('Turso price-slot repository', () => {
         canonical_payload: '{"slotMs":0,"inputs":[]}',
       });
     } finally {
-      if (previous === undefined) delete process.env.TURSO_PRICE_RAW_RETENTION_DAYS;
-      else process.env.TURSO_PRICE_RAW_RETENTION_DAYS = previous;
+      if (previousRawRetention === undefined) delete process.env.TURSO_PRICE_RAW_RETENTION_DAYS;
+      else process.env.TURSO_PRICE_RAW_RETENTION_DAYS = previousRawRetention;
+      if (previousAckedPayloadRetention === undefined) {
+        delete process.env.TURSO_PRICE_ACKED_PAYLOAD_RETENTION_DAYS;
+      } else {
+        process.env.TURSO_PRICE_ACKED_PAYLOAD_RETENTION_DAYS = previousAckedPayloadRetention;
+      }
     }
   });
 
