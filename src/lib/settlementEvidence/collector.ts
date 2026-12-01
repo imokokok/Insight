@@ -126,7 +126,9 @@ export async function refreshWatchList(options: CollectSettlementEvidenceOptions
       persisted: liveRows.length,
     });
   }
-  return upsertWatchMarkets(liveRows, options.onWriteMetrics);
+  return options.onWriteMetrics
+    ? upsertWatchMarkets(liveRows, options.onWriteMetrics)
+    : upsertWatchMarkets(liveRows);
 }
 
 /**
