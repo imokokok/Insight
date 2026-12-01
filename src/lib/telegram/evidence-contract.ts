@@ -368,7 +368,7 @@ function dexObservations(assessment: JsonRecord, retrievedAt: string): Observati
       typeof scope.venue === 'string' ? scope.venue : 'unknown-dex',
       retrievedAt,
       {
-        observedAt: validDate(block.timestamp),
+        observedAt: validDate(quote.observedAt) ?? validDate(block.timestamp),
         freshnessSeconds: finiteAge(quote.sourceFreshnessSeconds),
         chain:
           typeof scope.chainId === 'number'
