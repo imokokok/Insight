@@ -368,6 +368,7 @@ describe('Telegram scenario contract', () => {
       'bnb-pancakeswap-v3-usdt-usdc',
       'bnb-pancakeswap-v3-usdt-wbnb',
       'monad-wmon-usdc',
+      'hyperevm-hyperswap-v3-whype-usdc-500',
     ] as const;
     for (const profileId of profiles) {
       expect(
