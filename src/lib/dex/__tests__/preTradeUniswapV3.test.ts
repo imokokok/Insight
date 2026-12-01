@@ -158,6 +158,47 @@ describe('reviewed Uniswap V3 pre-trade evidence', () => {
     });
   });
 
+  it('binds the reviewed HyperSwap WHYPE/USDC pool and exact-input direction', async () => {
+    const result = await getReviewedUniswapV3PreTradeEvidence({
+      chainId: 999,
+      asset: 'WHYPE',
+      destinationAsset: 'USDC',
+      amountIn: '1.25',
+      profileId: 'hyperevm-hyperswap-v3-whype-usdc-500',
+    });
+
+    expect(result).toMatchObject({
+      profile: 'hyperevm-hyperswap-v3-whype-usdc-500',
+      direction: 'token0-to-token1',
+    });
+    expect(mockedSnapshot.mock.calls[0]?.[0]).toMatchObject({
+      id: expect.stringContaining('hyperevm-hyperswap-v3-whype-usdc-500-pretrade-'),
+      chainId: 999,
+      venue: 'hyperswap-v3',
+      market: 'WHYPE/USDC',
+      pool: '0x264A1f3B9EB574a3E7BE869Ac415DC5430dCf571',
+      codeIdentity: {
+        factory: '0xd668a05940a3aa339b641289658f88c6ef124b1cfcdfb4e1e129199a99e3ef08',
+      },
+      quoteAmountsToken0Raw: [1250000000000000000n],
+    });
+  });
+
+  it('quotes the reviewed reverse HyperSwap pool direction in USDC base units', async () => {
+    await getReviewedUniswapV3PreTradeEvidence({
+      chainId: 999,
+      asset: 'USDC',
+      destinationAsset: 'HYPE',
+      amountIn: '1250.5',
+      profileId: 'hyperevm-hyperswap-v3-whype-usdc-500',
+    });
+
+    expect(mockedSnapshot.mock.calls[0]?.[0]).toMatchObject({
+      venue: 'hyperswap-v3',
+      quoteAmountsToken1Raw: [1250500000n],
+    });
+  });
+
   it('quotes the reviewed reverse stable lane USDT→USDC through the PancakeSwap pool', async () => {
     const result = await getReviewedUniswapV3PreTradeEvidence({
       chainId: 8453,

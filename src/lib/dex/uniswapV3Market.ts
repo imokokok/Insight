@@ -13,7 +13,7 @@ export type UniswapV3Hex = `0x${string}`;
  * quoter interfaces.  This is deliberately a protocol label, not an ABI
  * inference: every non-Uniswap deployment still needs its own identity pins.
  */
-export type UniswapV3CompatibleVenue = 'uniswap-v3' | 'pancakeswap-v3';
+export type UniswapV3CompatibleVenue = 'uniswap-v3' | 'pancakeswap-v3' | 'hyperswap-v3';
 
 /**
  * The direction of an exact-input quote inside one reviewed pool. Forward
@@ -212,7 +212,11 @@ export function assertUniswapV3MarketProfile(profile: UniswapV3MarketProfile): v
   if (!profile.id || !profile.market || !isSafePositiveInteger(profile.chainId)) {
     throw new UniswapV3MarketError('Uniswap V3 market profile has invalid identity metadata.');
   }
-  if (profile.venue !== 'uniswap-v3' && profile.venue !== 'pancakeswap-v3') {
+  if (
+    profile.venue !== 'uniswap-v3' &&
+    profile.venue !== 'pancakeswap-v3' &&
+    profile.venue !== 'hyperswap-v3'
+  ) {
     throw new UniswapV3MarketError('Uniswap V3 market profile has an unsupported venue.');
   }
   for (const [label, address] of [
