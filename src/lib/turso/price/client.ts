@@ -120,12 +120,12 @@ export function readTursoPriceRecordsFallbackOnMiss(
 /**
  * Raw event rows and ACKed canonical slot payloads have independent retention
  * windows. Unacknowledged payloads remain available for replay; ACKed payloads
- * keep their current 30-day recovery window by default before compaction.
+ * keep a 7-day recovery window by default before compaction.
  */
 export function readTursoPricePayloadCompactionPolicy(
   env: NodeJS.ProcessEnv = process.env
 ): TursoPricePayloadCompactionPolicy {
-  const raw = env.TURSO_PRICE_ACKED_PAYLOAD_RETENTION_DAYS ?? '30';
+  const raw = env.TURSO_PRICE_ACKED_PAYLOAD_RETENTION_DAYS ?? '7';
   if (!/^\d+$/.test(raw)) throw new Error('Invalid TURSO_PRICE_ACKED_PAYLOAD_RETENTION_DAYS');
   const ackedPayloadRetentionDays = Number(raw);
   if (

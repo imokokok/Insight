@@ -47,9 +47,9 @@ describe('Turso price client configuration', () => {
     );
   });
 
-  it('keeps the ACKed payload compaction window independent at 30 days', () => {
+  it('defaults to a 7-day ACKed payload compaction window and keeps it configurable', () => {
     expect(readTursoPricePayloadCompactionPolicy({})).toEqual({
-      ackedPayloadRetentionDays: 30,
+      ackedPayloadRetentionDays: 7,
     });
     expect(
       readTursoPricePayloadCompactionPolicy({
