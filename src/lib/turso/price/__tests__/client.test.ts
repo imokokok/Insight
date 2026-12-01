@@ -2,6 +2,7 @@ import {
   readTursoPricePayloadCompactionPolicy,
   readTursoPriceRecordsFallbackOnMiss,
   readTursoPriceRecordsMode,
+  readTursoPriceRetentionPolicy,
 } from '../client';
 import { readTursoPriceProjectionMaxLagSeconds } from '../projectionConfig';
 
@@ -28,6 +29,10 @@ describe('Turso price client configuration', () => {
     expect(readTursoPriceRecordsFallbackOnMiss(undefined)).toBe(true);
   });
 
+  it('defaults the high-resolution raw stream to seven days', () => {
+    expect(readTursoPriceRetentionPolicy({})).toEqual({ rawRetentionDays: 7 });
+  });
+
   it('accepts the shadow, turso, and Cloudflare D1 modes', () => {
     expect(readTursoPriceRecordsMode('shadow')).toBe('shadow');
     expect(readTursoPriceRecordsMode('turso')).toBe('turso');
@@ -42,10 +47,16 @@ describe('Turso price client configuration', () => {
     );
   });
 
-  it('keeps the ACKed payload compaction window at the raw retention default', () => {
+  it('keeps the ACKed payload compaction window independent at 30 days', () => {
     expect(readTursoPricePayloadCompactionPolicy({})).toEqual({
       ackedPayloadRetentionDays: 30,
     });
+    expect(
+      readTursoPricePayloadCompactionPolicy({
+        TURSO_PRICE_RAW_RETENTION_DAYS: '7',
+        TURSO_PRICE_ACKED_PAYLOAD_RETENTION_DAYS: '30',
+      })
+    ).toEqual({ ackedPayloadRetentionDays: 30 });
   });
 
   it('accepts a shorter ACKed payload window', () => {
@@ -56,7 +67,7 @@ describe('Turso price client configuration', () => {
     ).toEqual({ ackedPayloadRetentionDays: 7 });
   });
 
-  it.each(['0', '31', 'abc'])('rejects ACKed payload window %s', (value) => {
+  it.each(['0', '3651', 'abc'])('rejects ACKed payload window %s', (value) => {
     expect(() =>
       readTursoPricePayloadCompactionPolicy({ TURSO_PRICE_ACKED_PAYLOAD_RETENTION_DAYS: value })
     ).toThrow('Invalid TURSO_PRICE_ACKED_PAYLOAD_RETENTION_DAYS');

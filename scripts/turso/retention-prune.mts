@@ -8,7 +8,7 @@ import { getTursoOpsClient, readTursoOpsConfig } from '@/lib/turso/ops/client';
  * Already enforced elsewhere (do NOT duplicate here):
  *   - price_snapshots: pruned daily by pruneExpiredTursoPriceEvents
  *     (slotRepository.ts, ledger task_key 'raw-event-retention',
- *     TURSO_PRICE_RAW_RETENTION_DAYS default 30).
+ *     TURSO_PRICE_RAW_RETENTION_DAYS default 7).
  *   - snapshot_slots canonical payloads: compacted once Supabase acknowledges
  *     the projection hand-off. Rows are the projection queue (retry/
  *     quarantine state) and must never be deleted by a batch prune.
