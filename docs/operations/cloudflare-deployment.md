@@ -117,6 +117,10 @@ Required GitHub `Production` environment configuration:
 - `SUPABASE_ARCHIVE_SERVICE_ROLE_KEY` secret: server-only access to the dedicated
   snapshot archive project. The archive project URL is public configuration and
   is pinned in `cloudflare.config.ts`.
+- `NEON_SETTLEMENT_READ_ENABLED` variable: defaults to `false`; set to `true` only
+  after the three settlement tables are copied and verified. The production
+  release passes it as a Worker Var; setting it back to `false` and releasing
+  routes settlement reads to Turso again.
 - Optional `CLOUDFLARE_WORKER_NAME` variable; default is `insight-web`.
 
 The release job passes the GitHub `Production` secrets through an explicit
