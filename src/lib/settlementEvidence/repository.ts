@@ -71,28 +71,89 @@ function mapWatchRow(row: RawWatchRow): SettlementMarketWatchRow {
 
 type SettlementWriteStatement = { sql: string; args: (string | number | null)[] };
 
-/**
- * Best-effort write to Neon. Returns true when Neon handled the statements
- * (single write path). When Neon is unconfigured or the write throws, the
- * caller falls back to Turso so a Neon outage never drops a settlement row.
- */
-async function tryNeonSettlementWrite(statements: SettlementWriteStatement[]): Promise<boolean> {
-  const neonSql = getNeonSettlementSql();
-  if (!neonSql) return false;
-  if (statements.length === 0) return true;
+export type SettlementWriteBackend = 'neon' | 'turso';
+export type SettlementWriteFallbackReason =
+  | 'neon_unconfigured'
+  | 'neon_configuration_error'
+  | 'neon_write_error'
+  | null;
+
+export interface SettlementWriteMetric {
+  writer: 'market_watch' | 'window_candles' | 'evidence_packs';
+  backend: SettlementWriteBackend;
+  fallback: boolean;
+  fallbackReason: SettlementWriteFallbackReason;
+  requestedRows: number;
+  elapsedMs: number;
+  success: boolean;
+}
+
+export type SettlementWriteObserver = (metric: SettlementWriteMetric) => void;
+
+async function writeSettlementStatements(
+  writer: SettlementWriteMetric['writer'],
+  statements: SettlementWriteStatement[],
+  writeTurso: () => Promise<void>,
+  observer?: SettlementWriteObserver
+): Promise<void> {
+  if (statements.length === 0) return;
+  const startedAtMs = Date.now();
+  let backend: SettlementWriteBackend = 'turso';
+  let fallbackReason: SettlementWriteFallbackReason = null;
+  let success = false;
+
   try {
-    // Submit the entire batch as one HTTP transaction instead of one request
-    // per row, and give the Turso fallback a clean all-or-nothing boundary if
-    // Neon rejects the batch.
-    await neonSql.transaction(
-      statements.map((statement) => neonSql.query(toPgPlaceholders(statement.sql), statement.args))
-    );
-    return true;
-  } catch (error) {
-    logger.warn('Neon settlement write failed; falling back to Turso', {
-      error: error instanceof Error ? error.message : String(error),
-    });
-    return false;
+    let neonSql: ReturnType<typeof getNeonSettlementSql> = null;
+    try {
+      neonSql = getNeonSettlementSql();
+    } catch (error) {
+      fallbackReason = 'neon_configuration_error';
+      logger.warn('Neon settlement configuration failed; falling back to Turso', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+
+    if (neonSql) {
+      try {
+        // Keep one HTTP transaction per logical writer batch.
+        await neonSql.transaction(
+          statements.map((statement) =>
+            neonSql.query(toPgPlaceholders(statement.sql), statement.args)
+          )
+        );
+        backend = 'neon';
+      } catch (error) {
+        fallbackReason = 'neon_write_error';
+        logger.warn('Neon settlement write failed; falling back to Turso', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    } else if (fallbackReason === null) {
+      fallbackReason = 'neon_unconfigured';
+    }
+
+    if (backend === 'turso') await writeTurso();
+    success = true;
+  } finally {
+    if (observer) {
+      try {
+        observer({
+          writer,
+          backend,
+          fallback:
+            fallbackReason === 'neon_configuration_error' || fallbackReason === 'neon_write_error',
+          fallbackReason,
+          requestedRows: statements.length,
+          elapsedMs: Math.max(0, Date.now() - startedAtMs),
+          success,
+        });
+      } catch (error) {
+        logger.warn('Settlement write metrics observer failed', {
+          writer,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
   }
 }
 
@@ -123,7 +184,10 @@ export async function ensureSettlementEvidenceSchema(): Promise<void> {
   await ensureTursoPriceSchema(client);
 }
 
-export async function upsertWatchMarkets(rows: SettlementMarketWatchRow[]): Promise<number> {
+export async function upsertWatchMarkets(
+  rows: SettlementMarketWatchRow[],
+  onWriteMetrics?: SettlementWriteObserver
+): Promise<number> {
   if (rows.length === 0) return 0;
   // first_seen_ms is preserved across updates by referencing the existing row.
   const statements: SettlementWriteStatement[] = rows.map((row) => ({
@@ -162,10 +226,16 @@ export async function upsertWatchMarkets(rows: SettlementMarketWatchRow[]): Prom
       row.updatedAtMs,
     ],
   }));
-  if (await tryNeonSettlementWrite(statements)) return rows.length;
-  const client = getTursoPriceClient();
-  await ensureTursoPriceSchema(client);
-  await client.batch(statements, 'write');
+  await writeSettlementStatements(
+    'market_watch',
+    statements,
+    async () => {
+      const client = getTursoPriceClient();
+      await ensureTursoPriceSchema(client);
+      await client.batch(statements, 'write');
+    },
+    onWriteMetrics
+  );
   return rows.length;
 }
 
@@ -197,6 +267,7 @@ export interface UpsertCandlesInput {
   meta: SettlementCandleMeta;
   candles: SettlementCandle[];
   nowMs: number;
+  onWriteMetrics?: SettlementWriteObserver;
 }
 
 export async function upsertSettlementCandles({
@@ -204,6 +275,7 @@ export async function upsertSettlementCandles({
   meta,
   candles,
   nowMs,
+  onWriteMetrics,
 }: UpsertCandlesInput): Promise<number> {
   if (candles.length === 0) return 0;
   const statements: SettlementWriteStatement[] = candles.map((candle) => ({
@@ -228,10 +300,16 @@ export async function upsertSettlementCandles({
       nowMs,
     ],
   }));
-  if (await tryNeonSettlementWrite(statements)) return statements.length;
-  const client = getTursoPriceClient();
-  await ensureTursoPriceSchema(client);
-  await client.batch(statements, 'write');
+  await writeSettlementStatements(
+    'window_candles',
+    statements,
+    async () => {
+      const client = getTursoPriceClient();
+      await ensureTursoPriceSchema(client);
+      await client.batch(statements, 'write');
+    },
+    onWriteMetrics
+  );
   return statements.length;
 }
 
@@ -336,12 +414,14 @@ export interface PersistEvidencePackInput {
   pack: SettlementEvidencePack;
   grade: SettlementEvidenceGrade;
   nowMs: number;
+  onWriteMetrics?: SettlementWriteObserver;
 }
 
 export async function upsertEvidencePack({
   pack,
   grade,
   nowMs,
+  onWriteMetrics,
 }: PersistEvidencePackInput): Promise<void> {
   const statement: SettlementWriteStatement = {
     sql: `INSERT INTO settlement_evidence_packs (
@@ -369,10 +449,16 @@ export async function upsertEvidencePack({
       nowMs,
     ],
   };
-  if (await tryNeonSettlementWrite([statement])) return;
-  const client = getTursoPriceClient();
-  await ensureTursoPriceSchema(client);
-  await client.execute(statement);
+  await writeSettlementStatements(
+    'evidence_packs',
+    [statement],
+    async () => {
+      const client = getTursoPriceClient();
+      await ensureTursoPriceSchema(client);
+      await client.execute(statement);
+    },
+    onWriteMetrics
+  );
 }
 
 function mapStoredPack(row: Record<string, unknown>): SettlementEvidencePack & {

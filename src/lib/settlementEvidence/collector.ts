@@ -37,6 +37,7 @@ import {
   upsertEvidencePack,
   upsertSettlementCandles,
   upsertWatchMarkets,
+  type SettlementWriteObserver,
 } from './repository';
 import { signSettlementEvidence } from './signing';
 
@@ -69,6 +70,7 @@ export interface CollectSettlementEvidenceOptions {
   lookbackMs?: number;
   gammaBaseUrl?: string;
   attester?: AttesterAccount | null;
+  onWriteMetrics?: SettlementWriteObserver;
 }
 
 export interface CollectSettlementEvidenceResult {
@@ -124,7 +126,7 @@ export async function refreshWatchList(options: CollectSettlementEvidenceOptions
       persisted: liveRows.length,
     });
   }
-  return upsertWatchMarkets(liveRows);
+  return upsertWatchMarkets(liveRows, options.onWriteMetrics);
 }
 
 /**
@@ -176,6 +178,7 @@ export async function collectWindowCandles(
       meta,
       candles: result.candles,
       nowMs,
+      onWriteMetrics: options.onWriteMetrics,
     });
     if (upserted > 0) candleMarkets += 1;
     candlesUpserted += upserted;
@@ -219,7 +222,12 @@ async function gradeAndPersistWatchRow(
   );
   const signedPack = attestation ? { ...pack, attestation } : pack;
 
-  await upsertEvidencePack({ pack: signedPack, grade: payload.grade, nowMs });
+  await upsertEvidencePack({
+    pack: signedPack,
+    grade: payload.grade,
+    nowMs,
+    onWriteMetrics: options.onWriteMetrics,
+  });
   logGradedEvidence(payload);
   return { pack: signedPack, payload, signed: attestation !== null };
 }

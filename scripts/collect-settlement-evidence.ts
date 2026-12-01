@@ -18,6 +18,7 @@
  */
 import { getAttesterAccount } from '@/lib/attestations/attesterAccount';
 import { collectSettlementEvidence } from '@/lib/settlementEvidence/collector';
+import type { SettlementWriteMetric } from '@/lib/settlementEvidence/repository';
 
 async function main(): Promise<void> {
   const startedAt = Date.now();
@@ -30,10 +31,56 @@ async function main(): Promise<void> {
     );
   }
 
-  const result = await collectSettlementEvidence({
-    gammaBaseUrl: process.env.POLYMARKET_GAMMA_BASE_URL?.trim() || undefined,
-    attester,
-  });
+  const writeMetrics: SettlementWriteMetric[] = [];
+  let result: Awaited<ReturnType<typeof collectSettlementEvidence>>;
+  try {
+    result = await collectSettlementEvidence({
+      gammaBaseUrl: process.env.POLYMARKET_GAMMA_BASE_URL?.trim() || undefined,
+      attester,
+      onWriteMetrics: (metric) => writeMetrics.push(metric),
+    });
+  } finally {
+    const writeMetricGroups = new Map<
+      string,
+      {
+        writer: SettlementWriteMetric['writer'];
+        backend: SettlementWriteMetric['backend'];
+        fallback: boolean;
+        fallbackReason: SettlementWriteMetric['fallbackReason'];
+        batches: number;
+        requestedRows: number;
+        elapsedMs: number;
+        failedBatches: number;
+      }
+    >();
+    for (const metric of writeMetrics) {
+      const key = [
+        metric.writer,
+        metric.backend,
+        metric.fallback ? 'fallback' : 'primary',
+        metric.fallbackReason ?? 'none',
+      ].join(':');
+      const current = writeMetricGroups.get(key) ?? {
+        writer: metric.writer,
+        backend: metric.backend,
+        fallback: metric.fallback,
+        fallbackReason: metric.fallbackReason,
+        batches: 0,
+        requestedRows: 0,
+        elapsedMs: 0,
+        failedBatches: 0,
+      };
+      current.batches += 1;
+      current.requestedRows += metric.requestedRows;
+      current.elapsedMs += metric.elapsedMs;
+      if (!metric.success) current.failedBatches += 1;
+      writeMetricGroups.set(key, current);
+    }
+    console.log(
+      '[collect-settlement-evidence] writerMetrics=' +
+        JSON.stringify([...writeMetricGroups.values()])
+    );
+  }
 
   console.log(
     `[collect-settlement-evidence] watchUpserted=${result.watchUpserted} ` +
