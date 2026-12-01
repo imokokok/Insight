@@ -45,7 +45,7 @@ env:
   TURSO_PRICE_RAW_RETENTION_DAYS: ${{ vars.TURSO_PRICE_RAW_RETENTION_DAYS || '7' }}
   # Compacts ACKed slot payloads only; hash, digest and summary stay as audit
   # evidence, and raw rows follow TURSO_PRICE_RAW_RETENTION_DAYS independently.
-  TURSO_PRICE_ACKED_PAYLOAD_RETENTION_DAYS: ${{ vars.TURSO_PRICE_ACKED_PAYLOAD_RETENTION_DAYS || '30' }}
+  TURSO_PRICE_ACKED_PAYLOAD_RETENTION_DAYS: ${{ vars.TURSO_PRICE_ACKED_PAYLOAD_RETENTION_DAYS || '7' }}
 
 jobs:
   project:
