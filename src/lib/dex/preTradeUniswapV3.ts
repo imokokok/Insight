@@ -1,4 +1,5 @@
 import { baseUniswapV3WethUsdcProfile, baseUniswapV3WethUsdc500Profile } from './baseUniswapV3';
+import { hyperSwapV3WhypeUsdcProfile } from './hyperswapV3';
 import { monadUniswapV3WmonUsdcProfile } from './monadUniswapV3';
 import { reviewedPancakeSwapV3Profile } from './pancakeSwapV3';
 import {
@@ -21,7 +22,8 @@ export type ReviewedUniswapV3PreTradeProfile =
   | 'base-uniswap-v3-weth-usdc-500'
   | 'base-pancakeswap-v3-usdc-usdt'
   | 'bnb-pancakeswap-v3-usdt-usdc'
-  | 'bnb-pancakeswap-v3-usdt-wbnb';
+  | 'bnb-pancakeswap-v3-usdt-wbnb'
+  | 'hyperevm-hyperswap-v3-whype-usdc-500';
 
 /**
  * Explicit pool selection for the Base WETH→USDC route, which now has two
@@ -37,7 +39,7 @@ export interface ReviewedUniswapV3PreTradeRequest {
   asset: string;
   destinationAsset: string | undefined;
   /** Optional explicit reviewed pool identity for routes with multiple pools. */
-  profileId?: ReviewedBaseWethUsdcProfileId;
+  profileId?: ReviewedBaseWethUsdcProfileId | 'hyperevm-hyperswap-v3-whype-usdc-500';
   /** Exact input amount in human-readable decimal units of the input token. */
   amountIn: string;
 }
@@ -72,6 +74,30 @@ interface SelectedProfile {
 function selectProfile(request: ReviewedUniswapV3PreTradeRequest): SelectedProfile | null {
   const asset = normalizedV3Symbol(request.asset);
   const destination = normalizedV3Symbol(request.destinationAsset);
+  if (
+    request.chainId === 999 &&
+    (asset === 'HYPE' || asset === 'WHYPE') &&
+    destination === 'USDC' &&
+    request.profileId === 'hyperevm-hyperswap-v3-whype-usdc-500'
+  ) {
+    return {
+      profile: 'hyperevm-hyperswap-v3-whype-usdc-500',
+      definition: hyperSwapV3WhypeUsdcProfile(),
+      direction: 'token0-to-token1',
+    };
+  }
+  if (
+    request.chainId === 999 &&
+    asset === 'USDC' &&
+    (destination === 'HYPE' || destination === 'WHYPE') &&
+    request.profileId === 'hyperevm-hyperswap-v3-whype-usdc-500'
+  ) {
+    return {
+      profile: 'hyperevm-hyperswap-v3-whype-usdc-500',
+      definition: hyperSwapV3WhypeUsdcProfile(),
+      direction: 'token1-to-token0',
+    };
+  }
   if (request.chainId === 143 && (asset === 'MON' || asset === 'WMON') && destination === 'USDC') {
     return {
       profile: 'monad-wmon-usdc',

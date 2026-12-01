@@ -196,8 +196,9 @@ export interface DecisionInputAssessment {
         | 'base-uniswap-v3-weth-usdc-500'
         | 'base-pancakeswap-v3-usdc-usdt'
         | 'bnb-pancakeswap-v3-usdt-usdc'
-        | 'bnb-pancakeswap-v3-usdt-wbnb';
-      venue: 'uniswap-v3' | 'pancakeswap-v3';
+        | 'bnb-pancakeswap-v3-usdt-wbnb'
+        | 'hyperevm-hyperswap-v3-whype-usdc-500';
+      venue: 'uniswap-v3' | 'pancakeswap-v3' | 'hyperswap-v3';
       market: string;
       /** Direction of the reviewed quote inside the pinned pool. */
       direction: 'token0-to-token1' | 'token1-to-token0';
@@ -574,8 +575,9 @@ export const DecisionInputAssessmentSchema = z
               'base-weth-usdc',
               'base-uniswap-v3-weth-usdc-500',
               'base-pancakeswap-v3-usdc-usdt',
+              'hyperevm-hyperswap-v3-whype-usdc-500',
             ]),
-            venue: z.enum(['uniswap-v3', 'pancakeswap-v3']),
+            venue: z.enum(['uniswap-v3', 'pancakeswap-v3', 'hyperswap-v3']),
             market: z.string().min(1).max(80),
             direction: z.enum(['token0-to-token1', 'token1-to-token0']),
             sourceFreshnessSeconds: FiniteNonnegativeNumberSchema,

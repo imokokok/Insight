@@ -266,6 +266,7 @@ const dex = z
       'bnb-pancakeswap-v3-usdt-usdc',
       'bnb-pancakeswap-v3-usdt-wbnb',
       'monad-wmon-usdc',
+      'hyperevm-hyperswap-v3-whype-usdc-500',
       'solana-jupiter-sol-usdc',
     ]),
     direction: z.enum(['token0-to-token1', 'token1-to-token0']),
@@ -306,17 +307,23 @@ function dexRoute(
   forward: boolean
 ) {
   const aerodrome = profileId.startsWith('base-aerodrome-slipstream-');
-  const [asset, destinationAsset, chainId] = profileId.includes('weth-usdc')
-    ? [forward ? 'WETH' : 'USDC', forward ? 'USDC' : 'WETH', 8453]
-    : profileId === 'bnb-pancakeswap-v3-usdt-usdc'
-      ? [forward ? 'USDT' : 'USDC', forward ? 'USDC' : 'USDT', 56]
-      : profileId.includes('usdc-usdt')
-        ? [forward ? 'USDC' : 'USDT', forward ? 'USDT' : 'USDC', 8453]
-        : profileId.includes('usdt-wbnb')
-          ? [forward ? 'USDT' : 'WBNB', forward ? 'WBNB' : 'USDT', 56]
-          : [forward ? 'WMON' : 'USDC', forward ? 'USDC' : 'WMON', 143];
+  const [asset, destinationAsset, chainId] = profileId.includes('whype-usdc')
+    ? [forward ? 'WHYPE' : 'USDC', forward ? 'USDC' : 'WHYPE', 999]
+    : profileId.includes('weth-usdc')
+      ? [forward ? 'WETH' : 'USDC', forward ? 'USDC' : 'WETH', 8453]
+      : profileId === 'bnb-pancakeswap-v3-usdt-usdc'
+        ? [forward ? 'USDT' : 'USDC', forward ? 'USDC' : 'USDT', 56]
+        : profileId.includes('usdc-usdt')
+          ? [forward ? 'USDC' : 'USDT', forward ? 'USDT' : 'USDC', 8453]
+          : profileId.includes('usdt-wbnb')
+            ? [forward ? 'USDT' : 'WBNB', forward ? 'WBNB' : 'USDT', 56]
+            : [forward ? 'WMON' : 'USDC', forward ? 'USDC' : 'WMON', 143];
   return {
-    venue: aerodrome ? ('aerodrome-slipstream' as const) : ('uniswap-v3-compatible' as const),
+    venue: aerodrome
+      ? ('aerodrome-slipstream' as const)
+      : profileId.includes('hyperswap')
+        ? ('hyperswap-v3' as const)
+        : ('uniswap-v3-compatible' as const),
     asset,
     destinationAsset,
     chainId,
@@ -772,8 +779,9 @@ export async function createTelegramScenarioAssessment(raw: unknown) {
                 asset: route.asset,
                 destinationAsset: route.destinationAsset,
                 amountIn: request.input.amountIn,
-                ...(profile === 'base-uniswap-v3-weth-usdc-500'
-                  ? { profileId: 'base-uniswap-v3-weth-usdc-500' as const }
+                ...(profile === 'base-uniswap-v3-weth-usdc-500' ||
+                profile === 'hyperevm-hyperswap-v3-whype-usdc-500'
+                  ? { profileId: profile }
                   : {}),
               },
               { signal: AbortSignal.timeout(15_000) }
