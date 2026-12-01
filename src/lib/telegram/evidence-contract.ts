@@ -216,6 +216,8 @@ function inputSources(
     { path: '/input/profileId', kind: 'reviewed_configuration' },
     { path: '/input/direction', kind: 'user_declared' },
     { path: '/input/amountIn', kind: 'user_declared' },
+    { path: '/input/maxSlippageBps', kind: 'user_declared' },
+    { path: '/input/deadlineUnixSeconds', kind: 'user_declared' },
   ];
 }
 
@@ -325,9 +327,18 @@ function perpetualObservations(assessment: JsonRecord, retrievedAt: string): Obs
   ];
   if (isRecord(assessment.accountRead)) {
     observations.push(
-      sourceRow('account_state', 'hyperliquid-info-api', retrievedAt, {
-        status: assessment.accountRead.status === 'observed' ? 'observed' : 'unavailable',
-      })
+      sourceRow(
+        'account_state',
+        typeof assessment.accountRead.provider === 'string'
+          ? assessment.accountRead.provider
+          : scope.protocolId === 'hyperliquid-perps-mainnet'
+            ? 'hyperliquid-info-api'
+            : 'venue-public-account-api',
+        retrievedAt,
+        {
+          status: assessment.accountRead.status === 'observed' ? 'observed' : 'unavailable',
+        }
+      )
     );
   }
   const liquidity = isRecord(assessment.liquidity) ? assessment.liquidity : null;

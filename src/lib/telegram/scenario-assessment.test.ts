@@ -41,6 +41,8 @@ describe('Telegram read-only scenario contract', () => {
         profileId: 'base-aerodrome-slipstream-weth-usdc-cl100',
         direction: 'token0-to-token1',
         amountIn: '0.01',
+        maxSlippageBps: 50,
+        deadlineUnixSeconds: Math.floor(Date.now() / 1_000) + 600,
       },
     };
     expect(TelegramScenarioInputSchema.safeParse(valid).success).toBe(true);
@@ -55,7 +57,7 @@ describe('Telegram read-only scenario contract', () => {
         ...valid,
         input: {
           ...valid.input,
-          maxSlippageBps: 50,
+          maxSlippageBps: 1_001,
         },
       }).success
     ).toBe(false);
