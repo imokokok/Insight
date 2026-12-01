@@ -12,11 +12,10 @@
 
 import { getAllSupportedSymbols } from '@/lib/oracles/constants/supportedSymbols';
 
-const mockGetOracleFeedsWithStatus = jest.fn();
-const mockQueries = { getOracleFeedsWithStatus: mockGetOracleFeedsWithStatus };
+const mockGetAllActiveFeedRowsWithStatus = jest.fn();
 
-jest.mock('@/lib/supabase/server', () => ({
-  getAdminQueries: () => mockQueries,
+jest.mock('@/lib/oracles/utils/dynamicFeedResolver', () => ({
+  getAllActiveFeedRowsWithStatus: () => mockGetAllActiveFeedRowsWithStatus(),
 }));
 
 type FeedRow = {
@@ -45,7 +44,7 @@ beforeEach(() => {
 });
 
 it('builds the catalog from active feeds on a successful read', async () => {
-  mockGetOracleFeedsWithStatus.mockResolvedValue({
+  mockGetAllActiveFeedRowsWithStatus.mockResolvedValue({
     feeds: [
       activeFeed(),
       activeFeed({ provider: 'pyth', symbol: 'ETH' }),
@@ -68,7 +67,7 @@ it('builds the catalog from active feeds on a successful read', async () => {
 });
 
 it('falls back to the reviewed symbol list when the registry read reports an error', async () => {
-  mockGetOracleFeedsWithStatus.mockResolvedValue({ feeds: [], errored: true });
+  mockGetAllActiveFeedRowsWithStatus.mockResolvedValue({ feeds: [], errored: true });
 
   const load = await loadFreshModule();
   const data = await load();
@@ -80,7 +79,7 @@ it('falls back to the reviewed symbol list when the registry read reports an err
 it('falls back to the reviewed symbol list when the registry read succeeds but is empty', async () => {
   // A successful read of zero rows is never a legitimate production state:
   // treating it as success would cache an empty catalog for the full TTL.
-  mockGetOracleFeedsWithStatus.mockResolvedValue({ feeds: [], errored: false });
+  mockGetAllActiveFeedRowsWithStatus.mockResolvedValue({ feeds: [], errored: false });
 
   const load = await loadFreshModule();
   const data = await load();
@@ -90,8 +89,8 @@ it('falls back to the reviewed symbol list when the registry read succeeds but i
 });
 
 it('does not cache the fallback: a later successful read rebuilds the catalog', async () => {
-  mockGetOracleFeedsWithStatus.mockResolvedValueOnce({ feeds: [], errored: true });
-  mockGetOracleFeedsWithStatus.mockResolvedValueOnce({
+  mockGetAllActiveFeedRowsWithStatus.mockResolvedValueOnce({ feeds: [], errored: true });
+  mockGetAllActiveFeedRowsWithStatus.mockResolvedValueOnce({
     feeds: [activeFeed()],
     errored: false,
   });
@@ -103,5 +102,5 @@ it('does not cache the fallback: a later successful read rebuilds the catalog', 
 
   const recoveredData = await load();
   expect(recoveredData.symbols).toEqual(['BTC']);
-  expect(mockGetOracleFeedsWithStatus).toHaveBeenCalledTimes(2);
+  expect(mockGetAllActiveFeedRowsWithStatus).toHaveBeenCalledTimes(2);
 });
