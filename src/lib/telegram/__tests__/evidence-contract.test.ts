@@ -46,7 +46,13 @@ describe('Telegram assessment evidence contract', () => {
       },
       {
         scenario: 'dex_swap' as const,
-        input: { profileId: 'base-weth-usdc', direction: 'token0-to-token1', amountIn: '1' },
+        input: {
+          profileId: 'base-weth-usdc',
+          direction: 'token0-to-token1',
+          amountIn: '1',
+          maxSlippageBps: 50,
+          deadlineUnixSeconds: 1_800_000_000,
+        },
         assessment: { market: { profileId: 'base-weth-usdc' }, scope: { chainId: 8453 } },
       },
     ];

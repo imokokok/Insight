@@ -1,6 +1,98 @@
-import { TelegramScenarioInputSchema } from '../scenario-assessment';
+import { readAsterAccount, TelegramScenarioInputSchema } from '../scenario-assessment';
 
 describe('Telegram scenario contract', () => {
+  it('reads only Aster perpetual positions from its public JSON-RPC response', async () => {
+    const address = `0x${'1'.repeat(40)}`;
+    const originalFetch = globalThis.fetch;
+    const payload = JSON.stringify({
+      jsonrpc: '2.0',
+      result: {
+        address,
+        perpAssets: [{ asset: 'USDT', walletBalance: '1000' }],
+        positions: [
+          {
+            tradingProduct: 'perps',
+            positions: [
+              {
+                symbol: 'BTCUSDT',
+                positionAmount: '0.02',
+                notionalValue: '1200',
+                unrealizedProfit: '12',
+              },
+            ],
+          },
+          {
+            tradingProduct: 'spot',
+            positions: [
+              {
+                symbol: 'BTCUSDT',
+                positionAmount: '1',
+                notionalValue: '60000',
+                unrealizedProfit: '0',
+              },
+            ],
+          },
+        ],
+      },
+      id: 1,
+    });
+    let bodyRead = false;
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      headers: new Headers({
+        'content-length': String(new TextEncoder().encode(payload).byteLength),
+      }),
+      body: {
+        getReader: () => ({
+          read: async () => {
+            if (bodyRead) return { done: true, value: undefined };
+            bodyRead = true;
+            return { done: false, value: new TextEncoder().encode(payload) };
+          },
+          cancel: async () => undefined,
+        }),
+      },
+    } as unknown as Response);
+    Object.defineProperty(globalThis, 'fetch', {
+      configurable: true,
+      writable: true,
+      value: fetchMock,
+    });
+    try {
+      const account = await readAsterAccount(address);
+      expect(account).toMatchObject({
+        status: 'observed',
+        provider: 'aster-public-info-rpc',
+        openPositionCount: 1,
+      });
+      expect(account.positions).toEqual([
+        expect.objectContaining({
+          asset: 'BTCUSDT',
+          size: 0.02,
+          positionValueUsd: 1200,
+          unrealizedPnlUsd: 12,
+        }),
+      ]);
+      const requestBody = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+      expect(requestBody).toMatchObject({
+        jsonrpc: '2.0',
+        method: 'aster_getBalance',
+        params: [address, 'latest'],
+      });
+      expect(JSON.stringify(account)).not.toContain(address);
+    } finally {
+      if (originalFetch) {
+        Object.defineProperty(globalThis, 'fetch', {
+          configurable: true,
+          writable: true,
+          value: originalFetch,
+        });
+      } else {
+        delete (globalThis as { fetch?: typeof fetch }).fetch;
+      }
+    }
+  });
+
   it('accepts declared Base Aave what-if values', () => {
     expect(
       TelegramScenarioInputSchema.safeParse({
@@ -202,6 +294,8 @@ describe('Telegram scenario contract', () => {
         profileId: 'base-aerodrome-slipstream-weth-usdc-cl100',
         direction: 'token0-to-token1',
         amountIn: '0.01',
+        maxSlippageBps: 50,
+        deadlineUnixSeconds: Math.floor(Date.now() / 1_000) + 600,
       },
     };
     expect(TelegramScenarioInputSchema.safeParse(valid).success).toBe(true);
@@ -219,7 +313,7 @@ describe('Telegram scenario contract', () => {
         ...valid,
         input: {
           ...valid.input,
-          maxSlippageBps: 50,
+          maxSlippageBps: 1_001,
         },
       }).success
     ).toBe(false);
@@ -249,7 +343,13 @@ describe('Telegram scenario contract', () => {
       expect(
         TelegramScenarioInputSchema.safeParse({
           scenario: 'dex_swap',
-          input: { profileId, direction: 'token1-to-token0', amountIn: '0.01' },
+          input: {
+            profileId,
+            direction: 'token1-to-token0',
+            amountIn: '0.01',
+            maxSlippageBps: 50,
+            deadlineUnixSeconds: Math.floor(Date.now() / 1_000) + 600,
+          },
         }).success
       ).toBe(true);
     }

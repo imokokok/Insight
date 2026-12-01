@@ -62,6 +62,16 @@ const TELEGRAM_LENDING_PROTOCOL_IDS = [
 ] as const;
 const BASE_LENDING_PROTOCOLS = new Set(BaseLendingProtocolIdSchema.options);
 const MONAD_LENDING_PROTOCOLS = new Set(MonadLendingProtocolIdSchema.options);
+const TELEGRAM_PUBLIC_POSITION_READ_PROTOCOLS = new Set([
+  'aave-v3-base',
+  'aave-v3-polygon',
+  'aave-v3-arbitrum',
+  'compound-v3-base',
+  'compound-v3-arbitrum',
+  'morpho-blue-base',
+  'venus-core-bnb',
+]);
+const POSITION_IMPORT_PROTOCOL_ID: Record<string, string> = { 'venus-core-bnb': 'venus-bnb-chain' };
 function expectedLendingChainId(protocolId: (typeof TELEGRAM_LENDING_PROTOCOL_IDS)[number]) {
   if (BASE_LENDING_PROTOCOLS.has(protocolId as never)) return 8453;
   if (MONAD_LENDING_PROTOCOLS.has(protocolId as never)) return MONAD_CHAIN_ID;
@@ -131,6 +141,14 @@ const lending = z
         code: 'custom',
         path: ['chainId'],
         message: 'A chain ID is required outside Base',
+      });
+    }
+    if (input.accountAddress && !TELEGRAM_PUBLIC_POSITION_READ_PROTOCOLS.has(input.protocolId)) {
+      context.addIssue({
+        code: 'custom',
+        path: ['accountAddress'],
+        message:
+          'This Telegram route has no configured public position importer for the selected deployment',
       });
     }
     if (
@@ -204,11 +222,14 @@ const perps = z
   })
   .strict()
   .superRefine((input, context) => {
-    if (input.accountAddress && input.protocolId !== 'hyperliquid-perps-mainnet') {
+    if (
+      input.accountAddress &&
+      !['hyperliquid-perps-mainnet', BNB_PERP_GUARD_ASTER_PROTOCOL_ID].includes(input.protocolId)
+    ) {
       context.addIssue({
         code: 'custom',
         path: ['accountAddress'],
-        message: 'Public account reads are currently supported only for Hyperliquid',
+        message: 'Public account reads are supported only for Hyperliquid and Aster',
       });
     }
     const supportedAssets: Record<string, readonly string[]> = {
@@ -255,8 +276,20 @@ const dex = z
       .string()
       .regex(/^(?:0\.(?:0*[1-9][0-9]*)|[1-9][0-9]*(?:\.[0-9]+)?)$/)
       .max(32),
+    maxSlippageBps: z.number().int().min(0).max(1_000),
+    deadlineUnixSeconds: z.number().int().positive(),
   })
-  .strict();
+  .strict()
+  .superRefine((input, context) => {
+    const now = Math.floor(Date.now() / 1_000);
+    if (input.deadlineUnixSeconds <= now || input.deadlineUnixSeconds > now + 30 * 60) {
+      context.addIssue({
+        code: 'custom',
+        path: ['deadlineUnixSeconds'],
+        message: 'Deadline must be within the next 30 minutes',
+      });
+    }
+  });
 
 export const TelegramScenarioInputSchema = z.discriminatedUnion('scenario', [
   z.object({ scenario: z.literal('base_lending'), input: lending }).strict(),
@@ -417,6 +450,85 @@ async function readHyperliquidAccount(address: string): Promise<Record<string, u
   }
 }
 
+/** Read only public Aster account state; never send a signed futures REST request. */
+export async function readAsterAccount(address: string): Promise<Record<string, unknown>> {
+  const addressHash = keccak256(toBytes(address.toLowerCase()));
+  const readAt = new Date().toISOString();
+  try {
+    const response = await fetch('https://tapi.asterdex.com/info', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({
+        id: 1,
+        jsonrpc: '2.0',
+        method: 'aster_getBalance',
+        params: [address, 'latest'],
+      }),
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (!response.ok) throw new Error('ASTER_ACCOUNT_HTTP');
+    const payload = await readBoundedJson(response, 128 * 1024);
+    const result =
+      isRecord(payload) && !payload.error && isRecord(payload.result) ? payload.result : null;
+    if (
+      !result ||
+      (typeof result.address === 'string' &&
+        result.address.toLowerCase() !== address.toLowerCase()) ||
+      (result.positions !== undefined && !Array.isArray(result.positions)) ||
+      (Array.isArray(result.positions) && result.positions.length > 1_000)
+    ) {
+      throw new Error('ASTER_ACCOUNT_SHAPE');
+    }
+    const positionGroups = Array.isArray(result.positions) ? result.positions : [];
+    const positions = positionGroups
+      .flatMap((group) => {
+        if (!isRecord(group) || group.tradingProduct !== 'perps') return [];
+        if (!Array.isArray(group.positions) || group.positions.length > 1_000) {
+          throw new Error('ASTER_ACCOUNT_SHAPE');
+        }
+        return group.positions.flatMap((item) => {
+          if (!isRecord(item) || typeof item.symbol !== 'string' || item.symbol.length > 64)
+            return [];
+          const numeric = (value: unknown) =>
+            ((typeof value === 'string' && value.length <= 64) || typeof value === 'number') &&
+            Number.isFinite(Number(value))
+              ? Number(value)
+              : null;
+          const size = numeric(item.positionAmount);
+          if (size === null) return [];
+          return [
+            {
+              asset: item.symbol,
+              size,
+              positionValueUsd: numeric(item.notionalValue),
+              unrealizedPnlUsd: numeric(item.unrealizedProfit),
+              entryPrice: null,
+              liquidationPrice: null,
+              marginUsedUsd: null,
+            },
+          ];
+        });
+      })
+      .slice(0, 100);
+    return {
+      status: 'observed',
+      provider: 'aster-public-info-rpc',
+      readAt,
+      addressHash,
+      openPositionCount: positions.filter((position) => position.size !== 0).length,
+      positions,
+    };
+  } catch {
+    return {
+      status: 'unavailable',
+      provider: 'aster-public-info-rpc',
+      readAt,
+      addressHash,
+      reason: 'public_account_read_unavailable',
+    };
+  }
+}
+
 export async function createTelegramScenarioAssessment(raw: unknown) {
   const request = TelegramScenarioInputSchema.parse(raw);
   const safeRequest = publicScenarioRequest(request);
@@ -452,7 +564,9 @@ export async function createTelegramScenarioAssessment(raw: unknown) {
     let accountRead: Record<string, unknown> | null = null;
     if (input.accountAddress) {
       try {
-        const protocol = getProtocolById(input.protocolId);
+        const protocol = getProtocolById(
+          POSITION_IMPORT_PROTOCOL_ID[input.protocolId] ?? input.protocolId
+        );
         if (!protocol) throw new Error('PROTOCOL_NOT_FOUND');
         const imported = await importPosition(protocol, input.accountAddress as `0x${string}`);
         const rows = (entries: typeof imported.collaterals) =>
@@ -529,15 +643,22 @@ export async function createTelegramScenarioAssessment(raw: unknown) {
                 );
     assessment = {
       ...decision,
-      ...(input.protocolId === 'hyperliquid-perps-mainnet' && input.accountAddress
-        ? { accountRead: await readHyperliquidAccount(input.accountAddress) }
+      ...(input.accountAddress
+        ? {
+            accountRead:
+              input.protocolId === 'hyperliquid-perps-mainnet'
+                ? await readHyperliquidAccount(input.accountAddress)
+                : input.protocolId === BNB_PERP_GUARD_ASTER_PROTOCOL_ID
+                  ? await readAsterAccount(input.accountAddress)
+                  : null,
+          }
         : {}),
       schema: 'insight.telegram-perps-readonly-assessment.v2',
       request: safeRequest,
       scope: { ...decision.scope, protocolId: input.protocolId, transactionAuthority: 'none' },
       limitations: [
-        input.protocolId === 'hyperliquid-perps-mainnet' && input.accountAddress
-          ? 'Hyperliquid public account positions were read once for this assessment; the address is not persisted. The proposed size and margin are still caller-declared, and this does not predict the venue liquidation engine.'
+        input.accountAddress
+          ? `A temporary public account read was requested for ${input.protocolId}; the address is not persisted. The proposed size and margin remain caller-declared, and this does not predict the venue liquidation engine.`
           : 'This reads venue and oracle evidence, but not your wallet or open positions. Size and margin are your estimates; it does not predict the venue liquidation engine.',
         'This report does not construct, authorize, or submit an order. Any separate venue interaction happens outside this assessment.',
       ],
@@ -601,13 +722,19 @@ export async function createTelegramScenarioAssessment(raw: unknown) {
         sourceFreshnessSeconds: evidence.sourceFreshnessSeconds,
         block: evidence.block,
       },
+      transactionIntent: {
+        maxSlippageBps: request.input.maxSlippageBps,
+        deadlineUnixSeconds: request.input.deadlineUnixSeconds,
+        recipientBinding: 'not_collected',
+        execution: 'not_performed',
+      },
       priceIntegrity: {
         spotToken1PerToken0: evidence.spotToken1PerToken0,
         twapToken1PerToken0: evidence.twapToken1PerToken0,
         deviationBps: evidence.twapDeviationBpsFromSpot,
       },
       reasons: [
-        'Quote and TWAP are shown for user review; no transaction-specific slippage or impact policy is applied in this Telegram read-only check.',
+        'The signed assessment binds the reviewed route, input amount, maximum slippage, and expiry. It does not bind a recipient, construct wallet calls, authorize, sign, or submit a swap.',
       ],
       next: { execution: 'not_performed' },
     };
