@@ -589,7 +589,12 @@ function latestUpsertStatements(
       error_message=excluded.error_message,
       write_reason=excluded.write_reason,
       updated_at_ms=excluded.updated_at_ms
-    WHERE price_latest.slot_ms <= excluded.slot_ms`,
+    WHERE price_latest.slot_ms <= excluded.slot_ms
+      AND (
+        CAST(price_latest.slot_ms / 3600000 AS INTEGER) <
+          CAST(excluded.slot_ms / 3600000 AS INTEGER)
+        OR price_latest.is_success <> excluded.is_success
+      )`,
     args: group.flatMap((row) => [
       row.input.provider,
       row.input.symbol,

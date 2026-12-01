@@ -442,7 +442,51 @@ describe('Turso price-slot repository', () => {
     const latest = await client.execute(
       'SELECT count(*) AS count,min(slot_ms) AS oldest FROM price_latest'
     );
-    expect(latest.rows[0]).toMatchObject({ count: 301, oldest: 3_900_000 });
+    expect(latest.rows[0]).toMatchObject({ count: 301, oldest: 3_600_000 });
+  });
+
+  it('updates the compatibility latest row at most once per UTC hour', async () => {
+    await captureTursoPriceSlot(client, [input()], 3_600_000, 2);
+    await captureTursoPriceSlot(client, [input({ price: 11 })], 3_900_000, 3);
+    const withinHour = await client.execute(
+      'SELECT slot_ms,price_e8 FROM price_latest WHERE provider=? AND symbol=? AND chain_id=?',
+      ['dia', 'UNI', 1]
+    );
+    expect(withinHour.rows).toEqual([
+      expect.objectContaining({ slot_ms: 3_600_000, price_e8: '1000000000' }),
+    ]);
+
+    await captureTursoPriceSlot(
+      client,
+      [input({ price: 0, isSuccess: false, errorMessage: 'upstream unavailable' })],
+      4_200_000,
+      4
+    );
+    const failedTransition = await client.execute(
+      'SELECT slot_ms,price_e8,is_success FROM price_latest WHERE provider=? AND symbol=? AND chain_id=?',
+      ['dia', 'UNI', 1]
+    );
+    expect(failedTransition.rows).toEqual([
+      expect.objectContaining({ slot_ms: 4_200_000, price_e8: '0', is_success: 0 }),
+    ]);
+
+    await captureTursoPriceSlot(client, [input({ price: 12 })], 4_500_000, 5);
+    const recoveredTransition = await client.execute(
+      'SELECT slot_ms,price_e8,is_success FROM price_latest WHERE provider=? AND symbol=? AND chain_id=?',
+      ['dia', 'UNI', 1]
+    );
+    expect(recoveredTransition.rows).toEqual([
+      expect.objectContaining({ slot_ms: 4_500_000, price_e8: '1200000000', is_success: 1 }),
+    ]);
+
+    await captureTursoPriceSlot(client, [input({ price: 13 })], 7_200_000, 6);
+    const nextHour = await client.execute(
+      'SELECT slot_ms,price_e8 FROM price_latest WHERE provider=? AND symbol=? AND chain_id=?',
+      ['dia', 'UNI', 1]
+    );
+    expect(nextHour.rows).toEqual([
+      expect.objectContaining({ slot_ms: 7_200_000, price_e8: '1300000000' }),
+    ]);
   });
 
   it('prunes only expired raw events while preserving slot audit payloads and latest prices', async () => {

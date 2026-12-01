@@ -91,7 +91,7 @@ describe('Turso price history repository', () => {
     ).resolves.toEqual([]);
   });
 
-  it('serves current-price reads from the dedicated latest model', async () => {
+  it('serves recent current-price reads from the exact slot payload', async () => {
     const latest = await loadTursoLatestPrice(client, {
       provider: 'dia',
       symbol: 'ETH',
@@ -148,6 +148,64 @@ describe('Turso price history repository', () => {
     expect(latest).toMatchObject({
       snapshot_ts: '1970-01-01T01:00:00.000Z',
       price: 2_000.12345678,
+      is_success: true,
+    });
+  });
+
+  it('uses the newest 15-minute payload even while the compatibility row is hourly', async () => {
+    const hourMs = Math.floor(Date.now() / 3_600_000) * 3_600_000;
+    const slotMs = hourMs + 900_000;
+    const first = {
+      provider: 'dia',
+      symbol: 'SOL',
+      chainId: 1,
+      price: 120,
+      consensusPrice: 120,
+      deviationPct: 0,
+      latencyMs: 10,
+      dataAgeSeconds: 1,
+      confidence: 0.9,
+      isSuccess: true,
+      errorMessage: null,
+      snapshotHourMs: hourMs,
+    };
+    await captureTursoPriceSlot(client, [first], slotMs, Date.now());
+    await captureTursoPriceSlot(
+      client,
+      [{ ...first, price: 121, consensusPrice: 121 }],
+      slotMs + 900_000,
+      Date.now()
+    );
+
+    const latest = await loadTursoLatestPrice(client, {
+      provider: 'dia',
+      symbol: 'SOL',
+      chainId: 1,
+      successOnly: true,
+    });
+    expect(latest).toMatchObject({
+      snapshot_ts: new Date(slotMs + 900_000).toISOString(),
+      price: 121,
+      is_success: true,
+    });
+
+    await captureTursoPriceSlot(
+      client,
+      [{ ...first, price: 0, isSuccess: false, errorMessage: 'upstream unavailable' }],
+      slotMs + 1_800_000,
+      Date.now()
+    );
+    resetTursoPriceReadCacheForTests();
+    await expect(
+      loadTursoLatestPrice(client, {
+        provider: 'dia',
+        symbol: 'SOL',
+        chainId: 1,
+        successOnly: true,
+      })
+    ).resolves.toMatchObject({
+      snapshot_ts: new Date(slotMs + 900_000).toISOString(),
+      price: 121,
       is_success: true,
     });
   });

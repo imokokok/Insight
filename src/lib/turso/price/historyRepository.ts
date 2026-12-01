@@ -2,7 +2,13 @@ import { z } from 'zod';
 
 import { loadSlotAlignedPage } from '@/lib/turso/slotAlignedPage';
 
-import { CONFIDENCE_SCALE, DEVIATION_SCALE, PRICE_SCALE } from './decimal';
+import {
+  CONFIDENCE_SCALE,
+  DEVIATION_SCALE,
+  decimalToScaled,
+  PRICE_SCALE,
+  scaledToNumber as scaledDecimalToNumber,
+} from './decimal';
 
 import type { Client } from '@libsql/client';
 
@@ -87,6 +93,20 @@ export interface TursoLatestPriceRecord {
 
 const MAX_PAGE_SIZE = 10_001;
 const ROWS_PER_SLOT = 1_024;
+const LATEST_PAYLOAD_LOOKBACK_MS = 60 * 60 * 1000;
+const MAX_SNAPSHOT_PRICE = 9_999_999_999_999_999.99999999;
+const latestPayloadInputSchema = z.object({
+  provider: z.string().trim().min(1).max(128),
+  symbol: z
+    .string()
+    .trim()
+    .regex(/^[A-Z0-9][A-Z0-9._-]{0,31}$/),
+  chainId: z.number().int().min(0),
+  price: z.number().finite().min(0).max(MAX_SNAPSHOT_PRICE),
+  confidence: z.number().finite().min(0).max(1).nullable(),
+  dataAgeSeconds: z.number().int().min(0).max(2_147_483_647).nullable(),
+  isSuccess: z.boolean(),
+});
 const maxSlotMsForSyntheticId = Math.floor(
   (Number.MAX_SAFE_INTEGER - ROWS_PER_SLOT) / ROWS_PER_SLOT
 );
@@ -373,9 +393,10 @@ function validateLatestOptions(options: {
 }
 
 /**
- * The hot current-price read model avoids an ordered scan of raw history. It
- * stays process-local cached only; authenticated HTTP responses still run
- * their normal authorization, rate-limit, and credit-metering middleware.
+ * This resilience read checks recent slot payloads within a bounded window,
+ * then uses the hourly compatibility row for older or sparse feeds. Results
+ * stay process-local cached; authenticated HTTP responses still run their
+ * normal authorization, rate-limit, and credit-metering middleware.
  */
 export async function loadTursoLatestPrice(
   client: Client,
@@ -395,6 +416,23 @@ export async function loadTursoLatestPrice(
       conditions.push('chain_id=?');
       args.push(options.chainId);
     }
+    const payload = await readLatestPayloadInput(client, options);
+    if (payload) {
+      const latest = latestRecordFromPayload(payload);
+      if (!options.successOnly || (latest.is_success && latest.price > 0)) return latest;
+
+      const priorPayload = await readLatestPayloadInput(client, options, {
+        beforeSlotMs: asNonnegativeInteger(payload.slot_ms, 'latest payload timestamp'),
+        successfulOnly: true,
+      });
+      if (priorPayload) return latestRecordFromPayload(priorPayload);
+
+      const priorRaw = await readPriorSuccessfulRawPrice(client, conditions, args);
+      return priorRaw ? latestRecordFromStoredRow(priorRaw, 'fallback') : null;
+    }
+
+    // Keep the hourly compatibility row for sparse feeds and records created
+    // before recent slot payloads became the preferred resilience source.
     const result = await client.execute({
       sql: `SELECT slot_ms,provider,symbol,chain_id,price_e8,confidence_e4,data_age_seconds,is_success
         FROM price_latest WHERE ${conditions.join(' AND ')}
@@ -403,50 +441,118 @@ export async function loadTursoLatestPrice(
     });
     const raw = result.rows[0] as Record<string, unknown> | undefined;
     if (!raw) return null;
-    const latest = {
-      snapshot_ts: isoTimestamp(
-        asNonnegativeInteger(raw.slot_ms, 'latest slot timestamp'),
-        'latest slot timestamp'
-      ),
-      provider: asText(raw.provider, 'latest provider'),
-      symbol: asText(raw.symbol, 'latest symbol'),
-      chain_id: asNonnegativeInteger(raw.chain_id, 'latest chain id'),
-      price: scaledToNumber(raw.price_e8, PRICE_SCALE, 'latest price'),
-      confidence: nullableScaledToNumber(raw.confidence_e4, CONFIDENCE_SCALE, 'latest confidence'),
-      data_age_seconds: asNullableInteger(raw.data_age_seconds, 'latest data age'),
-      is_success: asBoolean(raw.is_success, 'latest success flag'),
-    } satisfies TursoLatestPriceRecord;
+    const latest = latestRecordFromStoredRow(raw, 'latest');
     if (!options.successOnly || (latest.is_success && latest.price > 0)) return latest;
-
-    // This is an outage-only path: the current collection outcome failed, so
-    // find the prior successful durable event. Normal current-price reads
-    // remain a single primary-key lookup against `price_latest`.
-    const previous = await client.execute({
-      sql: `SELECT slot_ms,provider,symbol,chain_id,price_e8,confidence_e4,data_age_seconds,is_success
-        FROM price_snapshots
-        WHERE ${conditions.join(' AND ')} AND is_success=1 AND price_e8<>'0'
-        ORDER BY slot_ms DESC LIMIT 1`,
-      args,
-    });
-    const prior = previous.rows[0] as Record<string, unknown> | undefined;
-    if (!prior) return null;
-    return {
-      snapshot_ts: isoTimestamp(
-        asNonnegativeInteger(prior.slot_ms, 'fallback slot timestamp'),
-        'fallback slot timestamp'
-      ),
-      provider: asText(prior.provider, 'fallback provider'),
-      symbol: asText(prior.symbol, 'fallback symbol'),
-      chain_id: asNonnegativeInteger(prior.chain_id, 'fallback chain id'),
-      price: scaledToNumber(prior.price_e8, PRICE_SCALE, 'fallback price'),
-      confidence: nullableScaledToNumber(
-        prior.confidence_e4,
-        CONFIDENCE_SCALE,
-        'fallback confidence'
-      ),
-      data_age_seconds: asNullableInteger(prior.data_age_seconds, 'fallback data age'),
-      is_success: asBoolean(prior.is_success, 'fallback success flag'),
-    } satisfies TursoLatestPriceRecord;
+    const prior = await readPriorSuccessfulRawPrice(client, conditions, args);
+    return prior ? latestRecordFromStoredRow(prior, 'fallback') : null;
   });
   return record === null ? null : { ...record };
+}
+
+async function readLatestPayloadInput(
+  client: Client,
+  options: { provider: string; symbol: string; chainId?: number },
+  queryOptions: { beforeSlotMs?: number; successfulOnly?: boolean } = {}
+): Promise<Record<string, unknown> | null> {
+  const cutoffMs = Date.now() - LATEST_PAYLOAD_LOOKBACK_MS;
+  const conditions = [
+    'slots.slot_ms >= ?',
+    "json_extract(input.value, '$.provider') = ?",
+    "json_extract(input.value, '$.symbol') = ?",
+  ];
+  const args: Array<string | number> = [cutoffMs, options.provider, options.symbol];
+  if (options.chainId !== undefined) {
+    conditions.push("json_extract(input.value, '$.chainId') = ?");
+    args.push(options.chainId);
+  }
+  if (queryOptions.beforeSlotMs !== undefined) {
+    conditions.push('slots.slot_ms < ?');
+    args.push(queryOptions.beforeSlotMs);
+  }
+  if (queryOptions.successfulOnly) {
+    conditions.push("json_extract(input.value, '$.isSuccess') = 1");
+    conditions.push("json_extract(input.value, '$.price') > 0");
+  }
+  const result = await client.execute({
+    sql: `SELECT slots.slot_ms,input.value AS input_json
+      FROM snapshot_slots AS slots
+      JOIN json_each(
+        CASE WHEN json_valid(slots.canonical_payload)
+          THEN slots.canonical_payload ELSE '{"inputs":[]}' END,
+        '$.inputs'
+      ) AS input
+      WHERE ${conditions.join(' AND ')}
+      ORDER BY slots.slot_ms DESC LIMIT 1`,
+    args,
+  });
+  const row = result.rows[0] as Record<string, unknown> | undefined;
+  return row ?? null;
+}
+
+function latestRecordFromPayload(raw: Record<string, unknown>): TursoLatestPriceRecord {
+  let decoded: unknown;
+  try {
+    decoded = JSON.parse(asText(raw.input_json, 'latest slot payload input')) as unknown;
+  } catch {
+    throw new Error('Invalid Turso latest slot payload input');
+  }
+  let input: z.infer<typeof latestPayloadInputSchema>;
+  try {
+    input = latestPayloadInputSchema.parse(decoded);
+  } catch {
+    throw new Error('Invalid Turso latest slot payload input');
+  }
+  return {
+    snapshot_ts: isoTimestamp(
+      asNonnegativeInteger(raw.slot_ms, 'latest payload timestamp'),
+      'latest payload timestamp'
+    ),
+    provider: input.provider,
+    symbol: input.symbol,
+    chain_id: input.chainId,
+    price: scaledDecimalToNumber(decimalToScaled(input.price, PRICE_SCALE, 'price'), PRICE_SCALE),
+    confidence:
+      input.confidence === null
+        ? null
+        : scaledDecimalToNumber(
+            decimalToScaled(input.confidence, CONFIDENCE_SCALE, 'confidence'),
+            CONFIDENCE_SCALE
+          ),
+    data_age_seconds: input.dataAgeSeconds,
+    is_success: input.isSuccess,
+  };
+}
+
+function latestRecordFromStoredRow(
+  raw: Record<string, unknown>,
+  label: 'latest' | 'fallback'
+): TursoLatestPriceRecord {
+  return {
+    snapshot_ts: isoTimestamp(
+      asNonnegativeInteger(raw.slot_ms, `${label} slot timestamp`),
+      `${label} slot timestamp`
+    ),
+    provider: asText(raw.provider, `${label} provider`),
+    symbol: asText(raw.symbol, `${label} symbol`),
+    chain_id: asNonnegativeInteger(raw.chain_id, `${label} chain id`),
+    price: scaledToNumber(raw.price_e8, PRICE_SCALE, `${label} price`),
+    confidence: nullableScaledToNumber(raw.confidence_e4, CONFIDENCE_SCALE, `${label} confidence`),
+    data_age_seconds: asNullableInteger(raw.data_age_seconds, `${label} data age`),
+    is_success: asBoolean(raw.is_success, `${label} success flag`),
+  };
+}
+
+async function readPriorSuccessfulRawPrice(
+  client: Client,
+  conditions: string[],
+  args: Array<string | number>
+): Promise<Record<string, unknown> | null> {
+  const previous = await client.execute({
+    sql: `SELECT slot_ms,provider,symbol,chain_id,price_e8,confidence_e4,data_age_seconds,is_success
+      FROM price_snapshots
+      WHERE ${conditions.join(' AND ')} AND is_success=1 AND price_e8<>'0'
+      ORDER BY slot_ms DESC LIMIT 1`,
+    args,
+  });
+  return (previous.rows[0] as Record<string, unknown> | undefined) ?? null;
 }
