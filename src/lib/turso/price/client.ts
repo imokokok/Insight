@@ -70,13 +70,13 @@ export function readTursoPriceConfig(env: NodeJS.ProcessEnv = process.env): Turs
 /**
  * Fine-grained Turso events are a short-lived operational/audit layer. The
  * durable long-range business projection remains in hourly snapshots. The
- * 7-day window bounds storage and index size; exports and latency queries that
+ * 30-day window bounds storage and index size; exports and latency queries that
  * read the raw 15-minute stream cannot return older observations.
  */
 export function readTursoPriceRetentionPolicy(
   env: NodeJS.ProcessEnv = process.env
 ): TursoPriceRetentionPolicy {
-  const raw = env.TURSO_PRICE_RAW_RETENTION_DAYS ?? '7';
+  const raw = env.TURSO_PRICE_RAW_RETENTION_DAYS ?? '30';
   if (!/^\d+$/.test(raw)) throw new Error('Invalid TURSO_PRICE_RAW_RETENTION_DAYS');
   const rawRetentionDays = Number(raw);
   if (!Number.isSafeInteger(rawRetentionDays) || rawRetentionDays < 1 || rawRetentionDays > 3_650) {
@@ -120,12 +120,12 @@ export function readTursoPriceRecordsFallbackOnMiss(
 /**
  * Raw event rows and ACKed canonical slot payloads have independent retention
  * windows. Unacknowledged payloads remain available for replay; ACKed payloads
- * keep a 7-day recovery window by default before compaction.
+ * keep a 30-day recovery window by default before compaction.
  */
 export function readTursoPricePayloadCompactionPolicy(
   env: NodeJS.ProcessEnv = process.env
 ): TursoPricePayloadCompactionPolicy {
-  const raw = env.TURSO_PRICE_ACKED_PAYLOAD_RETENTION_DAYS ?? '7';
+  const raw = env.TURSO_PRICE_ACKED_PAYLOAD_RETENTION_DAYS ?? '30';
   if (!/^\d+$/.test(raw)) throw new Error('Invalid TURSO_PRICE_ACKED_PAYLOAD_RETENTION_DAYS');
   const ackedPayloadRetentionDays = Number(raw);
   if (

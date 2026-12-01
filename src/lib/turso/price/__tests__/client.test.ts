@@ -29,8 +29,8 @@ describe('Turso price client configuration', () => {
     expect(readTursoPriceRecordsFallbackOnMiss(undefined)).toBe(true);
   });
 
-  it('defaults the high-resolution raw stream to seven days', () => {
-    expect(readTursoPriceRetentionPolicy({})).toEqual({ rawRetentionDays: 7 });
+  it('defaults the high-resolution raw stream to thirty days', () => {
+    expect(readTursoPriceRetentionPolicy({})).toEqual({ rawRetentionDays: 30 });
   });
 
   it('accepts the shadow, turso, and Cloudflare D1 modes', () => {
@@ -47,9 +47,9 @@ describe('Turso price client configuration', () => {
     );
   });
 
-  it('defaults to a 7-day ACKed payload compaction window and keeps it configurable', () => {
+  it('defaults to a 30-day ACKed payload compaction window and keeps it configurable', () => {
     expect(readTursoPricePayloadCompactionPolicy({})).toEqual({
-      ackedPayloadRetentionDays: 7,
+      ackedPayloadRetentionDays: 30,
     });
     expect(
       readTursoPricePayloadCompactionPolicy({
