@@ -145,3 +145,42 @@ pg_total_relation_size before/after:   812 MB / 779 MB (measured)
 If the numbers are estimates, label them `estimate`/`推算` and give the
 assumptions. If a step deleted zero rows, state which row of the triage table
 above applies.
+
+## 3. Retiring the inactive Supabase market-reference mirror
+
+The production market-reference reader and ML export read Turso. The
+collector's configured mode is TURSO; the workflows also default to TURSO
+when the repository variable is absent. Explicit SUPABASE and SHADOW modes
+remain available for a deliberate rollback or parity window.
+
+Supabase production query at **2026-12-01 18:37 CST**:
+
+| Measurement                     |                      Result | Source                   |
+| ------------------------------- | --------------------------: | ------------------------ |
+| market_reference_snapshots rows |                      43,125 | count(\*)                |
+| Oldest snapshot                 |     2026-10-09 00:00:00 UTC | min(snapshot_ts)         |
+| Newest snapshot                 | 2026-11-09 22:18:00.822 UTC | max(snapshot_ts)         |
+| Rows in the preceding 7 days    |                           0 | filtered count(\*)       |
+| Table + index + TOAST bytes     |                  38,985,728 | pg_total_relation_size() |
+| Database bytes                  |                 229,428,371 | pg_database_size()       |
+
+The source is the live Insight Supabase project, query result captured at the
+timestamp above. This is a measured stale mirror, not an estimate.
+
+Turso Ops backup run 46607443764, created **2026-12-01 16:29 CST**, succeeded.
+Its 45,118,049-byte artifact passed its included SHA-256SUMS verification.
+The 43,125 rows overlapping the Supabase mirror matched by natural key and by
+all semantic fields:
+
+- Natural-key MD5: 8c72241054e9b7085a79b993caee2493.
+- Semantic-content MD5 (excluding local id and created_at metadata):
+  0b2423c05b0371dba73ec113016a0e30.
+
+Migration 0158 obtains an access-exclusive table lock, then checks the exact
+row count, oldest and newest timestamps, and that no row is within the selected
+7-day window. It aborts if the mirror changed. It truncates only this duplicate
+copy and verifies a zero-row post-state in the same transaction. The migration
+keeps the table schema and fallback RPC intact. Report space reclaimed only
+from a post-migration pg_total_relation_size() measurement; report total
+database size separately because it can include unrelated storage and WAL
+effects.

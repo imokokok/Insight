@@ -53,9 +53,9 @@ env:
   TURSO_PRICE_AUTH_TOKEN: ${{ secrets.TURSO_PRICE_AUTH_TOKEN }}
   TURSO_PRICE_PARTITION_KEY: ${{ vars.TURSO_PRICE_PARTITION_KEY || 'bootstrap' }}
   TURSO_PRICE_WRITE_MODE: ${{ vars.TURSO_PRICE_WRITE_MODE || 'legacy' }}
-  # Market-reference egress retirement (2026-11): ops client reuses the price
-  # database credentials above; mode advances via the TURSO_MARKET_REF_MODE var.
-  TURSO_MARKET_REF_MODE: ${{ vars.TURSO_MARKET_REF_MODE || 'supabase' }}
+  # Market-reference egress retirement (2026-11): Turso is canonical; the
+  # variable remains available for explicit Supabase rollback/parity modes.
+  TURSO_MARKET_REF_MODE: ${{ vars.TURSO_MARKET_REF_MODE || 'turso' }}
   # Manipulation-cost egress retirement (2026-11): same ops data plane.
   TURSO_MANIP_COST_MODE: ${{ vars.TURSO_MANIP_COST_MODE || 'supabase' }}
   TURSO_PRICE_READ_CUTOVER_AT: ${{ vars.TURSO_PRICE_READ_CUTOVER_AT || '' }}
