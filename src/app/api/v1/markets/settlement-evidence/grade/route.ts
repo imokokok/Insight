@@ -46,7 +46,15 @@ function errorResponse(
 }
 
 async function executeGrade(slug: string, requestId: string): Promise<NextResponse> {
-  const result = await buildOrFetchEvidencePackForSlug(slug);
+  const result = await buildOrFetchEvidencePackForSlug(slug, {
+    onWriteMetrics: (metric) => {
+      // eslint-disable-next-line no-console
+      console.info(
+        '[settlement-evidence] writerMetrics=' +
+          JSON.stringify({ source: 'on_demand_api', ...metric })
+      );
+    },
+  });
 
   if (result.status === 'not_found') {
     return errorResponse(

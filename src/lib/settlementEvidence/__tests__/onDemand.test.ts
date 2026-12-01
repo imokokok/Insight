@@ -160,7 +160,11 @@ describe('buildOrFetchEvidencePackForSlug', () => {
   });
 
   it('builds, signs, and persists a fresh pack through the real engine', async () => {
-    const result = await buildOrFetchEvidencePackForSlug(SLUG, { nowMs: NOW_MS });
+    const onWriteMetrics = jest.fn();
+    const result = await buildOrFetchEvidencePackForSlug(SLUG, {
+      nowMs: NOW_MS,
+      onWriteMetrics,
+    });
 
     expect(result.status).toBe('built');
     if (result.status !== 'built') throw new Error('unreachable');
@@ -171,6 +175,7 @@ describe('buildOrFetchEvidencePackForSlug', () => {
     expect(result.pack.payloadHash).toMatch(/^[0-9a-f]{64}$/);
     expect(mocked.upsertEvidencePack).toHaveBeenCalledTimes(1);
     expect(mocked.upsertEvidencePack.mock.calls[0]?.[0]?.grade).toBe('consistent');
+    expect(mocked.upsertEvidencePack.mock.calls[0]?.[0]?.onWriteMetrics).toBe(onWriteMetrics);
     expect(mocked.signSettlementEvidence).toHaveBeenCalledTimes(1);
     expect(mocked.sendInconsistentAlerts).not.toHaveBeenCalled();
   });
