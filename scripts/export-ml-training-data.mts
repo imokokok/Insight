@@ -244,26 +244,50 @@ async function readTursoHealth(): Promise<Record<string, unknown>[]> {
 
 async function readTursoMarket(): Promise<Record<string, unknown>[]> {
   const rows: Record<string, unknown>[] = [];
-  let lastId = 0;
+  let cursor: { snapshotTs: string; id: number } | null = null;
   for (;;) {
+    const cursorClause = cursor
+      ? 'AND (snapshot_ts < ? OR (snapshot_ts = ? AND id > ?))'
+      : '';
     const result = await client.execute({
-      sql: `SELECT id, symbol, exchange, substr(snapshot_ts, 1, 13) AS hour_bucket,
+      // Match the snapshot_ts index so pagination only visits the requested
+      // training window; an id-only cursor walks older, filtered-out rows.
+      sql: `SELECT id, snapshot_ts, symbol, exchange, substr(snapshot_ts, 1, 13) AS hour_bucket,
                  ref_price, bid_ask_spread_pct, volume
           FROM market_reference_snapshots
           WHERE is_success = 1 AND ref_price > 0
             AND rights_scope = 'vendor-licensed'
-            AND snapshot_ts >= ? AND snapshot_ts <= ? AND id > ?
-          ORDER BY id LIMIT ?`,
-      args: [cutoffIso, now.toISOString(), lastId, PAGE_SIZE],
+            AND snapshot_ts >= ? AND snapshot_ts <= ? ${cursorClause}
+          ORDER BY snapshot_ts DESC, id ASC LIMIT ?`,
+      args: cursor
+        ? [
+            cutoffIso,
+            now.toISOString(),
+            cursor.snapshotTs,
+            cursor.snapshotTs,
+            cursor.id,
+            PAGE_SIZE,
+          ]
+        : [cutoffIso, now.toISOString(), PAGE_SIZE],
     });
     const page = result.rows as unknown as Record<string, unknown>[];
     rows.push(...page);
     if (page.length < PAGE_SIZE) break;
-    const nextId = page.at(-1)?.id;
-    if (!Number.isSafeInteger(nextId) || Number(nextId) <= lastId) {
+    const last = page.at(-1);
+    const nextSnapshotTs = last?.snapshot_ts;
+    const nextId = last?.id;
+    if (
+      typeof nextSnapshotTs !== 'string' ||
+      !Number.isFinite(Date.parse(nextSnapshotTs)) ||
+      !Number.isSafeInteger(nextId) ||
+      Number(nextId) < 1 ||
+      (cursor !== null &&
+        !(nextSnapshotTs < cursor.snapshotTs ||
+          (nextSnapshotTs === cursor.snapshotTs && Number(nextId) > cursor.id)))
+    ) {
       throw new Error('Invalid Turso market-reference cursor');
     }
-    lastId = Number(nextId);
+    cursor = { snapshotTs: nextSnapshotTs, id: Number(nextId) };
   }
   const byExchange = new Map<string, Record<string, unknown>[]>();
   for (const raw of rows) {
