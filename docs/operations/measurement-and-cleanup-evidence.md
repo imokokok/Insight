@@ -176,7 +176,7 @@ all semantic fields:
 - Semantic-content MD5 (excluding local id and created_at metadata):
   0b2423c05b0371dba73ec113016a0e30.
 
-Migration 0158 obtains an access-exclusive table lock, then checks the exact
+Migration 20261201155050 obtains an access-exclusive table lock, then checks the exact
 row count, oldest and newest timestamps, and that no row is within the selected
 7-day window. It aborts if the mirror changed. It truncates only this duplicate
 copy and verifies a zero-row post-state in the same transaction. The migration
