@@ -792,6 +792,10 @@ const PROJECTION_ERROR_MAX_LENGTH = 2_000;
 export interface TursoPriceMaintenanceSummary {
   rawEventsPruned: number;
   acknowledgedPayloadsCompacted: number;
+  rawEventsEligible: number | null;
+  acknowledgedPayloadsEligible: number | null;
+  skippedReason: 'maintenance_interval' | null;
+  nextRunAtMs: number;
 }
 
 export async function listPendingTursoPriceSlots(
@@ -937,8 +941,10 @@ export async function requeueQuarantinedTursoPriceSlot(
 
 /**
  * Retain the bounded, high-resolution event stream only. This never touches
- * acknowledged slot payloads, Supabase's hourly business projection, or the
- * hot `price_latest` model. At most one indexed delete runs per day.
+ * Supabase's hourly business projection or the hot `price_latest` model. A
+ * policy-specific ledger key makes a changed retention window take effect on
+ * the next projection run, while unchanged policies remain limited to one run
+ * per day.
  */
 export async function pruneExpiredTursoPriceEvents(
   client: Client,
@@ -949,9 +955,12 @@ export async function pruneExpiredTursoPriceEvents(
     throw new Error('Invalid Turso price maintenance timestamp');
   }
   const { rawRetentionDays } = readTursoPriceRetentionPolicy();
+  const taskKey =
+    `raw-event-retention:${rawRetentionDays}:` +
+    `acked-payload-retention:${compaction.ackedPayloadRetentionDays}`;
   const maintenance = await client.execute({
     sql: 'SELECT last_run_ms FROM price_maintenance WHERE task_key=?',
-    args: ['raw-event-retention'],
+    args: [taskKey],
   });
   const previous = maintenance.rows[0]?.last_run_ms;
   if (
@@ -959,7 +968,15 @@ export async function pruneExpiredTursoPriceEvents(
     previous !== undefined &&
     nowMs - asInteger(previous, 'raw-event retention timestamp') < MAINTENANCE_INTERVAL_MS
   ) {
-    return { rawEventsPruned: 0, acknowledgedPayloadsCompacted: 0 };
+    const lastRunMs = asInteger(previous, 'raw-event retention timestamp');
+    return {
+      rawEventsPruned: 0,
+      acknowledgedPayloadsCompacted: 0,
+      rawEventsEligible: null,
+      acknowledgedPayloadsEligible: null,
+      skippedReason: 'maintenance_interval',
+      nextRunAtMs: lastRunMs + MAINTENANCE_INTERVAL_MS,
+    };
   }
 
   const cutoffMs = nowMs - rawRetentionDays * 24 * 60 * 60 * 1000;
@@ -967,6 +984,22 @@ export async function pruneExpiredTursoPriceEvents(
   let transaction: Transaction | undefined;
   try {
     transaction = await client.transaction('write');
+    const eligible = await transaction.execute({
+      sql: `SELECT
+        (SELECT count(*) FROM price_snapshots WHERE slot_ms < ?) AS raw_events,
+        (SELECT count(*) FROM snapshot_slots
+          WHERE supabase_acknowledged_at_ms IS NOT NULL
+            AND slot_ms < ?
+            AND canonical_payload NOT LIKE '%"inputs":[]%') AS acknowledged_payloads`,
+      args: [cutoffMs, compactCutoffMs],
+    });
+    const eligibleRow = eligible.rows[0] as Record<string, unknown> | undefined;
+    if (!eligibleRow) throw new Error('Missing Turso price maintenance candidate counts');
+    const rawEventsEligible = asInteger(eligibleRow.raw_events, 'eligible raw event count');
+    const acknowledgedPayloadsEligible = asInteger(
+      eligibleRow.acknowledged_payloads,
+      'eligible acknowledged payload count'
+    );
     const compacted = await transaction.execute({
       // The payload is needed only until Supabase acknowledges the immutable
       // hand-off. Afterwards the slot's hashes, digest and summary remain as
@@ -986,12 +1019,16 @@ export async function pruneExpiredTursoPriceEvents(
     await transaction.execute({
       sql: `INSERT INTO price_maintenance(task_key,last_run_ms) VALUES(?,?)
         ON CONFLICT(task_key) DO UPDATE SET last_run_ms=excluded.last_run_ms`,
-      args: ['raw-event-retention', nowMs],
+      args: [taskKey, nowMs],
     });
     await transaction.commit();
     return {
       rawEventsPruned: Number(deletion.rowsAffected ?? 0),
       acknowledgedPayloadsCompacted: Number(compacted.rowsAffected ?? 0),
+      rawEventsEligible,
+      acknowledgedPayloadsEligible,
+      skippedReason: null,
+      nextRunAtMs: nowMs + MAINTENANCE_INTERVAL_MS,
     };
   } catch (error) {
     await rollbackQuietly(transaction);
