@@ -509,7 +509,10 @@ function isBlockingRiskVerdict(verdict: SolanaJupiterRiskVerdict): boolean {
   return verdict === 'BLOCK' || verdict === 'DANGER' || verdict === 'CAUTION';
 }
 
-function assertRequest(request: SolanaJupiterSwapRequest): {
+function assertRequest(
+  request: Omit<SolanaJupiterSwapRequest, 'userPublicKey'> & { userPublicKey?: string },
+  requireUserPublicKey: boolean
+): {
   direction: 'exact-in';
   maxSlippageBps: number;
   quoteTtlSeconds: number;
@@ -523,7 +526,7 @@ function assertRequest(request: SolanaJupiterSwapRequest): {
   if (request.inputMint === request.outputMint) {
     throw new SolanaJupiterSwapError('UNSUPPORTED', 'Solana swap mints must differ.');
   }
-  if (!isSolanaAddress(request.userPublicKey)) {
+  if (requireUserPublicKey && (!request.userPublicKey || !isSolanaAddress(request.userPublicKey))) {
     throw new SolanaJupiterSwapError(
       'UNSUPPORTED',
       'Solana swap userPublicKey is not a valid address.'
@@ -577,7 +580,7 @@ async function fetchQuote(options: {
   inputDecimals: number;
   outputDecimals: number;
   quoteTtlSeconds: number;
-  apiKey: string;
+  apiKey?: string;
   timeoutMs: number;
   nowMs: number;
   signal?: AbortSignal;
@@ -596,7 +599,7 @@ async function fetchQuote(options: {
   let response: Response;
   try {
     response = await options.fetcher(url, {
-      headers: { 'x-api-key': options.apiKey },
+      headers: options.apiKey ? { 'x-api-key': options.apiKey } : undefined,
       signal: combinedSignal(options.signal, options.timeoutMs),
     });
   } catch {
@@ -776,10 +779,10 @@ async function buildSwapTransaction(
  * the assessed quote and the built transaction describe the same route.
  */
 export async function quoteSolanaJupiterSwap(
-  request: SolanaJupiterSwapRequest,
+  request: Omit<SolanaJupiterSwapRequest, 'userPublicKey'> & { userPublicKey?: string },
   options: SolanaJupiterSwapOptions = {}
 ): Promise<SolanaJupiterPreparedQuote> {
-  const { quoteTtlSeconds } = assertRequest(request);
+  const { quoteTtlSeconds } = assertRequest(request, false);
   const nowMs = options.nowMs ?? Date.now();
   const timeoutMs = Math.min(options.timeoutMs ?? DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS);
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 100) {
@@ -788,13 +791,7 @@ export async function quoteSolanaJupiterSwap(
       'Solana swap timeoutMs must be an integer >= 100.'
     );
   }
-  const apiKey = (options.apiKey ?? process.env.JUPITER_API_KEY)?.trim();
-  if (!apiKey) {
-    throw new SolanaJupiterSwapError(
-      'UPSTREAM_UNAVAILABLE',
-      'Jupiter swap execution is not configured (JUPITER_API_KEY is missing).'
-    );
-  }
+  const apiKey = (options.apiKey ?? process.env.JUPITER_API_KEY)?.trim() || undefined;
   const endpoints = options.endpoints ?? httpsEndpoints();
   if (endpoints.length === 0) {
     throw new SolanaJupiterSwapError(
@@ -849,7 +846,7 @@ export async function prepareSolanaJupiterSwap(
   request: SolanaJupiterSwapRequest,
   options: SolanaJupiterSwapOptions = {}
 ): Promise<SolanaJupiterSwapResult> {
-  const { quoteTtlSeconds } = assertRequest(request);
+  const { quoteTtlSeconds } = assertRequest(request, true);
   const nowMs = options.nowMs ?? Date.now();
   const timeoutMs = Math.min(options.timeoutMs ?? DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS);
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 100) {
