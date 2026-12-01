@@ -10,11 +10,11 @@ import { DeviationQuerySchema } from './querySchema';
 export const OPTIONS = createOptionsHandler();
 
 /**
- * Public-tier limit for anonymous callers: deviation timelines longer than 30
+ * Public-tier limit for anonymous callers: deviation timelines longer than 7
  * days keep the authenticated path so the free tier stays a discovery surface,
  * not a free historical data warehouse.
  */
-const PUBLIC_TIER_MAX_RANGE_DAYS = 30;
+const PUBLIC_TIER_MAX_RANGE_DAYS = 7;
 const DAY_MS = 86_400_000;
 
 /** Presence of a credential header opts the caller into the full query space. */
@@ -30,11 +30,12 @@ function startOfDayUtc(value: string): number | null {
 export const GET = createApiHandler(
   async (request: NextRequest, context) => {
     const { symbol, from, to, interval } = context.validated!.query!;
+    const credentialed = hasApiCredential(request);
 
-    // Anonymous callers: enforce the 30-day window. The service defaults are
+    // Anonymous callers: enforce the 7-day window. The service defaults are
     // from = 7 days ago, to = today, so the common no-parameter call is well
     // inside the public tier; only an explicit long `from` needs the gate.
-    if (!hasApiCredential(request) && from) {
+    if (!credentialed && from) {
       const fromMs = startOfDayUtc(from);
       const toMs = to ? startOfDayUtc(to) : startOfDayUtc(getTodayUtc());
       if (fromMs !== null && toMs !== null) {
@@ -43,7 +44,7 @@ export const GET = createApiHandler(
           return NextResponse.json(
             ApiResponseBuilder.error(
               'UNAUTHORIZED',
-              'Authentication required for deviation timelines longer than 30 days',
+              'Authentication required for deviation timelines longer than 7 days',
               {
                 details: {
                   publicTierLimits: { rangeDays: PUBLIC_TIER_MAX_RANGE_DAYS },
