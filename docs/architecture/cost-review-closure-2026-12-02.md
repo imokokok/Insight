@@ -12,19 +12,65 @@ the single `insight` database. Snapshot read at approximately 2026-12-02 16:14
 Asia/Shanghai. The account billing cycle shown was 2026-12-01 through
 2027-01-01.
 
-| Meter        |   Current | Free-plan limit |  Used | Assessment                                     |
-| ------------ | --------: | --------------: | ----: | ---------------------------------------------- |
-| Rows read    |    14.44M |            500M | 2.89% | Within limit                                   |
-| Rows written |   924.58K |             10M | 9.25% | Within limit; below the review's 60% threshold |
-| Bytes synced |       0 B |            3 GB |    0% | Within limit                                   |
-| Storage      | 516.32 MB |            5 GB | 10.3% | Within limit                                   |
-| Databases    |         1 |             100 |    1% | Within limit                                   |
+| Meter        |   Current | Free-plan limit |  Used | Assessment                                                     |
+| ------------ | --------: | --------------: | ----: | -------------------------------------------------------------- |
+| Rows read    |    14.44M |            500M | 2.89% | Within limit                                                   |
+| Rows written |   924.58K |             10M | 9.25% | Within limit at snapshot; constant-rate estimate exceeds limit |
+| Bytes synced |       0 B |            3 GB |    0% | Within limit                                                   |
+| Storage      | 516.32 MB |            5 GB | 10.3% | Within limit                                                   |
+| Databases    |         1 |             100 |    1% | Within limit                                                   |
 
 The write allowance remaining at this snapshot was approximately 9.08M rows.
 The billing screen showed no current spend, payment method, or invoice. These
 figures close the immediate post-reset check only; they do not establish a
-month-end run rate. Capture another reading near the end of the billing cycle
-and investigate if writes approach 60% before then.
+month-end run rate. A simple constant-rate estimate from the snapshot time to
+the 31-day cycle end is approximately 17.1M–21.3M rows: 924.58K observed writes
+over 40.2 hours (cycle starts at 2026-12-01 00:00 Asia/Shanghai) implies 17.1M;
+over 32.2 hours (cycle starts at 2026-12-01 00:00 UTC) implies 21.3M. This is an
+estimate, not a forecast; the exact billing-boundary timezone and whether this
+early-cycle activity is representative are unverified. A live follow-up meter
+read was unavailable. Refresh the account meter and compare daily deltas before
+changing capture fidelity or plan.
+
+The read-only GitHub Actions variable check found
+`TURSO_PRICE_WRITE_MODE=primary` and
+`TURSO_PRICE_PROJECTION_MODE=turso`. The Supabase
+`price_snapshot_collection_runs` ledger has 162 historical rows, from
+2026-10-29 18:30 UTC through 2026-10-31 18:15 UTC; a read-only count/min/max
+query on 2026-12-02 confirmed this. It does not describe the current
+Turso-primary write path. Current raw-stream per-slot summaries are in Turso
+`snapshot_slots.summary_json`; the collector now emits that summary in each
+GitHub Actions run. It explains the adaptive raw-row persistence shape, not
+the complete account-billed write total, which also includes hot read-model
+and projection tables.
+
+Aggregate the active raw-stream summary in the Turso `insight` database:
+
+```sql
+SELECT
+  date(slot_ms / 1000, 'unixepoch') AS day_utc,
+  count(*) AS captured_slots,
+  sum(json_extract(summary_json, '$.received')) AS received,
+  sum(json_extract(summary_json, '$.persisted')) AS raw_rows_persisted,
+  sum(json_extract(summary_json, '$.stableSkipped')) AS stable_skipped,
+  sum(json_extract(summary_json, '$.fullResolution')) AS full_resolution,
+  sum(json_extract(summary_json, '$.initial')) AS initial,
+  sum(json_extract(summary_json, '$.stateTransition')) AS state_transition,
+  sum(json_extract(summary_json, '$.errorChange')) AS error_change,
+  sum(json_extract(summary_json, '$.hourlyBaseline')) AS hourly_baseline,
+  sum(json_extract(summary_json, '$.priceChange')) AS price_change,
+  sum(json_extract(summary_json, '$.deviationChange')) AS deviation_change,
+  sum(json_extract(summary_json, '$.dataAgeChange')) AS data_age_change,
+  sum(json_extract(summary_json, '$.confidenceChange')) AS confidence_change
+FROM snapshot_slots
+WHERE slot_ms >= CAST(strftime('%s', 'now', '-14 days') AS INTEGER) * 1000
+GROUP BY 1
+ORDER BY 1 DESC;
+```
+
+Compare the per-slot raw-row trend with the Turso account meter. The SQL result
+is not a replacement for the account total because it excludes writes to the
+hot `price_latest` model, projections and other Turso tables.
 
 ## Insight capture clock
 
