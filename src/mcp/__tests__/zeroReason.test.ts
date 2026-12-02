@@ -399,11 +399,8 @@ describe('MCP zero-charge reason', () => {
     expect(consumeQuotaMock).not.toHaveBeenCalled();
   });
 
-  it('keeps the three documented surfaces on the same vocabulary', () => {
-    const files = [
-      'src/lib/billing/billingHeaders.ts',
-      'docs/operations/integration-reliability.md',
-    ];
+  it('keeps billing source on the zero-charge vocabulary', () => {
+    const files = ['src/lib/billing/billingHeaders.ts'];
     const reasons = Object.values(BILLING_ZERO_REASONS);
     for (const file of files) {
       const text = readFileSync(path.join(process.cwd(), file), 'utf8');

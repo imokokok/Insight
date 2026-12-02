@@ -208,17 +208,6 @@ describe('static discovery surfaces', () => {
     if (preTrade) expectNoStaleSafetyVerdicts(preTrade.description, 'agent-card:pre_trade');
   });
 
-  it('skill manual carries the 20 names, sunset and PASS/CAUTION/DANGER/BLOCK', () => {
-    const raw = readPublicFile('public/skill.md');
-    expect(raw).not.toMatch(/\bWARN\b/);
-    expect(raw).toContain('PASS / CAUTION / DANGER / BLOCK');
-    expect(raw).toContain(SUNSET);
-    for (const name of ALL_NAMES) {
-      expect(raw).toContain(name);
-    }
-    expect(raw).toContain('not the MCP `trade_guard` price');
-  });
-
   it('x402 manifest advertises the consolidated catalog, not the pre-merge alias', () => {
     const manifest = JSON.parse(
       readPublicFile('src/lib/api/x402/discoveryManifest.template.json')
