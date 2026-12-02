@@ -25,6 +25,7 @@ jobs:
     outputs:
       runtime: ${{ steps.impact.outputs.runtime }}
       heavy: ${{ steps.impact.outputs.heavy }}
+      tooling: ${{ steps.impact.outputs.tooling }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -43,12 +44,36 @@ jobs:
             # Treat them as both runtime-impacting and requiring full validation.
             echo "runtime=true" >> "$GITHUB_OUTPUT"
             echo "heavy=true" >> "$GITHUB_OUTPUT"
+            echo "tooling=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if ! git cat-file -e "${CHANGE_BASE_SHA}^{commit}" 2>/dev/null; then
             git fetch --no-tags --depth=1 origin "$CHANGE_BASE_SHA"
           fi
           node scripts/determine-runtime-impact.mts
+
+  validate-tooling:
+    name: Worktree tooling tests
+    needs: runtime-impact
+    if: needs.runtime-impact.outputs.tooling == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22.23.2
+      - name: Check worktree tooling syntax
+        run: |
+          node --check scripts/worktree.mjs
+          node --check scripts/worktreePush.mjs
+          node --check scripts/worktreePipeline.mts
+      - name: Test worktree tooling and impact classification
+        run: >-
+          node --test
+          scripts/tests/determine-runtime-impact.test.mts
+          scripts/tests/worktree-pipeline.test.mts
+          scripts/__tests__/worktreePush.test.mjs
 
   validate-static:
     name: Static, protocol, and SDK checks
@@ -215,7 +240,7 @@ jobs:
   # independent validation paths pass, so branch protection cannot be bypassed
   # while they run concurrently.
   validate:
-    needs: [runtime-impact, validate-static, validate-tests, validate-reliability]
+    needs: [runtime-impact, validate-static, validate-tests, validate-reliability, validate-tooling]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -224,9 +249,11 @@ jobs:
         env:
           IMPACT_RESULT: ${{ needs.runtime-impact.result }}
           HEAVY_VALIDATION: ${{ needs.runtime-impact.outputs.heavy }}
+          TOOLING_VALIDATION: ${{ needs.runtime-impact.outputs.tooling }}
           STATIC_RESULT: ${{ needs.validate-static.result }}
           TEST_RESULT: ${{ needs.validate-tests.result }}
           RELIABILITY_RESULT: ${{ needs.validate-reliability.result }}
+          TOOLING_RESULT: ${{ needs.validate-tooling.result }}
         run: |
           if [ "$IMPACT_RESULT" != 'success' ]; then
             echo "::error::Impact classification finished with $IMPACT_RESULT"
@@ -234,6 +261,14 @@ jobs:
           fi
           if [ "$HEAVY_VALIDATION" != 'true' ] && [ "$HEAVY_VALIDATION" != 'false' ]; then
             echo "::error::Impact classifier did not produce a valid heavy-validation result"
+            exit 1
+          fi
+          if [ "$TOOLING_VALIDATION" != 'true' ] && [ "$TOOLING_VALIDATION" != 'false' ]; then
+            echo "::error::Impact classifier did not produce a valid tooling-validation result"
+            exit 1
+          fi
+          if [ "$TOOLING_VALIDATION" = 'true' ] && [ "$TOOLING_RESULT" != 'success' ]; then
+            echo "::error::Focused tooling validation finished with $TOOLING_RESULT"
             exit 1
           fi
           if [ "$HEAVY_VALIDATION" = 'true' ]; then
