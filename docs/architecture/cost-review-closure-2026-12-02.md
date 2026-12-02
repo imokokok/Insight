@@ -28,29 +28,35 @@ and investigate if writes approach 60% before then.
 
 ## Insight capture clock
 
-Source changes are in the isolated worktree `wt/ops-independent-capture-clock`:
+The account was already using all five Workers Free Cron triggers. A first
+attempt to add a sixth trigger to `insight-web` failed at the Cloudflare account
+limit, so the new Worker entrypoint and trigger were removed from Insight.
+The recovery clock now reuses the existing `insight-cf-sentinel` 15-minute
+trigger at `7,22,37,52 * * * *` UTC; its existing five-minute probe remains
+unchanged.
 
-- Add Cloudflare Cron at minutes 7, 22, 37 and 52 of each hour.
-- Keep Supabase `pg_cron` as the primary scheduler. The Worker calls the
-  existing service-role-only RPC, which queues the existing GitHub Actions
-  recovery workflows.
-- The GitHub dispatch token remains in Supabase Vault; the Worker uses the
-  already-allowlisted `SUPABASE_SERVICE_ROLE_KEY` secret.
+The Sentinel calls the existing service-role-only
+`dispatch_turso_fallbacks_if_unprojected()` RPC. The RPC resolves the current
+slot from the database clock and uses the shared dispatch ledger/receipts to
+queue only missing snapshot or projection work. This bypasses `pg_cron` as the
+only wakeup source without adding a Worker, database, Cron trigger, credential,
+or paid plan. The routine RPC path still depends on Supabase PostgREST, the
+database and `pg_net`. The pre-existing direct Turso/GitHub emergency path
+remains as a 45-minute backstop when the RPC returns no work or fails.
 
-This removes `pg_cron` as the only clock. The path still needs Supabase
-PostgREST, the database and its `pg_net` outbound worker. It is **not yet
-resolved in production**: the change has not been released, and the Worker
-binding, GitHub callback and slot reconciliation have not been verified.
+Production evidence: Sentinel source is merged at
+`37bfaa5913e08ecc588fe4b34badb512e2abda79`; Wrangler deployed Worker version
+`c3329a0e-888b-4674-9d0e-d0d5fe501b4c`. A read-only Cloudflare API query
+confirmed the schedules are still `*/5 * * * *` and
+`7,22,37,52 * * * *`. The early RPC's `dispatched=true` means queued, not
+completed. The 24-hour slot-reconciliation window is still pending.
 
-Release acceptance:
-
-1. Confirm the deployed Worker has the Cron Trigger, the Supabase URL binding
-   and the existing service-role secret.
-2. Verify the Supabase `cron_dispatch_runs` callback reaches `succeeded` and
-   the corresponding raw capture exists in Turso.
-3. Reconcile expected 15-minute slots for at least 24 hours. If gaps persist,
-   inspect the `pg_net` outbound worker and GitHub dispatch outcomes; a Worker
-   log of `dispatched=true` only confirms that the RPC queued a request.
+Acceptance: compare expected 15-minute slots in Turso with `cron_dispatch_runs`
+and GitHub workflow outcomes for at least 24 hours after deployment. If gaps
+persist, inspect `pg_cron`, `pg_net`, RPC results and workflow failures. The
+45-minute direct path has no `dispatch_id`, so verify it through Sentinel's
+`dispatch:recent` KV record and the corresponding GitHub run. Preserve the
+no-cross-slot-backfill rule.
 
 ## Neon observation
 
@@ -109,12 +115,16 @@ than a single claimed unit cost.
 
 ## Verification and resource use
 
-- `npm run typecheck:fast -- --incremental false`: passed earlier in this
-  worktree.
-- Prettier check and `git diff --check`: passed after the source and docs
-  changes.
-- No test suite, build, dependency install or migration was run for this
-  closure record. The worktree already has its isolated dependencies.
+- Sentinel `node --check` and Wrangler 4.166.0 `deploy --dry-run` passed; the
+  production deployment and schedule query also succeeded. The Sentinel repo
+  has no automated checks configured.
+- Insight `npm run typecheck:fast -- --incremental false`, targeted Knip,
+  Prettier and `git diff --check` passed during the original work. This cleanup
+  uses the repository's normal `ship` release gate and GitHub CI.
+- The Insight worktree helper installed isolated Node 22 dependencies
+  (approximately 2.0 GB) because the primary checkout dependency set differed
+  from `origin/main`; no package or lockfile changed. No database migration or
+  paid Cloudflare plan change was made.
 - The Next.js repo pins Node 22.23.2. The current shell lacks the `nvm`
   command, so future Node commands in this task must use the installed
   22.23.2 binary through a command-scoped `PATH`; do not change the machine
