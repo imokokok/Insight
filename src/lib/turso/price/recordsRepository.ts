@@ -1,3 +1,4 @@
+import { isWithinOffsetPageWindow } from '@/lib/database/readBudget';
 import type { PriceRecord, PriceRecordInsert } from '@/lib/supabase/queries';
 import { normalizeTimestamp } from '@/lib/utils/timestamp';
 
@@ -273,6 +274,9 @@ export async function listTursoPriceRecords(
     ? Math.floor(filters.limit!)
     : MAX_PRICE_RECORDS_QUERY_LIMIT;
   const limit = Math.min(Math.max(1, requestedLimit), MAX_PRICE_RECORDS_QUERY_LIMIT);
+  if (!isWithinOffsetPageWindow(limit, offset)) {
+    throw new Error('Turso price_records pagination exceeds the per-query read budget');
+  }
   const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
   const pagination = filters.offset !== undefined ? 'LIMIT ? OFFSET ?' : 'LIMIT ?';
   if (filters.offset !== undefined) {

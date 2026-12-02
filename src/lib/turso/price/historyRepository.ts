@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { MAX_OFFSET_PAGE_WINDOW, isWithinOffsetPageWindow } from '@/lib/database/readBudget';
 import { loadSlotAlignedPage } from '@/lib/turso/slotAlignedPage';
 
 import {
@@ -91,7 +92,7 @@ export interface TursoLatestPriceRecord {
   is_success: boolean;
 }
 
-const MAX_PAGE_SIZE = 10_001;
+const MAX_PAGE_SIZE = MAX_OFFSET_PAGE_WINDOW;
 const ROWS_PER_SLOT = 1_024;
 const LATEST_PAYLOAD_LOOKBACK_MS = 60 * 60 * 1000;
 const MAX_SNAPSHOT_PRICE = 9_999_999_999_999_999.99999999;
@@ -205,6 +206,7 @@ function validatePage(
     limit > MAX_PAGE_SIZE ||
     !Number.isSafeInteger(offset) ||
     offset < 0 ||
+    !isWithinOffsetPageWindow(limit, offset) ||
     (options.chainId !== undefined &&
       (!Number.isSafeInteger(options.chainId) || options.chainId < 0)) ||
     (options.providers !== undefined &&
