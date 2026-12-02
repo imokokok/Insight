@@ -896,7 +896,8 @@ export async function getTursoPriceProjectionBacklog(
       min(CASE WHEN supabase_acknowledged_at_ms IS NULL AND projection_quarantined_at_ms IS NULL THEN slot_ms END) AS oldest_slot_ms,
       coalesce(sum(CASE WHEN supabase_acknowledged_at_ms IS NULL AND projection_quarantined_at_ms IS NULL AND projection_retry_after_ms IS NOT NULL THEN 1 ELSE 0 END), 0) AS retrying_count,
       coalesce(sum(CASE WHEN supabase_acknowledged_at_ms IS NULL AND projection_quarantined_at_ms IS NOT NULL THEN 1 ELSE 0 END), 0) AS quarantined_count
-      FROM snapshot_slots`
+      FROM snapshot_slots
+      WHERE supabase_acknowledged_at_ms IS NULL`
   );
   const row = result.rows[0] as Record<string, unknown> | undefined;
   if (!row) throw new Error('Missing Turso projection backlog result');

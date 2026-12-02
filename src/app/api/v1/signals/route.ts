@@ -15,26 +15,32 @@ import {
   getPriceRecordsMode,
   listD1PriceRecords,
 } from '@/lib/cloudflare/priceRecords';
+import { MAX_OFFSET_PAGE_WINDOW, isWithinOffsetPageWindow } from '@/lib/database/readBudget';
 import { SafeProviderSchema, SafeSymbolSchema } from '@/lib/security/validation';
 import { createServiceRoleClient } from '@/lib/supabase/server';
 import { loadTursoPriceRecords } from '@/lib/turso/price/recordsQuery';
 import { get7dAgoUtc, getTodayUtc, addDay } from '@/lib/utils/date';
 import { roundTo } from '@/lib/utils/format';
 
-const SignalsQuerySchema = z.object({
-  provider: SafeProviderSchema.optional(),
-  symbol: SafeSymbolSchema.optional(),
-  from: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Invalid date format, expected YYYY-MM-DD')
-    .optional(),
-  to: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Invalid date format, expected YYYY-MM-DD')
-    .optional(),
-  limit: z.coerce.number().int().min(1).max(1000).optional().default(200),
-  offset: z.coerce.number().int().min(0).optional().default(0),
-});
+const SignalsQuerySchema = z
+  .object({
+    provider: SafeProviderSchema.optional(),
+    symbol: SafeSymbolSchema.optional(),
+    from: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, 'Invalid date format, expected YYYY-MM-DD')
+      .optional(),
+    to: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, 'Invalid date format, expected YYYY-MM-DD')
+      .optional(),
+    limit: z.coerce.number().int().min(1).max(1000).optional().default(200),
+    offset: z.coerce.number().int().min(0).optional().default(0),
+  })
+  .refine(({ limit, offset }) => isWithinOffsetPageWindow(limit, offset), {
+    path: ['offset'],
+    message: `Combined limit and offset must not exceed ${MAX_OFFSET_PAGE_WINDOW}.`,
+  });
 
 export const OPTIONS = createOptionsHandler();
 
