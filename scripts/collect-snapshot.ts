@@ -38,7 +38,8 @@ async function main(): Promise<void> {
     const result = await runSnapshotIngest(process.env.CRON_SCHEDULED_FOR, resolveTriggerSource());
     console.log(
       `[collect-snapshot] ${result.outcome} slot=${new Date(result.slotMs).toISOString()} ` +
-        `projection=${result.projection ?? 'n/a'} inputs=${result.inputCount}`
+        `projection=${result.projection ?? 'n/a'} inputs=${result.inputCount} ` +
+        `persistence=${result.persistence ? JSON.stringify(result.persistence) : 'n/a'}`
     );
     const elapsed = ((Date.now() - startedAt) / 1000).toFixed(1);
     console.log(

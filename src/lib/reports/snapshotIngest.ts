@@ -14,6 +14,7 @@ import {
   type TursoIngestTriggerSource,
 } from '@/lib/turso/price/controlPlaneRepository';
 import { ensureTursoPriceSchema } from '@/lib/turso/price/schema';
+import type { TursoPriceSlotSummary } from '@/lib/turso/price/types';
 import { createLogger } from '@/lib/utils/logger';
 
 const logger = createLogger('SnapshotIngest');
@@ -25,6 +26,7 @@ export interface SnapshotIngestResult {
   slotMs: number;
   projection: 'committed' | 'queued' | null;
   inputCount: number;
+  persistence: TursoPriceSlotSummary | null;
 }
 
 async function settleNonCritical(name: string, operation: Promise<unknown>): Promise<void> {
@@ -88,10 +90,16 @@ export async function runSnapshotIngest(
       INGEST_LEASE_MS
     );
     if (lease.state === 'busy') {
-      return { outcome: 'busy', slotMs, projection: null, inputCount: 0 };
+      return { outcome: 'busy', slotMs, projection: null, inputCount: 0, persistence: null };
     }
     if (lease.state === 'completed') {
-      return { outcome: 'already_captured', slotMs, projection: null, inputCount: 0 };
+      return {
+        outcome: 'already_captured',
+        slotMs,
+        projection: null,
+        inputCount: 0,
+        persistence: null,
+      };
     }
     leaseId = lease.leaseId;
   }
@@ -124,6 +132,7 @@ export async function runSnapshotIngest(
       slotMs,
       projection: committed.projection,
       inputCount: result.inputs.length,
+      persistence: committed.persistence,
     };
   } catch (error) {
     if (client && leaseId) {
