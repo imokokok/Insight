@@ -2,8 +2,8 @@
 // Parallel-agent workflow: one task = one branch = one worktree.
 //
 // Usage:
-//   npm run wt -- create <slug> [--type feat] [--base origin/main] [--session <id>]
-//                          [--paths "src/a.ts,scripts/b.mjs"] [--goal "..."] [--override]
+//   npm run wt -- create <slug> --paths "src/a.ts,scripts/b.mjs"
+//                          [--type feat] [--base origin/main] [--session <id>] [--goal "..."]
 //   npm run wt -- list
 //   npm run wt -- status
 //   npm run wt -- queue
@@ -16,17 +16,20 @@
 //   npm run wt -- dev
 //   npm run wt -- e2e -- --project=chromium
 //   npm run wt -- ship <slug> --message "feat: ..." [--session <id>] [--allow-rewrite]
+//   npm run wt -- finish <slug>
+//   npm run wt -- cache-cleanup [--apply] [--stale-days 14]
 //
 // Worktrees live outside the repository (default ~/Documents/insight-worktrees) so
 // type-checkers and bundlers in the primary checkout never scan another task's
 // source, and every task gets its own index, HEAD, .next, tsbuildinfo and eslint
-// cache. Dependencies are symlinked from the primary checkout, not reinstalled.
+// cache. Exact dependency sets share immutable, fingerprint-keyed installs.
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   chmodSync,
   copyFileSync,
+  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -43,6 +46,7 @@ import { createServer } from 'node:net';
 import { homedir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
 import { pushBranch } from './worktreePush.mjs';
 
 const TYPES = ['feat', 'fix', 'chore', 'docs', 'test', 'perf', 'ops', 'refactor'];
@@ -121,6 +125,8 @@ async function main() {
       return printStatus();
     case 'cost':
       return printCost();
+    case 'cache-cleanup':
+      return cleanupDependencyCache();
     case 'queue':
       return printQueue();
     case 'remove':
@@ -149,6 +155,8 @@ async function main() {
       return runE2E();
     case 'ship':
       return shipWorktree();
+    case 'finish':
+      return finishWorktree();
     case undefined:
     case '-h':
     case '--help':
@@ -167,29 +175,55 @@ async function createWorktree() {
   const base = option('base') ?? DEFAULT_BASE;
   const session = sessionId();
   const install = flag('install');
+  const noDepsRequested = flag('no-deps') || (type === 'docs' && !install);
   const skipFetch = flag('no-fetch');
   const override = flag('override');
   const paths = splitPaths(option('paths'));
   const goal = option('goal') ?? '';
 
   if (!TYPES.includes(type)) throw new Error(`--type must be one of: ${TYPES.join(', ')}`);
+  if (flag('no-deps') && install)
+    throw new Error('--no-deps and --install cannot be used together');
 
   const primary = primaryWorktree();
   const root = worktreeRoot();
   const branch = branchName(type, slug, session === 'local' ? null : session);
   const worktreePath = worktreePathFor(primary, slug, session);
 
-  return withLock('create', async () => {
-    if (!skipFetch) {
-      try {
-        git(['fetch', 'origin', '--prune']);
-      } catch {
-        console.warn(`worktree: could not fetch origin; using the local "${base}" ref`);
-      }
-    }
+  if (skipFetch) assertPinnedSha(base, '--no-fetch');
+  if (!skipFetch) {
+    await fetchOrigin({ freshForMs: 10_000 });
+  }
+  mergedPrHeads();
+  const reservation = await withLock('create-reserve', async () => {
     releaseLandedClaims();
-    const conflicts = findClaimConflicts(slug, paths);
-    const unique = findUniqueClaimConflicts(slug, paths);
+    const existingClaim = readClaims().find((claim) => claim.slug === slug);
+    if (
+      existingClaim?.branch &&
+      existingClaim.branch !== branch &&
+      (existsSync(existingClaim.worktree ?? '') || branchExists(existingClaim.branch))
+    ) {
+      throw new Error(
+        `task "${slug}" is already assigned to ${existingClaim.branch} (${existingClaim.session}); resume that task instead of creating a second worktree.`
+      );
+    }
+    const declaredPaths = paths.length ? paths : (existingClaim?.paths ?? []);
+    const priorEnv = readWorktreeEnv(worktreePath);
+    const noDeps = !install && (noDepsRequested || priorEnv.INSIGHT_WT_DEPS === 'docs');
+    if (noDeps && !isDocumentationOnlyPaths(declaredPaths)) {
+      throw new Error(
+        'docs-only worktrees can claim only documentation paths (docs/**, Markdown files, README, AGENTS, CHANGELOG, CONTRIBUTING or LICENSE).'
+      );
+    }
+    const alreadyExists = listWorktrees().some((worktree) => worktree.path === worktreePath);
+    if (declaredPaths.length === 0 && !alreadyExists) {
+      throw new Error(
+        `create requires --paths so parallel tasks can be checked before work starts. ` +
+          `Example: --paths "src/auth/**,src/api/auth.ts".`
+      );
+    }
+    const conflicts = findClaimConflicts(slug, declaredPaths);
+    const unique = findUniqueClaimConflicts(slug, declaredPaths);
     if (unique.length > 0) {
       throw new Error(
         `task "${slug}" touches an artifact that must be edited serially:\n${unique
@@ -210,9 +244,9 @@ async function createWorktree() {
       }
       console.warn(`worktree: --override set; continuing despite claimed paths:\n${detail}`);
     }
-    if (dependencyPathsIn(paths).length > 0 && !install) {
+    if (dependencyPathsIn(declaredPaths).length > 0 && !install) {
       throw new Error(
-        `task "${slug}" declares a dependency manifest (${dependencyPathsIn(paths).join(', ')}).\n` +
+        `task "${slug}" declares a dependency manifest (${dependencyPathsIn(declaredPaths).join(', ')}).\n` +
           'Shared (symlinked) node_modules must never be mutated: re-run create with --install, ' +
           'or create first and run `npm run wt -- deps ' +
           slug +
@@ -220,100 +254,25 @@ async function createWorktree() {
       );
     }
 
+    const ports =
+      priorEnv.INSIGHT_WT_PORT && priorEnv.INSIGHT_E2E_PORT
+        ? { dev: Number(priorEnv.INSIGHT_WT_PORT), e2e: Number(priorEnv.INSIGHT_E2E_PORT) }
+        : await allocatePorts(slug, root, worktreePath);
     const baseCommit = resolveCommit(base);
     const state = ensureWorktree({ branch, worktreePath, baseCommit });
-
     try {
-      recordPrimaryDepsBaseline(primary.path, slug);
-      if (state.created) {
-        if (install) {
-          console.log('worktree: installing dependencies with npm ci (opt-in, full install)');
-          run('npm', ['ci', '--prefer-offline', '--no-audit', '--no-fund'], { cwd: worktreePath });
-          linkNestedNodeModules(primary.path, worktreePath);
-        } else {
-          const compatibility = dependencyCompatibility(primary.path, worktreePath);
-          if (compatibility.ok) {
-            linkNodeModules(primary.path, worktreePath);
-          } else {
-            // Reusing the primary tree here would run every check against the
-            // wrong dependency set and surface as a false "cron bundles stale"
-            // failure. Install a truthful tree instead of handing the agent a
-            // misleading error.
-            console.log(
-              `worktree: shared dependencies are not valid for ${base}: ${compatibility.reason}`
-            );
-            console.log(
-              'worktree: installing an isolated node_modules for this task (about 1.9 GB); ' +
-                '`npm run wt -- cost` reports usage'
-            );
-            run('npm', ['ci', '--prefer-offline', '--no-audit', '--no-fund'], {
-              cwd: worktreePath,
-            });
-            linkNestedNodeModules(primary.path, worktreePath);
-          }
-        }
-      } else if (!existsSync(join(worktreePath, 'node_modules'))) {
-        const compatibility = dependencyCompatibility(primary.path, worktreePath);
-        if (compatibility.ok) {
-          linkNodeModules(primary.path, worktreePath);
-        } else {
-          console.log(
-            `worktree: shared dependencies are not valid for ${base}: ${compatibility.reason}`
-          );
-          run('npm', ['ci', '--prefer-offline', '--no-audit', '--no-fund'], {
-            cwd: worktreePath,
-          });
-          linkNestedNodeModules(primary.path, worktreePath);
-        }
-      }
-      writeDepsState(worktreePath, slug);
-      linkEnvFiles(primary.path, worktreePath);
-      excludeWorktreeArtifacts(worktreePath);
-      installHooks(worktreePath);
-
-      const ports = await allocatePorts(slug, root, worktreePath);
       writeWorktreeEnv(worktreePath, {
         name: slug,
         branch,
         base,
         session,
+        dependencies: noDeps ? 'docs' : 'managed',
         devPort: ports.dev,
         e2ePort: ports.e2e,
       });
-      writeClaim({ slug, branch, session, worktree: worktreePath, paths, goal });
-
-      const prefix = commandPrefix();
-      const devCommand = repoHasScript('wt:dev') ? 'npm run wt:dev' : `${prefix} dev`;
-      const e2eCommand = repoHasScript('wt:e2e')
-        ? 'npm run wt:e2e -- --project=chromium'
-        : `${prefix} e2e -- --project=chromium`;
-      console.log(`
-Worktree ready${state.reused ? ' (reused existing branch)' : ''}
-  path:     ${worktreePath}
-  branch:   ${branch} (from ${base} @ ${baseCommit.slice(0, 8)})
-  session:  ${session}
-  deps:     ${dependencyState(worktreePath).label} (${formatSize(directorySizeKb(worktreePath))})
-  ports:    dev=${ports.dev}  e2e=${ports.e2e}
-  claim:    ${paths.length ? paths.join(', ') : '(none; add with claim --paths)'}
-
-Work:
-  cd ${shellQuote(worktreePath)}
-  ${devCommand}
-  ${e2eCommand}
-
-Handoff (write context before a long pause):
-  ${prefix} handoff ${slug} --next "..."
-
-Ship (commit + push + PR + auto-merge + cleanup):
-  ${prefix} ship ${slug} --message "feat: ..."
-
-Remove a finished task:
-  ${prefix} remove ${slug} --delete-branch
-`);
-      return { worktreePath, branch, baseCommit };
+      writeClaim({ slug, branch, session, worktree: worktreePath, paths: declaredPaths, goal });
     } catch (error) {
       if (state.created) {
-        // Never leave a half-built worktree behind when setup fails.
         try {
           git(['worktree', 'remove', '--force', worktreePath]);
         } catch {
@@ -325,7 +284,80 @@ Remove a finished task:
       }
       throw error;
     }
+    return { baseCommit, state, ports, declaredPaths, noDeps };
   });
+
+  const { baseCommit, state, ports, declaredPaths, noDeps } = reservation;
+  try {
+    recordPrimaryDepsBaseline(primary.path, slug);
+    await setupWorktreeDependencies({
+      primaryPath: primary.path,
+      worktreePath,
+      slug,
+      install,
+      noDeps,
+    });
+    writeDepsState(worktreePath, slug);
+    if (!noDeps) linkEnvFiles(primary.path, worktreePath);
+    excludeWorktreeArtifacts(worktreePath);
+    installHooks(worktreePath);
+
+    const prefix = commandPrefix();
+    const devCommand = repoHasScript('wt:dev') ? 'npm run wt:dev' : `${prefix} dev`;
+    const e2eCommand = repoHasScript('wt:e2e')
+      ? 'npm run wt:e2e -- --project=chromium'
+      : `${prefix} e2e -- --project=chromium`;
+    console.log(`
+Worktree ready${state.reused ? ' (reused existing branch)' : ''}
+  path:     ${worktreePath}
+  branch:   ${branch} (from ${base} @ ${baseCommit.slice(0, 8)})
+  session:  ${session}
+  deps:     ${dependencyState(worktreePath).label} (${formatSize(directorySizeKb(worktreePath))})
+  ports:    dev=${ports.dev}  e2e=${ports.e2e}
+  claim:    ${declaredPaths.join(', ')}
+
+Work:
+${
+  noDeps
+    ? `  cd ${shellQuote(worktreePath)}
+  Review the claimed documentation files, then ship the task.
+`
+    : `  cd ${shellQuote(worktreePath)}
+  ${devCommand}
+  ${e2eCommand}
+`
+}
+
+Handoff (write context before a long pause):
+  ${prefix} handoff ${slug} --next "..."
+
+Ship (commit + push + PR + auto-merge, returns immediately):
+  ${prefix} ship ${slug} --message "feat: ..."
+
+Wait for merge and clean up in the same session:
+  ${prefix} ship ${slug} --message "feat: ..." --wait
+
+Remove a finished task:
+  ${prefix} remove ${slug} --delete-branch
+`);
+    return { worktreePath, branch, baseCommit };
+  } catch (error) {
+    if (state.created) {
+      await withLock('create-rollback', async () => {
+        // Never leave a half-built worktree behind when setup fails.
+        try {
+          git(['worktree', 'remove', '--force', worktreePath]);
+        } catch {
+          forceRemoveWorktree(worktreePath);
+        }
+        try {
+          git(['branch', '-D', branch]);
+        } catch {}
+        removeClaim(slug);
+      });
+    }
+    throw error;
+  }
 }
 
 function printList() {
@@ -465,16 +497,14 @@ async function cleanupBranches() {
   const staleDays = Number(option('stale-days') ?? 14);
   const minAgeMs = staleDays * 24 * 60 * 60 * 1000;
 
+  if (!skipFetchEnabled()) {
+    await withNamedLock('git-fetch', 'fetch-origin', async () =>
+      gitNetwork(['fetch', 'origin', '--prune'])
+    );
+  }
+  mergedPrHeads();
+
   return withLock(`cleanup${apply ? '-apply' : '-dry'}`, async () => {
-    if (!skipFetchEnabled()) {
-      try {
-        git(['fetch', 'origin', '--prune']);
-      } catch {
-        console.warn(
-          'worktree: could not fetch origin; merge status uses the local origin/main ref'
-        );
-      }
-    }
     const mergedPrs = fetchMergedPrHeads();
     const inUse = new Map(listWorktrees().map((worktree) => [worktree.branch, worktree.path]));
     const head = option('base') ?? DEFAULT_BASE;
@@ -674,8 +704,7 @@ function treesEqual(name, head) {
 
 function fetchMergedPrHeads() {
   try {
-    const json = execFileSync(
-      'gh',
+    const json = ghExecFileSync(
       ['pr', 'list', '--state', 'merged', '--json', 'headRefName,mergedAt', '--limit', '300'],
       { cwd: primaryWorktree().path, encoding: 'utf8' }
     );
@@ -823,7 +852,7 @@ function printStatus() {
     env: readWorktreeEnv(worktree.path),
     handoff: readHandoff(worktree.path),
     dirty: countDirty(worktree.path),
-    deps: dependencyState(worktree.path),
+    deps: dependencyReport(worktree.path),
     disk: directorySizeKb(worktree.path),
     base: worktreeBase(worktree.path),
     managed: worktree.path.startsWith(`${root}/`),
@@ -831,6 +860,7 @@ function printStatus() {
   const claims = readClaims();
   const prs = fetchOpenPrs();
   const prByBranch = new Map(prs.map((pull) => [pull.headRefName, pull]));
+  const mergedPrs = mergedPrHeads();
 
   const rows = [];
   for (const worktree of worktrees.filter((item) => item.managed)) {
@@ -841,6 +871,7 @@ function printStatus() {
     const stage = taskStage({
       worktree,
       pull,
+      mergedAt: mergedPrs.get(worktree.branch),
       handoff: worktree.handoff,
       dirty: worktree.dirty,
       task,
@@ -939,12 +970,12 @@ STUCK = time spent in the current stage. A leading "!" means act now:
   claim-orphaned / creating: no worktree is attached to the claim
 
 DEPS = where node_modules comes from:
-  shared            valid symlink to the primary checkout (same lockfile + Node ABI)
-  shared-mismatch!  primary tree does not match this branch -> deps <task> --isolate
+  shared            valid symlink to the primary checkout or a matching shared cache
+  shared-mismatch!  shared tree does not match this branch -> deps <task> --isolate
   isolated          real install in this worktree (owned by this task)
   isolated-broken!  real install does not match the lockfile -> npm ci here
   missing!          no node_modules -> deps <task> --isolate
-DISK = checkout size; a shared symlink is not counted twice (see wt cost).
+DISK = logical checkout size; shared symlinks are not counted twice. APFS clones may share physical blocks.
 `);
 }
 
@@ -962,16 +993,50 @@ function printCost() {
     rows.push({
       task: env.INSIGHT_WT_NAME ?? worktree.path.slice(root.length + 1),
       path: worktree.path,
-      deps: dependencyState(worktree.path),
+      deps: dependencyReport(worktree.path),
       size: directorySizeKb(worktree.path),
     });
   }
 
   const primaryModules = join(primaryPath, 'node_modules');
   const primarySize = directorySizeKb(primaryModules);
-  const consumers = rows.filter((row) => row.deps.mode === 'shared');
-  const isolated = rows.filter((row) => row.deps.mode === 'isolated');
-  const isolatedBytes = isolated.reduce((total, row) => total + row.size, 0);
+  const cachePath = join(taskDir(), 'deps-cache');
+  const cacheRoot = canonicalPath(cachePath);
+  const cacheSize = directorySizeKb(cacheRoot);
+  const dependencyEntries = rows.flatMap((row) => [row.deps, ...row.deps.nested]);
+  const primaryConsumers = new Set(
+    dependencyEntries
+      .filter((state) => state.mode === 'shared' && state.source === canonicalPath(primaryModules))
+      .map((state) => state.task)
+  );
+  const cacheConsumers = new Set(
+    dependencyEntries
+      .filter((state) => state.mode === 'shared' && state.source?.startsWith(`${cacheRoot}/`))
+      .map((state) => state.task)
+  );
+  const isolated = rows.flatMap((row) =>
+    [row.deps, ...row.deps.nested]
+      .filter((state) => state.mode === 'isolated')
+      .map((state) => ({ task: row.task, directory: state.directory }))
+  );
+  const isolatedBytes = rows.reduce((total, row) => {
+    const states = [row.deps, ...row.deps.nested];
+    return (
+      total +
+      states.reduce((bytes, state) => {
+        if (state.mode !== 'isolated') return bytes;
+        return (
+          bytes +
+          directorySizeKb(
+            join(
+              row.path,
+              state.directory === '.' ? 'node_modules' : `${state.directory}/node_modules`
+            )
+          )
+        );
+      }, 0)
+    );
+  }, 0);
   const worktreeBytes = rows.reduce((total, row) => total + row.size, 0);
   const primaryState = primaryDepsStatus(primaryPath);
 
@@ -980,11 +1045,20 @@ function printCost() {
     row.task,
     row.deps.label,
     formatSize(row.size),
-    row.deps.mode === 'shared'
-      ? `shared ${row.deps.source ?? '(unknown)'}`
-      : row.deps.mode === 'isolated'
-        ? 'this worktree'
-        : '(none)',
+    [
+      row.deps.mode === 'shared'
+        ? `shared ${row.deps.source ?? '(unknown)'}`
+        : row.deps.mode === 'docs-tools'
+          ? `formatting tools ${row.deps.source ?? '(unknown)'}`
+          : row.deps.mode === 'isolated'
+            ? 'this worktree'
+            : '(none)',
+      row.deps.nested.length
+        ? `nested ${row.deps.nested.map((state) => state.mode).join(',')}`
+        : '',
+    ]
+      .filter(Boolean)
+      .join('; '),
   ]);
   const widths = header.map((column, index) =>
     Math.max(column.length, ...body.map((row) => row[index].length))
@@ -997,13 +1071,18 @@ function printCost() {
   console.log(`
 Summary
   Primary deps:      ${formatSize(primarySize)} at ${primaryModules}
+  Shared dep cache:  ${formatSize(cacheSize)} at ${cachePath}
   Primary status:    ${primaryState.changed ? `CHANGED - ${primaryState.detail}` : primaryState.detail}
   Task checkouts:    ${formatSize(worktreeBytes)} across ${rows.length} worktree(s)
-  Isolated installs: ${formatSize(isolatedBytes)} in ${isolated.length} task(s)${
-    isolated.length ? ` (${isolated.map((row) => row.task).join(', ')})` : ''
+  Isolated installs: ${formatSize(isolatedBytes)} across ${isolated.length} dependency tree(s)${
+    isolated.length
+      ? ` (${isolated.map((item) => `${item.task}:${item.directory}`).join(', ')})`
+      : ''
   }
-  Shared consumers:  ${consumers.length} task(s) reuse ${formatSize(primarySize)} without a second copy
-  Total on disk:     ${formatSize(primarySize + worktreeBytes)} (primary deps + all task checkouts)
+  Primary consumers: ${primaryConsumers.size} task(s)
+  Cache consumers:   ${cacheConsumers.size} task(s) share lockfile-keyed dependency trees
+  Total reported:    ${formatSize(primarySize + cacheSize + worktreeBytes)} (primary + cache + task checkouts)
+  Note:             Copy-on-write workspace clones may use less physical space than their logical size.
 `);
   if (primaryState.changed) {
     console.log(
@@ -1012,10 +1091,90 @@ Summary
   }
 }
 
+async function cleanupDependencyCache() {
+  const apply = flag('apply');
+  const staleDays = Number(option('stale-days') ?? 14);
+  if (!Number.isFinite(staleDays) || staleDays < 0) {
+    throw new Error('--stale-days must be a non-negative number');
+  }
+  const cacheParent = join(taskDir(), 'deps-cache');
+  if (!existsSync(cacheParent)) {
+    console.log('dependency cache: empty');
+    return;
+  }
+  const entries = readdirSync(cacheParent, { withFileTypes: true }).filter(
+    (entry) => entry.isDirectory() && /^(root|[a-f0-9]{8})-[a-f0-9]{16}$/.test(entry.name)
+  );
+  if (entries.length === 0) {
+    console.log('dependency cache: no complete cache entries');
+    return;
+  }
+
+  console.log(
+    `Dependency cache cleanup (${apply ? 'apply' : 'dry run'}, unused for ${staleDays}+ days):`
+  );
+  for (const entry of entries) {
+    const cacheRoot = join(cacheParent, entry.name);
+    await withNamedLock(`deps-${entry.name}`, 'dependency-cache-cleanup', async () => {
+      const cacheModules = join(cacheRoot, 'node_modules');
+      const linkedBy = cacheLinkedWorktrees(cacheModules);
+      let createdAt = null;
+      try {
+        createdAt = Date.parse(
+          JSON.parse(readFileSync(join(cacheRoot, '.worktree-deps-cache.json'), 'utf8')).createdAt
+        );
+      } catch {
+        try {
+          createdAt = statSync(cacheRoot).mtimeMs;
+        } catch {
+          createdAt = null;
+        }
+      }
+      const ageMs = createdAt === null ? null : Date.now() - createdAt;
+      if (linkedBy.length > 0) {
+        console.log(`  kept ${entry.name}: used by ${linkedBy.join(', ')}`);
+        return;
+      }
+      if (!Number.isFinite(ageMs) || ageMs < staleDays * 24 * 60 * 60 * 1000) {
+        console.log(`  kept ${entry.name}: recently used or age is unknown`);
+        return;
+      }
+      console.log(
+        `  ${apply ? 'removed' : 'eligible'} ${entry.name} (${formatSize(directorySizeKb(cacheRoot))})`
+      );
+      if (apply) rmSync(cacheRoot, { recursive: true, force: true });
+    });
+  }
+  if (!apply) console.log('Run with --apply to remove eligible unreferenced entries.');
+}
+
+function cacheLinkedWorktrees(cacheModules) {
+  const expected = canonicalPath(cacheModules);
+  return listWorktrees()
+    .filter((worktree) =>
+      sharedNodeModulesDirs(worktree.path).some((relativeDir) => {
+        try {
+          return realpathSync(join(worktree.path, relativeDir, 'node_modules')) === expected;
+        } catch {
+          return false;
+        }
+      })
+    )
+    .map((worktree) => readWorktreeEnv(worktree.path).INSIGHT_WT_NAME ?? basename(worktree.path));
+}
+
 // Classify a task by the step it is stuck on and how long it has been there.
 // Timestamps come from the PR/check/handoff, so "stuck" is observable without
 // reading the agent's chat log.
-function taskStage({ worktree, pull, handoff, dirty, task }) {
+function taskStage({ worktree, pull, mergedAt, handoff, dirty, task }) {
+  if (!pull && mergedAt) {
+    return {
+      stage: 'merged-cleanup',
+      startedAt: parseTime(mergedAt),
+      next: `${commandPrefix()} finish ${task}`,
+      alert: false,
+    };
+  }
   if (handoff?.status === 'blocked') {
     return {
       stage: 'blocked',
@@ -1174,7 +1333,9 @@ function checkTask() {
   const worktreePath = resolveWorktreePath(slug);
   if (!existsSync(worktreePath)) throw new Error(`no worktree for "${slug}"`);
   const branch = readWorktreeEnv(worktreePath).INSIGHT_WT_BRANCH ?? branchName('feat', slug, null);
-  assertDependencyCompatibility(worktreePath, slug, `check ${slug}`);
+  const claim = readClaims().find((item) => item.slug === slug);
+  const docsOnly = isNoDependencyDocumentationTask(worktreePath, claim);
+  if (!docsOnly) assertDependencyCompatibility(worktreePath, slug, `check ${slug}`);
   const hazards = detectMergeHazards(worktreePath, branch, slug);
   if (hazards.length === 0) {
     console.log(`check: no merge hazards for "${slug}"`);
@@ -1214,10 +1375,9 @@ function printQueue() {
   });
 }
 
-function fetchOpenPrs() {
+function fetchOpenPrs({ required = false } = {}) {
   try {
-    const json = execFileSync(
-      'gh',
+    const json = ghExecFileSync(
       [
         'pr',
         'list',
@@ -1232,6 +1392,7 @@ function fetchOpenPrs() {
     );
     return JSON.parse(json);
   } catch {
+    if (required) throw new Error('cannot list open PRs; refusing to bypass collision checks');
     console.warn('worktree: gh is unavailable; PR columns show "-"');
     return [];
   }
@@ -1315,132 +1476,187 @@ function runE2E() {
 
 async function shipWorktree() {
   const slug = normalizeSlug(positional(1));
-  const base = option('base') ?? DEFAULT_BASE;
   const message = option('message') ?? option('m');
   if (!message) throw new Error('--message "feat: ..." is required for ship');
 
   const worktreePath = resolveWorktreePath(slug);
   if (!existsSync(worktreePath)) throw new Error(`no worktree for "${slug}"; run create first`);
+  const base = option('base') ?? worktreeBase(worktreePath);
   const branch = readWorktreeEnv(worktreePath).INSIGHT_WT_BRANCH ?? branchName('feat', slug, null);
-  const claim = readClaims().find((item) => item.slug === slug);
-
-  if (!existsSync(join(worktreePath, '.husky', '_'))) installHooks(worktreePath);
-
-  let hazards = [];
-  // Short critical section: fetch, commit, push, open PR, enable auto-merge.
-  const pr = await withLock('ship', async () => {
-    // Re-check inside the lock: a concurrent ship of the same task may have
-    // merged and cleaned up while this process was waiting for the mutex.
-    if (!existsSync(worktreePath)) return null;
+  if (skipFetchEnabled()) assertPinnedSha(worktreeBase(worktreePath), '--no-fetch');
+  return withNamedLock(`ship-${hash32(branch)}`, `ship ${slug}`, async () => {
+    const claim = readClaims().find((item) => item.slug === slug);
+    if (!existsSync(worktreePath)) {
+      console.log(`worktree: ${worktreePath} is already gone; another session finished the task`);
+      return;
+    }
+    if (!existsSync(join(worktreePath, '.husky', '_'))) installHooks(worktreePath);
     if (!skipFetchEnabled()) {
-      try {
-        git(['fetch', 'origin', '--prune']);
-      } catch {
-        console.warn('worktree: could not fetch origin; using the local base ref');
-      }
+      await withNamedLock('git-fetch', 'fetch-origin', async () =>
+        gitNetwork(['fetch', 'origin', '--prune'])
+      );
+    }
+
+    assertChangesDeclared(worktreePath, slug, claim);
+    const docsOnly = isNoDependencyDocumentationTask(worktreePath, claim);
+    if (docsOnly && !existsSync(join(worktreePath, 'node_modules'))) {
+      throw new Error(
+        `docs-only task ${slug} was created without dependencies. Run ${commandPrefix()} deps ${slug} --isolate before ship so the commit and format hooks can run.`
+      );
     }
     assertDependencyIsolation(worktreePath, `ship ${slug}`);
-    assertDependencyCompatibility(worktreePath, slug, `ship ${slug}`);
+    if (!docsOnly) assertDependencyCompatibility(worktreePath, slug, `ship ${slug}`);
+    assertCommitIdentity(worktreePath);
     commitWorktree(worktreePath, message);
     pushBranch(worktreePath, branch, { allowRewrite: flag('allow-rewrite') });
-    const pull = ensurePullRequest(branch, message);
-    hazards = detectMergeHazards(worktreePath, branch, slug);
-    if (hazards.length === 0) enableAutoMerge(pull);
-    return pull;
+    const pr = ensurePullRequest(branch, message);
+    if (pr.state === 'CLOSED') {
+      throw new Error(
+        `PR for ${branch} is closed without merging; reopen or replace it before shipping`
+      );
+    }
+
+    // Only serialize the fresh cross-PR collision check and auto-merge gate.
+    // Local checks, push hooks, network push, and CI wait run outside this lock.
+    if (!skipFetchEnabled()) {
+      await withNamedLock('git-fetch', 'fetch-origin', async () =>
+        gitNetwork(['fetch', 'origin', '--prune'])
+      );
+    }
+    mergedPrHeads();
+    const hazards =
+      pr.state === 'MERGED'
+        ? []
+        : await withLock('ship-gate', async () => {
+            const found = detectMergeHazards(worktreePath, branch, slug);
+            if (found.length === 0) enableAutoMerge(pr);
+            return found;
+          });
+
+    if (hazards.length > 0) {
+      const next = hazards.map((hazard) => hazard.message).join(' / ');
+      writeHandoff(worktreePath, {
+        slug,
+        goal: claim?.goal ?? message,
+        next,
+        verify: `npm run wt -- status`,
+        branch,
+        pr: pr.url ?? '',
+        status: 'blocked',
+      });
+      throw new Error(
+        `refusing to enable auto-merge; this task collides with another open task.\n` +
+          `${hazards.map((hazard) => `  - [${hazard.kind}] ${hazard.message}`).join('\n')}\n` +
+          `PR: ${pr.url ?? '(unknown)'}\nHandoff: ${join(worktreePath, '.handoff.local')}\n` +
+          `Merge the blocking task first, then rebase only this branch: git -C ${shellQuote(worktreePath)} rebase ${base}`
+      );
+    }
+
+    if (flag('no-wait') || (!flag('wait') && option('wait-minutes') === null)) {
+      console.log(
+        `worktree: PR ${pr.url ?? `#${pr.number}`} ${pr.state === 'MERGED' ? 'is already merged.' : 'is open with auto-merge enabled.'} ` +
+          `The task worktree and path claim stay reserved until cleanup. Run: ${commandPrefix()} finish ${slug}`
+      );
+      return pr;
+    }
+
+    const outcome = await waitForMerge(branch);
+    if (outcome.status !== 'merged') {
+      const next = {
+        dirty: `resolve the merge conflict, then rebase ONLY this branch: git -C ${shellQuote(worktreePath)} rebase ${base}`,
+        'ci-red':
+          'CI failed. Run the checks inside this worktree, fix, commit, push; the PR stays open.',
+        behind: `PR stayed BEHIND main. Rebase ONLY this branch in this worktree: git -C ${shellQuote(worktreePath)} rebase ${base}`,
+        closed: 'The PR was closed without merging. Reopen it or create a new PR from this branch.',
+        timeout: 'The PR did not merge in time. Check CI and the merge queue, then rerun ship.',
+      }[outcome.status];
+      writeHandoff(worktreePath, {
+        slug,
+        goal: claim?.goal ?? message,
+        next,
+        verify: `npm run wt -- status`,
+        branch,
+        pr: pr?.url ?? '',
+        status: 'blocked',
+      });
+      throw new Error(
+        `PR was not merged (${outcome.status}); worktree retained with handoff at ${join(worktreePath, '.handoff.local')}.\n` +
+          `Next: ${next}\nRebase only this branch in its own worktree: git -C ${shellQuote(worktreePath)} rebase ${base}`
+      );
+    }
+
+    await withLock('ship-cleanup', async () => {
+      if (countDirty(worktreePath) > 0) {
+        throw new Error(
+          `PR merged, but ${worktreePath} now has uncommitted changes. They were kept; inspect and run ${commandPrefix()} finish ${slug} after preserving them.`
+        );
+      }
+      // Remove the worktree first: git refuses to delete a branch that is checked out.
+      try {
+        git(['worktree', 'remove', worktreePath]);
+      } catch {
+        throw new Error(`PR merged, but the worktree could not be safely removed: ${worktreePath}`);
+      }
+      assertWorktreeDirectoryGone(worktreePath);
+      try {
+        git(['branch', '-D', branch]);
+      } catch {
+        // already gone
+      }
+      removeClaim(slug);
+    });
+    try {
+      gitNetwork(['push', 'origin', '--delete', branch]);
+    } catch {
+      // GitHub may already have deleted the head branch.
+    }
+
+    const merged = outcome.pr;
+    const mergeCommit =
+      typeof merged.mergeCommit === 'string' ? merged.mergeCommit : (merged.mergeCommit?.oid ?? '');
+    console.log(`worktree: merged ${mergeCommit} and cleaned up ${worktreePath}`);
+    return merged;
   });
+}
 
-  if (!pr) {
-    console.log(
-      `worktree: ${worktreePath} is already gone; the task was finished by another session`
-    );
-    return;
+async function finishWorktree() {
+  const slug = normalizeSlug(positional(1));
+  const worktreePath = resolveWorktreePath(slug);
+  const claim = readClaims().find((item) => item.slug === slug);
+  const branch = claim?.branch ?? readWorktreeEnv(worktreePath).INSIGHT_WT_BRANCH;
+  if (!branch) throw new Error(`no task branch recorded for "${slug}"`);
+
+  const pr = JSON.parse(
+    ghExecFileSync(['pr', 'view', branch, '--json', 'number,state,mergedAt,mergeCommit'], {
+      encoding: 'utf8',
+      cwd: primaryWorktree().path,
+    })
+  );
+  if (pr.state !== 'MERGED' || !pr.mergedAt) {
+    throw new Error(`PR for ${branch} is not merged yet; the worktree and claim remain reserved`);
   }
 
-  if (hazards.length > 0) {
-    const next = hazards.map((hazard) => hazard.message).join(' / ');
-    writeHandoff(worktreePath, {
-      slug,
-      goal: claim?.goal ?? message,
-      next,
-      verify: `npm run wt -- status`,
-      branch,
-      pr: pr.url ?? '',
-      status: 'blocked',
-    });
-    console.error(`
-worktree: refusing to enable auto-merge; this task collides with another open task.
-${hazards.map((hazard) => `  - [${hazard.kind}] ${hazard.message}`).join('\n')}
-  PR:       ${pr.url ?? '(unknown)'}
-  handoff:  ${join(worktreePath, '.handoff.local')}
-Merge the blocking task first, then rebase ONLY this branch:
-  git -C ${shellQuote(worktreePath)} rebase ${base}
-Unique artifacts (lockfiles, cron bundles, migrations) are never allowed to race.
-`);
-    process.exit(1);
-  }
-
-  const outcome = await waitForMerge(branch);
-  if (outcome.status !== 'merged') {
-    const next = {
-      dirty: `resolve the merge conflict, then rebase ONLY this branch: git -C ${shellQuote(worktreePath)} rebase ${base}`,
-      'ci-red':
-        'CI failed. Run the checks inside this worktree, fix, commit, push; the PR stays open.',
-      behind: `PR stayed BEHIND main. Rebase ONLY this branch in this worktree: git -C ${shellQuote(worktreePath)} rebase ${base}`,
-      closed: 'The PR was closed without merging. Reopen it or create a new PR from this branch.',
-      timeout: 'The PR did not merge in time. Check CI and the merge queue, then rerun ship.',
-    }[outcome.status];
-    writeHandoff(worktreePath, {
-      slug,
-      goal: claim?.goal ?? message,
-      next,
-      verify: `npm run wt -- status`,
-      branch,
-      pr: pr?.url ?? '',
-      status: 'blocked',
-    });
-    console.error(`
-worktree: PR was not merged (${outcome.status}); leaving the worktree intact and recording a handoff.
-  handoff:  ${join(worktreePath, '.handoff.local')}
-  next:     ${next}
-Conflict rule: rebase ONLY this branch in this worktree:
-  git -C ${shellQuote(worktreePath)} rebase ${base}
-Never switch another branch, never stash, never touch uncommitted files elsewhere.
-`);
-    process.exit(1);
-  }
-
-  // Long critical section is over; cleanup is a short one.
-  await withLock('ship-cleanup', async () => {
-    try {
-      git(['fetch', 'origin', '--prune']);
-    } catch {
-      // best effort
-    }
-    // Remove the worktree first: git refuses to delete a branch that is checked out.
-    try {
-      git(['worktree', 'remove', '--force', worktreePath]);
-    } catch {
-      forceRemoveWorktree(worktreePath);
-    }
-    assertWorktreeDirectoryGone(worktreePath);
-    try {
-      git(['push', 'origin', '--delete', branch]);
-    } catch {
-      // GitHub may already have deleted the head branch
+  await withLock('finish', async () => {
+    if (existsSync(worktreePath)) {
+      if (countDirty(worktreePath) > 0) {
+        throw new Error(`${worktreePath} has uncommitted changes; preserve them before finishing`);
+      }
+      git(['worktree', 'remove', worktreePath]);
+      assertWorktreeDirectoryGone(worktreePath);
     }
     try {
       git(['branch', '-D', branch]);
     } catch {
-      // already gone
+      // The branch may already be gone.
     }
     removeClaim(slug);
   });
-
-  const merged = outcome.pr;
-  const mergeCommit =
-    typeof merged.mergeCommit === 'string' ? merged.mergeCommit : (merged.mergeCommit?.oid ?? '');
-  console.log(`worktree: merged ${mergeCommit} and cleaned up ${worktreePath}`);
-  return merged;
+  try {
+    gitNetwork(['push', 'origin', '--delete', branch]);
+  } catch {
+    // GitHub may have deleted the head branch after merge.
+  }
+  console.log(`worktree: finished merged task ${slug} (PR #${pr.number})`);
 }
 
 // --- workflow helpers ------------------------------------------------------
@@ -1488,10 +1704,33 @@ function commitWorktree(worktreePath, message) {
   run('git', ['commit', '-m', message], { cwd: worktreePath });
 }
 
+function assertCommitIdentity(worktreePath) {
+  const identity = (key) =>
+    execFileSync('git', ['-C', worktreePath, 'var', key], { encoding: 'utf8' })
+      .trim()
+      .replace(/ \d+ [+-]\d{4}$/, '');
+  const author = identity('GIT_AUTHOR_IDENT');
+  const committer = identity('GIT_COMMITTER_IDENT');
+  if (author !== committer) {
+    throw new Error(
+      `commit author and committer differ in ${worktreePath} (${author} / ${committer}); no commit or push was made.`
+    );
+  }
+
+  if (primaryWorktree().name.toLowerCase() === 'priorseal') {
+    const required = 'imokokok <145034722+imokokok@users.noreply.github.com>';
+    if (author !== required) {
+      throw new Error(
+        `PriorSeal commits must use ${required}; current Git identity is ${author}. No commit or push was made.`
+      );
+    }
+  }
+}
+
 function ensurePullRequest(branch, message) {
   try {
     return JSON.parse(
-      execFileSync('gh', ['pr', 'view', branch, '--json', 'number,url,state'], {
+      ghExecFileSync(['pr', 'view', branch, '--json', 'number,url,state'], {
         encoding: 'utf8',
         cwd: primaryWorktree().path,
       })
@@ -1500,14 +1739,13 @@ function ensurePullRequest(branch, message) {
     // no PR yet
   }
   const body = `Created by the per-task worktree flow.\n\n- Branch: ${branch}\n- Task: ${message}`;
-  const created = execFileSync(
-    'gh',
+  const created = ghExecFileSync(
     ['pr', 'create', '--base', 'main', '--head', branch, '--title', message, '--body', body],
     { encoding: 'utf8', cwd: primaryWorktree().path }
   ).trim();
   console.log(`worktree: opened ${created}`);
   return JSON.parse(
-    execFileSync('gh', ['pr', 'view', branch, '--json', 'number,url,state'], {
+    ghExecFileSync(['pr', 'view', branch, '--json', 'number,url,state'], {
       encoding: 'utf8',
       cwd: primaryWorktree().path,
     })
@@ -1533,12 +1771,7 @@ function detectMergeHazards(worktreePath, branch, slug) {
     }
   }
 
-  let openPrs = [];
-  try {
-    openPrs = fetchOpenPrs();
-  } catch {
-    console.warn('worktree: could not list open PRs; skipping cross-PR collision checks');
-  }
+  let openPrs = fetchOpenPrs({ required: true });
   openPrs = openPrs.filter((other) => other.headRefName !== branch);
   const prFiles = new Map(
     openPrs.map((other) => [other.number, new Set((other.files ?? []).map((file) => file.path))])
@@ -1558,7 +1791,11 @@ function detectMergeHazards(worktreePath, branch, slug) {
   let ownHunks;
   try {
     ownHunks = diffHunks(ownDiffPatch(worktreePath));
-  } catch {
+  } catch (error) {
+    hazards.push({
+      kind: 'collision-check-unavailable',
+      message: `cannot inspect this task's patch (${error.message}); refusing auto-merge`,
+    });
     return hazards;
   }
   for (const other of openPrs) {
@@ -1567,13 +1804,16 @@ function detectMergeHazards(worktreePath, branch, slug) {
     if (common.length === 0) continue;
     let patch;
     try {
-      patch = execFileSync('gh', ['pr', 'diff', String(other.number)], {
+      patch = ghExecFileSync(['pr', 'diff', String(other.number)], {
         cwd: primaryWorktree().path,
         encoding: 'utf8',
         maxBuffer: 20 * 1024 * 1024,
       });
     } catch {
-      console.warn(`worktree: could not read the diff of PR #${other.number}; skipping hunk check`);
+      hazards.push({
+        kind: 'collision-check-unavailable',
+        message: `cannot read PR #${other.number}'s diff; refusing to assume there is no overlap`,
+      });
       continue;
     }
     const overlapping = overlappingHunks(ownHunks, diffHunks(patch), common);
@@ -1637,21 +1877,12 @@ function rangesOverlap(left, right) {
   return Math.max(left.start, right.start) <= Math.min(left.end, right.end);
 }
 
-let autoMergeEnabled = true;
-
 function enableAutoMerge(pr) {
   if (pr.state === 'MERGED' || pr.state === 'CLOSED') return;
-  try {
-    execFileSync('gh', ['pr', 'merge', String(pr.number), '--rebase', '--auto'], {
-      stdio: 'inherit',
-      cwd: primaryWorktree().path,
-    });
-  } catch {
-    autoMergeEnabled = false;
-    console.warn(
-      'worktree: auto-merge is unavailable on this repo; will merge directly once checks pass'
-    );
-  }
+  ghExecFileSync(['pr', 'merge', String(pr.number), '--rebase', '--auto'], {
+    stdio: 'inherit',
+    cwd: primaryWorktree().path,
+  });
 }
 
 // Branch protection decides whether a BEHIND PR can merge without a rebase.
@@ -1661,8 +1892,7 @@ let upToDateCache;
 function requiresUpToDate() {
   if (upToDateCache !== undefined) return upToDateCache;
   try {
-    const repo = execFileSync(
-      'gh',
+    const repo = ghExecFileSync(
       ['repo', 'view', '--json', 'nameWithOwner', '-q', '.nameWithOwner'],
       {
         encoding: 'utf8',
@@ -1670,7 +1900,7 @@ function requiresUpToDate() {
       }
     ).trim();
     const protection = JSON.parse(
-      execFileSync('gh', ['api', `repos/${repo}/branches/main/protection`], {
+      ghExecFileSync(['api', `repos/${repo}/branches/main/protection`], {
         encoding: 'utf8',
         cwd: primaryWorktree().path,
       })
@@ -1691,8 +1921,7 @@ async function waitForMerge(branch) {
     let pr;
     try {
       pr = JSON.parse(
-        execFileSync(
-          'gh',
+        ghExecFileSync(
           [
             'pr',
             'view',
@@ -1724,27 +1953,14 @@ async function waitForMerge(branch) {
       console.warn(`worktree: PR for ${branch} has failing checks; auto-merge cannot proceed`);
       return { status: 'ci-red' };
     }
-    // Behind main with required up-to-date checks can never self-heal: ask for a rebase.
-    // With strict=true a BEHIND PR cannot merge; the merge train updates it.
-    // A DIRTY PR is different: it has a real conflict and needs a rebase.
+    // A BEHIND PR with strict checks may need a rebase or the repository's merge queue.
+    // Let GitHub settle the queue briefly before returning a recovery action.
     behindPolls = upToDateRequired && pr.mergeStateStatus === 'BEHIND' ? behindPolls + 1 : 0;
     if (behindPolls >= 3) {
       console.warn(`worktree: PR for ${branch} stayed BEHIND for ~60s; it needs a rebase`);
       return { status: 'behind' };
     }
-    // Repos without native auto-merge (or with it disabled) still get a
-    // one-shot rebase merge once checks are clean. Branch protection requires a
-    // linear history, so merge commits are rejected; squash is policy-forbidden.
-    if (!autoMergeEnabled && !hasPendingChecks(pr.statusCheckRollup)) {
-      try {
-        execFileSync('gh', ['pr', 'merge', String(pr.number), '--rebase'], {
-          stdio: 'inherit',
-          cwd: primaryWorktree().path,
-        });
-      } catch (error) {
-        console.warn(`worktree: direct merge did not go through yet (${error.message})`);
-      }
-    }
+    // GitHub auto-merge or the repository's merge queue owns the final merge.
     await sleep(20_000);
   }
   console.warn(
@@ -1776,16 +1992,395 @@ function hasFailingChecks(rollup) {
 // --- setup helpers ---------------------------------------------------------
 
 function linkNodeModules(primaryPath, worktreePath) {
-  for (const relative of ['node_modules', ...nestedNodeModules(primaryPath)]) {
-    linkIfPresent(join(primaryPath, relative), join(worktreePath, relative));
+  linkIfPresent(join(primaryPath, 'node_modules'), join(worktreePath, 'node_modules'));
+}
+
+async function setupWorktreeDependencies({
+  primaryPath,
+  worktreePath,
+  slug,
+  install,
+  noDeps = false,
+}) {
+  const target = join(worktreePath, 'node_modules');
+  if (noDeps) {
+    if (!existsSync(target) && existsSync(join(primaryPath, 'node_modules'))) {
+      linkNodeModules(primaryPath, worktreePath);
+    }
+    return;
+  }
+  const rootPresent = pathExistsIncludingSymlink(target);
+  if (rootPresent && !install) {
+    const current = dependencyState(worktreePath);
+    if (!current.compatible && current.mode === 'isolated') {
+      throw new Error(
+        `existing isolated dependencies for ${slug} are invalid: ${current.reason}. ` +
+          `Repair them with ${commandPrefix()} deps ${slug} --isolate.`
+      );
+    }
+    if (!current.compatible) rmSync(target, { force: true });
+  } else if (rootPresent && install) {
+    rmSync(target, { recursive: true, force: true });
+  }
+
+  if (install) {
+    console.log('worktree: installing task-owned dependencies');
+    installPackageDirectory(worktreePath);
+  } else if (!pathExistsIncludingSymlink(target)) {
+    const compatibility = dependencyCompatibility(primaryPath, worktreePath);
+    if (hasWorkspaces(worktreePath)) {
+      if (compatibility.ok && cloneWorkspaceDependencyTree(primaryPath, worktreePath)) {
+        console.log('worktree: cloned matching workspace dependencies with copy-on-write');
+      } else {
+        const donor = await cloneWorkspaceDependenciesFromTask(primaryPath, worktreePath);
+        if (donor) {
+          console.log(
+            `worktree: cloned matching workspace dependencies from ${donor} with copy-on-write`
+          );
+        } else {
+          console.log('worktree: installing workspace dependencies privately; npm cache is reused');
+          installPackageDirectory(worktreePath);
+        }
+      }
+    } else if (compatibility.ok) linkNodeModules(primaryPath, worktreePath);
+    else {
+      console.log(`worktree: primary dependencies do not match ${slug}: ${compatibility.reason}`);
+      await installSharedDependencyCache(worktreePath, 'root');
+    }
+  }
+
+  await setupNestedDependencies(primaryPath, worktreePath, install);
+}
+
+function cloneWorkspaceDependencyTree(primaryPath, worktreePath) {
+  const source = join(primaryPath, 'node_modules');
+  const target = join(worktreePath, 'node_modules');
+  if (!copyOnWriteDependencyTree(source, target)) return false;
+  if (installedDependenciesIssue(worktreePath)) {
+    rmSync(target, { recursive: true, force: true });
+    return false;
+  }
+  return true;
+}
+
+function copyOnWriteDependencyTree(source, target) {
+  try {
+    if (lstatSync(source).isSymbolicLink()) return false;
+  } catch {
+    return false;
+  }
+  const cloneArgs =
+    process.platform === 'darwin'
+      ? ['-cR', source, target]
+      : process.platform === 'linux'
+        ? ['-a', '--reflink=always', source, target]
+        : null;
+  if (!cloneArgs) return false;
+  const result = spawnSync('cp', cloneArgs, { stdio: 'ignore' });
+  if (result.status !== 0) {
+    rmSync(target, { recursive: true, force: true });
+    return false;
+  }
+  return true;
+}
+
+async function cloneWorkspaceDependenciesFromTask(primaryPath, worktreePath) {
+  const fingerprint = dependencyFingerprint(worktreePath);
+  return withLock('clone-workspace-dependencies', async () => {
+    const candidates = listWorktrees().filter(
+      (worktree) => worktree.path !== primaryPath && worktree.path !== worktreePath
+    );
+    for (const candidate of candidates) {
+      try {
+        if (!hasWorkspaces(candidate.path)) continue;
+        if (dependencyFingerprint(candidate.path) !== fingerprint) continue;
+        const modules = join(candidate.path, 'node_modules');
+        if (lstatSync(modules).isSymbolicLink()) continue;
+        if (installedDependenciesIssue(candidate.path)) continue;
+        if (cloneWorkspaceDependencyTree(candidate.path, worktreePath)) return candidate.path;
+      } catch {
+        // A missing, changing, or incompatible donor is not a usable cache.
+      }
+    }
+    return null;
+  });
+}
+
+async function setupNestedDependencies(primaryPath, worktreePath, isolate) {
+  for (const relativeDir of nestedDependencyDirs(primaryPath, worktreePath)) {
+    const taskDirectory = join(worktreePath, relativeDir);
+    if (!existsSync(join(taskDirectory, 'package.json'))) continue;
+    const target = join(taskDirectory, 'node_modules');
+    const state = pathExistsIncludingSymlink(target) ? dependencyState(taskDirectory) : null;
+    if (state?.compatible && (!isolate || state.mode === 'isolated')) continue;
+    if (state?.mode === 'isolated' && !state.compatible && !isolate) {
+      throw new Error(
+        `existing nested dependencies for ${relativeDir} are invalid: ${state.reason}. ` +
+          `Repair them with ${commandPrefix()} deps ${normalizeSlug(readWorktreeEnv(worktreePath).INSIGHT_WT_NAME)} --isolate.`
+      );
+    }
+    if (state?.mode === 'shared' || isolate) rmSync(target, { recursive: true, force: true });
+
+    const primaryDirectory = join(primaryPath, relativeDir);
+    const primaryState = existsSync(join(primaryDirectory, 'node_modules'))
+      ? dependencyState(primaryDirectory)
+      : null;
+    if (!isolate && primaryState?.compatible) {
+      linkIfPresent(join(primaryDirectory, 'node_modules'), target);
+      continue;
+    }
+    if (isolate) {
+      installPackageDirectory(taskDirectory, {
+        noLock: !existsSync(join(taskDirectory, 'package-lock.json')),
+      });
+      continue;
+    }
+    await installSharedDependencyCache(worktreePath, relativeDir);
   }
 }
 
-// After an isolated `npm ci`, the root tree belongs to this worktree; every
-// nested workspace still reuses the primary checkout's install.
-function linkNestedNodeModules(primaryPath, worktreePath) {
-  for (const relative of nestedNodeModules(primaryPath)) {
-    linkIfPresent(join(primaryPath, relative), join(worktreePath, relative));
+function nestedDependencyDirs(primaryPath, worktreePath) {
+  const dirs = new Set();
+  for (const nodeModulesPath of NESTED_INSTALLS) {
+    const relativeDir = nodeModulesPath.replace(/\/node_modules\/?$/, '');
+    if (
+      relativeDir &&
+      !isWorkspacePackage(worktreePath, relativeDir) &&
+      existsSync(join(worktreePath, relativeDir, 'package.json'))
+    ) {
+      dirs.add(relativeDir);
+    }
+  }
+  for (const file of dependencyFilesUnder(worktreePath)) {
+    if (file.endsWith('/package-lock.json')) {
+      const relativeDir = dirname(relative(worktreePath, file));
+      if (relativeDir !== '.' && !isWorkspacePackage(worktreePath, relativeDir))
+        dirs.add(relativeDir);
+    }
+  }
+  for (const nodeModulesPath of nestedNodeModules(primaryPath)) {
+    const relativeDir = nodeModulesPath.slice(0, -'/node_modules'.length);
+    const primaryDirectory = join(primaryPath, relativeDir);
+    const worktreeDirectory = join(worktreePath, relativeDir);
+    if (
+      isWorkspacePackage(worktreePath, relativeDir) ||
+      !existsSync(join(worktreeDirectory, 'package.json'))
+    )
+      continue;
+    if (
+      existsSync(join(worktreeDirectory, 'package-lock.json')) ||
+      dependencyFingerprint(primaryDirectory) === dependencyFingerprint(worktreeDirectory)
+    ) {
+      dirs.add(relativeDir);
+    }
+  }
+  return [...dirs].sort();
+}
+
+function isWorkspacePackage(root, relativeDir) {
+  return workspacePatterns(root).some((pattern) => pathMatchesClaim(relativeDir, pattern));
+}
+
+function workspacePatterns(root) {
+  try {
+    const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+    return Array.isArray(manifest.workspaces)
+      ? manifest.workspaces
+      : (manifest.workspaces?.packages ?? []);
+  } catch {
+    return [];
+  }
+}
+
+function hasWorkspaces(root) {
+  return workspacePatterns(root).length > 0;
+}
+
+function pathExistsIncludingSymlink(path) {
+  try {
+    lstatSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function installPackageDirectory(path, { noLock = false } = {}) {
+  const command = existsSync(join(path, 'package-lock.json')) ? 'ci' : 'install';
+  const installArgs = [command];
+  if (command === 'install' && noLock) installArgs.push('--package-lock=false');
+  installArgs.push('--prefer-offline', '--no-audit', '--no-fund');
+  run('npm', installArgs, { cwd: path });
+}
+
+async function installSharedDependencyCache(worktreePath, relativeDir) {
+  const installPath = relativeDir === 'root' ? worktreePath : join(worktreePath, relativeDir);
+  const fingerprint = dependencyFingerprint(installPath);
+  const scope =
+    relativeDir === 'root'
+      ? 'root'
+      : createHash('sha256').update(relativeDir).digest('hex').slice(0, 8);
+  const cacheRoot = dependencyCacheRoot(`${scope}-${fingerprint}`);
+  const cacheModules = join(cacheRoot, 'node_modules');
+
+  await withNamedLock(`deps-${scope}-${fingerprint}`, 'dependency-cache', async () => {
+    if (dependencyCacheIssue(cacheRoot, fingerprint)) {
+      if (existsSync(cacheRoot)) {
+        const linkedBy = listWorktrees().filter((worktree) => {
+          try {
+            return (
+              realpathSync(
+                join(
+                  worktree.path,
+                  relativeDir === 'root' ? 'node_modules' : `${relativeDir}/node_modules`
+                )
+              ) === realpathSync(cacheModules)
+            );
+          } catch {
+            return false;
+          }
+        });
+        if (linkedBy.length > 0) {
+          throw new Error(
+            `shared dependency cache for ${relativeDir} is damaged but still linked by ${linkedBy.length} worktree(s); keep their shared modules intact and repair with deps --isolate.`
+          );
+        }
+        rmSync(cacheRoot, { recursive: true, force: true });
+      }
+
+      console.log(
+        `worktree: populating the shared ${relativeDir} dependency cache (first install for this set)`
+      );
+      const staging = `${cacheRoot}.${process.pid}.tmp`;
+      rmSync(staging, { recursive: true, force: true });
+      mkdirSync(staging, { recursive: true });
+      const donor = await cloneSharedDependencyCacheFromTask(
+        worktreePath,
+        relativeDir,
+        fingerprint,
+        staging
+      );
+      if (donor) {
+        console.log(
+          `worktree: cloned the shared ${relativeDir} dependency cache from ${donor} with copy-on-write`
+        );
+      } else {
+        console.log(
+          'worktree: no compatible active dependency tree; installing once into the shared cache'
+        );
+        installPackageDirectory(installPath, {
+          noLock: !existsSync(join(installPath, 'package-lock.json')),
+        });
+        const issue = installedDependenciesIssue(installPath);
+        if (issue) throw new Error(`npm ci did not produce a complete dependency tree: ${issue}`);
+        copyDependencyMetadata(installPath, staging);
+        try {
+          renameSync(join(installPath, 'node_modules'), join(staging, 'node_modules'));
+        } catch (error) {
+          if (error.code !== 'EXDEV') throw error;
+          cpSync(join(installPath, 'node_modules'), join(staging, 'node_modules'), {
+            recursive: true,
+          });
+          rmSync(join(installPath, 'node_modules'), { recursive: true, force: true });
+        }
+      }
+      writeFileSync(
+        join(staging, '.worktree-deps-cache.json'),
+        `${JSON.stringify({ fingerprint, createdAt: new Date().toISOString() }, null, 2)}\n`
+      );
+      const stagedIssue = installedDependenciesIssue(staging);
+      if (stagedIssue) {
+        rmSync(staging, { recursive: true, force: true });
+        throw new Error(`shared dependency cache is incomplete: ${stagedIssue}`);
+      }
+      mkdirSync(dirname(cacheRoot), { recursive: true });
+      renameSync(staging, cacheRoot);
+    }
+
+    if (dependencyCacheIssue(cacheRoot, fingerprint)) {
+      throw new Error(`shared dependency cache is incomplete for fingerprint ${fingerprint}`);
+    }
+    if (!pathExistsIncludingSymlink(join(installPath, 'node_modules'))) {
+      symlinkSync(cacheModules, join(installPath, 'node_modules'));
+    }
+  });
+}
+
+async function cloneDependencyCache(worktreePath, relativeDir) {
+  const installPath = relativeDir === 'root' ? worktreePath : join(worktreePath, relativeDir);
+  if (relativeDir === 'root' && hasWorkspaces(installPath)) return false;
+  const fingerprint = dependencyFingerprint(installPath);
+  const scope =
+    relativeDir === 'root'
+      ? 'root'
+      : createHash('sha256').update(relativeDir).digest('hex').slice(0, 8);
+  const cacheRoot = dependencyCacheRoot(`${scope}-${fingerprint}`);
+
+  return withNamedLock(`deps-${scope}-${fingerprint}`, 'dependency-cache-clone', async () => {
+    if (dependencyCacheIssue(cacheRoot, fingerprint)) return false;
+    const source = join(cacheRoot, 'node_modules');
+    const target = join(installPath, 'node_modules');
+    if (!copyOnWriteDependencyTree(source, target)) return false;
+    if (installedDependenciesIssue(installPath)) {
+      rmSync(target, { recursive: true, force: true });
+      return false;
+    }
+    return true;
+  });
+}
+
+async function cloneSharedDependencyCacheFromTask(worktreePath, relativeDir, fingerprint, staging) {
+  return withLock('clone-shared-dependency-cache', async () => {
+    for (const candidate of listWorktrees()) {
+      if (candidate.path === worktreePath) continue;
+      const candidatePath =
+        relativeDir === 'root' ? candidate.path : join(candidate.path, relativeDir);
+      rmSync(staging, { recursive: true, force: true });
+      mkdirSync(staging, { recursive: true });
+      try {
+        if (dependencyFingerprint(candidatePath) !== fingerprint) continue;
+        if (installedDependenciesIssue(candidatePath)) continue;
+        const source = realpathSync(join(candidatePath, 'node_modules'));
+        const target = join(staging, 'node_modules');
+        if (!copyOnWriteDependencyTree(source, target)) continue;
+        copyDependencyMetadata(candidatePath, staging);
+        const issue = installedDependenciesIssue(staging);
+        if (issue || dependencyFingerprint(staging) !== fingerprint) {
+          rmSync(staging, { recursive: true, force: true });
+          mkdirSync(staging, { recursive: true });
+          continue;
+        }
+        return candidatePath;
+      } catch {
+        // A missing, changing, or incompatible donor is not a usable cache.
+        rmSync(staging, { recursive: true, force: true });
+        mkdirSync(staging, { recursive: true });
+      }
+    }
+    return null;
+  });
+}
+
+function copyDependencyMetadata(sourcePath, targetPath) {
+  for (const file of dependencyFilesUnder(sourcePath)) {
+    const relativePath = relative(sourcePath, file);
+    const destination = join(targetPath, relativePath);
+    mkdirSync(dirname(destination), { recursive: true });
+    copyFileSync(file, destination);
+  }
+}
+
+function dependencyCacheRoot(fingerprint) {
+  return join(taskDir(), 'deps-cache', fingerprint);
+}
+
+function dependencyCacheIssue(cacheRoot, fingerprint) {
+  try {
+    const metadata = JSON.parse(readFileSync(join(cacheRoot, '.worktree-deps-cache.json'), 'utf8'));
+    if (metadata.fingerprint !== fingerprint) return 'cache fingerprint mismatch';
+    return installedDependenciesIssue(cacheRoot);
+  } catch {
+    return 'cache metadata is missing or invalid';
   }
 }
 
@@ -1939,10 +2534,21 @@ function writeWorktreeEnv(worktreePath, details) {
     `export INSIGHT_WT_BRANCH=${shellQuote(details.branch)}`,
     `export INSIGHT_WT_BASE=${shellQuote(details.base)}`,
     `export INSIGHT_WT_SESSION=${shellQuote(details.session)}`,
+    `export INSIGHT_WT_DEPS=${shellQuote(details.dependencies ?? 'managed')}`,
     `export INSIGHT_WT_PORT=${details.devPort}`,
     `export INSIGHT_E2E_PORT=${details.e2ePort}`,
   ];
   atomicWrite(join(worktreePath, '.worktree.local'), `${lines.join('\n')}\n`);
+}
+
+function setWorktreeDependencyMode(worktreePath, mode) {
+  const path = join(worktreePath, '.worktree.local');
+  const content = readFileSync(path, 'utf8');
+  const line = `export INSIGHT_WT_DEPS=${shellQuote(mode)}`;
+  const updated = /^export INSIGHT_WT_DEPS=.*$/m.test(content)
+    ? content.replace(/^export INSIGHT_WT_DEPS=.*$/m, line)
+    : `${content.trimEnd()}\n${line}\n`;
+  atomicWrite(path, updated);
 }
 
 function readWorktreeEnv(worktreePath) {
@@ -1977,9 +2583,11 @@ function readWorktreePorts(envPath) {
 // bundles are stale" pre-commit error (or a missing platform optional package).
 // The functions below make that state explicit and block work on it.
 
-// Every package-lock.json this worktree checks out, up to two levels (root,
-// verifier/, sdk/, integrations/*, examples/*).
-function lockfilesUnder(root) {
+// Dependency inputs this worktree checks out, up to two levels (root,
+// verifier/, sdk/, integrations/*, examples/*). package.json and .npmrc matter
+// because npm lifecycle/config changes can produce a different installed tree
+// even when package-lock.json is byte-identical.
+function dependencyFilesUnder(root) {
   const found = [];
   const walk = (dir, depth) => {
     let entries;
@@ -1995,7 +2603,9 @@ function lockfilesUnder(root) {
         }
         continue;
       }
-      if (entry.name === 'package-lock.json') found.push(join(root, dir, entry.name));
+      if (['package.json', 'package-lock.json', '.npmrc'].includes(entry.name)) {
+        found.push(join(root, dir, entry.name));
+      }
     }
   };
   walk('', 2);
@@ -2007,14 +2617,37 @@ function lockfilesUnder(root) {
 // built for. Two trees with the same fingerprint are byte-compatible inputs.
 function dependencyFingerprint(root) {
   const hash = createHash('sha256');
-  for (const file of lockfilesUnder(root)) {
+  for (const file of dependencyFilesInDirectory(root)) {
     hash.update(relative(root, file));
     hash.update('\0');
     hash.update(readFileSync(file));
     hash.update('\0');
   }
-  hash.update(`${process.platform}-${process.arch}-modules-${process.versions.modules}`);
+  hash.update(
+    `${process.platform}-${process.arch}-node-${process.version}-modules-${process.versions.modules}`
+  );
+  for (const key of [
+    'NPM_CONFIG_OMIT',
+    'NPM_CONFIG_PRODUCTION',
+    'NPM_CONFIG_OPTIONAL',
+    'NPM_CONFIG_LEGACY_PEER_DEPS',
+    'NPM_CONFIG_INSTALL_LINKS',
+    'npm_config_omit',
+    'npm_config_production',
+    'npm_config_optional',
+    'npm_config_legacy_peer_deps',
+    'npm_config_install_links',
+  ]) {
+    hash.update(`${key}=${process.env[key] ?? ''}\0`);
+  }
   return hash.digest('hex').slice(0, 16);
+}
+
+function dependencyFilesInDirectory(root) {
+  return ['package.json', 'package-lock.json', '.npmrc']
+    .map((name) => join(root, name))
+    .filter((path) => existsSync(path))
+    .sort();
 }
 
 function packageMatchesPlatform(entry) {
@@ -2040,7 +2673,11 @@ function installedDependenciesIssue(root) {
   } catch {
     return 'node_modules is missing';
   }
-  if (stat.isSymbolicLink()) return null;
+  if (stat.isSymbolicLink()) {
+    return hasWorkspaces(root)
+      ? 'workspace node_modules cannot be shared by symlink because package links are checkout-relative'
+      : null;
+  }
   const installedPath = join(modules, '.package-lock.json');
   if (!existsSync(installedPath)) {
     return 'node_modules has no .package-lock.json, so npm never finished an install here';
@@ -2048,13 +2685,22 @@ function installedDependenciesIssue(root) {
   let wanted;
   let installed;
   try {
-    wanted = JSON.parse(readFileSync(join(root, 'package-lock.json'), 'utf8'));
+    const lockPath = join(root, 'package-lock.json');
+    wanted = existsSync(lockPath) ? JSON.parse(readFileSync(lockPath, 'utf8')) : { packages: {} };
     installed = JSON.parse(readFileSync(installedPath, 'utf8'));
   } catch {
-    return null;
+    return 'package-lock.json or node_modules/.package-lock.json contains invalid JSON';
   }
   const wantedPackages = wanted.packages ?? {};
+  if (typeof wantedPackages !== 'object' || Array.isArray(wantedPackages)) {
+    return 'package-lock.json has an invalid packages map';
+  }
+  const workspaceIssue = workspaceLinksIssue(root, wantedPackages);
+  if (workspaceIssue) return workspaceIssue;
   const installedPackages = installed.packages ?? {};
+  if (typeof installedPackages !== 'object' || Array.isArray(installedPackages)) {
+    return 'node_modules/.package-lock.json has an invalid packages map';
+  }
   const missing = [];
   const mismatched = [];
   const ancestorsMissing = (path) => {
@@ -2098,6 +2744,28 @@ function installedDependenciesIssue(root) {
 function dependencyState(worktreePath) {
   const target = join(worktreePath, 'node_modules');
   const desired = dependencyFingerprint(worktreePath);
+  const env = readWorktreeEnv(worktreePath);
+  if (env.INSIGHT_WT_DEPS === 'docs') {
+    try {
+      return {
+        mode: 'docs-tools',
+        label: 'docs-tools',
+        compatible: true,
+        source: realpathSync(target),
+        fingerprint: desired,
+        reason: null,
+      };
+    } catch {
+      return {
+        mode: 'docs-only',
+        label: 'docs-only',
+        compatible: true,
+        source: null,
+        fingerprint: desired,
+        reason: null,
+      };
+    }
+  }
   let stat;
   try {
     stat = lstatSync(target);
@@ -2112,6 +2780,21 @@ function dependencyState(worktreePath) {
     };
   }
   if (stat.isSymbolicLink()) {
+    if (hasWorkspaces(worktreePath)) {
+      let source = target;
+      try {
+        source = realpathSync(target);
+      } catch {}
+      return {
+        mode: 'shared',
+        label: 'shared-mismatch!',
+        compatible: false,
+        source,
+        fingerprint: desired,
+        reason:
+          'workspace node_modules contains checkout-relative package links and cannot be shared between worktrees',
+      };
+    }
     let source;
     try {
       source = realpathSync(target);
@@ -2152,6 +2835,46 @@ function dependencyState(worktreePath) {
     fingerprint: desired,
     reason: issue,
   };
+}
+
+function workspaceLinksIssue(root, packages) {
+  if (!hasWorkspaces(root)) return null;
+  for (const [packagePath, entry] of Object.entries(packages)) {
+    if (!entry.link || !packagePath.startsWith('node_modules/')) continue;
+    if (typeof entry.resolved !== 'string')
+      return `workspace link ${packagePath} has no resolved workspace path`;
+    try {
+      const actual = realpathSync(join(root, packagePath));
+      const expected = realpathSync(resolve(root, entry.resolved));
+      if (actual !== expected) {
+        return `workspace link ${packagePath} resolves to ${actual}, expected ${expected} for this checkout`;
+      }
+    } catch {
+      return `workspace link ${packagePath} is missing or broken`;
+    }
+  }
+  return null;
+}
+
+function dependencyReport(worktreePath) {
+  const env = readWorktreeEnv(worktreePath);
+  const task = env.INSIGHT_WT_NAME ?? basename(worktreePath);
+  const root = { ...dependencyState(worktreePath), task, directory: '.' };
+  const nested =
+    env.INSIGHT_WT_DEPS === 'docs'
+      ? []
+      : nestedDependencyDirs(primaryWorktree().path, worktreePath).map((directory) => ({
+          ...dependencyState(join(worktreePath, directory)),
+          task,
+          directory,
+        }));
+  const nestedInvalid = nested.filter((state) => !state.compatible).length;
+  const nestedShared = nested.filter((state) => state.mode === 'shared').length;
+  const nestedIsolated = nested.filter((state) => state.mode === 'isolated').length;
+  const suffix = nested.length
+    ? `; nested ${nestedShared} shared/${nestedIsolated} isolated${nestedInvalid ? `/${nestedInvalid} invalid` : ''}`
+    : '';
+  return { ...root, nested, label: `${root.label}${suffix}` };
 }
 
 function readDepsState(worktreePath) {
@@ -2197,6 +2920,20 @@ function dependencyCompatibility(primaryPath, worktreePath) {
         `(${source} vs ${desired}); it is probably checked out on another branch`,
     };
   }
+  if (hasWorkspaces(worktreePath)) {
+    try {
+      if (lstatSync(join(primaryPath, 'node_modules')).isSymbolicLink()) {
+        return {
+          ok: false,
+          fingerprint: desired,
+          reason:
+            'the primary workspace dependency tree is symlinked, so its checkout-relative package links cannot be cloned safely',
+        };
+      }
+    } catch {
+      // The completeness check below explains a missing tree.
+    }
+  }
   const issue = installedDependenciesIssue(primaryPath);
   if (issue) {
     return {
@@ -2211,15 +2948,30 @@ function dependencyCompatibility(primaryPath, worktreePath) {
 // Hard gate for commands that build, typecheck or commit. A new agent must see
 // one actionable sentence, not a stale-bundle or missing-module error.
 function assertDependencyCompatibility(worktreePath, slug, label) {
-  const state = dependencyState(worktreePath);
-  if (state.compatible) return;
+  const rootState = dependencyState(worktreePath);
+  const nestedStates = nestedDependencyDirs(primaryWorktree().path, worktreePath).map(
+    (relativeDir) => ({
+      directory: relativeDir,
+      ...dependencyState(join(worktreePath, relativeDir)),
+    })
+  );
+  const invalid = [
+    ...(rootState.compatible ? [] : [{ directory: '.', ...rootState }]),
+    ...nestedStates.filter((state) => !state.compatible),
+  ];
+  if (invalid.length === 0) return;
   const remedy = `${commandPrefix()} deps ${slug} --isolate`;
+  const details = invalid
+    .map(
+      (state) => `  ${state.directory}: ${state.mode}${state.reason ? ` - ${state.reason}` : ''}`
+    )
+    .join('\n');
   throw new Error(
     `${label}: node_modules in ${worktreePath} is not valid for this branch.\n` +
-      `  state:  ${state.mode}${state.reason ? ` - ${state.reason}` : ''}\n` +
+      `${details}\n` +
       '  effect: typecheck, lint and build:cron:check would fail or report false stale output.\n' +
       `  fix:    ${remedy}\n` +
-      (state.mode === 'missing'
+      (invalid.some((state) => state.mode === 'missing')
         ? `  note:   an isolated install of this repository is about 1.9 GB; \`${commandPrefix()} cost\` shows usage.`
         : '  note:   the shared tree is read-only; do not run npm install through it.')
   );
@@ -2334,7 +3086,7 @@ function assertDependencyIsolation(worktreePath, label, options = {}) {
   );
 }
 
-function manageDependencies() {
+async function manageDependencies() {
   const slug = normalizeSlug(positional(1));
   const worktreePath = resolveWorktreePath(slug);
   if (!existsSync(worktreePath)) throw new Error(`no worktree for "${slug}"`);
@@ -2343,6 +3095,7 @@ function manageDependencies() {
   const sharedDirs = sharedNodeModulesDirs(worktreePath);
   const state = dependencyState(worktreePath);
   const disk = directorySizeKb(worktreePath);
+  const docsOnly = readWorktreeEnv(worktreePath).INSIGHT_WT_DEPS === 'docs';
   console.log(`
 Task:      ${slug}
 Path:      ${worktreePath}
@@ -2354,7 +3107,12 @@ Source:    ${state.mode === 'isolated' ? `${formatSize(disk)} local node_modules
 `);
 
   if (!flag('isolate')) return;
-  if (sharedDirs.length === 0 && state.compatible && manifests.length === 0) {
+  if (
+    sharedDirs.length === 0 &&
+    state.mode !== 'docs-only' &&
+    state.compatible &&
+    manifests.length === 0
+  ) {
     console.log('worktree: already isolated; nothing to do');
     return;
   }
@@ -2362,17 +3120,49 @@ Source:    ${state.mode === 'isolated' ? `${formatSize(disk)} local node_modules
   // changed. An isolated tree can still be stale when an agent edited the
   // lockfile without installing (`deps --isolate` is the single remedy).
   const installDirs = new Set(sharedDirs);
-  for (const manifest of manifests) installDirs.add(manifestDir(manifest));
+  for (const manifest of manifests) {
+    const directory = manifestDir(manifest);
+    installDirs.add(directory && !isWorkspacePackage(worktreePath, directory) ? directory : '');
+  }
+  if (!docsOnly) {
+    for (const directory of nestedDependencyDirs(primaryWorktree().path, worktreePath)) {
+      const nested = dependencyState(join(worktreePath, directory));
+      if (nested.mode !== 'isolated' || !nested.compatible) installDirs.add(directory);
+    }
+  }
   if (installDirs.size === 0) installDirs.add('');
   for (const dir of [...installDirs].sort((a, b) => a.split('/').length - b.split('/').length)) {
+    const directory = join(worktreePath, dir);
+    const target = join(directory, 'node_modules');
+    if (pathExistsIncludingSymlink(target)) {
+      rmSync(target, { recursive: true, force: true });
+    }
     if (sharedDirs.includes(dir)) {
-      rmSync(join(worktreePath, dir, 'node_modules'), { recursive: true, force: true });
       console.log(`worktree: removed shared node_modules at ${dir || '.'}`);
     }
-    console.log(`worktree: installing dependencies in ${dir || '.'}`);
-    run('npm', ['install', '--prefer-offline', '--no-audit', '--no-fund'], {
-      cwd: join(worktreePath, dir),
-    });
+    const primaryPath = primaryWorktree().path;
+    let reused = false;
+    if (!dir && hasWorkspaces(worktreePath)) {
+      const compatibility = dependencyCompatibility(primaryPath, worktreePath);
+      reused =
+        (compatibility.ok && cloneWorkspaceDependencyTree(primaryPath, worktreePath)) ||
+        Boolean(await cloneWorkspaceDependenciesFromTask(primaryPath, worktreePath));
+      if (reused)
+        console.log('worktree: cloned matching workspace dependencies with copy-on-write');
+    } else {
+      reused = await cloneDependencyCache(worktreePath, dir || 'root');
+      if (reused)
+        console.log(`worktree: cloned the shared ${dir || 'root'} cache with copy-on-write`);
+    }
+    if (!reused) {
+      console.log(`worktree: installing dependencies in ${dir || '.'}`);
+      installPackageDirectory(directory, {
+        noLock: !existsSync(join(directory, 'package-lock.json')),
+      });
+    }
+  }
+  if (readWorktreeEnv(worktreePath).INSIGHT_WT_DEPS === 'docs') {
+    setWorktreeDependencyMode(worktreePath, 'managed');
   }
   installHooks(worktreePath);
   const after = dependencyState(worktreePath);
@@ -2401,7 +3191,10 @@ function manifestDir(manifest) {
 }
 
 function nodeModulesModeFor(worktreePath, manifest) {
-  const target = join(worktreePath, manifestDir(manifest), 'node_modules');
+  const directory = manifestDir(manifest);
+  const installDirectory =
+    directory && !isWorkspacePackage(worktreePath, directory) ? directory : '';
+  const target = join(worktreePath, installDirectory, 'node_modules');
   try {
     return lstatSync(target).isSymbolicLink() ? 'shared' : 'isolated';
   } catch {
@@ -2708,10 +3501,16 @@ function lockDir() {
   return join(commonDir(), 'insight-wt.lock');
 }
 
-// One repository-wide mutex, shared by every worktree (it lives in the common
-// git dir). Held only for short critical sections, never while waiting on CI.
+// Repository mutations use one short lock. Slow installs use a lock keyed by
+// the dependency fingerprint, and shipping uses a task lock, so unrelated
+// tasks never queue behind npm or pre-push hooks.
 async function withLock(label, work) {
-  const dir = lockDir();
+  return withNamedLock('repo', label, work);
+}
+
+async function withNamedLock(key, label, work) {
+  const dir = key === 'repo' ? lockDir() : join(commonDir(), 'insight-wt-locks', `${key}.lock`);
+  mkdirSync(dirname(dir), { recursive: true });
   const startedAt = Date.now();
   for (;;) {
     try {
@@ -2729,12 +3528,19 @@ async function withLock(label, work) {
     } catch (error) {
       if (error.code !== 'EEXIST') throw error;
       const owner = readLockOwner(dir);
+      let lockAge = 0;
+      try {
+        lockAge = Date.now() - statSync(dir).mtimeMs;
+      } catch {
+        continue;
+      }
       const ownerDead = owner?.pid && !pidAlive(owner.pid);
-      if (ownerDead || (owner && Date.now() - owner.startedAt > LOCK_TTL_MS)) {
+      const ownerMissingStale = !owner?.pid && lockAge > LOCK_TTL_MS;
+      if (ownerDead || ownerMissingStale) {
         console.warn(
-          `worktree: clearing ${ownerDead ? 'abandoned' : 'stale'} lock from ${
-            owner.command
-          } (pid ${owner.pid})`
+          `worktree: clearing ${ownerDead ? 'abandoned' : 'incomplete stale'} lock from ${
+            owner?.command ?? label
+          } (pid ${owner.pid ?? '?'})`
         );
         rmSync(dir, { recursive: true, force: true });
         continue;
@@ -2751,6 +3557,71 @@ async function withLock(label, work) {
     return await work();
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function gitNetwork(gitArgs) {
+  const direct = spawnSync('git', gitArgs, { cwd: primaryWorktree().path, stdio: 'inherit' });
+  if (direct.status === 0) return;
+  if (!localProxyAvailable()) throw new Error(`git ${gitArgs.join(' ')} failed`);
+
+  console.warn(
+    'worktree: direct Git connection failed; retrying through the configured local proxy'
+  );
+  const proxy = 'http://127.0.0.1:7890';
+  const retried = spawnSync(
+    'git',
+    ['-c', `http.proxy=${proxy}`, '-c', `https.proxy=${proxy}`, ...gitArgs],
+    { cwd: primaryWorktree().path, stdio: 'inherit' }
+  );
+  if (retried.status !== 0)
+    throw new Error(`git ${gitArgs.join(' ')} failed through the local proxy`);
+}
+
+async function fetchOrigin({ freshForMs = 0 } = {}) {
+  return withNamedLock('git-fetch', 'fetch-origin', async () => {
+    const fetchedAtPath = join(taskDir(), '.last-fetch');
+    if (freshForMs > 0) {
+      try {
+        const fetchedAt = Date.parse(readFileSync(fetchedAtPath, 'utf8').trim());
+        const age = Date.now() - fetchedAt;
+        if (Number.isFinite(fetchedAt) && age >= 0 && age < freshForMs) {
+          console.log('worktree: reusing the recent origin fetch from another task setup');
+          return;
+        }
+      } catch {
+        // No successful fetch was recorded yet.
+      }
+    }
+    gitNetwork(['fetch', 'origin', '--prune']);
+    mkdirSync(taskDir(), { recursive: true });
+    atomicWrite(fetchedAtPath, `${new Date().toISOString()}\n`);
+  });
+}
+
+function localProxyAvailable() {
+  const result = spawnSync('nc', ['-z', '-w', '1', '127.0.0.1', '7890'], { stdio: 'ignore' });
+  return result.status === 0;
+}
+
+function ghExecFileSync(ghArgs, options = {}) {
+  try {
+    return execFileSync('gh', ghArgs, options);
+  } catch (directError) {
+    if (!localProxyAvailable()) throw directError;
+    const proxy = 'http://127.0.0.1:7890';
+    console.warn(
+      'worktree: direct GitHub connection failed; retrying through the configured local proxy'
+    );
+    const env = {
+      ...process.env,
+      ...(options.env ?? {}),
+      HTTP_PROXY: proxy,
+      HTTPS_PROXY: proxy,
+      http_proxy: proxy,
+      https_proxy: proxy,
+    };
+    return execFileSync('gh', ghArgs, { ...options, env });
   }
 }
 
@@ -2905,10 +3776,91 @@ function findUniqueClaimConflicts(slug, paths) {
 
 function splitPaths(value) {
   if (!value) return [];
-  return String(value)
+  const paths = String(value)
     .split(',')
     .map((path) => path.trim())
-    .filter(Boolean);
+    .filter(Boolean)
+    .map((path) => path.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, ''));
+  const invalid = paths.filter((path) => path.startsWith('/') || path.split('/').includes('..'));
+  if (invalid.length > 0) {
+    throw new Error(
+      `--paths must be repository-relative and cannot traverse upward: ${invalid.join(', ')}`
+    );
+  }
+  return [...new Set(paths)];
+}
+
+function assertChangesDeclared(worktreePath, slug, claim) {
+  const declared = claim?.paths ?? [];
+  if (declared.length === 0) {
+    throw new Error(
+      `ship ${slug}: the task has no declared paths; add them with ${commandPrefix()} claim ${slug} --paths "..."`
+    );
+  }
+  const undeclared = changedFiles(worktreePath).filter(
+    (file) => !declared.some((pattern) => pathMatchesClaim(file, pattern))
+  );
+  if (undeclared.length > 0) {
+    throw new Error(
+      `ship ${slug}: changed files outside its path claim:\n${undeclared
+        .map((file) => `  - ${file}`)
+        .join('\n')}\nExpand the claim, check for overlap, then ship again.`
+    );
+  }
+}
+
+function pathMatchesClaim(file, pattern) {
+  const normalized = pattern.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
+  if (!/[*?[{]/.test(normalized)) {
+    return file === normalized || file.startsWith(`${normalized}/`);
+  }
+  let source = '^';
+  for (let index = 0; index < normalized.length; index += 1) {
+    const char = normalized[index];
+    if (char === '*' && normalized[index + 1] === '*') {
+      source += '.*';
+      index += 1;
+    } else if (char === '*') {
+      source += '[^/]*';
+    } else if (char === '?') {
+      source += '[^/]';
+    } else {
+      source += char.replace(/[|\\{}()[\]^$+?.]/g, '\\$&');
+    }
+  }
+  return new RegExp(`${source}$`).test(file);
+}
+
+function isDocumentationOnlyPaths(paths) {
+  const documentationRoots =
+    /^(?:AGENTS|README|CHANGELOG|CONTRIBUTING|LICENSE|NOTICE)(?:[._-].*)?$/i;
+  return (
+    paths.length > 0 &&
+    paths.every((path) => {
+      const normalized = path.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
+      return (
+        normalized === 'docs' ||
+        normalized.startsWith('docs/') ||
+        documentationRoots.test(normalized) ||
+        normalized.endsWith('.md') ||
+        normalized.endsWith('.mdx')
+      );
+    })
+  );
+}
+
+function isNoDependencyDocumentationTask(worktreePath, claim) {
+  if (readWorktreeEnv(worktreePath).INSIGHT_WT_DEPS !== 'docs') return false;
+  if (
+    !isDocumentationOnlyPaths(claim?.paths ?? []) ||
+    !isDocumentationOnlyPaths(changedFiles(worktreePath))
+  ) {
+    throw new Error(
+      `docs-only task ${claim?.slug ?? basename(worktreePath)} now contains non-documentation changes. ` +
+        `Run ${commandPrefix()} deps ${claim?.slug ?? basename(worktreePath)} --isolate before shipping code changes.`
+    );
+  }
+  return true;
 }
 
 function dependencyPathsIn(paths) {
@@ -3094,6 +4046,14 @@ function skipFetchEnabled() {
   return flag('no-fetch');
 }
 
+function assertPinnedSha(ref, optionName) {
+  if (!/^[a-f0-9]{40}$/i.test(String(ref ?? ''))) {
+    throw new Error(
+      `${optionName} requires a full 40-character base commit SHA; current base is "${ref ?? ''}"`
+    );
+  }
+}
+
 function hash32(text) {
   let hash = 2166136261;
   for (const char of text) {
@@ -3119,11 +4079,12 @@ function printHelp() {
   console.log(`Usage: npm run wt -- <command>
 
 Commands:
-  create <slug> [--type <type>] [--base <ref>] [--session <id>] [--no-fetch] [--install]
-                [--paths "src/a.ts,scripts/b.mjs"] [--goal "..."] [--override]
+  create <slug> --paths "src/a.ts,scripts/b.mjs" [--type <type>] [--base <ref>]
+                [--session <id>] [--no-fetch] [--install] [--no-deps] [--goal "..."] [--override]
   list
   status
   cost
+  cache-cleanup [--apply] [--stale-days <n>]
   queue
   remove <slug> [--force] [--delete-branch]
   cleanup [--apply] [--stale-days <n>] [--report-all] [--base <ref>]
@@ -3137,13 +4098,17 @@ Commands:
   dev
   e2e [-- playwright args]
   ship <slug> --message "type: subject" [--session <id>]
+                 [--wait] [--wait-minutes <n>]
+  finish <slug>   remove a clean worktree after its PR is merged
 
 Rules:
   - one task = one branch = one worktree; never share a branch between sessions
-  - declare expected paths at create time; overlapping claims are refused before work starts
+  - new tasks must declare paths at create time; overlapping claims are refused before work starts
   - unique artifacts (package.json, lockfiles, .github/cron-dist/*, migrations) are
     serial: the second claim is refused and ship blocks while another PR owns one
   - dependency changes need isolated node_modules: create --install or deps --isolate
+  - docs tasks may use --type docs or --no-deps; their path claims must contain documentation only
+  - docs-only tasks reuse primary formatting tools when present; without them, create skips dependency setup and ship asks for deps --isolate before hooks run
   - shared symlinked node_modules must never receive npm install output
   - ship refuses auto-merge when another open PR edits the same hunks; unique artifacts always block
   - pre-commit never touches the shared stash stack
@@ -3151,7 +4116,9 @@ Rules:
     hand-named branches are reported, never deleted
   - write a handoff before a long pause so any session can resume the task
   - status shows the stage, how long the task has been there, and the next command
-  - cost shows per-task disk, shared vs isolated dependencies, and primary-deps drift
+  - ship returns after enabling auto-merge; --wait keeps one session occupied until merge
+  - cost shows per-task disk, the shared dependency cache, isolated installs, and primary-deps drift
+  - cache-cleanup removes only old caches that are not linked by any active worktree
 
 Environment:
   INSIGHT_WORKTREE_ROOT   worktree root (default ~/Documents/insight-worktrees)
