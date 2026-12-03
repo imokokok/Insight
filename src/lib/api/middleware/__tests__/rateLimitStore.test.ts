@@ -39,20 +39,27 @@ describe('Supabase rate-limit outage handling', () => {
   });
 
   it('fails closed and retries the shared store on the next request', async () => {
+    const abortTimeoutSpy = jest.spyOn(AbortSignal, 'timeout');
     mockAbortSignal.mockResolvedValue({ error: new Error('PostgREST unavailable') });
     mockRpc.mockReturnValue({ abortSignal: mockAbortSignal });
 
-    const { rateLimitStore } = await import('../rateLimitStore');
+    try {
+      const { rateLimitStore } = await import('../rateLimitStore');
 
-    await expect(rateLimitStore.increment('ip:192.0.2.1', 60_000)).rejects.toMatchObject({
-      code: 'RATE_LIMIT_STORE_UNAVAILABLE',
-    });
-    await expect(rateLimitStore.increment('ip:192.0.2.1', 60_000)).rejects.toMatchObject({
-      code: 'RATE_LIMIT_STORE_UNAVAILABLE',
-    });
+      await expect(rateLimitStore.increment('ip:192.0.2.1', 60_000)).rejects.toMatchObject({
+        code: 'RATE_LIMIT_STORE_UNAVAILABLE',
+      });
+      await expect(rateLimitStore.increment('ip:192.0.2.1', 60_000)).rejects.toMatchObject({
+        code: 'RATE_LIMIT_STORE_UNAVAILABLE',
+      });
 
-    expect(mockRpc).toHaveBeenCalledTimes(2);
-    expect(mockAbortSignal).toHaveBeenCalledTimes(2);
+      expect(mockRpc).toHaveBeenCalledTimes(2);
+      expect(mockAbortSignal).toHaveBeenCalledTimes(2);
+      expect(abortTimeoutSpy).toHaveBeenNthCalledWith(1, 4_000);
+      expect(abortTimeoutSpy).toHaveBeenNthCalledWith(2, 4_000);
+    } finally {
+      abortTimeoutSpy.mockRestore();
+    }
   });
 
   it('rejects the process-local memory store in production', async () => {
