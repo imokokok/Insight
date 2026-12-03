@@ -1,4 +1,5 @@
 import { getTursoOpsClient, readTursoOpsConfig } from '@/lib/turso/ops/client';
+import { trimTursoDexSwapEvents } from '@/lib/turso/ops/dexMarketRepository';
 
 /* eslint-disable no-console */
 /**
@@ -20,6 +21,8 @@ import { getTursoOpsClient, readTursoOpsConfig } from '@/lib/turso/ops/client';
  *     TURSO_PRICE_RECORDS_MODE=turso switches the cache over.
  *   - settlement_window_candles: evidence-derived candles grow with watched
  *     markets; packs themselves (settlement_evidence_packs) are permanent.
+ *   - dex_market_swap_events: retain the indexed swap-event evidence window
+ *     (35 days); its timestamps are ISO strings, so use the repository helper.
  *
  * Credentials are data-plane-only (TURSO_OPS_* / TURSO_PRICE_*). Deletions
  * count toward the free-tier 10M row-writes/month budget; steady state here
@@ -50,6 +53,7 @@ const PRUNE_POLICIES: readonly PrunePolicy[] = [
   },
 ];
 
+const DEX_SWAP_EVENT_RETENTION_DAYS = 35;
 const MAINTENANCE_TASK_KEY = 'retention-prune';
 
 function cutoffMs(days: number): number {
@@ -72,6 +76,40 @@ try {
       `[turso-retention] ${policy.table} (${policy.note}): deleted ${deleted} rows older than ` +
         `${policy.days === 0 ? 'their ttl' : `${policy.days}d`}`
     );
+  }
+
+  const dexEventsDeleted = await trimTursoDexSwapEvents(
+    client,
+    DEX_SWAP_EVENT_RETENTION_DAYS,
+    new Date(now)
+  );
+  summary.push({ table: 'dex_market_swap_events', deleted: dexEventsDeleted });
+  console.log(
+    `[turso-retention] dex_market_swap_events (DEX swap events): deleted ${dexEventsDeleted} rows ` +
+      `older than ${DEX_SWAP_EVENT_RETENTION_DAYS}d`
+  );
+  if (dexEventsDeleted === 0) {
+    const dexCutoff = new Date(
+      now - DEX_SWAP_EVENT_RETENTION_DAYS * 24 * 60 * 60 * 1000
+    ).toISOString();
+    const dueResult = await client.execute({
+      sql: 'SELECT count(*) AS due_count FROM dex_market_swap_events WHERE block_timestamp < ?',
+      args: [dexCutoff],
+    });
+    const dueCountValue = dueResult.rows[0]?.due_count;
+    if (dueCountValue === null || dueCountValue === undefined) {
+      throw new TypeError('Turso DEX retention count is missing');
+    }
+    const dueCount = Number(dueCountValue);
+    if (!Number.isSafeInteger(dueCount) || dueCount < 0) {
+      throw new TypeError('Turso DEX retention count is invalid');
+    }
+    if (dueCount > 0) {
+      throw new Error(
+        `retention prune found ${dueCount} DEX swap events older than ${DEX_SWAP_EVENT_RETENTION_DAYS}d but deleted none`
+      );
+    }
+    console.log('[turso-retention] dex_market_swap_events: verified no expired rows');
   }
 
   await client.execute({
