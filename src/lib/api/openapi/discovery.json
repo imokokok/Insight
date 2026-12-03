@@ -267,7 +267,28 @@
                           "type": "number"
                         },
                         "manipulationRiskScore": {
-                          "type": "number"
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1,
+                          "description": "Effective advisory score. When the verified ML model is active, this is the maximum of its available 1h and 6h horizon scores, calibrated where a horizon provides a calibration table; otherwise it uses the rule-based fallback. The composite score is not a probability for one specific horizon and does not change the rule-based verdict or recommended position size."
+                        },
+                        "mlScore": {
+                          "type": ["number", "null"],
+                          "minimum": 0,
+                          "maximum": 1,
+                          "description": "Composite advisory ML risk score: the maximum of available 1h and 6h scores, calibrated where supported. It is not a probability for one specific horizon. Null when no verified model is available."
+                        },
+                        "mlScore1h": {
+                          "type": ["number", "null"],
+                          "minimum": 0,
+                          "maximum": 1,
+                          "description": "Model score for an abnormal oracle event within 1 hour, calibrated when the horizon has a calibration table; null when the 1h horizon is unavailable."
+                        },
+                        "mlScore6h": {
+                          "type": ["number", "null"],
+                          "minimum": 0,
+                          "maximum": 1,
+                          "description": "Model score for an abnormal oracle event within 6 hours, calibrated when the horizon has a calibration table; null when the 6h horizon is unavailable."
                         },
                         "crossProviderAgreement": {
                           "type": "number"

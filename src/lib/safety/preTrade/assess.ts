@@ -193,11 +193,12 @@ export interface PreTradeSafetyResult {
   consensusPrice: number;
   maxDeviationPct: number;
   /**
-   * Effective manipulation risk score [0,1]. ML-driven (equals the model's
-   * predicted probability of an abnormal oracle event in the next 6h) when a
-   * verified model is active; falls back to the rule-based weighted formula
-   * otherwise. Feeds the displayed risk level only —
-   * the verdict itself is still produced by the rule engine.
+   * Effective manipulation risk score [0,1]. When a verified ML model is
+   * active, this is the composite maximum of available 1h/6h scores, calibrated
+   * when a horizon exports a calibration table; otherwise it uses the
+   * rule-based weighted formula. The composite is an advisory score, not a
+   * probability for one specific horizon. The verdict and recommended position
+   * size remain rule-based.
    */
   manipulationRiskScore: number;
   staleDataRisk: boolean;
@@ -216,18 +217,20 @@ export interface PreTradeSafetyResult {
    */
   recommendedActions: LendingSafetyAction[];
   /**
-   * Raw ML output: predicted probability [0,1] of an abnormal oracle event in
-   * the next 6h. When non-null, `manipulationRiskScore` equals this value (the
-   * model drives the displayed risk score, not sizing). null when no verified
-   * model is active — then manipulationRiskScore falls back to the rule-based
-   * formula. The verdict is still produced by the rule engine either way.
+   * Composite ML risk score [0,1]: the maximum of the available 1h/6h horizon
+   * scores, calibrated when a horizon exports a calibration table. This is not
+   * a probability for one specific horizon.
+   * When non-null, `manipulationRiskScore` equals this advisory score; the
+   * verdict and recommended position size remain rule-based. Null when no
+   * verified model is active, in which case the risk score uses its rule-based
+   * fallback.
    */
   mlScore: number | null;
   /** trainedAt of the model that produced mlScore; null when no model active. */
   mlModelVersion: string | null;
-  /** ML score for the near-term 1h horizon (null when the 1h model is inactive). */
+  /** Near-term 1h score (calibrated when supported), or null if unavailable. */
   mlScore1h: number | null;
-  /** ML score for the strategic 6h horizon (null when no model active). */
+  /** Strategic 6h score (calibrated when supported), or null if unavailable. */
   mlScore6h: number | null;
   /** Model-versioned severity; clients must not hardcode probability cutoffs. */
   mlRiskLevel: MlRiskLevel | null;
@@ -517,8 +520,9 @@ function fetchConsensusForPreTrade(
 /**
  * Rule-based manipulation risk score — the FALLBACK used only when no verified
  * ML model is active. When the model is available, `manipulationRiskScore`
- * equals the ML probability instead (see step 6 in preTradeSafetyCheck). Kept as
- * a graceful-degradation path so a missing/unverified model never breaks the
+ * equals the composite maximum of its available horizon scores, calibrated
+ * where supported, instead (see step 6 in preTradeSafetyCheck). Kept as a
+ * graceful-degradation path so a missing/unverified model never breaks the
  * check.
  */
 function computeManipulationRiskScore(args: {

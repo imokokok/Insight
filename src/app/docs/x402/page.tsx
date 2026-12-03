@@ -713,6 +713,13 @@ export default function X402QuickstartPage() {
                 <code className="font-mono text-sm">crossProviderAgreement</code>,{' '}
                 <code className="font-mono text-sm">recommendedMaxPositionUsd</code>.
               </p>
+              <p className="mt-3 max-w-2xl text-sm leading-relaxed text-slate-600">
+                When ML is active, <code>manipulationRiskScore</code> is the maximum of the
+                available <code>mlScore1h</code> and <code>mlScore6h</code> horizon scores, with
+                calibration applied where supported. That composite is an advisory risk score, not a
+                probability for one time horizon; the verdict and recommended position size remain
+                rule-based.
+              </p>
             </div>
           </div>
           <div className="mt-6">

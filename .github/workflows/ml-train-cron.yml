@@ -167,34 +167,34 @@ jobs:
             exit "$gate_status"
           fi
 
+      - name: Persist ML evaluation record
+        if: steps.train.outputs.has_new_data == 'true'
+        env:
+          ML_TRAINING_LOOKBACK_WEEKS: ${{ inputs.lookback_weeks || '8' }}
+          ML_EVALUATION_GATE_OUTCOME: ${{ steps.gate.outputs.promote == 'true' && 'promote' || 'retain' }}
+          ML_EVALUATION_ONLY: ${{ inputs.evaluation_only || false }}
+        run: |
+          python -m ml.evaluation_report \
+            --model ml/models/oracle_risk_model.json \
+            --context .ml-training-data/evaluation-context.json \
+            --output-dir .ml-training-data/evaluation \
+            --gate-outcome "$ML_EVALUATION_GATE_OUTCOME" \
+            --evaluation-only "$ML_EVALUATION_ONLY"
+
+      - name: Upload ML evaluation record
+        if: steps.train.outputs.has_new_data == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ml-evaluation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            .ml-training-data/evaluation/evaluation.json
+            .ml-training-data/evaluation/summary.md
+          if-no-files-found: error
+          retention-days: 90
+
       # Oracle Watch's dependency-free runner contains the statically imported
       # model. Rebuild it only when training changed the model so scheduled
       # inference never lags behind the deployed application model.
-      - name: Summarize evaluation-only candidate
-        if: inputs.evaluation_only == true && steps.train.outputs.has_new_data == 'true'
-        run: |
-          python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
-          import json
-          model = json.load(open("ml/models/oracle_risk_model.json", encoding="utf-8"))
-          print("### Evaluation-only model candidate")
-          print(f"- Active: {model.get('active')}")
-          if model.get("inactiveReason"):
-              print(f"- Inactive reason: {model['inactiveReason']}")
-          print("\n| Horizon | Test rows | Test positives | Positive episodes | AP | AUC | Calibrated Brier |")
-          print("| --- | ---: | ---: | ---: | ---: | ---: | ---: |")
-          for horizon, payload in (model.get("horizons") or {}).items():
-              metrics = payload.get("metrics") or {}
-              print(
-                  f"| {horizon} | {metrics.get('n_test', 0)} | "
-                  f"{metrics.get('n_positive_test', 0)} | "
-                  f"{metrics.get('n_positive_episodes_test', 0)} | "
-                  f"{metrics.get('average_precision', 'n/a')} | "
-                  f"{metrics.get('auc', 'n/a')} | "
-                  f"{metrics.get('brier_calibrated', 'n/a')} |"
-              )
-          print("\nThis run does not publish a model or advance the training watermark.")
-          PY
-
       - name: Check whether model changed
         id: model-diff
         if: steps.gate.outputs.promote == 'true' && inputs.evaluation_only != true

@@ -56,7 +56,7 @@ const CAPABILITIES = [
     icon: Brain,
     title: 'Manipulation Risk Score',
     description:
-      'A 0–1 risk indicator based on oracle signals. Read it alongside deviation, freshness, source independence, and reason codes; it is not a guarantee of price correctness.',
+      'An advisory 0–1 score based on oracle signals. When ML is active, the composite is the maximum of the available 1h and 6h scores, calibrated where supported; those horizon scores are shown separately. It does not change the rule-based verdict or position limit.',
     accent: 'text-blue-700 bg-blue-50',
   },
   {
