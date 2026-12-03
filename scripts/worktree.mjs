@@ -1983,9 +1983,12 @@ function enableAutoMerge(pr) {
       throw error;
     }
     console.warn(
-      `worktree: PR #${pr.number} contains merge history GitHub cannot rebase; enabling merge-commit auto-merge`
+      `worktree: PR #${pr.number} contains merge history GitHub cannot rebase; enabling squash auto-merge to preserve linear history`
     );
-    const output = ghExecFileSync(['pr', 'merge', String(pr.number), '--merge', '--auto'], options);
+    const output = ghExecFileSync(
+      ['pr', 'merge', String(pr.number), '--squash', '--auto'],
+      options
+    );
     if (output) process.stdout.write(output);
   }
 }
