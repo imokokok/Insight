@@ -151,6 +151,11 @@ export const preTradeSafetyCheckTool: McpToolDefinition<typeof PreTradeSafetyInp
     if (result.mlRiskLevel) {
       lines.push(`- ML severity: ${result.mlRiskLevel.toUpperCase()} (model-versioned)`);
     }
+    if (result.mlScore !== null) {
+      lines.push(
+        '- Combined ML risk is the maximum of the available 1h/6h scores, calibrated where supported; it is advisory and does not change the rule-based verdict or recommended position size.'
+      );
+    }
     lines.push(...buildMlModelMetadataLines());
     lines.push(
       `- Anomaly (model-free): ${result.anomalyScore.toFixed(2)}${

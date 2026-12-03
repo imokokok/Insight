@@ -48,6 +48,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { pushBranch } from './worktreePush.mjs';
+import { mergeLatestBase, unfinishedMerge } from './worktreePipeline.mts';
 
 const TYPES = ['feat', 'fix', 'chore', 'docs', 'test', 'perf', 'ops', 'refactor'];
 const VALUE_OPTIONS = [
@@ -966,6 +967,7 @@ STUCK = time spent in the current stage. A leading "!" means act now:
   ci-stuck     checks have not settled for over 20 min -> inspect the run / rerun an infra flake
   ci-red       at least one check failed -> fix, commit, push
   conflict     PR is DIRTY -> rebase this branch in this worktree
+  behind       strict checks require a fresh base -> rerun NEXT for this task only
   blocked      handoff says blocked -> read .handoff.local
   claim-orphaned / creating: no worktree is attached to the claim
 
@@ -1200,6 +1202,18 @@ function taskStage({ worktree, pull, mergedAt, handoff, dirty, task }) {
         alert: true,
       };
     }
+    if (pull.mergeStateStatus === 'BEHIND' && requiresUpToDate()) {
+      const ship = shipCommandFor(task, pull.title);
+      return {
+        stage: 'behind',
+        startedAt: parseTime(pull.updatedAt),
+        next:
+          dirty === 0
+            ? `${ship}   # sync latest main and refresh checks`
+            : `review the ${dirty} local change(s), then run ${ship} to sync latest main and refresh checks`,
+        alert: true,
+      };
+    }
     const ci = ciDetail(pull.statusCheckRollup);
     if (ci.failed) {
       return {
@@ -1246,6 +1260,10 @@ function taskStage({ worktree, pull, mergedAt, handoff, dirty, task }) {
     next: `${commandPrefix()} ship ${task} --message "..."`,
     alert: false,
   };
+}
+
+function shipCommandFor(task, message) {
+  return `${commandPrefix()} ship ${task} --message ${shellQuote(message || `chore: ${task}`)}`;
 }
 
 function parseTime(value) {
@@ -1335,7 +1353,11 @@ function checkTask() {
   const branch = readWorktreeEnv(worktreePath).INSIGHT_WT_BRANCH ?? branchName('feat', slug, null);
   const claim = readClaims().find((item) => item.slug === slug);
   const docsOnly = isNoDependencyDocumentationTask(worktreePath, claim);
-  if (!docsOnly) assertDependencyCompatibility(worktreePath, slug, `check ${slug}`);
+  if (!docsOnly) {
+    assertDependencyCompatibility(worktreePath, slug, `check ${slug}`, {
+      changedPaths: changedFiles(worktreePath),
+    });
+  }
   const hazards = detectMergeHazards(worktreePath, branch, slug);
   if (hazards.length === 0) {
     console.log(`check: no merge hazards for "${slug}"`);
@@ -1347,6 +1369,15 @@ function checkTask() {
 }
 
 function printQueue() {
+  const root = worktreeRoot();
+  const taskByBranch = new Map(
+    listWorktrees()
+      .filter((worktree) => worktree.path.startsWith(`${root}/`))
+      .map((worktree) => [
+        worktree.branch,
+        readWorktreeEnv(worktree.path).INSIGHT_WT_NAME ?? basename(worktree.path),
+      ])
+  );
   const prs = fetchOpenPrs().sort(
     (left, right) => Date.parse(left.createdAt ?? 0) - Date.parse(right.createdAt ?? 0)
   );
@@ -1355,13 +1386,16 @@ function printQueue() {
     return;
   }
   console.log(
-    'Merge queue (oldest first; merge one at a time, behind PRs rebase their own branch):'
+    'Open PRs by creation time (oldest first; this view does not control merge order or block pushes):'
   );
   prs.forEach((pull, index) => {
     const ci = ciSummary(pull.statusCheckRollup);
+    const task = taskByBranch.get(pull.headRefName);
     const action =
       pull.mergeStateStatus === 'BEHIND'
-        ? 'rebase own branch, then re-enable auto-merge'
+        ? task
+          ? `run ${shipCommandFor(task, pull.title)} to sync this task and refresh checks`
+          : 'update this PR branch and refresh required checks'
         : pull.mergeStateStatus === 'DIRTY'
           ? 'resolve conflict inside its own worktree'
           : ci.startsWith('fail')
@@ -1481,9 +1515,9 @@ async function shipWorktree() {
 
   const worktreePath = resolveWorktreePath(slug);
   if (!existsSync(worktreePath)) throw new Error(`no worktree for "${slug}"; run create first`);
-  const base = option('base') ?? worktreeBase(worktreePath);
+  let base = option('base') ?? worktreeBase(worktreePath);
   const branch = readWorktreeEnv(worktreePath).INSIGHT_WT_BRANCH ?? branchName('feat', slug, null);
-  if (skipFetchEnabled()) assertPinnedSha(worktreeBase(worktreePath), '--no-fetch');
+  if (skipFetchEnabled()) assertPinnedSha(base, '--no-fetch');
   return withNamedLock(`ship-${hash32(branch)}`, `ship ${slug}`, async () => {
     const claim = readClaims().find((item) => item.slug === slug);
     if (!existsSync(worktreePath)) {
@@ -1497,6 +1531,31 @@ async function shipWorktree() {
       );
     }
 
+    base =
+      option('base') ?? (skipFetchEnabled() || !/^[0-9a-f]{40}$/.test(base) ? base : DEFAULT_BASE);
+    const pendingMerge = unfinishedMerge(worktreePath);
+    if (pendingMerge) {
+      const conflictList =
+        pendingMerge.conflictedPaths.length > 0
+          ? pendingMerge.conflictedPaths.map((path) => `  - ${path}`).join('\n')
+          : `  ${pendingMerge.output || 'merge is still in progress'}`;
+      const next = `resolve conflicts, run git merge --continue, then rerun ship ${slug}`;
+      writeHandoff(worktreePath, {
+        slug,
+        goal: claim?.goal ?? message,
+        next,
+        verify: `git -C ${shellQuote(worktreePath)} status --short`,
+        branch,
+        status: 'blocked',
+        files: pendingMerge.conflictedPaths.join(', '),
+      });
+      throw new Error(
+        `an earlier base merge is still in progress; no files were staged or committed.\n` +
+          `${conflictList}\n` +
+          `Resolve and stage the conflicts, run git -C ${shellQuote(worktreePath)} merge --continue, then rerun ${commandPrefix()} ship ${slug}.`
+      );
+    }
+    setWorktreeBase(worktreePath, base);
     assertChangesDeclared(worktreePath, slug, claim);
     const docsOnly = isNoDependencyDocumentationTask(worktreePath, claim);
     if (docsOnly && !existsSync(join(worktreePath, 'node_modules'))) {
@@ -1505,9 +1564,41 @@ async function shipWorktree() {
       );
     }
     assertDependencyIsolation(worktreePath, `ship ${slug}`);
-    if (!docsOnly) assertDependencyCompatibility(worktreePath, slug, `ship ${slug}`);
+    if (!docsOnly) {
+      assertDependencyCompatibility(worktreePath, slug, `ship ${slug}`, {
+        changedPaths: changedFiles(worktreePath),
+      });
+    }
     assertCommitIdentity(worktreePath);
     commitWorktree(worktreePath, message);
+
+    const baseSync = mergeLatestBase(worktreePath, base);
+    if (baseSync.status === 'blocked') {
+      const conflictList =
+        baseSync.conflictedPaths.length > 0
+          ? baseSync.conflictedPaths.map((path) => `  - ${path}`).join('\n')
+          : `  ${baseSync.output || 'git merge could not complete'}`;
+      const next = `resolve conflicts with ${base}, run git merge --continue, then rerun ship ${slug}`;
+      writeHandoff(worktreePath, {
+        slug,
+        goal: claim?.goal ?? message,
+        next,
+        verify: `git -C ${shellQuote(worktreePath)} status --short`,
+        branch,
+        status: 'blocked',
+        files: baseSync.conflictedPaths.join(', '),
+      });
+      throw new Error(
+        `could not sync the latest base ${base}; the task commit and merge state are preserved.\n` +
+          `${conflictList}\n` +
+          `Resolve and stage the conflicts, run git -C ${shellQuote(worktreePath)} merge --continue, then rerun ${commandPrefix()} ship ${slug}.`
+      );
+    }
+    if (baseSync.status === 'merged') {
+      console.log(`worktree: merged ${baseSync.behind} new base commit(s) from ${base}`);
+    }
+    assertChangesDeclared(worktreePath, slug, claim);
+
     pushBranch(worktreePath, branch, { allowRewrite: flag('allow-rewrite') });
     const pr = ensurePullRequest(branch, message);
     if (pr.state === 'CLOSED') {
@@ -1548,7 +1639,7 @@ async function shipWorktree() {
         `refusing to enable auto-merge; this task collides with another open task.\n` +
           `${hazards.map((hazard) => `  - [${hazard.kind}] ${hazard.message}`).join('\n')}\n` +
           `PR: ${pr.url ?? '(unknown)'}\nHandoff: ${join(worktreePath, '.handoff.local')}\n` +
-          `Merge the blocking task first, then rebase only this branch: git -C ${shellQuote(worktreePath)} rebase ${base}`
+          `Merge the blocking task first, then rerun ${shipCommandFor(slug, message)} to sync this task branch with the latest base.`
       );
     }
 
@@ -1566,7 +1657,7 @@ async function shipWorktree() {
         dirty: `resolve the merge conflict, then rebase ONLY this branch: git -C ${shellQuote(worktreePath)} rebase ${base}`,
         'ci-red':
           'CI failed. Run the checks inside this worktree, fix, commit, push; the PR stays open.',
-        behind: `PR stayed BEHIND main. Rebase ONLY this branch in this worktree: git -C ${shellQuote(worktreePath)} rebase ${base}`,
+        behind: `PR stayed BEHIND main. Rerun ${shipCommandFor(slug, message)} to sync the latest base in this worktree and refresh checks.`,
         closed: 'The PR was closed without merging. Reopen it or create a new PR from this branch.',
         timeout: 'The PR did not merge in time. Check CI and the merge queue, then rerun ship.',
       }[outcome.status];
@@ -1581,7 +1672,7 @@ async function shipWorktree() {
       });
       throw new Error(
         `PR was not merged (${outcome.status}); worktree retained with handoff at ${join(worktreePath, '.handoff.local')}.\n` +
-          `Next: ${next}\nRebase only this branch in its own worktree: git -C ${shellQuote(worktreePath)} rebase ${base}`
+          `Next: ${next}\nThe rerun syncs only this task branch; resolve any resulting conflicts in this worktree.`
       );
     }
 
@@ -2551,6 +2642,16 @@ function setWorktreeDependencyMode(worktreePath, mode) {
   atomicWrite(path, updated);
 }
 
+function setWorktreeBase(worktreePath, base) {
+  const path = join(worktreePath, '.worktree.local');
+  const content = readFileSync(path, 'utf8');
+  const line = `export INSIGHT_WT_BASE=${shellQuote(base)}`;
+  const updated = /^export INSIGHT_WT_BASE=.*$/m.test(content)
+    ? content.replace(/^export INSIGHT_WT_BASE=.*$/m, line)
+    : `${content.trimEnd()}\n${line}\n`;
+  atomicWrite(path, updated);
+}
+
 function readWorktreeEnv(worktreePath) {
   const envPath = join(worktreePath, '.worktree.local');
   if (!existsSync(envPath)) return {};
@@ -2947,14 +3048,18 @@ function dependencyCompatibility(primaryPath, worktreePath) {
 
 // Hard gate for commands that build, typecheck or commit. A new agent must see
 // one actionable sentence, not a stale-bundle or missing-module error.
-function assertDependencyCompatibility(worktreePath, slug, label) {
+function assertDependencyCompatibility(worktreePath, slug, label, { changedPaths = null } = {}) {
   const rootState = dependencyState(worktreePath);
-  const nestedStates = nestedDependencyDirs(primaryWorktree().path, worktreePath).map(
-    (relativeDir) => ({
+  const nestedStates = nestedDependencyDirs(primaryWorktree().path, worktreePath)
+    .filter((relativeDir) => {
+      if (changedPaths === null) return true;
+      const packageDir = relativeDir.replace(/\/node_modules$/, '');
+      return changedPaths.some((file) => file === packageDir || file.startsWith(`${packageDir}/`));
+    })
+    .map((relativeDir) => ({
       directory: relativeDir,
       ...dependencyState(join(worktreePath, relativeDir)),
-    })
-  );
+    }));
   const invalid = [
     ...(rootState.compatible ? [] : [{ directory: '.', ...rootState }]),
     ...nestedStates.filter((state) => !state.compatible),

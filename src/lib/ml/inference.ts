@@ -78,9 +78,9 @@ export interface MlHorizon {
 
 /**
  * Reliability calibration exported by train.py: equal-width bins over the RAW
- * probability; `calibrated[i]` is the realized positive rate in bin i on the
- * out-of-time test split. Class tables exist only when that class had enough
- * test data — the scorer falls back default -> raw.
+ * probability; `calibrated[i]` is fitted using the earlier validation
+ * calibration split. Class tables exist only when that class has enough
+ * calibration rows — the scorer falls back to the default table, then raw.
  */
 export interface MlCalibration {
   default?: CalibrationTable | null;
@@ -90,7 +90,9 @@ export interface MlCalibration {
 
 export interface CalibrationTable {
   bins: number;
+  /** Calibration-split row counts by raw-probability bin, not test counts. */
   counts: number[];
+  /** Validation-fitted probabilities applied to each raw-probability bin. */
   calibrated: number[];
 }
 
@@ -415,30 +417,35 @@ function getModel(): {
   return cachedModel;
 }
 
-/** Per-horizon scores + the combined (max) score. */
+/** Per-horizon calibrated scores plus their combined advisory risk score. */
 export interface MultiHorizonScore {
-  /** Worst-case (max) of all verified horizons — drives manipulationRiskScore. */
+  /**
+   * Maximum of the available per-horizon scores after calibration where
+   * available. This composite advisory score drives manipulationRiskScore and
+   * is not a probability for one specific horizon.
+   */
   combined: number;
   score1h: number | null;
   score6h: number | null;
   /** Worst severity after applying each horizon's own operating points. */
   riskLevel?: MlRiskLevel;
-  /** Operating points for the horizon that produced the combined score. */
+  /** Operating points for the horizon that produced the maximum score. */
   mediumThreshold?: number;
   highThreshold?: number;
 }
 
 /**
  * Score pre-trade features across all horizons. Returns per-horizon scores plus
- * a combined (max) score, or null if no verified model is available (rules-only
- * fallback). The combined score is what feeds manipulationRiskScore.
+ * a combined (max) advisory score, or null if no verified model is available
+ * (rules-only fallback). The combined score is not a probability for one
+ * specific horizon and feeds manipulationRiskScore.
  *
  * `opts.assetClass` (a raw symbol like "USDC" is accepted) routes the raw
  * probability through the horizon's reliability calibration table for that
- * class when the model exports one — so the score is comparable across stable
- * and volatile assets. Without a class/default table the raw probability is
- * returned unchanged (backward compatible with models that predate
- * calibration).
+ * class when the model exports one. Each horizon retains its own probability
+ * score; taking their maximum creates a composite risk score. Without a
+ * class/default table the raw score is returned unchanged (backward compatible
+ * with models that predate calibration).
  */
 export function scorePreTradeMultiHorizon(
   features: PreTradeFeatures,

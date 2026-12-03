@@ -67,13 +67,13 @@ interface SafetyResult {
   contributingFactors: ContributingFactor[];
   evaluatedAt: string;
   latencyMs: number;
-  /** ML risk-score probability (0..1) when the model is active, else null. */
+  /** Composite advisory score: max of available 1h/6h scores after calibration where supported. */
   mlScore: number | null;
   /** trainedAt of the model that produced mlScore; null when no model active. */
   mlModelVersion: string | null;
-  /** Near-term 1h ML score (null when the 1h model is inactive). */
+  /** Near-term 1h score, calibrated where supported (null when unavailable). */
   mlScore1h: number | null;
-  /** Strategic 6h ML score (null when no model is active). */
+  /** Strategic 6h score, calibrated where supported (null when unavailable). */
   mlScore6h: number | null;
   mlRiskLevel: 'low' | 'medium' | 'high' | null;
   mlMediumThreshold: number | null;
@@ -491,7 +491,7 @@ function VerdictCard({ result, isLending }: { result: SafetyResult; isLending: b
             warn={result.crossProviderAgreement < 0.85}
           />
           <Metric
-            label="Manipulation Risk"
+            label={result.mlScore !== null ? 'Combined ML Risk' : 'Rule-based Risk'}
             value={result.manipulationRiskScore.toFixed(2)}
             warn={
               result.mlRiskLevel
@@ -506,10 +506,17 @@ function VerdictCard({ result, isLending }: { result: SafetyResult; isLending: b
           />
           {(result.mlScore1h !== null || result.mlScore6h !== null) && (
             <Metric
-              label="ML 1h / 6h"
+              label="ML by horizon (1h / 6h)"
               value={`${result.mlScore1h?.toFixed(2) ?? '—'} / ${result.mlScore6h?.toFixed(2) ?? '—'}`}
               warn={result.mlRiskLevel === 'medium' || result.mlRiskLevel === 'high'}
             />
+          )}
+          {result.mlScore !== null && (
+            <p className="col-span-2 text-xs leading-relaxed text-slate-500">
+              Combined ML risk is the maximum of the available 1h and 6h scores, calibrated where
+              supported. It is advisory; the verdict and recommended position size remain
+              rule-based.
+            </p>
           )}
           <Metric
             label="Stale Data Risk"

@@ -467,23 +467,83 @@ export const reportService = new ReportService();
  * pre-trade checks from the last 7 days. Fail-soft — a metrics/supabase hiccup
  * yields a degraded snapshot, never a thrown error.
  */
-async function buildMlModelHealth(): Promise<NonNullable<DailyReportMetrics['mlModelHealth']>> {
+const ML_MODEL_REVIEW_AGE_DAYS = 30;
+const DAY_MS = 24 * 60 * 60 * 1_000;
+
+function modelMetricCount(metrics: unknown, key: string): number | null {
+  if (typeof metrics !== 'object' || metrics === null || Array.isArray(metrics)) return null;
+  const value = (metrics as Record<string, unknown>)[key];
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+export async function buildMlModelHealth(): Promise<
+  NonNullable<DailyReportMetrics['mlModelHealth']>
+> {
   const status = getModelStatus();
+  const trainedAtMs = status.trainedAt ? Date.parse(status.trainedAt) : Number.NaN;
+  const ageDays =
+    Number.isFinite(trainedAtMs) && trainedAtMs <= Date.now()
+      ? Math.floor((Date.now() - trainedAtMs) / DAY_MS)
+      : null;
   const base: NonNullable<DailyReportMetrics['mlModelHealth']> = {
     active: status.active,
     trainedAt: status.trainedAt,
+    ageDays,
+    reviewAfterDays: ML_MODEL_REVIEW_AGE_DAYS,
+    freshness:
+      ageDays === null ? 'unknown' : ageDays > ML_MODEL_REVIEW_AGE_DAYS ? 'stale' : 'current',
     horizons: status.horizonDetails.map((h) => ({
       name: h.name,
       verified: h.verified,
       auc: h.auc,
       precision: h.precision,
       recall: h.recall,
+      mediumThreshold: h.mediumThreshold,
+      highThreshold: h.highThreshold,
+      trainSamples: modelMetricCount(status.metrics[h.name], 'n_train'),
+      validationSamples: modelMetricCount(status.metrics[h.name], 'n_validation'),
+      testSamples: modelMetricCount(status.metrics[h.name], 'n_test'),
+      testPositives: modelMetricCount(status.metrics[h.name], 'n_positive_test'),
+      testPositiveEpisodes: modelMetricCount(status.metrics[h.name], 'n_positive_episodes_test'),
+      marketReferenceTestSamples: modelMetricCount(
+        status.metrics[h.name],
+        'n_market_reference_test'
+      ),
+      marketDivergenceTestPositives: modelMetricCount(
+        status.metrics[h.name],
+        'n_pos_divergence_test'
+      ),
     })),
     realized: null,
   };
   try {
     const m = await getMlOutcomeMetrics(24 * 7);
-    base.realized = m.errored ? null : { labeled: m.labeled, positives: m.positives, auc: m.auc };
+    base.realized = m.errored
+      ? null
+      : {
+          windowHours: m.windowHours,
+          labeled: m.labeled,
+          positives: m.positives,
+          auc: m.auc,
+          byHorizon: {
+            '1h': m.byHorizon['1h']
+              ? {
+                  labeled: m.byHorizon['1h'].labeled,
+                  positives: m.byHorizon['1h'].positives,
+                  baseRate: m.byHorizon['1h'].baseRate,
+                  auc: m.byHorizon['1h'].auc,
+                }
+              : null,
+            '6h': m.byHorizon['6h']
+              ? {
+                  labeled: m.byHorizon['6h'].labeled,
+                  positives: m.byHorizon['6h'].positives,
+                  baseRate: m.byHorizon['6h'].baseRate,
+                  auc: m.byHorizon['6h'].auc,
+                }
+              : null,
+          },
+        };
   } catch {
     // realized stays null — the report still carries the model status.
   }

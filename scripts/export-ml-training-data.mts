@@ -406,6 +406,21 @@ await writeFile(
     version: 1,
     cutoff: cutoffIso,
     capturedAt: now.toISOString(),
+    sourceCounts: {
+      archive: { hourly: archiveHourly.length, fine: archiveFine.length },
+      turso: {
+        hourly: tursoHourly.length,
+        fine: tursoFine.length,
+        health: health.length,
+        market: market.length,
+      },
+      exported: {
+        hourly: hourly.length,
+        fine: fine.length,
+        health: health.length,
+        market: market.length,
+      },
+    },
     fileHashes,
     watermark,
   })

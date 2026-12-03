@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { requiresRuntimeBuild } from '../determine-runtime-impact.mts';
+import {
+  requiresHeavyValidation,
+  requiresRuntimeBuild,
+  requiresToolingValidation,
+} from '../determine-runtime-impact.mts';
 
 test('skips the runtime build only for declared non-runtime paths', () => {
   assert.equal(
@@ -38,4 +42,29 @@ test('does not deploy the app for database migrations and release-classifier cha
     ]),
     true
   );
+});
+
+test('routes worktree tooling through focused checks without an app deployment', () => {
+  const paths = [
+    'scripts/worktree.mjs',
+    'scripts/worktreePush.mjs',
+    'scripts/worktreePipeline.mts',
+    'scripts/tests/worktree-pipeline.test.mts',
+    'scripts/__tests__/worktreePush.test.mjs',
+    'docs/operations/parallel-agent-worktrees.md',
+  ];
+  assert.equal(requiresRuntimeBuild(paths), false);
+  assert.equal(requiresHeavyValidation(paths), false);
+  assert.equal(requiresToolingValidation(paths), true);
+});
+
+test('keeps workflow edits on full validation and runs focused tooling checks', () => {
+  assert.equal(
+    requiresToolingValidation(['scripts/worktree.mjs', '.github/workflows/ci.yml']),
+    true
+  );
+  assert.equal(requiresHeavyValidation(['scripts/worktree.mjs', '.github/workflows/ci.yml']), true);
+  assert.equal(requiresToolingValidation(['src/app/page.tsx', 'scripts/worktree.mjs']), true);
+  assert.equal(requiresToolingValidation(['docs/operations/parallel-agent-worktrees.md']), false);
+  assert.equal(requiresHeavyValidation(['docs/operations/parallel-agent-worktrees.md']), false);
 });
