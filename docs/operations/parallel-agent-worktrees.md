@@ -32,7 +32,7 @@ npm run wt -- ship <slug> --message "feat: short description"
 
 `ship` verifies the worktree's dependency state and path claim, checks the current Git author and committer, commits and pushes, opens or updates the PR, performs a fresh cross-PR collision check, and enables GitHub auto-merge. It returns after submitting the PR by default, so an agent can move to another task while CI runs. The worktree and path claim stay reserved until the PR merges.
 
-Use `npm run wt -- status` or `npm run wt -- queue` to inspect pending PRs. Resolve a real overlap in the task that owns the affected lines; for a merge conflict, rebase only that task's branch in its worktree. After a PR merges, `status` shows `merged-cleanup`; run `npm run wt -- finish <slug>` to remove its clean worktree and branch. `ship --wait` is available for a release coordinator that intentionally wants to wait in one session.
+Use `npm run wt -- status` or `npm run wt -- queue` to inspect PRs. The `queue` command lists PRs by creation time; it does not enforce merge priority or block independent pushes. GitHub auto-merge proceeds when checks and branch protection allow it. Resolve a real overlap in the task that owns the affected lines. When strict branch protection marks a PR `BEHIND`, rerun `ship` for that task: it syncs the latest base in that worktree, reruns the collision gate, and enables auto-merge again. If the sync conflicts, resolve it in that worktree and rerun `ship`; the tool preserves the merge state and never rewrites the remote branch without `--allow-rewrite`. After a PR merges, `status` shows `merged-cleanup`; run `npm run wt -- finish <slug>` to remove its clean worktree and branch. `ship --wait` is available for a release coordinator that intentionally wants to wait in one session.
 
 The script fails closed when it cannot fetch the base or inspect open PR diffs. For create and ship, `--no-fetch` requires `--base` (or the worktree's recorded base) to be a verified full 40-character commit SHA.
 
@@ -42,6 +42,7 @@ The script fails closed when it cannot fetch the base or inspect open PR diffs. 
 - Split work by directories or modules, not by vague features that all touch the same entry point. A task cannot ship changes outside its declared paths; expand the claim only after checking it against active claims.
 - Treat `package.json`, lockfiles, migrations and generated cron bundles as serial resources. Start their owner first and let other agents work on independent source files in the meantime.
 - Keep PRs narrow. Auto-merge waits for required checks; checks can run concurrently, while production deployment follows the repository's merge/deploy gate. Do not make a second task wait for the first task's CI unless it shares a path or serial artifact.
+- A `BEHIND` PR needs a fresh base under strict checks, but it does not pause unrelated implementation. Rerun `ship` in that task's worktree after earlier PRs merge; the tool updates only that branch and rechecks it.
 - Use `ship --wait` only when a coordinator needs a final merge result before proceeding. Normal implementation agents should return after enabling auto-merge.
 - Use `npm run wt -- cache-cleanup` to review old, unreferenced shared dependency caches; add `--apply` only when their removal is desired. `npm run wt -- cleanup` manages old branches and is separate.
 
