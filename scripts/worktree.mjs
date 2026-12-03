@@ -967,6 +967,7 @@ STUCK = time spent in the current stage. A leading "!" means act now:
   ci-stuck     checks have not settled for over 20 min -> inspect the run / rerun an infra flake
   ci-red       at least one check failed -> fix, commit, push
   conflict     PR is DIRTY -> rebase this branch in this worktree
+  behind       strict checks require a fresh base -> rerun NEXT for this task only
   blocked      handoff says blocked -> read .handoff.local
   claim-orphaned / creating: no worktree is attached to the claim
 
@@ -1201,6 +1202,18 @@ function taskStage({ worktree, pull, mergedAt, handoff, dirty, task }) {
         alert: true,
       };
     }
+    if (pull.mergeStateStatus === 'BEHIND' && requiresUpToDate()) {
+      const ship = shipCommandFor(task, pull.title);
+      return {
+        stage: 'behind',
+        startedAt: parseTime(pull.updatedAt),
+        next:
+          dirty === 0
+            ? `${ship}   # sync latest main and refresh checks`
+            : `review the ${dirty} local change(s), then run ${ship} to sync latest main and refresh checks`,
+        alert: true,
+      };
+    }
     const ci = ciDetail(pull.statusCheckRollup);
     if (ci.failed) {
       return {
@@ -1247,6 +1260,10 @@ function taskStage({ worktree, pull, mergedAt, handoff, dirty, task }) {
     next: `${commandPrefix()} ship ${task} --message "..."`,
     alert: false,
   };
+}
+
+function shipCommandFor(task, message) {
+  return `${commandPrefix()} ship ${task} --message ${shellQuote(message || `chore: ${task}`)}`;
 }
 
 function parseTime(value) {
@@ -1352,6 +1369,15 @@ function checkTask() {
 }
 
 function printQueue() {
+  const root = worktreeRoot();
+  const taskByBranch = new Map(
+    listWorktrees()
+      .filter((worktree) => worktree.path.startsWith(`${root}/`))
+      .map((worktree) => [
+        worktree.branch,
+        readWorktreeEnv(worktree.path).INSIGHT_WT_NAME ?? basename(worktree.path),
+      ])
+  );
   const prs = fetchOpenPrs().sort(
     (left, right) => Date.parse(left.createdAt ?? 0) - Date.parse(right.createdAt ?? 0)
   );
@@ -1360,13 +1386,16 @@ function printQueue() {
     return;
   }
   console.log(
-    'Merge queue (oldest first; merge one at a time, behind PRs rebase their own branch):'
+    'Open PRs by creation time (oldest first; this view does not control merge order or block pushes):'
   );
   prs.forEach((pull, index) => {
     const ci = ciSummary(pull.statusCheckRollup);
+    const task = taskByBranch.get(pull.headRefName);
     const action =
       pull.mergeStateStatus === 'BEHIND'
-        ? 'rebase own branch, then re-enable auto-merge'
+        ? task
+          ? `run ${shipCommandFor(task, pull.title)} to sync this task and refresh checks`
+          : 'update this PR branch and refresh required checks'
         : pull.mergeStateStatus === 'DIRTY'
           ? 'resolve conflict inside its own worktree'
           : ci.startsWith('fail')
@@ -1610,7 +1639,7 @@ async function shipWorktree() {
         `refusing to enable auto-merge; this task collides with another open task.\n` +
           `${hazards.map((hazard) => `  - [${hazard.kind}] ${hazard.message}`).join('\n')}\n` +
           `PR: ${pr.url ?? '(unknown)'}\nHandoff: ${join(worktreePath, '.handoff.local')}\n` +
-          `Merge the blocking task first, then rebase only this branch: git -C ${shellQuote(worktreePath)} rebase ${base}`
+          `Merge the blocking task first, then rerun ${shipCommandFor(slug, message)} to sync this task branch with the latest base.`
       );
     }
 
@@ -1628,7 +1657,7 @@ async function shipWorktree() {
         dirty: `resolve the merge conflict, then rebase ONLY this branch: git -C ${shellQuote(worktreePath)} rebase ${base}`,
         'ci-red':
           'CI failed. Run the checks inside this worktree, fix, commit, push; the PR stays open.',
-        behind: `PR stayed BEHIND main. Rebase ONLY this branch in this worktree: git -C ${shellQuote(worktreePath)} rebase ${base}`,
+        behind: `PR stayed BEHIND main. Rerun ${shipCommandFor(slug, message)} to sync the latest base in this worktree and refresh checks.`,
         closed: 'The PR was closed without merging. Reopen it or create a new PR from this branch.',
         timeout: 'The PR did not merge in time. Check CI and the merge queue, then rerun ship.',
       }[outcome.status];
@@ -1643,7 +1672,7 @@ async function shipWorktree() {
       });
       throw new Error(
         `PR was not merged (${outcome.status}); worktree retained with handoff at ${join(worktreePath, '.handoff.local')}.\n` +
-          `Next: ${next}\nRebase only this branch in its own worktree: git -C ${shellQuote(worktreePath)} rebase ${base}`
+          `Next: ${next}\nThe rerun syncs only this task branch; resolve any resulting conflicts in this worktree.`
       );
     }
 
