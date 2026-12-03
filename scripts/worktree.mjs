@@ -1970,10 +1970,29 @@ function rangesOverlap(left, right) {
 
 function enableAutoMerge(pr) {
   if (pr.state === 'MERGED' || pr.state === 'CLOSED') return;
-  ghExecFileSync(['pr', 'merge', String(pr.number), '--rebase', '--auto'], {
-    stdio: 'inherit',
-    cwd: primaryWorktree().path,
-  });
+  const options = { encoding: 'utf8', cwd: primaryWorktree().path };
+  try {
+    const output = ghExecFileSync(
+      ['pr', 'merge', String(pr.number), '--rebase', '--auto'],
+      options
+    );
+    if (output) process.stdout.write(output);
+  } catch (error) {
+    const message = [error?.message, error?.stderr?.toString?.()]
+      .filter(Boolean)
+      .join('\n');
+    if (!/branch can't be rebased|branch cannot be rebased|mergePullRequest/i.test(message)) {
+      throw error;
+    }
+    console.warn(
+      `worktree: PR #${pr.number} contains merge history GitHub cannot rebase; enabling merge-commit auto-merge`
+    );
+    const output = ghExecFileSync(
+      ['pr', 'merge', String(pr.number), '--merge', '--auto'],
+      options
+    );
+    if (output) process.stdout.write(output);
+  }
 }
 
 // Branch protection decides whether a BEHIND PR can merge without a rebase.
