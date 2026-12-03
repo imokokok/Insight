@@ -7,6 +7,7 @@ import {
   V1_READ_ONLY_MIDDLEWARES,
 } from '@/lib/api/handler';
 import { createCachedJsonResponse } from '@/lib/api/utils';
+import { getHyperliquidHip3MarketEvidence } from '@/lib/dex/hyperliquidHip3Market';
 import {
   getHyperliquidPerpMarketSnapshot,
   hyperliquidPerpMarketProfile,
@@ -30,6 +31,41 @@ function requestedMarket(request: NextRequest): HyperliquidReviewedPerpMarket | 
  */
 export const GET = createApiHandler(
   async (request: NextRequest, context) => {
+    const dex = request.nextUrl.searchParams.get('dex');
+    const hip3Coin = request.nextUrl.searchParams.get('coin');
+    if (dex !== null || hip3Coin !== null) {
+      if (!dex || !hip3Coin) {
+        return NextResponse.json(
+          ApiResponseBuilder.error('INVALID_MARKET', 'HIP-3 requests require both dex and coin.'),
+          { status: 400, headers: { 'Cache-Control': 'no-store' } }
+        );
+      }
+      try {
+        const evidence = await getHyperliquidHip3MarketEvidence({ dex, coin: hip3Coin });
+        return NextResponse.json(
+          ApiResponseBuilder.success(
+            {
+              ...evidence,
+              caveats: [
+                'This is read-only HyperCore DEX and market evidence. It does not produce an execution authorization.',
+                'HIP-3 deployers define and operate each market oracle. REVIEW_REQUIRED remains the status until this exact DEX and contract have a reviewed oracle and settlement profile.',
+                'Reported mark, oracle, funding, open interest, and order-book values come from Hyperliquid Info API responses and are not independently authenticated by Insight.',
+              ],
+            },
+            { requestId: context.requestId }
+          ),
+          { headers: { 'Cache-Control': 'no-store' } }
+        );
+      } catch {
+        return NextResponse.json(
+          ApiResponseBuilder.error(
+            'HYPERLIQUID_HIP3_MARKET_UNAVAILABLE',
+            'Fresh HIP-3 DEX or market evidence could not be resolved from Hyperliquid.'
+          ),
+          { status: 503, headers: { 'Cache-Control': 'no-store' } }
+        );
+      }
+    }
     const market = requestedMarket(request);
     if (!market) {
       return NextResponse.json(
