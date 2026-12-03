@@ -3480,6 +3480,97 @@ paths:
       responses:
         '200': { description: Cryptographic verification result and expiry state. }
 
+  /safety/hyperliquid-outcome-guard:
+    get:
+      operationId: assessHyperliquidOutcomeGuard
+      tags: [Safety]
+      summary: Read-only Hyperliquid HIP-4 outcome market guard (testnet)
+      description: >-
+        Reads HIP-4 outcome metadata and the selected outcome side's fresh
+        testnet order book. Supports machine-readable binary price outcomes;
+        reports venue quotes rather than true probabilities, does not interpret
+        event prose, and never signs, submits, or authorizes an order.
+      security:
+        - apiKey: []
+        - {}
+      parameters:
+        - {
+            name: protocolId,
+            in: query,
+            required: true,
+            schema: { type: string, enum: [hyperliquid-hip4-outcomes-testnet] },
+          }
+        - {
+            name: outcomeId,
+            in: query,
+            required: true,
+            schema: { type: integer, minimum: 1, maximum: 1000000000 },
+          }
+        - {
+            name: action,
+            in: query,
+            required: true,
+            schema: { type: string, enum: [buy_yes, buy_no, sell_yes, sell_no] },
+          }
+      responses:
+        '200':
+          { description: Market metadata, both side books, selected-side quote, and risk verdict. }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '402': { $ref: '#/components/responses/CreditExhausted' }
+        '503': { description: HIP-4 testnet metadata or fresh order-book evidence is unavailable. }
+    post:
+      operationId: prepareHyperliquidOutcomeExactIoc
+      tags: [Safety]
+      summary: Prepare an unsigned HIP-4 outcome IOC order
+      description: >-
+        Reviews the selected testnet outcome book against a caller-supplied
+        limit, size, notional cap, price-impact cap, and expiry, then returns an
+        unsigned order envelope when the checks pass. It never signs or submits
+        the order and does not assess event wording or settlement correctness.
+      security:
+        - apiKey: []
+        - {}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [guard, order]
+              properties:
+                guard:
+                  type: object
+                  required: [protocolId, outcomeId, action]
+                  properties:
+                    protocolId: { type: string, enum: [hyperliquid-hip4-outcomes-testnet] }
+                    outcomeId: { type: integer, minimum: 1, maximum: 1000000000 }
+                    action: { type: string, enum: [buy_yes, buy_no, sell_yes, sell_no] }
+                order:
+                  type: object
+                  required: [limitPrice, size, clientOrderId, maxNotionalUsd, maxPriceImpactBps]
+                  properties:
+                    limitPrice:
+                      {
+                        type: string,
+                        pattern: '^(?:0|[1-9][0-9]*)(?:\.[0-9]{1,18})?$',
+                        maxLength: 32,
+                      }
+                    size:
+                      {
+                        type: string,
+                        pattern: '^(?:0|[1-9][0-9]*)(?:\.[0-9]{1,18})?$',
+                        maxLength: 32,
+                      }
+                    clientOrderId: { type: string, pattern: '^0x[0-9a-fA-F]{32}$' }
+                    maxNotionalUsd: { type: number, exclusiveMinimum: 0, maximum: 1000000000 }
+                    maxPriceImpactBps: { type: number, minimum: 0, maximum: 10000 }
+                    expiresAfterSeconds: { type: integer, minimum: 5, maximum: 120, default: 30 }
+      responses:
+        '200': { description: Risk decision and, when ready, the unsigned exact IOC envelope. }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '402': { $ref: '#/components/responses/CreditExhausted' }
+        '503': { description: HIP-4 testnet metadata or fresh order-book evidence is unavailable. }
+
   /safety/hyperliquid-perp-guard:
     get:
       operationId: assessHyperliquidPerpGuard
