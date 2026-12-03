@@ -1344,6 +1344,7 @@ def evaluate_exported_horizon(horizon: dict, test: pd.DataFrame, label_col: str)
     return {
         "auc": float(roc_auc_score(y_true, raw)),
         "average_precision": float(average_precision_score(y_true, raw)),
+        "brier_raw": float(brier_score_loss(y_true, raw)),
         "brier_calibrated": float(brier_score_loss(y_true, calibrated)),
     }
 
@@ -1364,6 +1365,58 @@ def count_positive_episodes(frame: pd.DataFrame, label_col: str, hours: int) -> 
         gaps = group["snapshot_hour"].sort_values().diff()
         episodes += int(gaps.isna().sum() + gaps.gt(pd.Timedelta(hours=hours)).sum())
     return episodes
+
+
+def split_horizon_data(
+    data: pd.DataFrame, hours: int
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Build the trainer's purged time splits for both training and reporting."""
+    label_col = f"label_{hours}h"
+    sub = data[data[label_col].notna()].sort_values("snapshot_hour").reset_index(drop=True)
+    if sub.empty:
+        return sub, sub, sub
+    val_time = sub["snapshot_hour"].quantile(0.70)
+    test_time = sub["snapshot_hour"].quantile(0.85)
+    train = sub[sub["snapshot_hour"] < val_time - pd.Timedelta(hours=hours)]
+    validation = sub[
+        (sub["snapshot_hour"] >= val_time)
+        & (sub["snapshot_hour"] < test_time - pd.Timedelta(hours=hours))
+    ]
+    test = sub[sub["snapshot_hour"] >= test_time]
+    return train, validation, test
+
+
+def summarize_horizon_split(frame: pd.DataFrame, hours: int) -> dict:
+    """Report support and event mix for one exact horizon split."""
+    label_col = f"label_{hours}h"
+    positives = int(frame[label_col].sum()) if not frame.empty else 0
+    return {
+        "rows": int(len(frame)),
+        "start": frame["snapshot_hour"].min().isoformat() if not frame.empty else None,
+        "end": frame["snapshot_hour"].max().isoformat() if not frame.empty else None,
+        "positiveRows": positives,
+        "negativeRows": int(len(frame) - positives),
+        "positiveEpisodes": count_positive_episodes(frame, label_col, hours),
+        "marketReferenceRows": int(frame["market_reference_available"].sum())
+        if not frame.empty
+        else 0,
+        "priceEvents": int(frame[f"ev_price_{hours}h"].sum()) if not frame.empty else 0,
+        "deviationEvents": int(frame[f"ev_dev_{hours}h"].sum()) if not frame.empty else 0,
+        "divergenceEvents": int(frame[f"ev_div_{hours}h"].sum()) if not frame.empty else 0,
+    }
+
+
+def horizon_split_diagnostics(data: pd.DataFrame, hours: int) -> dict:
+    """Return current split support, including horizons that cannot be trained."""
+    label_col = f"label_{hours}h"
+    train, validation, test = split_horizon_data(data, hours)
+    return {
+        "train": summarize_horizon_split(train, hours),
+        "validation": summarize_horizon_split(validation, hours),
+        "test": summarize_horizon_split(test, hours),
+        "overallPositiveRows": int(data[label_col].sum()),
+        "overallDivergenceEvents": int(data[f"ev_div_{hours}h"].sum()),
+    }
 
 
 def walk_forward_folds(
@@ -1427,15 +1480,7 @@ def train_horizon(
     # The outer test window is untouched until final reporting and promotion.
     # Inner forward folds select the candidate inside train; the later
     # validation window is reserved for calibration and alert thresholds.
-    sub = data[data[label_col].notna()].sort_values("snapshot_hour").reset_index(drop=True)
-    val_time = sub["snapshot_hour"].quantile(0.70)
-    test_time = sub["snapshot_hour"].quantile(0.85)
-    train = sub[sub["snapshot_hour"] < val_time - pd.Timedelta(hours=hours)]
-    validation = sub[
-        (sub["snapshot_hour"] >= val_time)
-        & (sub["snapshot_hour"] < test_time - pd.Timedelta(hours=hours))
-    ]
-    test = sub[sub["snapshot_hour"] >= test_time]
+    train, validation, test = split_horizon_data(data, hours)
     if len(train) < 50 or len(validation) < 20 or len(test) < 20:
         log(
             f"[{hours}h] skipped — time split too small "
@@ -1720,7 +1765,7 @@ def train_horizon(
             incumbent_metrics = evaluate_exported_horizon(incumbent_horizon, test, label_col)
             candidate_metrics = {
                 key: metrics[key]
-                for key in ("auc", "average_precision", "brier_calibrated")
+                for key in ("auc", "average_precision", "brier_raw", "brier_calibrated")
             }
             regression_comparison = {
                 "population": "current_test_window",
@@ -1816,6 +1861,7 @@ def main() -> int:
     except Exception as exc:  # noqa: BLE001 - Turso and Archive B are authoritative fallbacks
         log(f"Primary Supabase hourly read unavailable ({exc}); using exported sources.")
         supabase_hourly = pd.DataFrame()
+    primary_hourly_rows = len(supabase_hourly)
     df = merge_snapshot_sources(supabase_hourly, exported_hourly, "snapshot_hour")
     log(f"Fetched {len(df)} rows, {df['symbol'].nunique() if not df.empty else 0} symbols.")
 
@@ -1824,7 +1870,9 @@ def main() -> int:
 
     log("Building labeled dataset (mining 1h + 6h-ahead outcomes)...")
     health_df = fetch_health_rows(base_url, service_key)
-    exported_health = aggregate_exported_health_rows(read_exported_rows("health"))
+    primary_health_rows = len(health_df)
+    exported_health_rows = read_exported_rows("health")
+    exported_health = aggregate_exported_health_rows(exported_health_rows)
     if not exported_health.empty:
         health_df = pd.concat([health_df, exported_health], ignore_index=True)
         health_df = (
@@ -1845,6 +1893,7 @@ def main() -> int:
             raise
         log(f"Primary Supabase market-reference read unavailable ({exc}); using Turso export.")
         ref_df = pd.DataFrame()
+    primary_market_rows = len(ref_df)
     if not exported_market.empty:
         exported_market["snapshot_hour"] = pd.to_datetime(
             exported_market["ref_hour"], utc=True, format="mixed"
@@ -1874,6 +1923,7 @@ def main() -> int:
     except Exception as exc:  # noqa: BLE001 - Turso and Archive B are authoritative fallbacks
         log(f"Primary Supabase fine-price read unavailable ({exc}); using exported sources.")
         supabase_fine = pd.DataFrame()
+    primary_fine_rows = len(supabase_fine)
     fine_rows = merge_snapshot_sources(supabase_fine, exported_fine, "snapshot_ts")
     if fine_rows.empty:
         raise RuntimeError("price_snapshots returned no rows; cannot train comparable labels")
@@ -1928,6 +1978,63 @@ def main() -> int:
             f"  {h}h positives: {n_pos} ({100*n_pos/max(n_total,1):.2f}%)"
             f" | of which Track-B divergence: {n_div}"
         )
+
+    evaluation_context = {
+        "schemaVersion": 1,
+        "createdAt": datetime.now(timezone.utc).isoformat(),
+        "input": {
+            "lookbackWeeks": int(os.environ.get("ML_TRAINING_LOOKBACK_WEEKS", "8")),
+            "cutoff": manifest.get("cutoff"),
+            "exportCapturedAt": manifest.get("capturedAt"),
+            "exportWatermark": manifest["watermark"],
+            "combinedWatermark": watermark,
+            "labelSpecVersion": LABEL_SPEC_VERSION,
+        },
+        "sourceRows": {
+            "exported": manifest.get("sourceCounts"),
+            "primarySupabase": {
+                "hourly": primary_hourly_rows,
+                "fine": primary_fine_rows,
+                "health": primary_health_rows,
+                "market": primary_market_rows,
+            },
+            "merged": {
+                "hourly": len(df),
+                "fine": len(fine_rows),
+                "fineEventObservations": len(fine_event_df),
+                "health": len(health_df),
+                "market": len(ref_df),
+            },
+            "flywheel": {
+                "compatibleChecks": len(flywheel_rows),
+                "deduplicatedExamples": len(flywheel),
+            },
+        },
+        "dataset": {
+            "examples": n_total,
+            "marketReferenceRows": n_ref,
+            "marketReferenceCoverage": n_ref / n_total if n_total else None,
+            "horizons": {
+                f"{h}h": {
+                    "positiveRows": int(data[f"label_{h}h"].sum()),
+                    "priceEvents": int(data[f"ev_price_{h}h"].sum()),
+                    "deviationEvents": int(data[f"ev_dev_{h}h"].sum()),
+                    "divergenceEvents": int(data[f"ev_div_{h}h"].sum()),
+                }
+                for h in HORIZONS
+            },
+        },
+        "horizonSplits": {
+            f"{h}h": horizon_split_diagnostics(data, h) for h in HORIZONS
+        },
+    }
+    with open(
+        os.path.join(EXPORTED_DATA_DIR, "evaluation-context.json"),
+        "w",
+        encoding="utf-8",
+    ) as context_file:
+        json.dump(evaluation_context, context_file, indent=2, allow_nan=False)
+        context_file.write("\n")
 
     if n_total < MIN_TOTAL:
         raise RuntimeError(f"Insufficient labeled training data (total={n_total} < {MIN_TOTAL})")
