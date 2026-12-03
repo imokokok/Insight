@@ -42,6 +42,9 @@ const results = new Map();
 // `npm run` is only needed for scripts that rely on node_modules/.bin resolution
 // or on shell operators; those keep going through npm.
 function commandFor(name) {
+  if (name === 'format:check') {
+    return ['node', ['--import', 'tsx', 'scripts/check-format.mts']];
+  }
   const script = scripts[name];
   if (typeof script !== 'string') return ['npm', ['run', '--silent', name]];
   if (/^(node|npx|tsgo|eslint|tsc)\s/.test(script) && !/&&|\|\||;|>|\||\$\(/.test(script)) {
