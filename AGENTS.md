@@ -17,6 +17,13 @@
 - After confirming the change is merged on the target remote, check whether `ship` already removed this worktree. If it remains, confirm there are no uncommitted changes or handoff material to retain, then run `npm run wt -- remove <slug> --delete-branch` to release the task claim and remove its worktree and local branch. Never clean another task's worktree.
 - `ship` is the only commit, push, PR, and auto-merge path; use it only after explicit release authorization.
 
+## Protected PRs and parallel merging
+
+- `ship` returns after opening or updating a PR and enabling auto-merge by default. Continue independent work while required checks run; use `ship --wait` only when a coordinator needs the merge result in the current session.
+- Use `queue` as a status view, not as a manually enforced merge order. GitHub auto-merge and branch protection decide when each PR is ready to land.
+- Keep required checks and strict branch protection enabled. If a PR becomes `BEHIND`, rerun `ship` for that task from its own worktree; the tool syncs the latest base into only that branch, checks for collisions again, and refreshes CI without rewriting the remote branch.
+- Resolve a real conflict or overlapping hunk in the worktree that owns the change. Shared serial resources such as dependency manifests, migrations, and generated cron bundles remain serialized; unrelated tasks continue in parallel.
+
 ## Database migrations
 
 - Migration numbers are one global four-digit sequence; do not reuse numbers. `0076` is the only documented historical gap.
