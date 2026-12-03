@@ -1974,37 +1974,57 @@ function enableAutoMerge(pr, worktreePath, base) {
   const hasMergeCommits = Boolean(
     git(['-C', worktreePath, 'rev-list', '--merges', `${base}..HEAD`]).trim()
   );
+  let method = hasMergeCommits ? 'squash' : 'rebase';
   if (hasMergeCommits) {
     console.warn(
-      `worktree: PR #${pr.number} contains merge commits; enabling squash auto-merge to preserve linear history`
+      `worktree: PR #${pr.number} contains merge commits; selecting squash auto-merge to preserve linear history`
     );
-    const output = ghExecFileSync(
-      ['pr', 'merge', String(pr.number), '--squash', '--auto'],
-      options
-    );
-    if (output) process.stdout.write(output);
-    return;
   }
+
   try {
-    const output = ghExecFileSync(
-      ['pr', 'merge', String(pr.number), '--rebase', '--auto'],
-      options
-    );
-    if (output) process.stdout.write(output);
+    setAutoMergeMethod(pr, method, options);
   } catch (error) {
     const message = [error?.message, error?.stderr?.toString?.()].filter(Boolean).join('\n');
-    if (!/branch can't be rebased|branch cannot be rebased|mergePullRequest/i.test(message)) {
+    if (
+      method !== 'rebase' ||
+      !/branch can't be rebased|branch cannot be rebased|mergePullRequest/i.test(message)
+    ) {
       throw error;
     }
-    console.warn(
-      `worktree: PR #${pr.number} contains merge history GitHub cannot rebase; enabling squash auto-merge to preserve linear history`
-    );
-    const output = ghExecFileSync(
-      ['pr', 'merge', String(pr.number), '--squash', '--auto'],
-      options
-    );
-    if (output) process.stdout.write(output);
+    console.warn(`worktree: GitHub cannot rebase PR #${pr.number}; switching to squash auto-merge`);
+    method = 'squash';
+    setAutoMergeMethod(pr, method, options);
   }
+}
+
+function setAutoMergeMethod(pr, method, options) {
+  const current = ghExecFileSync(
+    [
+      'pr',
+      'view',
+      String(pr.number),
+      '--json',
+      'autoMergeRequest',
+      '--jq',
+      '.autoMergeRequest.mergeMethod // ""',
+    ],
+    options
+  )
+    .trim()
+    .toLowerCase();
+  if (current && current !== method) {
+    console.warn(
+      `worktree: PR #${pr.number} has ${current} auto-merge enabled; replacing it with ${method}`
+    );
+    const disabled = ghExecFileSync(['pr', 'merge', String(pr.number), '--disable-auto'], options);
+    if (disabled) process.stdout.write(disabled);
+  }
+
+  const output = ghExecFileSync(
+    ['pr', 'merge', String(pr.number), `--${method}`, '--auto'],
+    options
+  );
+  if (output) process.stdout.write(output);
 }
 
 // Branch protection decides whether a BEHIND PR can merge without a rebase.
