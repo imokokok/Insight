@@ -349,9 +349,12 @@ function MlModelHealthPreview({
   return (
     <span className="text-sm text-gray-600">
       {horizons || 'no verified horizons'}
+      {health.ageDays != null ? ` · model age ${health.ageDays}d` : ''}
+      {health.freshness === 'unknown' ? ' · model age unknown' : ''}
       {realized && realized.labeled > 0
         ? ` · realized ${realized.auc !== null ? realized.auc.toFixed(3) : 'n/a'} on ${realized.labeled} labeled checks`
         : ''}
+      {health.freshness === 'stale' ? ' · review needed' : ''}
     </span>
   );
 }
@@ -361,17 +364,42 @@ function MlModelHealthPanel({
 }: {
   health: NonNullable<DailyReportData['metrics']['mlModelHealth']>;
 }) {
+  const modelDot = !health.active
+    ? 'bg-gray-300'
+    : health.freshness === 'stale'
+      ? 'bg-amber-500'
+      : health.freshness === 'unknown'
+        ? 'bg-gray-400'
+        : 'bg-green-500';
+  const modelLabel = !health.active
+    ? 'Inactive'
+    : health.freshness === 'stale'
+      ? 'Active · review needed'
+      : health.freshness === 'unknown'
+        ? 'Active · age unknown'
+        : 'Active';
+  const hasRealizedSamples = (['1h', '6h'] as const).some(
+    (name) => (health.realized?.byHorizon?.[name]?.labeled ?? 0) > 0
+  );
+
   return (
     <div className="space-y-3 text-sm">
       <div className="flex items-center gap-2">
-        <span
-          className={`inline-block w-2 h-2 rounded-full ${health.active ? 'bg-green-500' : 'bg-gray-300'}`}
-        />
-        <span className="font-medium text-gray-800">{health.active ? 'Active' : 'Inactive'}</span>
+        <span className={`inline-block w-2 h-2 rounded-full ${modelDot}`} />
+        <span className="font-medium text-gray-800">{modelLabel}</span>
         <span className="text-gray-500">
-          {health.trainedAt ? `· trained ${health.trainedAt.slice(0, 10)}` : ''}
+          {health.trainedAt
+            ? `· trained ${health.trainedAt.slice(0, 10)}${health.ageDays != null ? ` (${health.ageDays} days ago)` : ''}`
+            : ''}
         </span>
       </div>
+
+      {health.freshness === 'stale' && (
+        <p className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          The deployed model is older than the {health.reviewAfterDays ?? 30}-day review window.
+          Newly collected data may not be reflected in these advisory scores yet.
+        </p>
+      )}
 
       {health.horizons.length > 0 && (
         <div className="overflow-x-auto">
@@ -380,9 +408,17 @@ function MlModelHealthPanel({
               <tr className="text-left text-gray-500 border-b border-gray-200">
                 <th className="py-2 pr-3 font-medium">Horizon</th>
                 <th className="py-2 pr-3 font-medium">Verified</th>
+                <th className="py-2 pr-3 font-medium">Train rows</th>
+                <th className="py-2 pr-3 font-medium">Validation rows</th>
+                <th className="py-2 pr-3 font-medium">Test rows</th>
+                <th className="py-2 pr-3 font-medium">Test positives</th>
+                <th className="py-2 pr-3 font-medium">Positive episodes</th>
+                <th className="py-2 pr-3 font-medium">Market ref test rows</th>
+                <th className="py-2 pr-3 font-medium">Market divergence positives</th>
+                <th className="py-2 pr-3 font-medium">High cutoff</th>
                 <th className="py-2 pr-3 font-medium">Test AUC</th>
-                <th className="py-2 pr-3 font-medium">Precision @0.5</th>
-                <th className="py-2 pr-3 font-medium">Recall @0.5</th>
+                <th className="py-2 pr-3 font-medium">Precision @ high</th>
+                <th className="py-2 pr-3 font-medium">Recall @ high</th>
               </tr>
             </thead>
             <tbody>
@@ -390,6 +426,30 @@ function MlModelHealthPanel({
                 <tr key={h.name} className="border-b border-gray-100">
                   <td className="py-2 pr-3 font-medium text-gray-800">{h.name}</td>
                   <td className="py-2 pr-3 text-gray-600">{h.verified ? 'yes' : 'no'}</td>
+                  <td className="py-2 pr-3 tabular-nums text-gray-600">
+                    {h.trainSamples?.toLocaleString() ?? '—'}
+                  </td>
+                  <td className="py-2 pr-3 tabular-nums text-gray-600">
+                    {h.validationSamples?.toLocaleString() ?? '—'}
+                  </td>
+                  <td className="py-2 pr-3 tabular-nums text-gray-600">
+                    {h.testSamples?.toLocaleString() ?? '—'}
+                  </td>
+                  <td className="py-2 pr-3 tabular-nums text-gray-600">
+                    {h.testPositives?.toLocaleString() ?? '—'}
+                  </td>
+                  <td className="py-2 pr-3 tabular-nums text-gray-600">
+                    {h.testPositiveEpisodes?.toLocaleString() ?? '—'}
+                  </td>
+                  <td className="py-2 pr-3 tabular-nums text-gray-600">
+                    {h.marketReferenceTestSamples?.toLocaleString() ?? '—'}
+                  </td>
+                  <td className="py-2 pr-3 tabular-nums text-gray-600">
+                    {h.marketDivergenceTestPositives?.toLocaleString() ?? '—'}
+                  </td>
+                  <td className="py-2 pr-3 tabular-nums text-gray-600">
+                    {h.highThreshold != null ? h.highThreshold.toFixed(3) : '—'}
+                  </td>
                   <td className="py-2 pr-3 tabular-nums text-gray-600">
                     {h.auc !== null ? h.auc.toFixed(4) : '—'}
                   </td>
@@ -407,7 +467,31 @@ function MlModelHealthPanel({
       )}
 
       <div className="text-xs text-gray-500 leading-relaxed">
-        {health.realized && health.realized.labeled > 0 ? (
+        {health.realized?.byHorizon && hasRealizedSamples ? (
+          <div>
+            <p>
+              Realized closed-loop outcomes over the last{' '}
+              {Math.round((health.realized.windowHours ?? 168) / 24)} days:
+            </p>
+            {(['1h', '6h'] as const).map((name) => {
+              const horizon = health.realized?.byHorizon?.[name];
+              return (
+                <p key={name}>
+                  {name}:{' '}
+                  {horizon && horizon.labeled > 0
+                    ? `${horizon.labeled.toLocaleString()} labeled checks, ${horizon.positives.toLocaleString()} abnormal outcomes, realized AUC ${horizon.auc !== null ? horizon.auc.toFixed(3) : 'n/a'}`
+                    : 'no eligible labeled checks'}
+                </p>
+              );
+            })}
+          </div>
+        ) : health.realized?.byHorizon ? (
+          <p>
+            No eligible checks with both a saved ML score and completed outcomes in the last 7 days.
+            This is missing feedback data, not a zero-error model result; outcomes are backfilled
+            after each 1h/6h window closes.
+          </p>
+        ) : health.realized && health.realized.labeled > 0 ? (
           <p>
             Realized closed-loop accuracy on labeled pre-trade checks (last 7 days):{' '}
             {health.realized.labeled.toLocaleString()} checks,{' '}
@@ -417,8 +501,16 @@ function MlModelHealthPanel({
           </p>
         ) : (
           <p>
-            No realized accuracy yet — checks are labeled by the outcome backfill 6h after each
-            pre-trade check runs.
+            No eligible checks with both a saved ML score and completed outcomes in the last 7 days.
+            This is missing feedback data, not a zero-error model result; outcomes are backfilled
+            after each 1h/6h window closes. The ML score remains advisory and does not authorize
+            transactions or size positions.
+          </p>
+        )}
+        {health.realized?.byHorizon && (
+          <p className="mt-2">
+            Scores feed display and audit only — they do not authorize transactions, escalate
+            verdicts, or size positions.
           </p>
         )}
       </div>

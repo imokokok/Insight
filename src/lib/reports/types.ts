@@ -173,18 +173,47 @@ export interface DailyReportMetrics {
   mlModelHealth?: {
     active: boolean;
     trainedAt: string | null;
+    /** Age of the deployed model when this report was generated. */
+    ageDays?: number | null;
+    reviewAfterDays?: number;
+    /** Models older than the review window still score, but should be reviewed. */
+    freshness?: 'current' | 'stale' | 'unknown';
     horizons: Array<{
       name: string;
       verified: boolean;
       auc: number | null;
       precision: number | null;
       recall: number | null;
+      mediumThreshold?: number | null;
+      highThreshold?: number | null;
+      trainSamples?: number | null;
+      validationSamples?: number | null;
+      testSamples?: number | null;
+      testPositives?: number | null;
+      testPositiveEpisodes?: number | null;
+      marketReferenceTestSamples?: number | null;
+      marketDivergenceTestPositives?: number | null;
     }>;
     /** Realized accuracy on labeled pre-trade checks (last 7 days). */
     realized: {
+      windowHours?: number;
       labeled: number;
       positives: number;
       auc: number | null;
+      byHorizon?: {
+        '1h': {
+          labeled: number;
+          positives: number;
+          baseRate: number | null;
+          auc: number | null;
+        } | null;
+        '6h': {
+          labeled: number;
+          positives: number;
+          baseRate: number | null;
+          auc: number | null;
+        } | null;
+      };
     } | null;
   };
 }
