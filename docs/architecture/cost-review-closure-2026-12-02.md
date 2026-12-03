@@ -12,45 +12,97 @@ the single `insight` database. Snapshot read at approximately 2026-12-02 16:14
 Asia/Shanghai. The account billing cycle shown was 2026-12-01 through
 2027-01-01.
 
-| Meter        |   Current | Free-plan limit |  Used | Assessment                                     |
-| ------------ | --------: | --------------: | ----: | ---------------------------------------------- |
-| Rows read    |    14.44M |            500M | 2.89% | Within limit                                   |
-| Rows written |   924.58K |             10M | 9.25% | Within limit; below the review's 60% threshold |
-| Bytes synced |       0 B |            3 GB |    0% | Within limit                                   |
-| Storage      | 516.32 MB |            5 GB | 10.3% | Within limit                                   |
-| Databases    |         1 |             100 |    1% | Within limit                                   |
+| Meter        |   Current | Free-plan limit |  Used | Assessment                                                     |
+| ------------ | --------: | --------------: | ----: | -------------------------------------------------------------- |
+| Rows read    |    14.44M |            500M | 2.89% | Within limit                                                   |
+| Rows written |   924.58K |             10M | 9.25% | Within limit at snapshot; constant-rate estimate exceeds limit |
+| Bytes synced |       0 B |            3 GB |    0% | Within limit                                                   |
+| Storage      | 516.32 MB |            5 GB | 10.3% | Within limit                                                   |
+| Databases    |         1 |             100 |    1% | Within limit                                                   |
 
 The write allowance remaining at this snapshot was approximately 9.08M rows.
 The billing screen showed no current spend, payment method, or invoice. These
 figures close the immediate post-reset check only; they do not establish a
-month-end run rate. Capture another reading near the end of the billing cycle
-and investigate if writes approach 60% before then.
+month-end run rate. A simple constant-rate estimate from the snapshot time to
+the 31-day cycle end is approximately 17.1M–21.3M rows: 924.58K observed writes
+over 40.2 hours (cycle starts at 2026-12-01 00:00 Asia/Shanghai) implies 17.1M;
+over 32.2 hours (cycle starts at 2026-12-01 00:00 UTC) implies 21.3M. This is an
+estimate, not a forecast; the exact billing-boundary timezone and whether this
+early-cycle activity is representative are unverified. A live follow-up meter
+read was unavailable. Refresh the account meter and compare daily deltas before
+changing capture fidelity or plan.
+
+The read-only GitHub Actions variable check found
+`TURSO_PRICE_WRITE_MODE=primary` and
+`TURSO_PRICE_PROJECTION_MODE=turso`. The Supabase
+`price_snapshot_collection_runs` ledger has 162 historical rows, from
+2026-10-29 18:30 UTC through 2026-10-31 18:15 UTC; a read-only count/min/max
+query on 2026-12-02 confirmed this. It does not describe the current
+Turso-primary write path. Current raw-stream per-slot summaries are in Turso
+`snapshot_slots.summary_json`; the collector now emits that summary in each
+GitHub Actions run. It explains the adaptive raw-row persistence shape, not
+the complete account-billed write total, which also includes hot read-model
+and projection tables.
+
+Aggregate the active raw-stream summary in the Turso `insight` database:
+
+```sql
+SELECT
+  date(slot_ms / 1000, 'unixepoch') AS day_utc,
+  count(*) AS captured_slots,
+  sum(json_extract(summary_json, '$.received')) AS received,
+  sum(json_extract(summary_json, '$.persisted')) AS raw_rows_persisted,
+  sum(json_extract(summary_json, '$.stableSkipped')) AS stable_skipped,
+  sum(json_extract(summary_json, '$.fullResolution')) AS full_resolution,
+  sum(json_extract(summary_json, '$.initial')) AS initial,
+  sum(json_extract(summary_json, '$.stateTransition')) AS state_transition,
+  sum(json_extract(summary_json, '$.errorChange')) AS error_change,
+  sum(json_extract(summary_json, '$.hourlyBaseline')) AS hourly_baseline,
+  sum(json_extract(summary_json, '$.priceChange')) AS price_change,
+  sum(json_extract(summary_json, '$.deviationChange')) AS deviation_change,
+  sum(json_extract(summary_json, '$.dataAgeChange')) AS data_age_change,
+  sum(json_extract(summary_json, '$.confidenceChange')) AS confidence_change
+FROM snapshot_slots
+WHERE slot_ms >= CAST(strftime('%s', 'now', '-14 days') AS INTEGER) * 1000
+GROUP BY 1
+ORDER BY 1 DESC;
+```
+
+Compare the per-slot raw-row trend with the Turso account meter. The SQL result
+is not a replacement for the account total because it excludes writes to the
+hot `price_latest` model, projections and other Turso tables.
 
 ## Insight capture clock
 
-Source changes are in the isolated worktree `wt/ops-independent-capture-clock`:
+The account was already using all five Workers Free Cron triggers. A first
+attempt to add a sixth trigger to `insight-web` failed at the Cloudflare account
+limit, so the new Worker entrypoint and trigger were removed from Insight.
+The recovery clock now reuses the existing `insight-cf-sentinel` 15-minute
+trigger at `7,22,37,52 * * * *` UTC; its existing five-minute probe remains
+unchanged.
 
-- Add Cloudflare Cron at minutes 7, 22, 37 and 52 of each hour.
-- Keep Supabase `pg_cron` as the primary scheduler. The Worker calls the
-  existing service-role-only RPC, which queues the existing GitHub Actions
-  recovery workflows.
-- The GitHub dispatch token remains in Supabase Vault; the Worker uses the
-  already-allowlisted `SUPABASE_SERVICE_ROLE_KEY` secret.
+The Sentinel calls the existing service-role-only
+`dispatch_turso_fallbacks_if_unprojected()` RPC. The RPC resolves the current
+slot from the database clock and uses the shared dispatch ledger/receipts to
+queue only missing snapshot or projection work. This bypasses `pg_cron` as the
+only wakeup source without adding a Worker, database, Cron trigger, credential,
+or paid plan. The routine RPC path still depends on Supabase PostgREST, the
+database and `pg_net`. The pre-existing direct Turso/GitHub emergency path
+remains as a 45-minute backstop when the RPC returns no work or fails.
 
-This removes `pg_cron` as the only clock. The path still needs Supabase
-PostgREST, the database and its `pg_net` outbound worker. It is **not yet
-resolved in production**: the change has not been released, and the Worker
-binding, GitHub callback and slot reconciliation have not been verified.
+Production evidence: Sentinel source is merged at
+`37bfaa5913e08ecc588fe4b34badb512e2abda79`; Wrangler deployed Worker version
+`c3329a0e-888b-4674-9d0e-d0d5fe501b4c`. A read-only Cloudflare API query
+confirmed the schedules are still `*/5 * * * *` and
+`7,22,37,52 * * * *`. The early RPC's `dispatched=true` means queued, not
+completed. The 24-hour slot-reconciliation window is still pending.
 
-Release acceptance:
-
-1. Confirm the deployed Worker has the Cron Trigger, the Supabase URL binding
-   and the existing service-role secret.
-2. Verify the Supabase `cron_dispatch_runs` callback reaches `succeeded` and
-   the corresponding raw capture exists in Turso.
-3. Reconcile expected 15-minute slots for at least 24 hours. If gaps persist,
-   inspect the `pg_net` outbound worker and GitHub dispatch outcomes; a Worker
-   log of `dispatched=true` only confirms that the RPC queued a request.
+Acceptance: compare expected 15-minute slots in Turso with `cron_dispatch_runs`
+and GitHub workflow outcomes for at least 24 hours after deployment. If gaps
+persist, inspect `pg_cron`, `pg_net`, RPC results and workflow failures. The
+45-minute direct path has no `dispatch_id`, so verify it through Sentinel's
+`dispatch:recent` KV record and the corresponding GitHub run. Preserve the
+no-cross-slot-backfill rule.
 
 ## Neon observation
 
@@ -109,12 +161,16 @@ than a single claimed unit cost.
 
 ## Verification and resource use
 
-- `npm run typecheck:fast -- --incremental false`: passed earlier in this
-  worktree.
-- Prettier check and `git diff --check`: passed after the source and docs
-  changes.
-- No test suite, build, dependency install or migration was run for this
-  closure record. The worktree already has its isolated dependencies.
+- Sentinel `node --check` and Wrangler 4.166.0 `deploy --dry-run` passed; the
+  production deployment and schedule query also succeeded. The Sentinel repo
+  has no automated checks configured.
+- Insight `npm run typecheck:fast -- --incremental false`, targeted Knip,
+  Prettier and `git diff --check` passed during the original work. This cleanup
+  uses the repository's normal `ship` release gate and GitHub CI.
+- The Insight worktree helper installed isolated Node 22 dependencies
+  (approximately 2.0 GB) because the primary checkout dependency set differed
+  from `origin/main`; no package or lockfile changed. No database migration or
+  paid Cloudflare plan change was made.
 - The Next.js repo pins Node 22.23.2. The current shell lacks the `nvm`
   command, so future Node commands in this task must use the installed
   22.23.2 binary through a command-scoped `PATH`; do not change the machine

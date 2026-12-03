@@ -6,8 +6,7 @@
     "scripts/backfill-feed-health.ts",
     "scripts/project-turso-price.ts",
     "scripts/collect-settlement-evidence.ts",
-    "scripts/x402/agent-registry-register.mts",
-    "src/worker/index.ts"
+    "scripts/x402/agent-registry-register.mts"
   ],
   "project": ["src/**/*.ts", "src/**/*.tsx"],
   "ignore": [".worktrees/**"],

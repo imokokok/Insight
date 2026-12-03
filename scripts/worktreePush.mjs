@@ -39,5 +39,23 @@ export function pushBranch(worktreePath, branch, { allowRewrite = false } = {}) 
     cwd: worktreePath,
     stdio: 'inherit',
   });
-  if (result.status !== 0) throw new Error(`push failed for ${branch}`);
+  if (result.status === 0) return;
+
+  const proxyAvailable =
+    spawnSync('nc', ['-z', '-w', '1', '127.0.0.1', '7890'], { stdio: 'ignore' }).status === 0;
+  if (!proxyAvailable) throw new Error(`push failed for ${branch}`);
+
+  console.warn('worktree: direct Git push failed; retrying through the configured local proxy');
+  const proxyArgs = [
+    '-c',
+    'http.proxy=http://127.0.0.1:7890',
+    '-c',
+    'https.proxy=http://127.0.0.1:7890',
+    ...args,
+  ];
+  const retried = spawnSync('git', proxyArgs, {
+    cwd: worktreePath,
+    stdio: 'inherit',
+  });
+  if (retried.status !== 0) throw new Error(`push failed for ${branch} through the local proxy`);
 }
