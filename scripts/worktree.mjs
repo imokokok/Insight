@@ -1978,19 +1978,14 @@ function enableAutoMerge(pr) {
     );
     if (output) process.stdout.write(output);
   } catch (error) {
-    const message = [error?.message, error?.stderr?.toString?.()]
-      .filter(Boolean)
-      .join('\n');
+    const message = [error?.message, error?.stderr?.toString?.()].filter(Boolean).join('\n');
     if (!/branch can't be rebased|branch cannot be rebased|mergePullRequest/i.test(message)) {
       throw error;
     }
     console.warn(
       `worktree: PR #${pr.number} contains merge history GitHub cannot rebase; enabling merge-commit auto-merge`
     );
-    const output = ghExecFileSync(
-      ['pr', 'merge', String(pr.number), '--merge', '--auto'],
-      options
-    );
+    const output = ghExecFileSync(['pr', 'merge', String(pr.number), '--merge', '--auto'], options);
     if (output) process.stdout.write(output);
   }
 }
