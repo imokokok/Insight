@@ -2,11 +2,10 @@ name: Production deploy
 
 # Releases main independently of the quality workflow.
 #
-# `strict` branch protection plus the merge train already prove that the tree was
-# tested against the main it lands on. The quality run that starts with this push
-# re-executes the same tree, so waiting for it only delays users by minutes. This
-# workflow therefore releases immediately, and the live payment-rail smoke decides
-# whether the release stays or is rolled back automatically.
+# Strict branch protection and the merge train ensure the tested tree is current
+# when it lands on main. This workflow verifies the merged PR evidence, releases the
+# exact tree, and uses live payment-rail smoke checks to decide whether to keep or
+# automatically roll back the release.
 # A manual dispatch may explicitly tolerate a sole failed CI `smoke` job after the
 # deploy verifier confirms every other job passed. Live smoke and automatic rollback
 # still apply to that release.
@@ -39,9 +38,8 @@ on:
         type: boolean
         default: false
 
-# Never cancel. A cancelled run skips the rollback step, and the rollback is the
-# whole point of releasing before the post-merge quality run finishes. Queued runs
-# execute in push order, so the final state of production is the newest commit.
+# Never cancel. A cancelled run skips the rollback step. Queued runs execute in
+# push order, so the final state of production is the newest commit.
 concurrency:
   group: production-deploy
   cancel-in-progress: false

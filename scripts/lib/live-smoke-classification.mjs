@@ -1,8 +1,8 @@
 // Failure classes for the post-deploy live smoke.
 //
-// The release workflow releases main before the post-merge quality run finishes,
-// so the live smoke is the only thing between a regression and users. It must
-// therefore distinguish "the application answered wrongly" from "the probe never
+// The PR Quality Gate validates the candidate tree before merge; this live smoke
+// validates the deployed release and its payment rails. It must distinguish
+// "the application answered wrongly" from "the probe never
 // reached the application". Only the first class is allowed to trigger an
 // automatic rollback; the second is retried and never reverted, because rolling a
 // healthy release back on an edge or rate-limit hiccup is itself an outage.
