@@ -84,8 +84,7 @@ const requiredDeploymentGateFragments = [
   "github.ref == 'refs/heads/main'",
   "github.event_name == 'push' || github.event_name == 'workflow_dispatch'",
   // The release must not be cancelled by a newer push: cancellation skips the
-  // automatic rollback step, which is the only thing that makes releasing before
-  // the post-merge quality run safe.
+  // automatic rollback step while production is being updated.
   'cancel-in-progress: false',
   // `strict` plus the merge train prove the tree was tested against the main it
   // lands on. The evidence step proves this commit is the merge commit of a PR

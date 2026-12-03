@@ -1,5 +1,8 @@
 name: Quality Gate
 
+# Full validation runs before merge. Strict branch protection and the merge train
+# keep the tested tree current; the deploy workflow verifies that PR evidence and
+# runs production smoke checks, so main pushes do not repeat the full Quality Gate.
 on:
   pull_request:
   merge_group:
