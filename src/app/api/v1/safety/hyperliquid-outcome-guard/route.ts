@@ -15,7 +15,7 @@ import {
   prepareHyperliquidOutcomeIoc,
 } from '@/lib/prediction/hyperliquidOutcomeGuard';
 
-/** Reads outcome metadata and one outcome order book from Hyperliquid testnet. */
+/** Reads outcome metadata and side books from the explicitly selected network. */
 export const maxDuration = 30;
 export const OPTIONS = createOptionsHandler();
 
@@ -34,7 +34,7 @@ export const GET = createApiHandler(
       return NextResponse.json(
         ApiResponseBuilder.error(
           'HYPERLIQUID_OUTCOME_UNAVAILABLE',
-          'HIP-4 outcome metadata or a fresh testnet book could not be verified.'
+          'HIP-4 outcome metadata or a fresh selected-network book could not be verified.'
         ),
         { status: 503, headers: { 'Cache-Control': CACHE_PRESETS.noStore } }
       );
@@ -61,7 +61,7 @@ export const POST = createValidatedApiHandler(
       return NextResponse.json(
         ApiResponseBuilder.error(
           'HYPERLIQUID_OUTCOME_UNAVAILABLE',
-          'HIP-4 outcome metadata or a fresh testnet book could not be verified.'
+          'HIP-4 outcome metadata or a fresh selected-network book could not be verified.'
         ),
         { status: 503, headers: { 'Cache-Control': CACHE_PRESETS.noStore } }
       );

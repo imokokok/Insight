@@ -3484,12 +3484,12 @@ paths:
     get:
       operationId: assessHyperliquidOutcomeGuard
       tags: [Safety]
-      summary: Read-only Hyperliquid HIP-4 outcome market guard (testnet)
+      summary: Read-only Hyperliquid HIP-4 outcome market guard
       description: >-
-        Reads HIP-4 outcome metadata and the selected outcome side's fresh
-        testnet order book. Supports machine-readable binary price outcomes;
-        reports venue quotes rather than true probabilities, does not interpret
-        event prose, and never signs, submits, or authorizes an order.
+        Reads HIP-4 outcome metadata and both selected-network outcome side
+        books. Supports the machine-readable priceBinary and binaryPrice
+        profiles, reports bounded displayed depth and venue quotes rather than
+        true probabilities, and never signs, submits, or authorizes an order.
       security:
         - apiKey: []
         - {}
@@ -3498,7 +3498,11 @@ paths:
             name: protocolId,
             in: query,
             required: true,
-            schema: { type: string, enum: [hyperliquid-hip4-outcomes-testnet] },
+            schema:
+              {
+                type: string,
+                enum: [hyperliquid-hip4-outcomes-testnet, hyperliquid-hip4-outcomes-mainnet],
+              },
           }
         - {
             name: outcomeId,
@@ -3514,19 +3518,28 @@ paths:
           }
       responses:
         '200':
-          { description: Market metadata, both side books, selected-side quote, and risk verdict. }
+          {
+            description: Market metadata,
+            selected-network side books,
+            bounded selected-side depth,
+            and risk verdict.,
+          }
         '400': { $ref: '#/components/responses/ValidationError' }
         '402': { $ref: '#/components/responses/CreditExhausted' }
-        '503': { description: HIP-4 testnet metadata or fresh order-book evidence is unavailable. }
+        '503':
+          {
+            description: Selected-network HIP-4 metadata or fresh order-book evidence is unavailable.,
+          }
     post:
       operationId: prepareHyperliquidOutcomeExactIoc
       tags: [Safety]
       summary: Prepare an unsigned HIP-4 outcome IOC order
       description: >-
-        Reviews the selected testnet outcome book against a caller-supplied
+        Reviews the selected-network outcome book against a caller-supplied
         limit, size, notional cap, price-impact cap, and expiry, then returns an
-        unsigned order envelope when the checks pass. It never signs or submits
-        the order and does not assess event wording or settlement correctness.
+        unsigned order envelope when the bounded visible-depth checks pass. It
+        never signs or submits the order, guarantees no fill, and does not
+        assess free-form event wording or independently verify settlement.
       security:
         - apiKey: []
         - {}
@@ -3542,7 +3555,9 @@ paths:
                   type: object
                   required: [protocolId, outcomeId, action]
                   properties:
-                    protocolId: { type: string, enum: [hyperliquid-hip4-outcomes-testnet] }
+                    protocolId:
+                      type: string
+                      enum: [hyperliquid-hip4-outcomes-testnet, hyperliquid-hip4-outcomes-mainnet]
                     outcomeId: { type: integer, minimum: 1, maximum: 1000000000 }
                     action: { type: string, enum: [buy_yes, buy_no, sell_yes, sell_no] }
                 order:
@@ -3569,7 +3584,10 @@ paths:
         '200': { description: Risk decision and, when ready, the unsigned exact IOC envelope. }
         '400': { $ref: '#/components/responses/ValidationError' }
         '402': { $ref: '#/components/responses/CreditExhausted' }
-        '503': { description: HIP-4 testnet metadata or fresh order-book evidence is unavailable. }
+        '503':
+          {
+            description: Selected-network HIP-4 metadata or fresh order-book evidence is unavailable.,
+          }
 
   /safety/hyperliquid-perp-guard:
     get:

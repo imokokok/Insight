@@ -46,6 +46,17 @@ export interface HyperliquidHip3MarketEvidence {
     spreadBps: number;
     bestBidNotional: number;
     bestAskNotional: number;
+    depth: {
+      maxLevelsAssessed: number;
+      bidLevelsAssessed: number;
+      askLevelsAssessed: number;
+      bidVisibleNotional: number;
+      askVisibleNotional: number;
+      bidDeepestPrice: number;
+      askDeepestPrice: number;
+      bidTruncated: boolean;
+      askTruncated: boolean;
+    };
   };
   observedAt: string;
   reviewRequirements: string[];
@@ -108,13 +119,50 @@ async function info(body: JsonRecord, fetcher: Fetcher, signal?: AbortSignal): P
   }
 }
 
-function topLevel(value: unknown, side: 'bid' | 'ask'): { price: number; size: number } {
-  if (!Array.isArray(value) || value.length === 0 || !isRecord(value[0])) {
+const MAX_DEPTH_LEVELS = 20;
+const MAX_RESPONSE_LEVELS = 100;
+
+function parseBookSide(
+  value: unknown,
+  side: 'bid' | 'ask'
+): {
+  top: { price: number; size: number };
+  levels: number;
+  notional: number;
+  deepest: number;
+  truncated: boolean;
+} {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_RESPONSE_LEVELS) {
     throw new HyperliquidHip3MarketError(`Hyperliquid returned an empty HIP-3 ${side} book.`);
   }
+  const visible = value.slice(0, MAX_DEPTH_LEVELS);
+  let previousPrice: number | null = null;
+  let notional = 0;
+  const levels = visible.map((entry, index) => {
+    if (!isRecord(entry))
+      throw new HyperliquidHip3MarketError(`Hyperliquid returned invalid HIP-3 ${side} level.`);
+    const price = number(entry.px, `${side}[${index}].px`);
+    const size = number(entry.sz, `${side}[${index}].sz`);
+    if (
+      previousPrice !== null &&
+      (side === 'bid' ? price >= previousPrice : price <= previousPrice)
+    ) {
+      throw new HyperliquidHip3MarketError(
+        `Hyperliquid HIP-3 ${side} levels are not price ordered.`
+      );
+    }
+    previousPrice = price;
+    notional += price * size;
+    if (!Number.isFinite(notional))
+      throw new HyperliquidHip3MarketError(`Hyperliquid HIP-3 ${side} depth is invalid.`);
+    return { price, size };
+  });
   return {
-    price: number(value[0].px, `${side}.px`),
-    size: number(value[0].sz, `${side}.sz`),
+    top: levels[0]!,
+    levels: levels.length,
+    notional,
+    deepest: levels[levels.length - 1]!.price,
+    truncated: value.length > MAX_DEPTH_LEVELS,
   };
 }
 
@@ -177,8 +225,10 @@ export async function getHyperliquidHip3MarketEvidence(input: {
       'Hyperliquid HIP-3 market or book identity does not match the requested DEX instrument.'
     );
   }
-  const bid = topLevel(bookValue.levels[0], 'bid');
-  const ask = topLevel(bookValue.levels[1], 'ask');
+  const bidDepth = parseBookSide(bookValue.levels[0], 'bid');
+  const askDepth = parseBookSide(bookValue.levels[1], 'ask');
+  const bid = bidDepth.top;
+  const ask = askDepth.top;
   if (bid.price >= ask.price)
     throw new HyperliquidHip3MarketError('Hyperliquid HIP-3 book is crossed or locked.');
   const markPrice = number(context.markPx, 'markPx');
@@ -238,12 +288,24 @@ export async function getHyperliquidHip3MarketEvidence(input: {
       spreadBps: ((ask.price - bid.price) / bid.price) * 10_000,
       bestBidNotional: bid.price * bid.size,
       bestAskNotional: ask.price * ask.size,
+      depth: {
+        maxLevelsAssessed: MAX_DEPTH_LEVELS,
+        bidLevelsAssessed: bidDepth.levels,
+        askLevelsAssessed: askDepth.levels,
+        bidVisibleNotional: bidDepth.notional,
+        askVisibleNotional: askDepth.notional,
+        bidDeepestPrice: bidDepth.deepest,
+        askDeepestPrice: askDepth.deepest,
+        bidTruncated: bidDepth.truncated,
+        askTruncated: askDepth.truncated,
+      },
     },
     observedAt: new Date(observedAtMs).toISOString(),
     reviewRequirements: [
       'Review this DEX deployer and its market-specific oracle definition before allowing an execution decision.',
       'Confirm the underlying feed, update cadence, divergence and halt/settlement rules from the deployer contract specification.',
       'This exchange-reported mark/oracle pair is not independent oracle consensus or a guarantee of the deployer feed.',
+      'Depth is a bounded snapshot of at most 20 levels per side; it is not a fill guarantee or an execution approval.',
     ],
   };
 }
