@@ -132,7 +132,7 @@ describe('StorkMonadOnChainService', () => {
 
     const future = new StorkMonadOnChainService(
       rpcReturning(
-        storkResponse(BigInt(Date.now() + 301_000) * 1_000_000n, 100_000_000_000_000_000_000n)
+        storkResponse(BigInt(Date.now() + 360_000) * 1_000_000n, 100_000_000_000_000_000_000n)
       )
     );
     await expect(future.getPrice(btc!)).rejects.toThrow('stale or future-dated');
