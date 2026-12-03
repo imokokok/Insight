@@ -33,7 +33,16 @@ function fetcher(): typeof fetch {
       JSON.stringify({
         coin: request.coin,
         time: now,
-        levels: [[{ px: '100', sz: '2' }], [{ px: '101', sz: '3' }]],
+        levels: [
+          [
+            { px: '100', sz: '2' },
+            { px: '99', sz: '4' },
+          ],
+          [
+            { px: '101', sz: '3' },
+            { px: '102', sz: '5' },
+          ],
+        ],
       }),
       { status: 200 }
     );
@@ -59,7 +68,19 @@ describe('Hyperliquid HIP-3 market evidence', () => {
       sizeDecimals: 2,
       maxLeverage: 5,
     });
-    expect(result.book).toMatchObject({ bestBid: 100, bestAsk: 101 });
+    expect(result.book).toMatchObject({
+      bestBid: 100,
+      bestAsk: 101,
+      depth: {
+        maxLevelsAssessed: 20,
+        bidLevelsAssessed: 2,
+        askLevelsAssessed: 2,
+        bidVisibleNotional: 596,
+        askVisibleNotional: 813,
+        bidTruncated: false,
+        askTruncated: false,
+      },
+    });
   });
 
   it('fails closed when the DEX-qualified book does not match the requested market', async () => {
@@ -100,5 +121,51 @@ describe('Hyperliquid HIP-3 market evidence', () => {
         now: () => now,
       })
     ).rejects.toThrow('identity does not match');
+  });
+
+  it('fails closed when the exchange returns unsorted depth', async () => {
+    const unsorted: typeof fetch = async (_url, init) => {
+      const request = JSON.parse(String(init?.body)) as { type: string; coin?: string };
+      if (request.type === 'perpDexs')
+        return new Response(JSON.stringify([null, dex]), { status: 200 });
+      if (request.type === 'metaAndAssetCtxs')
+        return new Response(
+          JSON.stringify([
+            { universe: [{ name: 'ABC', szDecimals: 2, maxLeverage: 5 }] },
+            [
+              {
+                markPx: '101',
+                oraclePx: '100',
+                funding: '0.001',
+                openInterest: '12',
+                dayNtlVlm: '345',
+              },
+            ],
+          ]),
+          { status: 200 }
+        );
+      return new Response(
+        JSON.stringify({
+          coin: request.coin,
+          time: now,
+          levels: [
+            [
+              { px: '99', sz: '2' },
+              { px: '100', sz: '3' },
+            ],
+            [{ px: '101', sz: '3' }],
+          ],
+        }),
+        { status: 200 }
+      );
+    };
+    await expect(
+      getHyperliquidHip3MarketEvidence({
+        dex: 'test',
+        coin: 'ABC',
+        fetcher: unsorted,
+        now: () => now,
+      })
+    ).rejects.toThrow('not price ordered');
   });
 });

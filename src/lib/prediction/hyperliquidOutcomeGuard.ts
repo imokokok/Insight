@@ -1,16 +1,23 @@
-/** Read-only HIP-4 outcome-market guard for Hyperliquid testnet.
- * The current Info API documents outcomeMeta as testnet-only. This module
- * supports the machine-readable binary price template only; it does not
- * interpret free-form event prose or call a price quote a true probability.
+/** Read-only HIP-4 outcome-market guard for Hyperliquid mainnet and testnet.
+ * It supports only two machine-readable binary price profiles and never calls
+ * a venue quote a true probability or grants transaction authority.
  */
 
 import { z } from 'zod';
 
 export const HYPERLIQUID_HIP4_PROTOCOL_ID = 'hyperliquid-hip4-outcomes-testnet' as const;
 export const HYPERLIQUID_HIP4_INFO_URL = 'https://api.hyperliquid-testnet.xyz/info' as const;
+export const HYPERLIQUID_HIP4_MAINNET_PROTOCOL_ID = 'hyperliquid-hip4-outcomes-mainnet' as const;
+export const HYPERLIQUID_HIP4_MAINNET_INFO_URL = 'https://api.hyperliquid.xyz/info' as const;
+const MAX_BOOK_LEVELS = 20;
+const MAX_RESPONSE_LEVELS = 100;
+type HyperliquidHip4ProtocolId =
+  | typeof HYPERLIQUID_HIP4_PROTOCOL_ID
+  | typeof HYPERLIQUID_HIP4_MAINNET_PROTOCOL_ID;
+type HyperliquidNetwork = 'hyperliquid:testnet' | 'hyperliquid:mainnet';
 
 export const HyperliquidOutcomeGuardInputSchema = z.object({
-  protocolId: z.literal(HYPERLIQUID_HIP4_PROTOCOL_ID),
+  protocolId: z.enum([HYPERLIQUID_HIP4_PROTOCOL_ID, HYPERLIQUID_HIP4_MAINNET_PROTOCOL_ID]),
   outcomeId: z.coerce.number().int().positive().max(1_000_000_000),
   action: z.enum(['buy_yes', 'buy_no', 'sell_yes', 'sell_no']),
 });
@@ -47,12 +54,12 @@ type Fetcher = typeof fetch;
 export interface HyperliquidOutcomeGuardResult {
   schema: 'insight.hyperliquid-hip4-outcome-guard.v1';
   verdict: HyperliquidOutcomeGuardVerdict;
-  protocolId: typeof HYPERLIQUID_HIP4_PROTOCOL_ID;
+  protocolId: HyperliquidHip4ProtocolId;
   action: HyperliquidOutcomeGuardInput['action'];
   evaluatedAt: string;
   scope: {
     venue: 'hyperliquid';
-    network: 'hyperliquid:testnet';
+    network: HyperliquidNetwork;
     transactionAuthority: 'none';
     valuation: 'venue_implied_quote_not_true_probability';
   };
@@ -65,6 +72,9 @@ export interface HyperliquidOutcomeGuardResult {
     expiry: string | null;
     expiryAt: string | null;
     targetPrice: number | null;
+    settlementRule: 'perp_mark_at_expiry' | 'perp_seconds_twap_ending_at_time' | null;
+    settlementSeconds: number | null;
+    priceDescription: string | null;
     sideNames: string[];
     yesAssetId: number | null;
     noAssetId: number | null;
@@ -84,6 +94,11 @@ export interface HyperliquidOutcomeGuardResult {
     noObservedAt: string | null;
     observedAt: string | null;
     source: 'hyperliquid-info-l2Book' | null;
+    selectedSideDepth: {
+      bids: Array<{ price: string; size: string }>;
+      asks: Array<{ price: string; size: string }>;
+      truncated: { bids: boolean; asks: boolean };
+    } | null;
   };
   checks: Array<{ id: string; status: 'pass' | 'caution' | 'block'; detail: string }>;
   reasons: string[];
@@ -109,22 +124,39 @@ function finite(value: unknown, field: string, minimum = 0): number {
   return parsed;
 }
 
-async function info(body: RecordValue, fetcher: Fetcher, signal?: AbortSignal): Promise<unknown> {
+function infoUrl(protocolId: HyperliquidHip4ProtocolId): string {
+  return protocolId === HYPERLIQUID_HIP4_MAINNET_PROTOCOL_ID
+    ? HYPERLIQUID_HIP4_MAINNET_INFO_URL
+    : HYPERLIQUID_HIP4_INFO_URL;
+}
+
+function networkFor(protocolId: HyperliquidHip4ProtocolId): HyperliquidNetwork {
+  return protocolId === HYPERLIQUID_HIP4_MAINNET_PROTOCOL_ID
+    ? 'hyperliquid:mainnet'
+    : 'hyperliquid:testnet';
+}
+
+async function info(
+  protocolId: HyperliquidHip4ProtocolId,
+  body: RecordValue,
+  fetcher: Fetcher,
+  signal?: AbortSignal
+): Promise<unknown> {
   const timeout = new AbortController();
   const timeoutId = setTimeout(() => timeout.abort(), 8_000);
   try {
-    const response = await fetcher(HYPERLIQUID_HIP4_INFO_URL, {
+    const response = await fetcher(infoUrl(protocolId), {
       method: 'POST',
       headers: { 'content-type': 'application/json', accept: 'application/json' },
       body: JSON.stringify(body),
       signal: signal ? AbortSignal.any([signal, timeout.signal]) : timeout.signal,
     });
     if (!response.ok)
-      throw new HyperliquidOutcomeGuardError('Hyperliquid HIP-4 testnet evidence is unavailable.');
+      throw new HyperliquidOutcomeGuardError('Hyperliquid HIP-4 evidence is unavailable.');
     return await response.json();
   } catch (error) {
     if (error instanceof HyperliquidOutcomeGuardError) throw error;
-    throw new HyperliquidOutcomeGuardError('Hyperliquid HIP-4 testnet evidence is unavailable.');
+    throw new HyperliquidOutcomeGuardError('Hyperliquid HIP-4 evidence is unavailable.');
   } finally {
     clearTimeout(timeoutId);
   }
@@ -185,6 +217,95 @@ function compareProductToLimit(left: string, right: string, limit: number): numb
   return difference === 0n ? 0 : difference < 0n ? -1 : 1;
 }
 
+function decimalText(parts: { coefficient: bigint; scale: number }): string {
+  if (parts.scale <= 0) return (parts.coefficient * 10n ** BigInt(-parts.scale)).toString();
+  const digits = parts.coefficient.toString().padStart(parts.scale + 1, '0');
+  const whole = digits.slice(0, -parts.scale) || '0';
+  const fraction = digits.slice(-parts.scale).replace(/0+$/, '');
+  return fraction ? `${whole}.${fraction}` : whole;
+}
+
+function addDecimalStrings(left: string, right: string): string {
+  const a = decimalParts(left);
+  const b = decimalParts(right);
+  const scale = Math.max(a.scale, b.scale);
+  return decimalText({
+    coefficient:
+      a.coefficient * 10n ** BigInt(scale - a.scale) +
+      b.coefficient * 10n ** BigInt(scale - b.scale),
+    scale,
+  });
+}
+
+function compareDecimalStrings(left: string, right: string): number {
+  const a = decimalParts(left);
+  const b = decimalParts(right);
+  const scale = Math.max(a.scale, b.scale);
+  const difference =
+    a.coefficient * 10n ** BigInt(scale - a.scale) - b.coefficient * 10n ** BigInt(scale - b.scale);
+  return difference === 0n ? 0 : difference < 0n ? -1 : 1;
+}
+
+function subtractDecimalStrings(left: string, right: string): string {
+  const a = decimalParts(left);
+  const b = decimalParts(right);
+  const scale = Math.max(a.scale, b.scale);
+  const difference =
+    a.coefficient * 10n ** BigInt(scale - a.scale) - b.coefficient * 10n ** BigInt(scale - b.scale);
+  if (difference < 0n) throw new HyperliquidOutcomeGuardError('Depth arithmetic underflowed.');
+  return decimalText({ coefficient: difference, scale });
+}
+
+function analyzeDisplayedDepth(
+  guard: HyperliquidOutcomeGuardResult,
+  input: HyperliquidOutcomeExactOrderInput,
+  isBuy: boolean
+) {
+  const depth = guard.quotes.selectedSideDepth;
+  const levels = isBuy ? (depth?.asks ?? []) : (depth?.bids ?? []);
+  const marketable = levels.filter((level) =>
+    isBuy
+      ? compareDecimalStrings(level.price, input.order.limitPrice) <= 0
+      : compareDecimalStrings(level.price, input.order.limitPrice) >= 0
+  );
+  let availableSize = '0';
+  let remainingSize = input.order.size;
+  let requestedNotional = 0;
+  for (const level of marketable) {
+    availableSize = addDecimalStrings(availableSize, level.size);
+    if (compareDecimalStrings(remainingSize, '0') > 0) {
+      const consumed =
+        compareDecimalStrings(level.size, remainingSize) >= 0 ? remainingSize : level.size;
+      requestedNotional += Number(level.price) * Number(consumed);
+      remainingSize = subtractDecimalStrings(remainingSize, consumed);
+    }
+  }
+  const requestedSize = input.order.size;
+  const fullyCoversRequestedSize = compareDecimalStrings(availableSize, requestedSize) >= 0;
+  const requestedSizeNumber = Number(requestedSize);
+  const estimatedVwap =
+    fullyCoversRequestedSize && requestedSizeNumber > 0
+      ? requestedNotional / requestedSizeNumber
+      : null;
+  const bestPrice = isBuy ? guard.quotes.selectedSideAsk : guard.quotes.selectedSideBid;
+  const estimatedImpactBps =
+    estimatedVwap !== null && bestPrice !== null && bestPrice > 0
+      ? (isBuy
+          ? (estimatedVwap - bestPrice) / bestPrice
+          : (bestPrice - estimatedVwap) / bestPrice) * 10_000
+      : null;
+  return {
+    levelsAssessed: levels.length,
+    marketableLevels: marketable.length,
+    availableSize,
+    requestedSize,
+    fullyCoversRequestedSize,
+    truncated: isBuy ? (depth?.truncated.asks ?? false) : (depth?.truncated.bids ?? false),
+    estimatedVwap,
+    estimatedImpactBps,
+  };
+}
+
 function expiryMillis(value: string | undefined): number | null {
   if (!value || !/^\d{8}-\d{4}$/.test(value)) return null;
   const year = Number(value.slice(0, 4));
@@ -205,16 +326,31 @@ function expiryMillis(value: string | undefined): number | null {
   return timestamp;
 }
 
-function bestLevel(levels: unknown, field: string): { price: number; size: number } | null {
-  if (!Array.isArray(levels) || levels.length === 0) return null;
-  const level = levels[0];
-  if (!isRecord(level))
+type OutcomeBookLevel = { price: number; size: number; priceText: string; sizeText: string };
+
+function parseBookSide(levels: unknown, field: string, side: 'bid' | 'ask') {
+  if (!Array.isArray(levels) || levels.length > MAX_RESPONSE_LEVELS) {
     throw new HyperliquidOutcomeGuardError(`Hyperliquid returned invalid ${field}.`);
-  const price = finite(level.px, `${field}.px`);
-  const size = finite(level.sz, `${field}.sz`);
-  if (price > 1 || size <= 0)
-    throw new HyperliquidOutcomeGuardError(`Hyperliquid returned out-of-range ${field}.`);
-  return { price, size };
+  }
+  const bounded = levels.slice(0, MAX_BOOK_LEVELS);
+  const parsed: OutcomeBookLevel[] = [];
+  for (let index = 0; index < bounded.length; index += 1) {
+    const level = bounded[index];
+    if (!isRecord(level))
+      throw new HyperliquidOutcomeGuardError(`Hyperliquid returned invalid ${field}.`);
+    const price = finite(level.px, `${field}[${index}].px`, Number.MIN_VALUE);
+    const size = finite(level.sz, `${field}[${index}].sz`, Number.MIN_VALUE);
+    if (price > 1)
+      throw new HyperliquidOutcomeGuardError(`Hyperliquid returned out-of-range ${field}.`);
+    const priceText = String(level.px);
+    const sizeText = String(level.sz);
+    const previous = parsed[index - 1];
+    if (previous && (side === 'bid' ? price >= previous.price : price <= previous.price)) {
+      throw new HyperliquidOutcomeGuardError(`Hyperliquid returned unordered ${field}.`);
+    }
+    parsed.push({ price, size, priceText, sizeText });
+  }
+  return { levels: parsed, truncated: levels.length > MAX_BOOK_LEVELS };
 }
 
 function parseSideBook(
@@ -222,8 +358,12 @@ function parseSideBook(
   coin: string,
   side: string
 ): {
-  bid: { price: number; size: number } | null;
-  ask: { price: number; size: number } | null;
+  bids: OutcomeBookLevel[];
+  asks: OutcomeBookLevel[];
+  bidsTruncated: boolean;
+  asksTruncated: boolean;
+  bid: OutcomeBookLevel | null;
+  ask: OutcomeBookLevel | null;
   time: number;
 } {
   if (
@@ -234,9 +374,15 @@ function parseSideBook(
   ) {
     throw new HyperliquidOutcomeGuardError(`Hyperliquid returned invalid ${side} HIP-4 book data.`);
   }
+  const bids = parseBookSide(value.levels[0], `${side}Bid`, 'bid');
+  const asks = parseBookSide(value.levels[1], `${side}Ask`, 'ask');
   return {
-    bid: bestLevel(value.levels[0], `${side}Bid`),
-    ask: bestLevel(value.levels[1], `${side}Ask`),
+    bids: bids.levels,
+    asks: asks.levels,
+    bidsTruncated: bids.truncated,
+    asksTruncated: asks.truncated,
+    bid: bids.levels[0] ?? null,
+    ask: asks.levels[0] ?? null,
     time: finite(value.time, `${side}.time`, 1),
   };
 }
@@ -246,15 +392,16 @@ function unsupportedOutcomeResult(
   evaluatedAtMs: number,
   market: HyperliquidOutcomeGuardResult['market']
 ): HyperliquidOutcomeGuardResult {
+  const network = networkFor(input.protocolId);
   return {
     schema: 'insight.hyperliquid-hip4-outcome-guard.v1',
     verdict: 'BLOCK',
-    protocolId: HYPERLIQUID_HIP4_PROTOCOL_ID,
+    protocolId: input.protocolId,
     action: input.action,
     evaluatedAt: new Date(evaluatedAtMs).toISOString(),
     scope: {
       venue: 'hyperliquid',
-      network: 'hyperliquid:testnet',
+      network,
       transactionAuthority: 'none',
       valuation: 'venue_implied_quote_not_true_probability',
     },
@@ -274,13 +421,14 @@ function unsupportedOutcomeResult(
       noObservedAt: null,
       observedAt: null,
       source: null,
+      selectedSideDepth: null,
     },
     checks: [
       {
         id: 'template-review',
         status: 'block',
         detail:
-          'Only machine-readable binary price outcomes with reviewed underlying, expiry, and target price are supported.',
+          'Only class:priceBinary and template:binaryPrice outcomes with validated machine-readable settlement fields are supported.',
       },
     ],
     reasons: ['HIP-4 outcome template is not in the reviewed binary price profile.'],
@@ -299,12 +447,13 @@ async function assessSupportedOutcomeBooks(
   noEncoding: number,
   yesAssetId: number,
   noAssetId: number,
+  protocolId: HyperliquidHip4ProtocolId,
   fetcher: Fetcher,
   signal?: AbortSignal
 ): Promise<HyperliquidOutcomeGuardResult> {
   const [yesBookValue, noBookValue] = await Promise.all([
-    info({ type: 'l2Book', coin: `#${yesEncoding}` }, fetcher, signal),
-    info({ type: 'l2Book', coin: `#${noEncoding}` }, fetcher, signal),
+    info(protocolId, { type: 'l2Book', coin: `#${yesEncoding}` }, fetcher, signal),
+    info(protocolId, { type: 'l2Book', coin: `#${noEncoding}` }, fetcher, signal),
   ]);
   const yesBook = parseSideBook(yesBookValue, `#${yesEncoding}`, 'Yes');
   const noBook = parseSideBook(noBookValue, `#${noEncoding}`, 'No');
@@ -316,7 +465,7 @@ async function assessSupportedOutcomeBooks(
       id: 'template-review',
       status: 'pass',
       detail:
-        'The metadata is a binary price outcome with a machine-readable underlying, expiry, and target price.',
+        'The metadata matches a supported binary price profile with a machine-readable underlying, expiry, and target price.',
     },
   ];
   const reasons: string[] = [];
@@ -371,13 +520,14 @@ async function assessSupportedOutcomeBooks(
     id: 'settlement-source',
     status: 'caution',
     detail:
-      'This priceBinary template settles from the specified HyperCore underlying perp mark at expiry; no independent settlement-source verification is performed here.',
+      market.settlementRule === 'perp_seconds_twap_ending_at_time'
+        ? `This binaryPrice template uses the venue-defined ${market.settlementSeconds}-second TWAP of ${market.priceDescription} price ending at its specified time; this service does not independently verify that feed or settlement.`
+        : 'This priceBinary outcome resolves from the underlying perp mark at expiry; this service does not independently verify the venue settlement.',
   });
   checks.push({
     id: 'network',
-    status: 'caution',
-    detail:
-      'Outcome metadata and trading are currently exposed as testnet-only by the documented Info API.',
+    status: 'pass',
+    detail: `${networkFor(protocolId)} was selected explicitly and both metadata and order books were read from its matching Info API.`,
   });
   reasons.push(
     'Displayed outcome prices are venue-implied quotes, not a calibrated real-world probability or prediction by Insight.'
@@ -388,12 +538,12 @@ async function assessSupportedOutcomeBooks(
   return {
     schema: 'insight.hyperliquid-hip4-outcome-guard.v1',
     verdict,
-    protocolId: HYPERLIQUID_HIP4_PROTOCOL_ID,
+    protocolId,
     action: input.action,
     evaluatedAt: new Date(evaluatedAtMs).toISOString(),
     scope: {
       venue: 'hyperliquid',
-      network: 'hyperliquid:testnet',
+      network: networkFor(protocolId),
       transactionAuthority: 'none',
       valuation: 'venue_implied_quote_not_true_probability',
     },
@@ -413,13 +563,24 @@ async function assessSupportedOutcomeBooks(
       noObservedAt: new Date(noBook.time).toISOString(),
       observedAt: new Date(selectedBook.time).toISOString(),
       source: 'hyperliquid-info-l2Book',
+      selectedSideDepth: {
+        bids: selectedBook.bids.map(({ priceText, sizeText }) => ({
+          price: priceText,
+          size: sizeText,
+        })),
+        asks: selectedBook.asks.map(({ priceText, sizeText }) => ({
+          price: priceText,
+          size: sizeText,
+        })),
+        truncated: { bids: selectedBook.bidsTruncated, asks: selectedBook.asksTruncated },
+      },
     },
     checks,
     reasons,
     next: {
       execution: 'not_performed',
       priorSeal:
-        'Bind any later testnet order to its exact user authorization and observe it through the venue Info API.',
+        'Bind any later order to its exact user authorization and matching network reference, then observe it through the same network Info API.',
     },
   };
 }
@@ -431,7 +592,12 @@ export async function assessHyperliquidOutcomeGuard(
   const input = HyperliquidOutcomeGuardInputSchema.parse(rawInput);
   const fetcher = dependencies.fetcher ?? fetch;
   const evaluatedAtMs = (dependencies.now ?? Date.now)();
-  const metadata = await info({ type: 'outcomeMeta' }, fetcher, dependencies.signal);
+  const metadata = await info(
+    input.protocolId,
+    { type: 'outcomeMeta' },
+    fetcher,
+    dependencies.signal
+  );
   if (
     !isRecord(metadata) ||
     !Array.isArray(metadata.outcomes) ||
@@ -443,7 +609,9 @@ export async function assessHyperliquidOutcomeGuard(
     (entry) => isRecord(entry) && Number(entry.outcome) === input.outcomeId
   );
   if (!isRecord(rawMarket))
-    throw new HyperliquidOutcomeGuardError('Requested HIP-4 outcome was not found on testnet.');
+    throw new HyperliquidOutcomeGuardError(
+      'Requested HIP-4 outcome was not found on the selected network.'
+    );
   if (
     typeof rawMarket.description !== 'string' ||
     rawMarket.description.length > 2_000 ||
@@ -454,23 +622,57 @@ export async function assessHyperliquidOutcomeGuard(
     );
   }
   const description = parseDescription(rawMarket.description);
-  const templateClass = description.get('class') ?? null;
-  const underlying = description.get('underlying') ?? null;
-  const expiry = description.get('expiry') ?? null;
+  const templateId =
+    typeof rawMarket.name === 'string' && rawMarket.name.startsWith('template:')
+      ? rawMarket.name
+      : null;
+  const templateClass = description.get('class') ?? templateId;
+  const isRecurringPriceBinary = templateClass === 'priceBinary';
+  const isTemplateBinaryPrice = templateClass === 'template:binaryPrice';
+  const underlyingRaw = description.get(isTemplateBinaryPrice ? 'perp' : 'underlying') ?? null;
+  const underlying =
+    underlyingRaw && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/.test(underlyingRaw)
+      ? underlyingRaw
+      : null;
+  const expiry = description.get(isTemplateBinaryPrice ? 'time' : 'expiry') ?? null;
   const expiryAtMs = expiryMillis(expiry ?? undefined);
-  const targetPriceRaw = description.get('targetPrice');
+  const targetPriceRaw = description.get(isTemplateBinaryPrice ? 'threshold' : 'targetPrice');
   const targetPrice =
-    targetPriceRaw === undefined ? null : finite(targetPriceRaw, 'targetPrice', Number.MIN_VALUE);
+    targetPriceRaw !== undefined && /^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/.test(targetPriceRaw)
+      ? finite(targetPriceRaw, 'targetPrice', Number.MIN_VALUE)
+      : null;
+  const settlementSecondsRaw = description.get('seconds');
+  const settlementSeconds =
+    settlementSecondsRaw !== undefined && /^(?:0|[1-9][0-9]*)$/.test(settlementSecondsRaw)
+      ? Number(settlementSecondsRaw)
+      : null;
+  const priceDescription = description.get('priceDescription') ?? null;
+  const settlementRule = isRecurringPriceBinary
+    ? 'perp_mark_at_expiry'
+    : isTemplateBinaryPrice
+      ? 'perp_seconds_twap_ending_at_time'
+      : null;
   const sideNames = rawMarket.sideSpecs
     .slice(0, 4)
     .map((entry) => (isRecord(entry) && typeof entry.name === 'string' ? entry.name : ''));
-  const yesIndex = sideNames.findIndex((name) => name.toLowerCase() === 'yes');
-  const noIndex = sideNames.findIndex((name) => name.toLowerCase() === 'no');
+  const normalizedSideNames = sideNames.map((name) =>
+    name.replace(/^template:/i, '').toLowerCase()
+  );
+  const yesIndex = normalizedSideNames.findIndex((name) => name === 'yes');
+  const noIndex = normalizedSideNames.findIndex((name) => name === 'no');
   const supported =
-    templateClass === 'priceBinary' &&
+    (isRecurringPriceBinary || isTemplateBinaryPrice) &&
     underlying !== null &&
     expiryAtMs !== null &&
     targetPrice !== null &&
+    (isRecurringPriceBinary ||
+      (settlementSeconds !== null &&
+        Number.isSafeInteger(settlementSeconds) &&
+        settlementSeconds > 0 &&
+        settlementSeconds <= 31_536_000 &&
+        priceDescription !== null &&
+        priceDescription.trim().length > 0 &&
+        priceDescription.length <= 100)) &&
     sideNames.length === 2 &&
     yesIndex >= 0 &&
     noIndex >= 0;
@@ -487,6 +689,9 @@ export async function assessHyperliquidOutcomeGuard(
     expiry,
     expiryAt: expiryAtMs === null ? null : new Date(expiryAtMs).toISOString(),
     targetPrice,
+    settlementRule,
+    settlementSeconds,
+    priceDescription,
     sideNames,
     yesAssetId,
     noAssetId,
@@ -500,12 +705,13 @@ export async function assessHyperliquidOutcomeGuard(
     noEncoding,
     yesAssetId!,
     noAssetId!,
+    input.protocolId,
     fetcher,
     dependencies.signal
   );
 }
 
-/** Bind a reviewed testnet assessment to one exact unsigned IOC order action. */
+/** Bind a reviewed selected-network assessment to one unsigned IOC action. */
 export async function prepareHyperliquidOutcomeIoc(
   rawInput: HyperliquidOutcomeExactOrderInput,
   dependencies: { fetcher?: Fetcher; now?: () => number; signal?: AbortSignal } = {}
@@ -518,6 +724,7 @@ export async function prepareHyperliquidOutcomeIoc(
   const price = Number(input.order.limitPrice);
   const size = Number(input.order.size);
   const isBuy = input.guard.action.startsWith('buy_');
+  const depthAssessment = analyzeDisplayedDepth(guard, input, isBuy);
   const marketableQuote = isBuy ? guard.quotes.selectedSideAsk : guard.quotes.selectedSideBid;
   const impactBps =
     marketableQuote !== null && marketableQuote > 0
@@ -546,6 +753,19 @@ export async function prepareHyperliquidOutcomeIoc(
     blockingReasons.push(
       `The requested IOC limit exceeds the selected-side top-${isBuy ? 'ask' : 'bid'} impact bound.`
     );
+  if (!depthAssessment.fullyCoversRequestedSize) {
+    blockingReasons.push(
+      `The bounded ${depthAssessment.levelsAssessed}-level ${isBuy ? 'ask' : 'bid'} snapshot does not cover the requested IOC size within its limit.`
+    );
+  }
+  if (
+    depthAssessment.fullyCoversRequestedSize &&
+    (depthAssessment.estimatedImpactBps === null ||
+      depthAssessment.estimatedImpactBps < 0 ||
+      depthAssessment.estimatedImpactBps > input.order.maxPriceImpactBps)
+  ) {
+    blockingReasons.push('Estimated visible-depth VWAP exceeds the requested price-impact bound.');
+  }
   const expiresAfter = now + input.order.expiresAfterSeconds * 1000;
   const assetId = guard.quotes.selectedSideAssetId;
   if (assetId === null)
@@ -569,6 +789,8 @@ export async function prepareHyperliquidOutcomeIoc(
       marketableSide: isBuy ? 'ask' : 'bid',
       limitImpactBps: impactBps,
       notionalUsd: Number.isFinite(notional) ? notional : null,
+      depthAssessment,
+      visibleDepthCoversSize: depthAssessment.fullyCoversRequestedSize,
       fullDepthAssessed: false,
     },
     policy: {
@@ -597,8 +819,8 @@ export async function prepareHyperliquidOutcomeIoc(
         }
       : null,
     caveats: [
-      'This is an unsigned testnet action only; the user-controlled wallet must sign and submit it.',
-      'The preflight checks only the currently displayed top level. It cannot guarantee a fill or inspect the complete executable depth.',
+      `This is an unsigned ${guard.scope.network} action only; the user-controlled wallet must sign and submit it.`,
+      'The preflight scans at most 20 levels from one book snapshot. A passing depth check is not a fill guarantee, and truncated depth is not treated as complete.',
       'The selected-side market quote is venue-implied and is not a true event probability.',
     ],
   };

@@ -18,9 +18,18 @@ const metadata = {
 };
 
 function fetcher(
-  options: { description?: string; yes?: [string, string]; no?: [string, string] } = {}
+  options: {
+    name?: string;
+    description?: string;
+    sideNames?: [string, string];
+    yes?: [string, string];
+    no?: [string, string];
+    urls?: string[];
+    depthLevels?: number;
+  } = {}
 ): typeof fetch {
-  return async (_url, init) => {
+  return async (url, init) => {
+    options.urls?.push(String(url));
     const request = JSON.parse(String(init?.body)) as { type: string; coin?: string };
     if (request.type === 'outcomeMeta') {
       return new Response(
@@ -28,7 +37,9 @@ function fetcher(
           outcomes: [
             {
               ...metadata.outcomes[0],
+              name: options.name ?? metadata.outcomes[0].name,
               description: options.description ?? metadata.outcomes[0].description,
+              sideSpecs: (options.sideNames ?? ['Yes', 'No']).map((name) => ({ name })),
             },
           ],
         }),
@@ -37,11 +48,21 @@ function fetcher(
     }
     const side =
       request.coin === '#70' ? (options.yes ?? ['0.39', '0.41']) : (options.no ?? ['0.57', '0.59']);
+    const depthLevels = options.depthLevels ?? 1;
     return new Response(
       JSON.stringify({
         coin: request.coin,
         time: now,
-        levels: [[{ px: side[0], sz: '20' }], [{ px: side[1], sz: '20' }]],
+        levels: [
+          Array.from({ length: depthLevels }, (_, index) => ({
+            px: (Number(side[0]) - index * 0.001).toFixed(3),
+            sz: '20',
+          })),
+          Array.from({ length: depthLevels }, (_, index) => ({
+            px: (Number(side[1]) + index * 0.001).toFixed(3),
+            sz: '20',
+          })),
+        ],
       }),
       { status: 200 }
     );
@@ -89,6 +110,7 @@ describe('Hyperliquid HIP-4 outcome guard', () => {
   });
 
   it('prepares an exact sell IOC against the selected side bid', async () => {
+    const urls: string[] = [];
     const result = await prepareHyperliquidOutcomeIoc(
       {
         ...orderInput({ limitPrice: '0.39', maxPriceImpactBps: 0 }),
@@ -98,7 +120,7 @@ describe('Hyperliquid HIP-4 outcome guard', () => {
           action: 'sell_yes',
         },
       },
-      { fetcher: fetcher(), now: () => now }
+      { fetcher: fetcher({ urls }), now: () => now }
     );
 
     expect(result.verdict).toBe('READY_TO_SIGN');
@@ -106,6 +128,15 @@ describe('Hyperliquid HIP-4 outcome guard', () => {
       selectedSideQuote: 0.39,
       marketableSide: 'bid',
       limitImpactBps: 0,
+      depthAssessment: {
+        levelsAssessed: 1,
+        availableSize: '20',
+        requestedSize: '1',
+        fullyCoversRequestedSize: true,
+        estimatedVwap: 0.39,
+        estimatedImpactBps: 0,
+      },
+      visibleDepthCoversSize: true,
       fullDepthAssessed: false,
     });
     expect(result.unsignedExchangeEnvelope?.action.orders[0]).toMatchObject({
@@ -114,6 +145,7 @@ describe('Hyperliquid HIP-4 outcome guard', () => {
       p: '0.39',
       s: '1',
     });
+    expect(urls).toHaveLength(3);
   });
 
   it('fails closed when decimal multiplication exceeds the notional cap beyond Number precision', async () => {
@@ -145,5 +177,68 @@ describe('Hyperliquid HIP-4 outcome guard', () => {
         }
       )
     ).rejects.toThrow('repeats class');
+  });
+
+  it('reads a template binaryPrice outcome from the selected mainnet endpoint and retains its TWAP rule', async () => {
+    const urls: string[] = [];
+    const result = await assessHyperliquidOutcomeGuard(
+      { protocolId: 'hyperliquid-hip4-outcomes-mainnet', outcomeId: 7, action: 'buy_yes' },
+      {
+        fetcher: fetcher({
+          name: 'template:binaryPrice',
+          description:
+            'perp:BTC|priceDescription:mark|seconds:3600|threshold:100000|time:20270101-0000',
+          sideNames: ['template:Yes', 'template:No'],
+          urls,
+        }),
+        now: () => now,
+      }
+    );
+
+    expect(result.scope.network).toBe('hyperliquid:mainnet');
+    expect(result.market).toMatchObject({
+      templateClass: 'template:binaryPrice',
+      underlying: 'BTC',
+      expiry: '20270101-0000',
+      targetPrice: 100000,
+      settlementRule: 'perp_seconds_twap_ending_at_time',
+      settlementSeconds: 3600,
+      priceDescription: 'mark',
+      yesAssetId: 100000070,
+      noAssetId: 100000071,
+    });
+    expect(result.verdict).toBe('CAUTION');
+    expect(new Set(urls)).toEqual(new Set(['https://api.hyperliquid.xyz/info']));
+    expect(urls).toHaveLength(3);
+  });
+
+  it('blocks an IOC when the bounded visible levels cannot cover its exact requested size', async () => {
+    const result = await prepareHyperliquidOutcomeIoc(
+      orderInput({ size: '21', maxNotionalUsd: 100, maxPriceImpactBps: 100 }),
+      { fetcher: fetcher(), now: () => now }
+    );
+    expect(result.verdict).toBe('BLOCK');
+    expect(result.displayedBook.depthAssessment).toMatchObject({
+      availableSize: '20',
+      fullyCoversRequestedSize: false,
+    });
+    expect(result.unsignedExchangeEnvelope).toBeNull();
+  });
+
+  it('caps book work at 20 levels and reports that the full API depth was not inspected', async () => {
+    const result = await prepareHyperliquidOutcomeIoc(orderInput(), {
+      fetcher: fetcher({ depthLevels: 21 }),
+      now: () => now,
+    });
+    expect(result.verdict).toBe('READY_TO_SIGN');
+    expect(result.guard.quotes.selectedSideDepth).toMatchObject({
+      asks: expect.arrayContaining([expect.objectContaining({ price: '0.410', size: '20' })]),
+      truncated: { asks: true },
+    });
+    expect(result.guard.quotes.selectedSideDepth?.asks).toHaveLength(20);
+    expect(result.displayedBook).toMatchObject({
+      visibleDepthCoversSize: true,
+      fullDepthAssessed: false,
+    });
   });
 });
