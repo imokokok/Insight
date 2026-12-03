@@ -1,12 +1,12 @@
 /**
  * Fail-closed deploy gate for the production release job.
  *
- * Branch protection already requires `validate`, `smoke`, and `analyze` before a
- * pull request can reach `main`, so the post-merge suite is a canary and does not
- * need to sit in front of the deploy. This step replaces that serial wait with
- * evidence: it proves that the exact commit being released is the merge commit of
- * a pull request with the required check evidence. All checks must be green except
- * for the explicit, manually-dispatched smoke-only case described below.
+ * Branch protection requires `validate`, `smoke`, and `analyze` before a pull
+ * request can reach `main`; the merge train keeps the checked tree current. This
+ * gate verifies that the exact release commit has the same tree as that PR and that
+ * its required checks passed, avoiding a duplicate full Quality Gate after merge.
+ * All checks must be green except for the explicit, manually-dispatched smoke-only
+ * case described below.
  *
  * A check run only counts as evidence when it is attached to the pull request's
  * head commit AND was produced by this repository's own workflow file. An app id
