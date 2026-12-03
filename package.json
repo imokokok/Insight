@@ -18,7 +18,7 @@
     "lint:cycles": "eslint --cache --cache-location .eslintcache.cycles --rule '{\"import/no-cycle\":\"warn\"}' .",
     "lint:fix": "eslint --fix .",
     "format": "prettier --write .",
-    "format:check": "prettier --check .",
+    "format:check": "node --import tsx scripts/check-format.mts",
     "typecheck": "tsc --noEmit",
     "typecheck:fast": "tsgo --noEmit",
     "ci:local": "npm run prevalidate && node verifier/examples/quickstart.mjs --offline && npm run verifier:release:check && npm run validate:ci && npx playwright install chromium && npm run test:e2e -- --project=chromium",

@@ -11,6 +11,7 @@ integrations/*/dist
 
 # ML training venv (local only; GitHub Actions installs fresh)
 ml/.venv/
+/.ml-training-data/
 .yarn/*
 !.yarn/patches
 !.yarn/plugins
