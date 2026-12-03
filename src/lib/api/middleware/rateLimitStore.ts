@@ -91,9 +91,9 @@ class MemoryRateLimitStore implements RateLimitStore {
 }
 
 class SupabaseRateLimitStore implements RateLimitStore {
-  // Keep the upstream call bounded. A local fallback would enforce separate
-  // limits on each serverless instance and let callers multiply the allowance.
-  private readonly SUPABASE_RPC_TIMEOUT_MS = 2_000;
+  // Allow short PostgREST latency spikes while keeping the upstream call bounded.
+  // A local fallback would enforce separate per-instance limits.
+  private readonly SUPABASE_RPC_TIMEOUT_MS = 4_000;
 
   async increment(key: string, windowMs: number): Promise<RateLimitResult> {
     try {
