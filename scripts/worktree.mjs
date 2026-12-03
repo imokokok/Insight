@@ -1620,7 +1620,7 @@ async function shipWorktree() {
         ? []
         : await withLock('ship-gate', async () => {
             const found = detectMergeHazards(worktreePath, branch, slug);
-            if (found.length === 0) enableAutoMerge(pr);
+            if (found.length === 0) enableAutoMerge(pr, worktreePath, base);
             return found;
           });
 
@@ -1968,9 +1968,23 @@ function rangesOverlap(left, right) {
   return Math.max(left.start, right.start) <= Math.min(left.end, right.end);
 }
 
-function enableAutoMerge(pr) {
+function enableAutoMerge(pr, worktreePath, base) {
   if (pr.state === 'MERGED' || pr.state === 'CLOSED') return;
   const options = { encoding: 'utf8', cwd: primaryWorktree().path };
+  const hasMergeCommits = Boolean(
+    git(['-C', worktreePath, 'rev-list', '--merges', `${base}..HEAD`]).trim()
+  );
+  if (hasMergeCommits) {
+    console.warn(
+      `worktree: PR #${pr.number} contains merge commits; enabling squash auto-merge to preserve linear history`
+    );
+    const output = ghExecFileSync(
+      ['pr', 'merge', String(pr.number), '--squash', '--auto'],
+      options
+    );
+    if (output) process.stdout.write(output);
+    return;
+  }
   try {
     const output = ghExecFileSync(
       ['pr', 'merge', String(pr.number), '--rebase', '--auto'],
