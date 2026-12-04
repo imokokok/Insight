@@ -188,18 +188,28 @@ describe('static discovery surfaces', () => {
     });
   });
 
-  it('agent card carries the 20 names, sunset, verdicts and REST-only $0.02 label', () => {
+  it('agent card carries current catalog names and omits standalone Oracle Watch', () => {
     const raw = readPublicFile('public/.well-known/agent-card.json');
     expect(raw).not.toMatch(/\bWARN\b/);
     expect(raw).toContain(SUNSET);
     for (const name of ALL_NAMES) {
       expect(raw).toContain(name);
     }
+    expect(raw).not.toMatch(/oracle[_-]watch/i);
 
     const card = JSON.parse(raw) as {
       description: string;
       skills: Array<{ description: string; id: string }>;
     };
+    expect(card.skills.some((skill) => skill.id === 'oracle_watch_window')).toBe(false);
+    const positionLifecycle = card.skills.find((skill) => skill.id === 'position_lifecycle_bundle');
+    expect(positionLifecycle?.description).toContain('continuous halt/proceed signal monitoring');
+    expect(positionLifecycle?.description).not.toContain('Oracle Watch');
+    const erc8004 = JSON.parse(readPublicFile('public/.well-known/agent8004.json')) as {
+      description: string;
+    };
+    expect(erc8004.description).not.toMatch(/oracle[_ -]watch/i);
+    expect(erc8004.description).toContain('Position Lifecycle evidence bundles');
     expect(card.description).toContain('PASS/CAUTION/DANGER/BLOCK');
     const preTrade = card.skills.find((skill) => skill.id === 'pre_trade_safety_check');
     expect(preTrade?.description).toContain('PASS/CAUTION/DANGER/BLOCK');
