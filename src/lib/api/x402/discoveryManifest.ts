@@ -79,6 +79,12 @@ export type X402DiscoveryManifest = Omit<TemplateManifest, 'resources'> & {
 
 const manifestTemplate = template as TemplateManifest;
 
+const X402_MANIFEST_UPDATED = '2026-12-04';
+const X402_PRODUCT_DESCRIPTION =
+  'Insight Pre-Trade Decision Intelligence is one x402 marketplace product, published as one marketplace resource through a unified MCP service that combines oracle evidence, risk analysis, and scenario-specific rules into explainable pre-trade decisions. Paid calls are dynamically priced by tool, operation, and billable inputs; the live HTTP 402 requirement is authoritative for each call. Optional signed assessment records are available. Advisory only (insightDoesNotEnforce: true): Insight never signs, broadcasts, or enforces actions.';
+const X402_MCP_RESOURCE_DESCRIPTION =
+  'The single listing is served via MCP streamable HTTP at POST /api/mcp. Free protocol discovery provides one catalog for oracle evidence, risk analysis, pre-trade decisions, proofs, and position lifecycle. Canonical tools: trade_guard, trade_proof, and position_lifecycle; 13 deprecated aliases remain callable until 2027-01-06. trade_guard check_safety returns PASS, CAUTION, DANGER, or BLOCK with reasons. The accepts amount is the representative flagship check_safety shelf quote. Paid tools/call quotes are dynamic by tool, operation, and billable inputs; the live HTTP 402 requirement is authoritative for each call. Configured EVM and Solana rails appear in accepts. Eligible HyperCore payments are request-bound and declared in dynamicPaymentOptions. Existing direct REST routes remain available with route-specific payment scopes and pricing, but are not separate marketplace listings. Advisory only: Insight never signs, broadcasts, or enforces actions.';
+
 function pathFromUrl(url: string): string {
   return new URL(url).pathname;
 }
@@ -189,7 +195,11 @@ export function buildX402DiscoveryManifest(
       .filter((option) => !supportedNetworks || supportedNetworks.has(option.network))
       .map((option) => toAcceptance(option, scoped));
     if (accepts.length === 0) continue;
-    resources.push({ ...resource, accepts });
+    resources.push({
+      ...resource,
+      ...(path === X402_MCP_ROUTE ? { description: X402_MCP_RESOURCE_DESCRIPTION } : {}),
+      accepts,
+    });
 
     const hypercore = path === X402_MCP_ROUTE ? cfg.hypercore : scoped.hypercore;
     if (hypercore) {
@@ -207,12 +217,10 @@ export function buildX402DiscoveryManifest(
 
   return {
     ...manifestTemplate,
-    // Keep the product positioning and advisory boundary in the template.
-    // The manifest publishes one MCP product; its shelf amount is a reference
-    // quote, while each paid tools/call receives its own live dynamic amount.
-    description: `${manifestTemplate.description} The manifest contains one marketplace resource. Its accepts amount is the representative flagship quote; each tools/call is priced from its tool, operation, and billable inputs, and the live HTTP 402 requirement is authoritative. When configured, request-bound HyperCore payment is declared for eligible calls. Existing direct REST routes remain callable but are not listed as separate products.`,
+    description: X402_PRODUCT_DESCRIPTION,
     dynamicPaymentOptions,
     requestBoundResources,
     resources,
+    updated: X402_MANIFEST_UPDATED,
   };
 }
