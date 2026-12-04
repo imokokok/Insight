@@ -12,10 +12,15 @@
 
 - One task = one unique branch and worktree. Declare paths with `npm run wt -- create <slug> --type <type> --paths "..." --goal "..."`; if a claim is refused, coordinate instead of overriding it.
 - Keep the primary checkout untouched for task work. Never run shared-state commands there (`git checkout`, `git stash`, `git reset --hard`, `git clean`, `git add`, `git gc`, or `git repack`); do not move or discard another session's branch or changes.
+- Exactly one agent/session is the write owner of a worktree at a time. Other agents on that task may review or research read-only. If multiple agents need to write, give each a separate task branch and worktree with declared, non-overlapping paths; never share a writable checkout or Git index.
+- Parallelize only tasks with independently mergeable scopes. Give one owner any shared files, especially dependency manifests and lockfiles, migrations, cron bundles, and release/deployment configuration. Keep concurrency within integration and review capacity; do not add agents only to increase the count.
 - Before changing a dependency manifest or lockfile, run `npm run wt -- deps <slug> --isolate`. Never install through shared or symlinked dependencies. Dependency manifests, cron bundles, and migrations are serial claim categories.
 - Use the allocated ports and `npm run wt:dev` / `npm run wt:e2e` wrappers. Use `handoff` before a long pause and `resume` when taking over.
 - After confirming the change is merged on the target remote, check whether `ship` already removed this worktree. If it remains, confirm there are no uncommitted changes or handoff material to retain, then run `npm run wt -- remove <slug> --delete-branch` to release the task claim and remove its worktree and local branch. Never clean another task's worktree.
 - `ship` is the only commit, push, PR, and auto-merge path; use it only after explicit release authorization.
+- Before a manual rebase, reset, branch replacement/deletion, force push, or forced worktree removal, record the old `HEAD`, preserve dirty files, and create and verify a durable recovery ref such as `codex/rescue-<slug>-<date>`. A reflog-only commit is at risk and is not a backup. Prefer the managed `ship`/`finish` flow over manual branch surgery.
+- Remove a worktree or branch only after confirming it is clean and its unique commits are merged into the intended base or protected by a durable recovery ref. Do not force-remove unreviewed work.
+- If GitHub/remote PR, CI, or merge state cannot be read, treat it as unknown; do not infer absence from a blank status or network error, and defer cleanup or branch replacement until verified.
 
 ## Protected PRs and parallel merging
 
