@@ -1,7 +1,7 @@
 {
   "protocolVersion": "0.2.9",
   "name": "Insight",
-  "description": "Decision-input integrity for onchain AI agents: is the price or action trustworthy before it is signed? Oracle-manipulation-aware PASS/CAUTION/DANGER/BLOCK verdicts, pre-signing guard families (lending, swaps, perps, prediction) across Base, BNB Chain, multichain EVM, Solana, and Hyperliquid, 24h Oracle Watch windows and Position Lifecycle bundles, with verifiable EIP-712 attestations. Every guard verdict is enforced against a reviewed-profile registry with evidence-graded fail-closed semantics: a venue whose activity premise fails first-hand on-chain verification (for example a frozen AMM) is marked STALE and hard-BLOCKs by default. The MCP catalog exposes 20 discoverable names: the product tools trade_guard, trade_proof, oracle_watch_window and position_lifecycle, plus 16 deprecated alias spellings (get_oracle_price, get_price_analytics, get_oracle_health, search_oracle_registry, get_market_quote, check_trade_safety, begin_trade_evidence, prepare_swap, prepare_perp_order, issue_execution_receipt, verify_evidence, oracle_watch, oracle_watch_window_begin, oracle_watch_window_control, position_lifecycle_begin, position_lifecycle_step) callable at the same price until 2027-01-06. MCP prices are $0.040 for trade_guard and trade_proof, $0.500 for oracle_watch_window and $0.550 for position_lifecycle; the $0.02 C3 price belongs to the REST /api/v1/safety/pre-trade route, not to MCP trade_guard's safety ops. Pay-per-call in USDC via x402 v2 or MPP; enabled rails are deployment-specific and advertised in the live 402 challenge; settlement happens only after the check succeeds. Endpoint is MCP over Streamable HTTP.",
+  "description": "Decision-input integrity for onchain AI agents: is the price or action trustworthy before it is signed? Oracle-manipulation-aware PASS/CAUTION/DANGER/BLOCK verdicts, pre-signing guard families (lending, swaps, perps, prediction) across Base, BNB Chain, multichain EVM, Solana, and Hyperliquid, and Position Lifecycle evidence bundles, with verifiable EIP-712 attestations. Every guard verdict is enforced against a reviewed-profile registry with evidence-graded fail-closed semantics: a venue whose activity premise fails first-hand on-chain verification (for example a frozen AMM) is marked STALE and hard-BLOCKs by default. The MCP catalog exposes three product tools: trade_guard, trade_proof, and position_lifecycle, plus 13 deprecated alias spellings (get_oracle_price, get_price_analytics, get_oracle_health, search_oracle_registry, get_market_quote, check_trade_safety, begin_trade_evidence, prepare_swap, prepare_perp_order, issue_execution_receipt, verify_evidence, position_lifecycle_begin, position_lifecycle_step) callable until 2027-01-06. Per-operation MCP pricing and enabled settlement rails are advertised in the live 402 challenge. Pay-per-call via x402 v2 or MPP; settlement happens only after the check succeeds. Endpoint is MCP over Streamable HTTP.",
   "url": "https://www.oracleinsight.xyz/api/mcp",
   "provider": {
     "organization": "Insight",
@@ -135,19 +135,9 @@
       ]
     },
     {
-      "id": "oracle_watch_window",
-      "name": "Oracle Watch Monitored Window (24h)",
-      "description": "One $0.50 settlement pre-pays 24 hours of continuous Oracle Watch halt/proceed signal coverage for one (symbol, chain) position. The purchase returns a one-time window token; in-window signal polls are token-authenticated and never charged per call. Assessment and evidence only — no custody, no execution authority.",
-      "tags": ["oracle", "monitoring", "position", "recurring", "agent-safety"],
-      "examples": [
-        "Watch my ETH position on Base for 24 hours and tell my agent when to halt",
-        "Buy a monitored window so my agent gets halt/proceed signals without per-call charges"
-      ]
-    },
-    {
       "id": "position_lifecycle_bundle",
       "name": "Position Lifecycle Bundle (24h)",
-      "description": "One $0.55 settlement pre-pays a full monitored lifecycle for one (symbol, chain) position: an embedded 24h Oracle Watch window (48 free signal polls), 4 bundled guard assessments across any position-guard family, and 1 attested execution receipt. Bundled calls are token-authenticated and never charged per call. Assessment and evidence only — no custody, no execution authority.",
+      "description": "A position-scoped 24h lifecycle covers continuous halt/proceed signal monitoring, guard assessments, execution-receipt evidence, and close. Begin returns a one-time lifecycle token and expiry; subsequent calls are bound to that position. The live 402 challenge advertises the current charge. Assessment and evidence only — no custody, no execution authority.",
       "tags": ["oracle", "monitoring", "lifecycle", "bundle", "recurring", "agent-safety"],
       "examples": [
         "Cover my new BTC perp position for 24 hours: monitoring, four guard checks, and a signed execution receipt",
