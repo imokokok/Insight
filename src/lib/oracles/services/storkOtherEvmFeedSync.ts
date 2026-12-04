@@ -87,7 +87,7 @@ async function retireRemovedFeeds(chain: Blockchain, catalogSymbols: readonly st
   return deactivated;
 }
 
-/** Seeds Stork's reviewed non-Monad EVM feeds only after a fresh contract read. */
+/** Seeds Stork's reviewed EVM feeds only after a fresh contract read. */
 export async function seedStorkOtherEvmPushedFeeds(): Promise<StorkOtherEvmSyncResult> {
   const result: StorkOtherEvmSyncResult = {
     provider: 'stork',

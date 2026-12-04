@@ -16,7 +16,6 @@ import {
   CHAINLINK_SOLANA_RDD_URL,
   CHAINLINK_SOLANA_STORE_PROGRAM_ID,
 } from '../constants/chainlinkSolana';
-import { CHRONICLE_MONAD_CHAIN_ID, CHRONICLE_MONAD_PRICE_FEEDS } from '../constants/chronicleMonad';
 import { DIA_ASSET_MAPPING, type DIAAssetConfig } from '../constants/diaConstants';
 import { FLARE_SYMBOL_TO_FEED_ID } from '../constants/flareConstants';
 import {
@@ -25,31 +24,14 @@ import {
   PYTH_HYPEREVM_SPONSORED_FEEDS,
 } from '../constants/pythHyperEvm';
 import {
-  PYTH_MONAD_CHAIN_ID,
-  PYTH_MONAD_CORE_ADDRESS,
-  PYTH_MONAD_SPONSORED_FEEDS,
-} from '../constants/pythMonad';
-import {
   PYTH_SOLANA_CHAIN_ID,
   PYTH_SOLANA_PRICE_UPDATE_OWNER_PROGRAM_ID,
   PYTH_SOLANA_PUSH_ORACLE_PROGRAM_ID,
   PYTH_SOLANA_SPONSORED_FEEDS,
 } from '../constants/pythSolana';
-import { REDSTONE_MONAD_CHAIN_ID, REDSTONE_MONAD_PRICE_FEEDS } from '../constants/redstoneMonad';
 import { REFLECTOR_ASSET_CONTRACT_MAP } from '../constants/reflectorConstants';
-import {
-  STORK_MONAD_CHAIN_ID,
-  STORK_MONAD_CONTRACT_ADDRESS,
-  STORK_MONAD_PUSHED_FEEDS,
-  STRICT_QUORUM_PROMOTION_CANDIDATES,
-} from '../constants/storkMonad';
 import { getAssetClass, redstoneSymbols } from '../constants/supportedSymbols';
 import { SUPRA_PAIR_INDEX_MAP } from '../constants/supraConstants';
-import {
-  SUPRA_MONAD_CHAIN_ID,
-  SUPRA_MONAD_PUSHED_FEEDS,
-  SUPRA_MONAD_SVALUE_FEED_ADDRESS,
-} from '../constants/supraMonad';
 import { TWAP_POOL_ADDRESSES, TWAP_TOKEN_ADDRESSES } from '../constants/twapConstants';
 
 import {
@@ -58,14 +40,10 @@ import {
   type ChainlinkPriceFeed,
 } from './chainlinkDataSources';
 import { chainlinkSolanaOnChainService } from './chainlinkSolanaOnChainService';
-import { chronicleMonadOnChainService } from './chronicleMonadOnChainService';
 import { feedRegistryService } from './feedRegistryService';
 import { pythHyperEvmOnChainService } from './pythHyperEvmOnChainService';
-import { pythMonadOnChainService } from './pythMonadOnChainService';
 import { pythSolanaOnChainService } from './pythSolanaOnChainService';
-import { redStoneMonadOnChainService } from './redstoneMonadOnChainService';
-import { storkMonadOnChainService } from './storkMonadOnChainService';
-import { supraMonadOnChainService } from './supraMonadOnChainService';
+import { seedStorkOtherEvmPushedFeeds } from './storkOtherEvmFeedSync';
 import { WINKLINK_PRICE_FEEDS } from './winklinkRealDataService';
 
 const logger = createLogger('FeedSyncService');
@@ -107,16 +85,12 @@ async function upsertFeeds(feeds: OracleFeedInsert[]): Promise<number> {
  * and feeds from other seed paths out of scope.
  */
 async function deactivateRetiredCuratedFeeds(args: {
-  provider: 'chainlink' | 'pyth' | 'stork' | 'chronicle' | 'redstone' | 'supra';
+  provider: 'chainlink' | 'pyth' | 'stork' | 'redstone' | 'supra';
   source:
     | 'chainlink-solana-rdd'
-    | 'pyth-monad-sponsored-registry'
     | 'pyth-solana-sponsored-registry'
-    | 'pyth-hyperevm-sponsored-registry'
-    | 'stork-monad-pushed-registry'
-    | 'chronicle-monad-price-feed-registry'
-    | 'redstone-monad-price-feed-registry'
-    | 'supra-monad-dora-push-registry';
+    | 'pyth-hyperevm-sponsored-registry';
+
   chainId: number;
   catalogSymbols: readonly string[];
 }): Promise<number> {
@@ -179,7 +153,6 @@ const SEED_PROVIDER_ORDER = [
   'chainlink',
   'pyth',
   'stork',
-  'chronicle',
   'supra',
   'dia',
   'redstone',
@@ -433,64 +406,7 @@ class FeedSyncService {
     return result;
   }
 
-  // ─── Pyth Core / Monad ───────────────────────────────────────────
-
-  /**
-   * Seed the exact sponsored Monad registry. This is a committed, reviewed
-   * catalog: it never calls Hermes and never tries to infer Pyth IDs from a
-   * symbol. Runtime reads still enforce Pyth publish-time and confidence gates
-   * before a value can be used.
-   */
-  async seedPythMonadSponsoredFeeds(): Promise<SyncResult> {
-    const result: SyncResult = {
-      provider: 'pyth',
-      discovered: PYTH_MONAD_SPONSORED_FEEDS.length,
-      upserted: 0,
-      deactivated: 0,
-      errors: 0,
-    };
-    // The public registry describes sponsored targets, not an uptime promise.
-    // Read every entry from Pyth Core before activation: a listed but stale or
-    // reverted feed must remain out of the active registry and therefore out
-    // of Insight's USD consensus / decision evidence.
-    const readings = await pythMonadOnChainService.getPrices(PYTH_MONAD_SPONSORED_FEEDS);
-    const usableIds = new Set(readings.map((reading) => reading.feedId.slice(2)));
-    const usableFeeds = PYTH_MONAD_SPONSORED_FEEDS.filter((feed) => usableIds.has(feed.id));
-    result.errors = result.discovered - usableFeeds.length;
-
-    const feeds: OracleFeedInsert[] = usableFeeds.map((feed) => ({
-      provider: 'pyth',
-      symbol: feed.alias,
-      chain_id: PYTH_MONAD_CHAIN_ID,
-      // Pyth Core stores every feed under one contract; the feed ID lives in
-      // metadata and is supplied to getPriceUnsafe(bytes32).
-      address: PYTH_MONAD_CORE_ADDRESS,
-      name: `Pyth ${feed.alias}`,
-      // Pyth's exponent is dynamic and returned with every value. Eight is a
-      // display default only; consumers must use the fetched exponent.
-      decimals: 8,
-      category: this.inferCategory(feed.alias.split('/')[0]),
-      is_active: true,
-      source: 'pyth-monad-sponsored-registry',
-      metadata: {
-        feedId: `0x${feed.id}`,
-        pythContract: PYTH_MONAD_CORE_ADDRESS,
-        chainId: PYTH_MONAD_CHAIN_ID,
-        timeDifferenceSeconds: feed.timeDifferenceSeconds,
-        priceDeviationPercent: feed.priceDeviationPercent,
-        quoteType: feed.alias.endsWith('.RR') ? 'reference-rate' : 'price',
-        freshnessPolicy: 'publish_time <= 2 * sponsored_time_difference',
-      },
-    }));
-    result.upserted = await upsertFeeds(feeds);
-    result.deactivated = await deactivateRetiredCuratedFeeds({
-      provider: 'pyth',
-      source: 'pyth-monad-sponsored-registry',
-      chainId: PYTH_MONAD_CHAIN_ID,
-      catalogSymbols: PYTH_MONAD_SPONSORED_FEEDS.map((feed) => feed.alias),
-    });
-    return result;
-  }
+  // ─── Pyth Core ───────────────────────────────────────────────────
 
   /**
    * Seed all Pyth-sponsored Solana shard-0 feeds after directly validating
@@ -615,189 +531,19 @@ class FeedSyncService {
     return result;
   }
 
-  /** Seed the reviewed Monad, Solana and HyperEVM Pyth directories. */
+  /** Seed the reviewed Solana and HyperEVM Pyth directories. */
   async seedPythSponsoredFeeds(): Promise<SyncResult> {
-    const [monad, solana, hyperevm] = await Promise.all([
-      this.seedPythMonadSponsoredFeeds(),
+    const [solana, hyperevm] = await Promise.all([
       this.seedPythSolanaSponsoredFeeds(),
       this.seedPythHyperEvmSponsoredFeeds(),
     ]);
     return {
       provider: 'pyth',
-      discovered: monad.discovered + solana.discovered + hyperevm.discovered,
-      upserted: monad.upserted + solana.upserted + hyperevm.upserted,
-      deactivated: monad.deactivated + solana.deactivated + hyperevm.deactivated,
-      errors: monad.errors + solana.errors + hyperevm.errors,
+      discovered: solana.discovered + hyperevm.discovered,
+      upserted: solana.upserted + hyperevm.upserted,
+      deactivated: solana.deactivated + hyperevm.deactivated,
+      errors: solana.errors + hyperevm.errors,
     };
-  }
-
-  // ─── Stork pushed feeds / Monad ───────────────────────────────────
-
-  /**
-   * Seed Stork's complete reviewed Monad pushed-feed set. Each row is activated
-   * only when `getTemporalNumericValueV1` returns a current, correctly-scaled
-   * observation; an advertised asset alone is never enough.
-   */
-  async seedStorkMonadPushedFeeds(): Promise<SyncResult> {
-    const result: SyncResult = {
-      provider: 'stork',
-      discovered: STORK_MONAD_PUSHED_FEEDS.length,
-      upserted: 0,
-      deactivated: 0,
-      errors: 0,
-    };
-
-    const readings = await storkMonadOnChainService.getPrices(STORK_MONAD_PUSHED_FEEDS);
-    const usableIds = new Set(readings.map((reading) => reading.encodedAssetId.toLowerCase()));
-    const usableFeeds = STORK_MONAD_PUSHED_FEEDS.filter((feed) =>
-      usableIds.has(feed.encodedAssetId.toLowerCase())
-    );
-    result.errors = result.discovered - usableFeeds.length;
-
-    const feeds: OracleFeedInsert[] = usableFeeds.map((feed) => ({
-      provider: 'stork',
-      symbol: feed.alias,
-      chain_id: STORK_MONAD_CHAIN_ID,
-      address: STORK_MONAD_CONTRACT_ADDRESS,
-      name: `Stork ${feed.alias}`,
-      decimals: 18,
-      category: this.inferCategory(feed.alias.split('/')[0]),
-      is_active: true,
-      source: 'stork-monad-pushed-registry',
-      metadata: {
-        assetId: feed.assetId,
-        encodedAssetId: feed.encodedAssetId,
-        storkContract: STORK_MONAD_CONTRACT_ADDRESS,
-        chainId: STORK_MONAD_CHAIN_ID,
-        maxStalenessSeconds: feed.maxStalenessSeconds,
-        priceDeviationPercent: feed.priceDeviationPercent,
-        quoteType: feed.alias.endsWith('.RR') ? 'reference-rate' : 'price',
-        freshnessPolicy: 'getTemporalNumericValueV1 safe read and timestamp <= maxStalenessSeconds',
-        quorumStatus: STRICT_QUORUM_PROMOTION_CANDIDATES.has(feed.alias)
-          ? 'strict-quorum-risk-accepted'
-          : 'shadow-only-pending-source-overlap-review',
-      },
-    }));
-    result.upserted = await upsertFeeds(feeds);
-    result.deactivated = await deactivateRetiredCuratedFeeds({
-      provider: 'stork',
-      source: 'stork-monad-pushed-registry',
-      chainId: STORK_MONAD_CHAIN_ID,
-      catalogSymbols: STORK_MONAD_PUSHED_FEEDS.map((feed) => feed.alias),
-    });
-    return result;
-  }
-
-  // ─── Chronicle push feeds / Monad ─────────────────────────────────
-
-  /**
-   * Seed only Chronicle contracts which were reviewed as directly readable
-   * direct-USD feeds. Each is read through `readWithAge()` before activation;
-   * a catalog listing alone is not enough to admit it into price evidence.
-   */
-  async seedChronicleMonadPriceFeeds(): Promise<SyncResult> {
-    const result: SyncResult = {
-      provider: 'chronicle',
-      discovered: CHRONICLE_MONAD_PRICE_FEEDS.length,
-      upserted: 0,
-      deactivated: 0,
-      errors: 0,
-    };
-
-    const readings = await chronicleMonadOnChainService.getPrices(CHRONICLE_MONAD_PRICE_FEEDS);
-    const usableAddresses = new Set(readings.map((reading) => reading.feedAddress.toLowerCase()));
-    const usableFeeds = CHRONICLE_MONAD_PRICE_FEEDS.filter((feed) =>
-      usableAddresses.has(feed.address.toLowerCase())
-    );
-    result.errors = result.discovered - usableFeeds.length;
-
-    result.upserted = await upsertFeeds(
-      usableFeeds.map((feed) => ({
-        provider: 'chronicle',
-        symbol: feed.alias,
-        chain_id: CHRONICLE_MONAD_CHAIN_ID,
-        address: feed.address,
-        name: `Chronicle ${feed.feedName}`,
-        decimals: 18,
-        category: this.inferCategory(feed.alias.split('/')[0]),
-        is_active: true,
-        source: 'chronicle-monad-price-feed-registry',
-        metadata: {
-          feedName: feed.feedName,
-          priceFeedAddress: feed.address,
-          chainId: CHRONICLE_MONAD_CHAIN_ID,
-          maxStalenessSeconds: feed.maxStalenessSeconds,
-          priceDeviationPercent: feed.priceDeviationPercent,
-          quoteType: 'price',
-          freshnessPolicy: 'readWithAge source timestamp <= maxStalenessSeconds',
-          quorumStatus: 'shadow-only-pending-source-overlap-review',
-          registrySource: 'monad-crypto/protocols/mainnet/chronicle.jsonc',
-        },
-      }))
-    );
-    result.deactivated = await deactivateRetiredCuratedFeeds({
-      provider: 'chronicle',
-      source: 'chronicle-monad-price-feed-registry',
-      chainId: CHRONICLE_MONAD_CHAIN_ID,
-      catalogSymbols: CHRONICLE_MONAD_PRICE_FEEDS.map((feed) => feed.alias),
-    });
-    return result;
-  }
-
-  // ─── RedStone price feeds / Monad ─────────────────────────────────
-
-  /**
-   * Seed only direct USD feeds. The public deployment registry also includes
-   * fundamental exchange-rate feeds, which must not be misclassified as USD.
-   */
-  async seedRedStoneMonadPriceFeeds(): Promise<SyncResult> {
-    const result: SyncResult = {
-      provider: 'redstone',
-      discovered: REDSTONE_MONAD_PRICE_FEEDS.length,
-      upserted: 0,
-      deactivated: 0,
-      errors: 0,
-    };
-
-    const readings = await redStoneMonadOnChainService.getPrices(REDSTONE_MONAD_PRICE_FEEDS);
-    const usableAddresses = new Set(readings.map((reading) => reading.feedAddress.toLowerCase()));
-    const usableFeeds = REDSTONE_MONAD_PRICE_FEEDS.filter((feed) =>
-      usableAddresses.has(feed.address.toLowerCase())
-    );
-    result.errors = result.discovered - usableFeeds.length;
-
-    result.upserted = await upsertFeeds(
-      usableFeeds.map((feed) => ({
-        provider: 'redstone',
-        symbol: feed.alias,
-        chain_id: REDSTONE_MONAD_CHAIN_ID,
-        address: feed.address,
-        name: `RedStone ${feed.feedName}`,
-        // Runtime reads decimals() rather than trusting this display default.
-        decimals: 8,
-        category: this.inferCategory(feed.alias.split('/')[0]),
-        is_active: true,
-        source: 'redstone-monad-price-feed-registry',
-        metadata: {
-          feedName: feed.feedName,
-          priceFeedAddress: feed.address,
-          chainId: REDSTONE_MONAD_CHAIN_ID,
-          maxStalenessSeconds: feed.maxStalenessSeconds,
-          priceDeviationPercent: feed.priceDeviationPercent,
-          quoteType: 'price',
-          freshnessPolicy: 'latestRoundData updatedAt <= maxStalenessSeconds',
-          quorumStatus: 'shadow-only-pending-source-overlap-review',
-          registrySource: 'monad-crypto/protocols/mainnet/redstone.jsonc',
-        },
-      }))
-    );
-    result.deactivated = await deactivateRetiredCuratedFeeds({
-      provider: 'redstone',
-      source: 'redstone-monad-price-feed-registry',
-      chainId: REDSTONE_MONAD_CHAIN_ID,
-      catalogSymbols: REDSTONE_MONAD_PRICE_FEEDS.map((feed) => feed.alias),
-    });
-    return result;
   }
 
   // ─── Supra ────────────────────────────────────────────────────────
@@ -832,74 +578,8 @@ class FeedSyncService {
     return result;
   }
 
-  /**
-   * Seed Monad's reviewed Supra DORA Push registry. Source-native pair
-   * denominations stay intact: USDT/USDC observations and reference rates are
-   * not relabelled as USD prices. A row is activated only when `getSvalue()`
-   * passes the direct, millisecond-aware freshness gate.
-   */
-  async seedSupraMonadPushedFeeds(): Promise<SyncResult> {
-    const result: SyncResult = {
-      provider: 'supra',
-      discovered: SUPRA_MONAD_PUSHED_FEEDS.length,
-      upserted: 0,
-      deactivated: 0,
-      errors: 0,
-    };
-    const readings = await supraMonadOnChainService.getPrices(SUPRA_MONAD_PUSHED_FEEDS);
-    const readingsByPairIndex = new Map(readings.map((reading) => [reading.pairIndex, reading]));
-    const usableFeeds = SUPRA_MONAD_PUSHED_FEEDS.flatMap((feed) => {
-      const reading = readingsByPairIndex.get(feed.pairIndex);
-      return reading ? [{ feed, reading }] : [];
-    });
-    result.errors = result.discovered - usableFeeds.length;
-
-    const feeds: OracleFeedInsert[] = usableFeeds.map(({ feed, reading }) => ({
-      provider: 'supra',
-      symbol: feed.alias,
-      chain_id: SUPRA_MONAD_CHAIN_ID,
-      address: SUPRA_MONAD_SVALUE_FEED_ADDRESS,
-      name: `Supra DORA Push ${feed.alias}`,
-      // Persist the scale returned by this verified getSvalue() read. Pair
-      // indices do not imply a fixed decimal exponent.
-      decimals: reading.decimals,
-      category: this.inferCategory(feed.alias.split('/')[0]),
-      is_active: true,
-      source: 'supra-monad-dora-push-registry',
-      metadata: {
-        pairIndex: feed.pairIndex,
-        supraContract: SUPRA_MONAD_SVALUE_FEED_ADDRESS,
-        chainId: SUPRA_MONAD_CHAIN_ID,
-        sourcePair: feed.alias,
-        quoteAsset: feed.quoteAsset,
-        quality: feed.quality,
-        quoteType: feed.quoteType,
-        maxStalenessSeconds: feed.maxStalenessSeconds,
-        freshnessPolicy: 'getSvalue(uint256) millisecond timestamp <= maxStalenessSeconds',
-        quorumStatus: 'shadow-only-pending-source-overlap-review',
-        registrySource: 'monad-crypto/protocols/mainnet/supra_oracles.jsonc',
-      },
-    }));
-    result.upserted = await upsertFeeds(feeds);
-    result.deactivated = await deactivateRetiredCuratedFeeds({
-      provider: 'supra',
-      source: 'supra-monad-dora-push-registry',
-      chainId: SUPRA_MONAD_CHAIN_ID,
-      catalogSymbols: SUPRA_MONAD_PUSHED_FEEDS.map((feed) => feed.alias),
-    });
-    return result;
-  }
-
   async seedSupraFeeds(): Promise<SyncResult> {
-    const existing = await this.seedSupraFeedsFromHardcoded();
-    const monad = await this.seedSupraMonadPushedFeeds();
-    return {
-      provider: 'supra',
-      discovered: existing.discovered + monad.discovered,
-      upserted: existing.upserted + monad.upserted,
-      deactivated: existing.deactivated + monad.deactivated,
-      errors: existing.errors + monad.errors,
-    };
+    return this.seedSupraFeedsFromHardcoded();
   }
 
   // ─── DIA ──────────────────────────────────────────────────────────
@@ -965,11 +645,6 @@ class FeedSyncService {
     }
 
     result.upserted = await upsertFeeds(feeds);
-    const monad = await this.seedRedStoneMonadPriceFeeds();
-    result.discovered += monad.discovered;
-    result.upserted += monad.upserted;
-    result.deactivated += monad.deactivated;
-    result.errors += monad.errors;
     return result;
   }
 
@@ -1292,9 +967,7 @@ class FeedSyncService {
       case 'pyth':
         return this.seedPythSponsoredFeeds();
       case 'stork':
-        return this.seedStorkMonadPushedFeeds();
-      case 'chronicle':
-        return this.seedChronicleMonadPriceFeeds();
+        return seedStorkOtherEvmPushedFeeds();
       case 'supra':
         return this.seedSupraFeeds();
       case 'dia':

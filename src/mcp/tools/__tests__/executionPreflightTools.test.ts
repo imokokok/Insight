@@ -13,9 +13,9 @@ const mockedAssess = assessExecutionPreflight as jest.MockedFunction<
 >;
 
 const args = {
-  asset: 'MON',
+  asset: 'ETH',
   destinationAsset: 'USDC',
-  chainId: 143,
+  chainId: 8453,
   action: 'swap' as const,
   tradeAmountUsd: 1_000,
 };
@@ -38,9 +38,9 @@ describe('execution_preflight MCP tool', () => {
       verdict: 'caution',
       recommendation: 'review_before_execution',
       action: 'swap',
-      asset: 'MON',
+      asset: 'ETH',
       destinationAsset: 'USDC',
-      chain: { id: 143, name: 'monad', profile: 'monad_pyth' },
+      chain: { id: 8453, name: 'Base', profile: 'base' },
       gates: {
         oracleSafety: {
           status: 'passed',
@@ -50,13 +50,6 @@ describe('execution_preflight MCP tool', () => {
           staleDataRisk: false,
         },
         venueQuote: { status: 'not_assessed', requested: false, eligibleToProceed: null },
-        nativeOracle: {
-          provider: 'pyth',
-          status: 'passed',
-          source: 'Pyth Core Monad:MON/USD',
-          dataAgeSeconds: 10,
-          onChainVerified: true,
-        },
       },
       reasons: ['Oracle inputs passed, but no verified venue quote was supplied for this action.'],
       requiredBeforeAllow: ['Supply a fresh venue quote.'],
@@ -67,8 +60,7 @@ describe('execution_preflight MCP tool', () => {
     const output = await executionPreflightTool.handler(args);
 
     expect(output).toContain('Decision: **CAUTION**');
-    expect(output).toContain('Chain profile: monad_pyth');
-    expect(output).toContain('Native oracle: PASSED (pyth; age 10s; on-chain verified=true)');
+    expect(output).toContain('Chain profile: base (Base)');
     expect(output).toContain('Required before ALLOW:');
     expect(output).toContain('Scope: this decision evaluates the declared data inputs only.');
     expect(mockedAssess).toHaveBeenCalledWith(expect.objectContaining(args));

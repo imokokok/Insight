@@ -365,12 +365,13 @@ async function fetchBatchPrices(
       case OracleProvider.CHAINLINK:
         return query.chain === Blockchain.SOLANA || validEvmAddress(query.feedAddress);
       case OracleProvider.PYTH:
-        return query.chain === Blockchain.SOLANA || query.chain === Blockchain.MONAD;
+        return query.chain === Blockchain.SOLANA;
       case OracleProvider.STORK:
-      case OracleProvider.CHRONICLE:
-      case OracleProvider.REDSTONE:
-      case OracleProvider.SUPRA:
-        return query.chain === Blockchain.MONAD;
+        return (
+          query.chain === Blockchain.BNB_CHAIN ||
+          query.chain === Blockchain.BASE ||
+          query.chain === Blockchain.HYPEREVM
+        );
       case OracleProvider.TWAP:
         return true;
       default:

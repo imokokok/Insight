@@ -10,25 +10,19 @@ import {
   type SnapshotBatchPriceResult,
 } from '@/lib/oracles/utils/snapshotBatch';
 import { buildEvmVerification } from '@/lib/oracles/utils/verificationUtils';
-import { Blockchain, type PriceData } from '@/types/oracle';
+import { Blockchain, OracleProvider, type PriceData } from '@/types/oracle';
 import { FailureMode, buildSignalVector } from '@/types/oracle/signals';
 
-import { STORK_MONAD_PUSHED_FEEDS } from '../constants/storkMonad';
-
-import { StorkMonadClient } from './storkMonad';
+import { BaseOracleClient } from '../base';
 
 const STORK_RELIABILITY = 0.9;
 
-/** Adds the reviewed BNB, Base and HyperEVM pushed feeds without changing Monad routing. */
-export class StorkEvmClient extends StorkMonadClient {
-  override supportedChains = [
-    Blockchain.MONAD,
-    Blockchain.BNB_CHAIN,
-    Blockchain.BASE,
-    Blockchain.HYPEREVM,
-  ];
+/** Reads reviewed Stork pushed feeds on BNB, Base and HyperEVM. */
+export class StorkEvmClient extends BaseOracleClient {
+  name = OracleProvider.STORK;
+  protected defaultChain = Blockchain.BASE;
+  override supportedChains = [Blockchain.BNB_CHAIN, Blockchain.BASE, Blockchain.HYPEREVM];
   protected override supportedSymbolsList = [
-    ...STORK_MONAD_PUSHED_FEEDS.map((feed) => feed.alias),
     ...STORK_OTHER_EVM_PUSHED_FEEDS.map((feed) => feed.alias),
   ];
 
@@ -37,8 +31,7 @@ export class StorkEvmClient extends StorkMonadClient {
     chain?: Blockchain,
     options?: { signal?: AbortSignal }
   ): Promise<PriceData> {
-    const targetChain = chain ?? Blockchain.MONAD;
-    if (targetChain === Blockchain.MONAD) return super.getPrice(symbol, targetChain, options);
+    const targetChain = chain ?? this.defaultChain;
     this.validateGetPriceParams(symbol, options);
     const feed = resolveStorkOtherEvmFeed(symbol, targetChain);
     if (!feed) throw this.createUnsupportedSymbolError(symbol, targetChain);
@@ -103,62 +96,38 @@ export class StorkEvmClient extends StorkMonadClient {
     }
   }
 
-  override async getSnapshotPricesBatch(
+  async getSnapshotPricesBatch(
     requests: readonly SnapshotBatchPriceRequest[],
     signal?: AbortSignal
   ): Promise<SnapshotBatchPriceResult[]> {
-    const monadRequests = requests.filter((request) => request.chain === Blockchain.MONAD);
-    const otherRequests = requests.filter((request) => request.chain !== Blockchain.MONAD);
-    const results = new Map(
-      (await super.getSnapshotPricesBatch(monadRequests, signal)).map((result) => [
-        result.id,
-        result,
-      ])
-    );
-    await Promise.all(
-      otherRequests.map(async (request) => {
+    return Promise.all(
+      requests.map(async (request): Promise<SnapshotBatchPriceResult> => {
         try {
           const price = await this.getPrice(request.symbol, request.chain, { signal });
-          results.set(request.id, { id: request.id, price, error: null });
+          return { id: request.id, price, error: null };
         } catch (error) {
-          results.set(request.id, {
+          return {
             id: request.id,
             price: null,
             error: error instanceof Error ? error : new Error(String(error)),
-          });
+          };
         }
       })
-    );
-    return requests.map(
-      (request) =>
-        results.get(request.id) ?? {
-          id: request.id,
-          price: null,
-          error: new Error(`Stork snapshot request was not resolved: ${request.symbol}`),
-        }
     );
   }
 
   override isSymbolSupported(symbol: string, chain?: Blockchain): boolean {
     if (chain === undefined) {
-      return (
-        super.isSymbolSupported(symbol) ||
-        STORK_OTHER_EVM_PUSHED_FEEDS.some(
-          (feed) => feed.alias.toUpperCase() === symbol.trim().toUpperCase()
-        )
+      return STORK_OTHER_EVM_PUSHED_FEEDS.some(
+        (feed) => feed.alias.toUpperCase() === symbol.trim().toUpperCase()
       );
     }
-    return chain === Blockchain.MONAD
-      ? super.isSymbolSupported(symbol, chain)
-      : resolveStorkOtherEvmFeed(symbol, chain) !== null;
+    return resolveStorkOtherEvmFeed(symbol, chain) !== null;
   }
 
   override getSupportedChainsForSymbol(symbol: string): Blockchain[] {
     const normalized = symbol.trim().toUpperCase();
     return [
-      ...(super.getSupportedChainsForSymbol(normalized).includes(Blockchain.MONAD)
-        ? [Blockchain.MONAD]
-        : []),
       ...new Set(
         STORK_OTHER_EVM_PUSHED_FEEDS.filter((feed) => feed.alias.toUpperCase() === normalized).map(
           (feed) => feed.chain

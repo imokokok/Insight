@@ -79,11 +79,8 @@ function isDbPriceStale(
 ): boolean {
   if (getPriceDataAgeMs(priceData) > getDbCacheTtlMs(provider)) return true;
 
-  // A recent DB ingestion does not make an old Push observation fresh. The
-  // direct Supra Monad reader already enforces this exact 30-minute source
-  // timestamp bound; apply it to cached records too so a value near its
-  // expiry cannot cross the gate solely because it was cached a few seconds
-  // ago.
+  // Retain the source-timestamp gate for historical Supra Monad observations.
+  // A recent database ingestion alone must not make a stale Push read usable.
   if (requiresStrictDirectFreshness(provider, chain)) {
     const sourceAgeMs = Date.now() - priceData.timestamp;
     return !Number.isFinite(sourceAgeMs) || sourceAgeMs > 30 * 60 * 1000;
@@ -339,17 +336,10 @@ export async function fetchPriceWithDatabase(
     }
 
     // RedStone's price API is case-sensitive: mixed-case symbols such as
-    // `etrUSD_FUNDAMENTAL` / `CELO/EUR` return HTTP 500 when uppercased. Supra
-    // on Monad also has a source-native identity (`SUI/USDT`, not merely
-    // `SUI`): preserving it makes cache/history rows and direct Push reads
-    // refer to the same reviewed pair. Other providers keep the uppercased
-    // base symbol.
+    // `etrUSD_FUNDAMENTAL` / `CELO/EUR` return HTTP 500 when uppercased. Other
+    // providers keep the uppercased base symbol.
     let fetchSymbol = baseSymbol;
-    if (
-      matchedSymbol &&
-      (provider === OracleProvider.REDSTONE ||
-        (provider === OracleProvider.SUPRA && targetChain === Blockchain.MONAD))
-    ) {
+    if (matchedSymbol && provider === OracleProvider.REDSTONE) {
       fetchSymbol = matchedSymbol;
     }
 
@@ -549,16 +539,9 @@ export async function fetchHistoricalPricesWithDatabase(
       (client as { clearCache: () => void }).clearCache();
     }
 
-    // Preserve a provider's canonical source identity for history as well.
-    // Besides RedStone's case-sensitive API symbols, this ensures Monad Supra
-    // Push snapshots are queried under their exact pair (`SUI/USDT`) rather
-    // than a non-existent bare-asset cache key.
+    // Preserve RedStone's canonical case-sensitive symbol for history as well.
     let fetchSymbol = baseSymbol;
-    if (
-      matchedSymbol &&
-      (provider === OracleProvider.REDSTONE ||
-        (provider === OracleProvider.SUPRA && targetChain === Blockchain.MONAD))
-    ) {
+    if (matchedSymbol && provider === OracleProvider.REDSTONE) {
       fetchSymbol = matchedSymbol;
     }
 

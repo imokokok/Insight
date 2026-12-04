@@ -10,7 +10,10 @@
       "chain": "base",
       "status": "ACTIVE",
       "activityStatus": "UNKNOWN",
-      "check": { "kind": "evm-code", "addresses": ["0xA238Dd80C259a72e81d7e4664a9801593F98d1c5"] }
+      "check": {
+        "kind": "evm-code",
+        "addresses": ["0xA238Dd80C259a72e81d7e4664a9801593F98d1c5"]
+      }
     },
     {
       "profileId": "morpho-blue-base",
@@ -18,7 +21,10 @@
       "chain": "base",
       "status": "ACTIVE",
       "activityStatus": "UNKNOWN",
-      "check": { "kind": "evm-code", "addresses": ["0xbbbbbbbbbb9cc5e90e3b3af64bdaf62c37eeffcb"] }
+      "check": {
+        "kind": "evm-code",
+        "addresses": ["0xbbbbbbbbbb9cc5e90e3b3af64bdaf62c37eeffcb"]
+      }
     },
     {
       "profileId": "compound-v3-base",
@@ -26,7 +32,10 @@
       "chain": "base",
       "status": "ACTIVE",
       "activityStatus": "UNKNOWN",
-      "check": { "kind": "evm-code", "addresses": ["0xb125e6687d4313864e53df431d5425969c15eb2f"] }
+      "check": {
+        "kind": "evm-code",
+        "addresses": ["0xb125e6687d4313864e53df431d5425969c15eb2f"]
+      }
     },
     {
       "profileId": "moonwell-base",
@@ -34,7 +43,10 @@
       "chain": "base",
       "status": "ACTIVE",
       "activityStatus": "UNKNOWN",
-      "check": { "kind": "evm-code", "addresses": ["0xfbb21d0380bee3312b33c4353c8936a0f13ef26c"] }
+      "check": {
+        "kind": "evm-code",
+        "addresses": ["0xfbb21d0380bee3312b33c4353c8936a0f13ef26c"]
+      }
     },
     {
       "profileId": "aave-v3-polygon",
@@ -42,7 +54,10 @@
       "chain": "polygon",
       "status": "ACTIVE",
       "activityStatus": "UNKNOWN",
-      "check": { "kind": "evm-code", "addresses": ["0x794a61358D6845594F94dc1DB02A252b5b4814aD"] }
+      "check": {
+        "kind": "evm-code",
+        "addresses": ["0x794a61358D6845594F94dc1DB02A252b5b4814aD"]
+      }
     },
     {
       "profileId": "aave-v3-arbitrum",
@@ -50,7 +65,10 @@
       "chain": "arbitrum",
       "status": "ACTIVE",
       "activityStatus": "UNKNOWN",
-      "check": { "kind": "evm-code", "addresses": ["0x794a61358D6845594F94dc1DB02A252b5b4814aD"] }
+      "check": {
+        "kind": "evm-code",
+        "addresses": ["0x794a61358D6845594F94dc1DB02A252b5b4814aD"]
+      }
     },
     {
       "profileId": "aave-v3-bnb",
@@ -58,7 +76,10 @@
       "chain": "bnb",
       "status": "ACTIVE",
       "activityStatus": "UNKNOWN",
-      "check": { "kind": "evm-code", "addresses": ["0x6807dc923806fE8Fd134338EABCA509979a7e0cB"] }
+      "check": {
+        "kind": "evm-code",
+        "addresses": ["0x6807dc923806fE8Fd134338EABCA509979a7e0cB"]
+      }
     },
     {
       "profileId": "venus-core-bnb",
@@ -66,7 +87,10 @@
       "chain": "bnb",
       "status": "ACTIVE",
       "activityStatus": "UNKNOWN",
-      "check": { "kind": "evm-code", "addresses": ["0xfd36e2c2a6789db23113685031d7f16329158384"] }
+      "check": {
+        "kind": "evm-code",
+        "addresses": ["0xfd36e2c2a6789db23113685031d7f16329158384"]
+      }
     },
     {
       "profileId": "compound-v3-arbitrum",
@@ -74,7 +98,10 @@
       "chain": "arbitrum",
       "status": "ACTIVE",
       "activityStatus": "UNKNOWN",
-      "check": { "kind": "evm-code", "addresses": ["0x9c4ec768c28520b50860ea7a15bd7213a9ff58bf"] }
+      "check": {
+        "kind": "evm-code",
+        "addresses": ["0x9c4ec768c28520b50860ea7a15bd7213a9ff58bf"]
+      }
     },
     {
       "profileId": "morpho-blue-arbitrum",
@@ -82,7 +109,10 @@
       "chain": "arbitrum",
       "status": "ACTIVE",
       "activityStatus": "UNKNOWN",
-      "check": { "kind": "evm-code", "addresses": ["0xbbbbbbbbbb9cc5e90e3b3af64bdaf62c37eeffcb"] }
+      "check": {
+        "kind": "evm-code",
+        "addresses": ["0xbbbbbbbbbb9cc5e90e3b3af64bdaf62c37eeffcb"]
+      }
     },
     {
       "profileId": "morpho-blue-polygon",
@@ -90,7 +120,10 @@
       "chain": "polygon",
       "status": "ACTIVE",
       "activityStatus": "UNKNOWN",
-      "check": { "kind": "evm-code", "addresses": ["0xbbbbbbbbbb9cc5e90e3b3af64bdaf62c37eeffcb"] }
+      "check": {
+        "kind": "evm-code",
+        "addresses": ["0xbbbbbbbbbb9cc5e90e3b3af64bdaf62c37eeffcb"]
+      }
     },
     {
       "profileId": "lista-moolah-bnb",
@@ -98,7 +131,10 @@
       "chain": "bnb",
       "status": "ACTIVE",
       "activityStatus": "UNKNOWN",
-      "check": { "kind": "evm-code", "addresses": ["0x8f73b65b4caaf64fba2af91cc5d4a2a1318e5d8c"] }
+      "check": {
+        "kind": "evm-code",
+        "addresses": ["0x8f73b65b4caaf64fba2af91cc5d4a2a1318e5d8c"]
+      }
     },
     {
       "profileId": "euler-v2-base",
@@ -106,7 +142,10 @@
       "chain": "base",
       "status": "ACTIVE",
       "activityStatus": "UNKNOWN",
-      "check": { "kind": "evm-code", "addresses": ["0x7f321498a801a191a93c840750ed637149ddf8d0"] }
+      "check": {
+        "kind": "evm-code",
+        "addresses": ["0x7f321498a801a191a93c840750ed637149ddf8d0"]
+      }
     },
     {
       "profileId": "euler-v2-arbitrum",
@@ -114,7 +153,10 @@
       "chain": "arbitrum",
       "status": "ACTIVE",
       "activityStatus": "UNKNOWN",
-      "check": { "kind": "evm-code", "addresses": ["0x78df1cf5bf06a7f27f2acc580b934238c1b80d50"] }
+      "check": {
+        "kind": "evm-code",
+        "addresses": ["0x78df1cf5bf06a7f27f2acc580b934238c1b80d50"]
+      }
     },
     {
       "profileId": "dolomite-arbitrum",
@@ -122,7 +164,10 @@
       "chain": "arbitrum",
       "status": "ACTIVE",
       "activityStatus": "UNKNOWN",
-      "check": { "kind": "evm-code", "addresses": ["0x6bd780e7fdf01d77e4d475c821f1e7ae05409072"] }
+      "check": {
+        "kind": "evm-code",
+        "addresses": ["0x6bd780e7fdf01d77e4d475c821f1e7ae05409072"]
+      }
     },
     {
       "profileId": "fluid-vault-t1-base",
@@ -130,7 +175,10 @@
       "chain": "base",
       "status": "ACTIVE",
       "activityStatus": "UNKNOWN",
-      "check": { "kind": "evm-code", "addresses": ["0x324c5dc1fc42c7a4d43d92df1eba58a54d13bf2d"] }
+      "check": {
+        "kind": "evm-code",
+        "addresses": ["0x324c5dc1fc42c7a4d43d92df1eba58a54d13bf2d"]
+      }
     },
     {
       "profileId": "fluid-vault-t1-arbitrum",
@@ -138,23 +186,10 @@
       "chain": "arbitrum",
       "status": "ACTIVE",
       "activityStatus": "UNKNOWN",
-      "check": { "kind": "evm-code", "addresses": ["0x324c5dc1fc42c7a4d43d92df1eba58a54d13bf2d"] }
-    },
-    {
-      "profileId": "aave-v3-monad",
-      "family": "lending",
-      "chain": "monad",
-      "status": "ACTIVE",
-      "activityStatus": "UNKNOWN",
-      "check": { "kind": "evm-code", "addresses": ["0x69a5f9ad4f96ebf0a0c792dd42a01cc5c0102fef"] }
-    },
-    {
-      "profileId": "morpho-blue-monad",
-      "family": "lending",
-      "chain": "monad",
-      "status": "ACTIVE",
-      "activityStatus": "UNKNOWN",
-      "check": { "kind": "evm-code", "addresses": ["0xbbbbbbbbbb9cc5e90e3b3af64bdaf62c37eeffcb"] }
+      "check": {
+        "kind": "evm-code",
+        "addresses": ["0x324c5dc1fc42c7a4d43d92df1eba58a54d13bf2d"]
+      }
     },
     {
       "profileId": "hyperlend-core-hyperevm",
@@ -162,7 +197,10 @@
       "chain": "hyperevm",
       "status": "ACTIVE",
       "activityStatus": "UNKNOWN",
-      "check": { "kind": "evm-code", "addresses": ["0x00A89d7a5A02160f20150EbEA7a2b5E4879A1A8b"] }
+      "check": {
+        "kind": "evm-code",
+        "addresses": ["0x00A89d7a5A02160f20150EbEA7a2b5E4879A1A8b"]
+      }
     },
     {
       "profileId": "kamino-lend",
@@ -225,7 +263,10 @@
       "chain": "base",
       "status": "ACTIVE",
       "activityStatus": "UNKNOWN",
-      "check": { "kind": "evm-code", "addresses": ["0xb2cc224c1c9feE385f8ad6a55b4d94E92359DC59"] }
+      "check": {
+        "kind": "evm-code",
+        "addresses": ["0xb2cc224c1c9feE385f8ad6a55b4d94E92359DC59"]
+      }
     },
     {
       "profileId": "base-aerodrome-slipstream-usdc-usdt-cl1",
@@ -233,7 +274,10 @@
       "chain": "base",
       "status": "ACTIVE",
       "activityStatus": "UNKNOWN",
-      "check": { "kind": "evm-code", "addresses": ["0xa41Bc0AFfbA7Fd420d186b84899d7ab2aC57fcD1"] }
+      "check": {
+        "kind": "evm-code",
+        "addresses": ["0xa41Bc0AFfbA7Fd420d186b84899d7ab2aC57fcD1"]
+      }
     },
     {
       "profileId": "base-pancakeswap-v3-usdc-usdt-100",
@@ -241,7 +285,10 @@
       "chain": "base",
       "status": "ACTIVE",
       "activityStatus": "UNKNOWN",
-      "check": { "kind": "evm-code", "addresses": ["0x5f07bb9fee6062e9d09a52e6d587c64bad6ba706"] }
+      "check": {
+        "kind": "evm-code",
+        "addresses": ["0x5f07bb9fee6062e9d09a52e6d587c64bad6ba706"]
+      }
     },
     {
       "profileId": "bnb-pancakeswap-v3-usdt-usdc-100",
@@ -249,7 +296,10 @@
       "chain": "bnb",
       "status": "ACTIVE",
       "activityStatus": "UNKNOWN",
-      "check": { "kind": "evm-code", "addresses": ["0x92b7807bf19b7dddf89b706143896d05228f3121"] }
+      "check": {
+        "kind": "evm-code",
+        "addresses": ["0x92b7807bf19b7dddf89b706143896d05228f3121"]
+      }
     },
     {
       "profileId": "bnb-pancakeswap-v3-usdt-wbnb-100",
@@ -257,15 +307,10 @@
       "chain": "bnb",
       "status": "ACTIVE",
       "activityStatus": "UNKNOWN",
-      "check": { "kind": "evm-code", "addresses": ["0x172fcD41E0913e95784454622d1c3724f546f849"] }
-    },
-    {
-      "profileId": "monad-pancakeswap-v3-wmon-usdc-500",
-      "family": "swap",
-      "chain": "monad",
-      "status": "ACTIVE",
-      "activityStatus": "UNKNOWN",
-      "check": { "kind": "evm-code", "addresses": ["0x63e48b725540a3db24acf6682a29f877808c53f2"] }
+      "check": {
+        "kind": "evm-code",
+        "addresses": ["0x172fcD41E0913e95784454622d1c3724f546f849"]
+      }
     },
     {
       "profileId": "solana-orca-whirlpool-usdc-usdt-1",
@@ -301,23 +346,15 @@
       "chain": "base",
       "status": "ACTIVE",
       "activityStatus": "UNKNOWN",
-      "check": { "kind": "evm-code", "addresses": ["0x0A2AF931eFFd34b81ebcc57E3d3c9B1E1dE1C9Ce"] }
+      "check": {
+        "kind": "evm-code",
+        "addresses": ["0x0A2AF931eFFd34b81ebcc57E3d3c9B1E1dE1C9Ce"]
+      }
     },
     {
       "profileId": "aster-perps-bnb-mainnet",
       "family": "perp",
       "chain": "bnb",
-      "status": "ACTIVE",
-      "activityStatus": "UNKNOWN",
-      "check": {
-        "kind": "none",
-        "needs": "API-based venue，无可公开比对链上地址；活性需 venue API 证据"
-      }
-    },
-    {
-      "profileId": "perpl-perps-monad-mainnet",
-      "family": "perp",
-      "chain": "monad",
       "status": "ACTIVE",
       "activityStatus": "UNKNOWN",
       "check": {
@@ -363,7 +400,10 @@
       "chain": "chain-agnostic",
       "status": "ACTIVE",
       "activityStatus": "UNKNOWN",
-      "check": { "kind": "none", "needs": "链无关 Gamma API profile；活性需 venue metadata 证据" }
+      "check": {
+        "kind": "none",
+        "needs": "链无关 Gamma API profile；活性需 venue metadata 证据"
+      }
     }
   ]
 }

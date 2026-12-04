@@ -32,7 +32,7 @@ export const PYTH_HYPEREVM_SPONSORED_FEEDS: readonly PythHyperEvmFeed[] = [
   },
   {
     // The current Pyth HyperEVM sponsored list includes HYPE/USD. Its global
-    // ID matches the canonical Pyth registry used by the existing Monad path.
+    // ID matches the canonical Pyth registry.
     // The one-hour heartbeat means freshness still gates every quorum vote.
     alias: 'HYPE/USD',
     feedId: '0x4279e31cc369bbcc2faf022b382b080e32a8e689ff20fbc530d2a603eb6cd98b',

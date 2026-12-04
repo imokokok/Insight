@@ -157,7 +157,6 @@ jobs:
           ALCHEMY_BNB_RPC: ${{ secrets.ALCHEMY_BNB_RPC }}
           ALCHEMY_ETHEREUM_RPC: ${{ secrets.ALCHEMY_ETHEREUM_RPC }}
           ALCHEMY_LINEA_RPC: ${{ secrets.ALCHEMY_LINEA_RPC }}
-          ALCHEMY_MONAD_RPC: ${{ secrets.ALCHEMY_MONAD_RPC }}
           ALCHEMY_OPTIMISM_RPC: ${{ secrets.ALCHEMY_OPTIMISM_RPC }}
           ALCHEMY_POLYGON_RPC: ${{ secrets.ALCHEMY_POLYGON_RPC }}
           ALCHEMY_SOLANA_RPC: ${{ secrets.ALCHEMY_SOLANA_RPC }}

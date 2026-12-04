@@ -9,7 +9,6 @@ import {
   BAZAAR_BNB_PERP_GUARD_DISCOVERY_EXTENSION,
   BAZAAR_DISCOVERY_EXTENSION,
   BAZAAR_HYPERLIQUID_PERP_GUARD_DISCOVERY_EXTENSION,
-  BAZAAR_MONAD_PERP_GUARD_DISCOVERY_EXTENSION,
   BAZAAR_PREDICTION_GUARD_DISCOVERY_EXTENSION,
   BAZAAR_PREFLIGHT_DISCOVERY_EXTENSION,
   BAZAAR_SERVICE_METADATA,
@@ -145,8 +144,8 @@ describe('bazaar discovery extension', () => {
     ).toEqual({ valid: true });
     expect(validateDiscoveryExtension(enriched as never)).toEqual({ valid: true });
     expect(preflightDeclared.info.input.queryParams).toMatchObject({
-      asset: 'MON',
-      chainId: 143,
+      asset: 'ETH',
+      chainId: 1,
       action: 'swap',
       tradeAmountUsd: 1000,
       destinationAsset: 'USDC',
@@ -183,7 +182,6 @@ describe('bazaar discovery extension', () => {
 
   it.each([
     ['Hyperliquid Perp Guard', BAZAAR_HYPERLIQUID_PERP_GUARD_DISCOVERY_EXTENSION],
-    ['Monad Perp Guard', BAZAAR_MONAD_PERP_GUARD_DISCOVERY_EXTENSION],
     ['Solana Perp Guard', BAZAAR_SOLANA_PERP_GUARD_DISCOVERY_EXTENSION],
     ['BNB Perp Guard', BAZAAR_BNB_PERP_GUARD_DISCOVERY_EXTENSION],
     ['Prediction Guard', BAZAAR_PREDICTION_GUARD_DISCOVERY_EXTENSION],

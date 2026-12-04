@@ -107,7 +107,7 @@ test('native fallback skips after a recent primary failure instead of repeating 
     Object.assign(process.env, {
       SUPABASE_URL: 'https://project.supabase.co',
       SUPABASE_SERVICE_ROLE_KEY: 'test-service-key',
-      CRON_WORKFLOW: 'monad-dex-market.yml',
+      CRON_WORKFLOW: 'oracle-watch-collect.yml',
       GITHUB_EVENT_NAME: 'schedule',
       FALLBACK_MAX_AGE_MINUTES: '25',
       GITHUB_OUTPUT: join(outputDir, 'output'),

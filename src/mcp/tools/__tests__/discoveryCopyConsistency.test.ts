@@ -156,7 +156,7 @@ describe('static discovery surfaces', () => {
       agentId: 1201765,
     });
     expect(registration['x-base']).toMatchObject({ agentId: 1201765, builderCode: 'bc_mukkhhgf' });
-    expect(registration.x402.networks).toContain('eip155:143');
+    expect(registration.x402.networks).not.toContain('eip155:143');
 
     const card = JSON.parse(readPublicFile('public/.well-known/agent-card.json')) as {
       metadata: {

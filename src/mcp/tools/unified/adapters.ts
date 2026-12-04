@@ -69,7 +69,6 @@ type PrepareSwapArgs = z.infer<typeof PrepareSwapInputSchema>;
 type PreparePerpOrderArgs = z.infer<typeof PreparePerpOrderInputSchema>;
 type VerifyEvidenceArgs = z.infer<typeof VerifyEvidenceInputSchema>;
 
-const MONAD_LENDING_PROTOCOLS = new Set(['aave-v3-monad', 'morpho-blue-monad', 'euler-v2-monad']);
 const HYPEREVM_LENDING_PROTOCOLS = new Set(['hyperlend-core-hyperevm']);
 const MULTICHAIN_LENDING_PROTOCOLS = new Set([
   'aave-v3-polygon',
@@ -104,15 +103,11 @@ function isLendingAction(action: CheckTradeSafetyArgs['action']): boolean {
   );
 }
 
-function lendingProtocolFamily(
-  args: CheckTradeSafetyArgs
-): 'base' | 'monad' | 'hyperevm' | 'multichain' {
+function lendingProtocolFamily(args: CheckTradeSafetyArgs): 'base' | 'hyperevm' | 'multichain' {
   const protocol = args.protocol_id;
-  if (protocol && MONAD_LENDING_PROTOCOLS.has(protocol)) return 'monad';
   if (protocol && HYPEREVM_LENDING_PROTOCOLS.has(protocol)) return 'hyperevm';
   if (protocol && MULTICHAIN_LENDING_PROTOCOLS.has(protocol)) return 'multichain';
   if (protocol) return 'base';
-  if (args.chain_id === 143) return 'monad';
   if (args.chain_id === 999) return 'hyperevm';
   if (isEvmChain(args.chain_id) && args.chain_id !== 8453) return 'multichain';
   return 'base';
@@ -128,7 +123,6 @@ const POSITION_INSPECTION_CHAIN_IDS: ReadonlySet<number> = new Set([
   CHAIN_ID.BSC,
   CHAIN_ID.POLYGON,
   CHAIN_ID.ARBITRUM,
-  CHAIN_ID.MONAD,
 ]);
 
 function assertPositionInspectionChain(args: CheckTradeSafetyArgs): void {
@@ -356,15 +350,6 @@ export async function routeCheckTradeSafety(
   if (isEvmChain(chain) && isLendingAction(args.action)) {
     const family = lendingProtocolFamily(args);
     const lendingGuard = guard ?? buildLendingGuard(args, chain);
-    if (family === 'monad') {
-      return exactTransaction
-        ? callLegacy(
-            'monad_lending_guard_exact_call',
-            { guard: lendingGuard, transaction: exactTransaction },
-            context
-          )
-        : callLegacy('monad_lending_guard', lendingGuard, context);
-    }
     if (family === 'hyperevm') {
       return exactTransaction
         ? callLegacy(
@@ -720,10 +705,6 @@ export async function routeMarketQuote(
       return callLegacy('get_quickswap_v2_market', {}, context);
     case 'base_venue_identity':
       return callLegacy('get_base_dex_venue_integrations', { venues: args.venues }, context);
-    case 'monad_uniswap_v3':
-      return callLegacy('get_monad_dex_market', {}, context);
-    case 'monad_hanji':
-      return callLegacy('get_hanji_monad_market', {}, context);
     case 'solana_jupiter':
       return callLegacy('get_solana_dex_route', {}, context);
     case 'hyperliquid_perp':

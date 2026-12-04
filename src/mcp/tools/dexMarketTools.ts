@@ -1,13 +1,10 @@
 import { getReviewedAerodromeSlipstreamMarketSnapshot } from '@/lib/dex/aerodromeSlipstream';
 import { getBaseDexVenueSnapshot } from '@/lib/dex/baseDexVenues';
 import { getBaseUniswapV3MarketSnapshot } from '@/lib/dex/baseUniswapV3';
-import { getHanjiMonadMarketSnapshot } from '@/lib/dex/hanjiMonad';
 import {
   getHyperliquidPerpMarketSnapshot,
   hyperliquidPerpMarketProfile,
 } from '@/lib/dex/hyperliquidPerpMarket';
-import { getMonadUniswapV3MarketSnapshot } from '@/lib/dex/monadUniswapV3';
-import { getMonadUniswapV3VolumeSummary } from '@/lib/dex/monadUniswapV3Volume';
 import { getReviewedPancakeSwapV3MarketSnapshot } from '@/lib/dex/pancakeSwapV3';
 import { getQuickSwapV2BaseMarketSnapshot } from '@/lib/dex/quickSwapV2';
 import { getSolanaJupiterRouteSnapshot } from '@/lib/dex/solanaJupiterRoute';
@@ -19,59 +16,11 @@ import {
   QuickSwapV2MarketInputSchema,
   BaseDexMarketInputSchema,
   BaseDexVenueIntegrationInputSchema,
-  HanjiMonadMarketInputSchema,
   HyperliquidPerpMarketInputSchema,
-  MonadDexMarketInputSchema,
   SolanaDexRouteInputSchema,
 } from './schemas';
 
 import type { McpToolDefinition } from './types';
-
-/**
- * Returns execution-market evidence for the reviewed Monad WMON/USDC pool.
- * This must remain a separate MCP tool rather than an input to the oracle
- * catalog: one DEX venue is valuable route context, not an independent oracle
- * vote or a venue-independent fair-price claim.
- */
-export const getMonadDexMarketTool: McpToolDefinition<typeof MonadDexMarketInputSchema> = {
-  name: 'get_monad_dex_market',
-  description:
-    'Get fresh, block-pinned Monad Uniswap V3 WMON/USDC market evidence: spot, 15-minute TWAP, active liquidity, executable quote ladder, and finalized rolling volume. This is a single-venue DEX market source, not an oracle-consensus price.',
-  parameters: MonadDexMarketInputSchema,
-  handler: async () => {
-    const snapshot = await getMonadUniswapV3MarketSnapshot();
-    const volume = await getMonadUniswapV3VolumeSummary(snapshot.block.timestamp);
-
-    return formatAsText({
-      ...snapshot,
-      volume,
-      caveats: [
-        'DEX market evidence is not an oracle-consensus vote or a venue-independent fair price.',
-        'activeLiquidityRaw is Uniswap V3 in-range liquidity; it is not token reserve TVL.',
-        'Rolling volume is null while the finalized Swap-event index is warming or unavailable; null never means zero.',
-      ],
-    });
-  },
-};
-
-/** Read-only Hanji MON/USDC CLOB evidence with an explicit no-execution boundary. */
-export const getHanjiMonadMarketTool: McpToolDefinition<typeof HanjiMonadMarketInputSchema> = {
-  name: 'get_hanji_monad_market',
-  description:
-    'Get fresh Hanji Monad MON/USDC CLOB context: code-pinned orderbook and fast-quoter proxy identities, proxy implementation identities, L2 spread, displayed depth, and bounded two-sided book-impact estimates. It is read-only venue context, not an oracle-consensus price or executable order quote.',
-  parameters: HanjiMonadMarketInputSchema,
-  handler: async () => {
-    const snapshot = await getHanjiMonadMarketSnapshot();
-    return formatAsText({
-      ...snapshot,
-      caveats: [
-        'Hanji CLOB evidence is read-only venue context, not an oracle-consensus vote or venue-independent fair price.',
-        'Book-impact estimates use only fresh displayed L2 levels and exclude fees, matching priority, margin, settlement, and changes after observation.',
-        'Insight intentionally does not prepare a Hanji transaction until the user margin/deposit lifecycle and order settlement ABI receive a separate review.',
-      ],
-    });
-  },
-};
 
 /** Returns block-pinned Base evidence for the reviewed WETH/USDC pool. */
 export const getBaseDexMarketTool: McpToolDefinition<typeof BaseDexMarketInputSchema> = {

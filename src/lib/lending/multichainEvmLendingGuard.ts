@@ -305,7 +305,7 @@ const ERC20_SYMBOL_ABI = [
   },
 ] as const;
 
-/** Exported for the Monad Euler resolver (same ABI, chainId 143 targets). */
+/** Euler V2 factory view ABI used by the generic EVM lending resolver. */
 export const EULER_V2_FACTORY_ABI = [
   {
     type: 'function',

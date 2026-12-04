@@ -34,11 +34,6 @@ const PRICE_REFERENCE_ALIASES: Readonly<Record<string, string>> = {
   // router WBNB is the canonical BNB wrapper, so USD price discovery routes
   // through the BNB oracle set while binding stays chain-specific.
   WBNB: 'BNB',
-  // Same canonical-wrap argument on Monad: the pinned PancakeSwap router's
-  // WETH9() binding (verified on-chain 2026-11-05) is canonical WMON, so USD
-  // price discovery routes through the MON oracle set while binding stays
-  // chain-specific.
-  WMON: 'MON',
 };
 
 export interface ConsensusProviderPrice {
@@ -161,16 +156,14 @@ export async function resolveProvidersForSymbol(
     try {
       const client = getDefaultFactory().getClient(provider);
       const clientSupportsSymbol = client.isSymbolSupported(baseSymbol, chain);
-      // The Pyth Core sponsored registries are versioned, first-party catalogs
-      // bundled with Insight and read from the native chain-owned account. They
-      // remain available while the operational `oracle_feeds` mirror is empty
-      // or catching up. Keeping this exception limited to the two reviewed
-      // Pyth deployments preserves the normal rule that a successful empty DB
+      // The Pyth Core sponsored registry is a versioned, first-party catalog
+      // bundled with Insight and read from the native chain-owned account. It
+      // remains available while the operational `oracle_feeds` mirror is empty
+      // or catching up. Keeping this exception limited to the reviewed Solana
+      // Pyth deployment preserves the normal rule that a successful empty DB
       // registry deactivates ordinary providers.
       const isPinnedNativePyth =
-        provider === OracleProvider.PYTH &&
-        (chain === Blockchain.MONAD || chain === Blockchain.SOLANA) &&
-        clientSupportsSymbol;
+        provider === OracleProvider.PYTH && chain === Blockchain.SOLANA && clientSupportsSymbol;
 
       if (
         (clientSupportsSymbol && (hasActiveFeed || feedRegistry.errored || isPinnedNativePyth)) ||
@@ -196,8 +189,8 @@ interface FetchProviderPriceResult {
 }
 
 /**
- * A caller that explicitly scopes native Monad or Solana consensus to Pyth is
- * asking for that chain's pinned, on-chain Pyth Core feed. Do not make that single RPC read
+ * A caller that explicitly scopes Solana consensus to Pyth is asking for that
+ * chain's pinned, on-chain Pyth Core feed. Do not make that single RPC read
  * wait on the operational feed mirror, reputation table, or price-cache
  * persistence: each of those is useful for multi-provider consensus but none
  * changes whether the Core contract returned a fresh, verified observation.
@@ -211,7 +204,7 @@ function isPinnedNativePythOnlyRequest(
   targetProviders: readonly OracleProvider[] | undefined
 ): boolean {
   return (
-    (chain === Blockchain.MONAD || chain === Blockchain.SOLANA) &&
+    chain === Blockchain.SOLANA &&
     targetProviders?.length === 1 &&
     targetProviders[0] === OracleProvider.PYTH
   );
@@ -219,7 +212,7 @@ function isPinnedNativePythOnlyRequest(
 
 async function readPinnedPythPrice(
   symbol: string,
-  chain: Blockchain.MONAD | Blockchain.SOLANA,
+  chain: Blockchain.SOLANA,
   signal?: AbortSignal
 ): Promise<FetchProviderPriceResult> {
   const startedAt = performance.now();
@@ -431,10 +424,7 @@ export async function getConsensusPrice(
 ): Promise<ConsensusPriceResponse> {
   const baseSymbol = normalizeSymbol(symbol);
   const resolvedChain = resolveChain(chain);
-  const pinnedPythChain =
-    resolvedChain === Blockchain.MONAD || resolvedChain === Blockchain.SOLANA
-      ? resolvedChain
-      : undefined;
+  const pinnedPythChain = resolvedChain === Blockchain.SOLANA ? resolvedChain : undefined;
   const pinnedNativePythOnly = isPinnedNativePythOnlyRequest(pinnedPythChain, targetProviders);
 
   const [prices, reputationsList] = await Promise.all([

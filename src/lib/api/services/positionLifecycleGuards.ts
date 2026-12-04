@@ -23,10 +23,6 @@ import {
   HyperEvmLendingGuardInputSchema,
 } from '@/lib/lending/hyperEvmLendingGuard';
 import {
-  assessMonadLendingGuard,
-  MonadLendingGuardInputSchema,
-} from '@/lib/lending/monadLendingGuard';
-import {
   assessMultichainEvmLendingGuard,
   MultichainEvmLendingGuardInputSchema,
 } from '@/lib/lending/multichainEvmLendingGuard';
@@ -74,7 +70,6 @@ export const POSITION_LIFECYCLE_GUARD_REGISTRY: Record<
     assess: assessHyperliquidPerpGuard,
   },
   base_lending: { paramsSchema: BaseLendingGuardInputSchema, assess: assessBaseLendingGuard },
-  monad_lending: { paramsSchema: MonadLendingGuardInputSchema, assess: assessMonadLendingGuard },
   hyperevm_lending: {
     paramsSchema: HyperEvmLendingGuardInputSchema,
     assess: assessHyperEvmLendingGuard,

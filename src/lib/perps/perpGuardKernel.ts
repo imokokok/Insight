@@ -1,5 +1,5 @@
 /**
- * @fileoverview Shared kernel for cross-venue perp guards (BNB/Aster, Monad/Perpl).
+ * @fileoverview Shared kernel for cross-venue perpetual market guards.
  *
  * Each venue guard owns its evidence shapes, reviewed market set, reason
  * wording, and venue-specific escalation. This module owns only the pieces

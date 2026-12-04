@@ -92,7 +92,7 @@ export const CORE_MCP_TOOLS: McpToolDefinition[] = [
   defineTool({
     name: 'get_market_quote',
     description:
-      'Read one reviewed venue market: pool/market metadata, pinned quote context and venue constraints for Base, Monad, Solana or Hyperliquid. Use it before preparing or gating a trade when the agent needs the reviewed profile or market id. Do not use it as execution authorization or for prices outside the reviewed venues. Returns the market record, reviewed profile ids and current quote context.',
+      'Read one reviewed venue market: pool/market metadata, pinned quote context and venue constraints for Base, Solana or Hyperliquid. Use it before preparing or gating a trade when the agent needs the reviewed profile or market id. Do not use it as execution authorization or for prices outside the reviewed venues. Returns the market record, reviewed profile ids and current quote context.',
     parameters: GetMarketQuoteInputSchema,
     inputSchema: jsonSchema(GetMarketQuoteInputSchema),
     handler: routeMarketQuote,
@@ -100,7 +100,7 @@ export const CORE_MCP_TOOLS: McpToolDefinition[] = [
   defineTool({
     name: 'check_trade_safety',
     description:
-      'Run the pre-trade oracle safety gate for swaps, lending, perps, vault deposits and position stress tests across Base, Monad, multichain EVM, Solana and Hyperliquid. Use it immediately before an agent trades or signs, and pass the family native payload in `guard` when the venue needs exact-call fields. Do not use it after execution (use trade_proof) and do not treat its PASS as principal authorization. Returns a verdict (PASS/CAUTION/DANGER/BLOCK), reason codes, oracle evidence and a signed attestation or decision when the family supports one.',
+      'Run the pre-trade oracle safety gate for swaps, lending, perps, vault deposits and position stress tests across Base, multichain EVM, Solana and Hyperliquid. Use it immediately before an agent trades or signs, and pass the family native payload in `guard` when the venue needs exact-call fields. Do not use it after execution (use trade_proof) and do not treat its PASS as principal authorization. Returns a verdict (PASS/CAUTION/DANGER/BLOCK), reason codes, oracle evidence and a signed attestation or decision when the family supports one.',
     parameters: CheckTradeSafetyInputSchema,
     inputSchema: jsonSchema(CheckTradeSafetyInputSchema),
     handler: routeCheckTradeSafety,

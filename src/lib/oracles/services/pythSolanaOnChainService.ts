@@ -9,7 +9,7 @@ import {
   PYTH_SOLANA_PUSH_ORACLE_PROGRAM_ID,
   type PythSolanaFeed,
 } from '@/lib/oracles/constants/pythSolana';
-import { scalePythValue } from '@/lib/oracles/services/pythMonadOnChainService';
+import { scalePythValue } from '@/lib/oracles/utils/pythScaling';
 import { recordRpcUsage } from '@/lib/oracles/utils/rpcClientWithFallback';
 import { createLogger } from '@/lib/utils/logger';
 

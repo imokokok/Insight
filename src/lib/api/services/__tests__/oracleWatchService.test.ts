@@ -141,7 +141,7 @@ describe('getOracleWatchSignal', () => {
       })
     );
 
-    const signal = await getOracleWatchSignal('ETH', 'monad');
+    const signal = await getOracleWatchSignal('ETH', 'base');
 
     expect(signal.verdict).toBe('normal');
     expect(signal.maxDeviationPct).toBe(0.3);

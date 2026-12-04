@@ -105,7 +105,7 @@ export const PreTradeQuerySchema = z
       .regex(/^(?:0\.(?:0*[1-9][0-9]*)|[1-9][0-9]*(?:\.[0-9]+)?)$/)
       .max(128)
       .optional()
-      .describe('Exact source-token input amount for the reviewed Monad/Base Uniswap V3 quote.'),
+      .describe('Exact source-token input amount for the reviewed Base Uniswap V3 quote.'),
     reviewedUniswapV3MaxQuoteDeviationBps: z.coerce.number().int().min(0).max(10_000).optional(),
     reviewedUniswapV3MaxTwapDeviationBps: z.coerce.number().int().min(0).max(10_000).optional(),
     reviewedAerodromeSlipstreamAmountIn: z

@@ -106,7 +106,7 @@ export function PriceFreshnessMonitor({ queryResults, avgPrice }: PriceFreshness
         const price = result.priceData.price;
         const timestamp = result.priceData.timestamp;
         const freshnessSeconds = Math.max(0, Math.floor((now - timestamp) / 1000));
-        const expectedUpdateFreq = getExpectedUpdateFrequency(result.provider, result.chain);
+        const expectedUpdateFreq = getExpectedUpdateFrequency(result.provider);
         const isRealtime = REALTIME_ORACLES.includes(result.provider);
         const thresholds = getDynamicThresholds(expectedUpdateFreq, isRealtime);
         const freshnessStatus = getFreshnessStatus(freshnessSeconds, thresholds);

@@ -164,8 +164,6 @@ const TOOL_RULES: Array<[RegExp, MeteringClass]> = [
   [/^get_robinhood_rwa_context$/, 'C1'],
   [/^get_robinhood_rwa_instrument$/, 'C1'],
   // Block-pinned, single-market evidence — foundational data, not a safety gate.
-  [/^get_monad_dex_market$/, 'C1'],
-  [/^get_hanji_monad_market$/, 'C1'],
   [/^get_base_dex_market$/, 'C1'],
   [/^get_base_dex_venue_integrations$/, 'C1'],
   [/^get_aerodrome_slipstream_market$/, 'C1'],
@@ -200,7 +198,7 @@ const TOOL_RULES: Array<[RegExp, MeteringClass]> = [
 
   // C3 — agent gates.
   [
-    /pre_trade|position_safety|liquidation|(?:base|monad|solana|multichain_evm|hyperevm)_lending_guard|base_perp_guard|loopscale_vault_deposit/,
+    /pre_trade|position_safety|liquidation|(?:base|solana|multichain_evm|hyperevm)_lending_guard|base_perp_guard|loopscale_vault_deposit/,
     'C3',
   ],
 

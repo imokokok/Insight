@@ -6,7 +6,6 @@ import { OracleProvider } from '@/types/oracle';
 import { API3Client } from './clients/api3';
 import { BandClient } from './clients/band';
 import { ChainlinkClient } from './clients/chainlink';
-import { ChronicleMonadClient } from './clients/chronicleMonad';
 import { DIAClient } from './clients/dia';
 import { FlareClient } from './clients/flare';
 import { PythMultiChainClient } from './clients/pyth';
@@ -26,12 +25,11 @@ const logger = createLogger('OracleClientFactory');
  * (never request-derived) — see the CodeQL js/unvalidated-dynamic-method-call
  * constraint noted in feedDiscovery's dispatcher for the same pattern.
  */
-const ORACLE_CLIENT_CONSTRUCTORS: Record<OracleProvider, () => BaseOracleClient> = {
+const ORACLE_CLIENT_CONSTRUCTORS: Partial<Record<OracleProvider, () => BaseOracleClient>> = {
   [OracleProvider.CHAINLINK]: () =>
     new ChainlinkClient({ useRealData: FEATURE_FLAGS.useRealChainlinkData }),
   [OracleProvider.PYTH]: () => new PythMultiChainClient(),
   [OracleProvider.STORK]: () => new StorkEvmClient(),
-  [OracleProvider.CHRONICLE]: () => new ChronicleMonadClient(),
   [OracleProvider.API3]: () => new API3Client(),
   [OracleProvider.REDSTONE]: () => new RedStoneClient(),
   [OracleProvider.DIA]: () => new DIAClient(),

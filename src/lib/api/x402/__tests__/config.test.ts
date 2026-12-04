@@ -68,12 +68,6 @@ describe('x402 config', () => {
     expect(usdcForNetwork('eip155:8453')).toBe('0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913');
   });
 
-  it('retains Monad token metadata without allowing x402 settlement there', () => {
-    expect(usdcForNetwork('eip155:143')).toBe('0x754704Bc059F8C67012fEd69BC8A327a5aafb603');
-    expect(tokenNameForNetwork('eip155:143')).toBe('USDC');
-    expect(() => parseX402Config({ ...BASE_ENV, X402_EVM_NETWORKS: 'eip155:143' })).toThrow();
-  });
-
   it('uses an explicit EVM recipient per chain while retaining a default recipient', () => {
     const cfg = parseX402Config({
       ...BASE_ENV,

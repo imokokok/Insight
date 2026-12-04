@@ -1175,112 +1175,6 @@ paths:
                 $ref: '#/components/schemas/MetricsResponse'
 
   # ── DEX Markets ─────────────────────────────────────────
-  /markets/dex/monad:
-    get:
-      operationId: getMonadDexMarket
-      tags: [DEX Markets]
-      summary: Monad WMON/USDC on-chain market evidence
-      description: >-
-        Returns a block-pinned, Factory-verified Uniswap V3 WMON/USDC snapshot
-        on Monad: spot, a 15-minute TWAP, active liquidity, token balances,
-        and fixed-size Quoter V2 execution quotes. Finalized Swap-event volume
-        is returned only after the contiguous local index covers each window.
-        This is DEX execution evidence, not an oracle feed and never an oracle-consensus vote.
-      security:
-        - apiKey: []
-      responses:
-        '200':
-          description: Fresh block-pinned Monad DEX market evidence.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [success, data]
-                properties:
-                  success:
-                    type: boolean
-                    const: true
-                  data:
-                    type: object
-                    required: [source, venue, chainId, market, block, spot, twap, quotes, volume]
-                    properties:
-                      source: { type: string, const: dex-market }
-                      venue: { type: string, const: uniswap-v3 }
-                      chainId: { type: integer, const: 143 }
-                      market: { type: string, const: MON/USDC }
-                      block:
-                        type: object
-                        required: [number, hash, timestamp]
-                      spot:
-                        type: object
-                        required: [tick, usdcPerWmon]
-                      twap:
-                        type: object
-                        required: [windowSeconds, tick, usdcPerWmon, deviationBpsFromSpot]
-                      quotes:
-                        type: array
-                        items:
-                          type: object
-                          required:
-                            [amountInWmon, amountOutUsdc, effectiveUsdcPerWmon, priceImpactBps]
-                      volume:
-                        type: object
-                        description: Null volume fields mean the finalized event index is warming or unavailable, never zero volume.
-        '503':
-          description: Fresh Monad DEX evidence is unavailable.
-
-  /markets/dex/monad/hanji:
-    get:
-      operationId: getHanjiMonadMarket
-      tags: [DEX Markets]
-      summary: Monad Hanji MON/USDC CLOB market context
-      description: >-
-        Returns bounded, read-only Hanji MON/USDC CLOB context: a fresh public
-        L2 order book, displayed-depth and two-sided impact estimates, plus
-        block-pinned code identity checks for the reviewed order-book and
-        fast-quoter proxies and their implementations. It is venue context,
-        not an oracle feed, executable quote, order simulation, margin action,
-        or settlement guarantee.
-      security:
-        - apiKey: []
-      responses:
-        '200':
-          description: Fresh Hanji Monad CLOB market evidence.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [success, data]
-                properties:
-                  success: { type: boolean, const: true }
-                  data:
-                    type: object
-                    required:
-                      [source, venue, chainId, market, block, contracts, book, estimates, caveats]
-                    properties:
-                      source: { type: string, const: dex-market }
-                      venue: { type: string, const: hanji }
-                      chainId: { type: integer, const: 143 }
-                      market: { type: string, const: MON/USDC }
-                      sourceFreshnessSeconds: { type: number, minimum: 0 }
-                      observedAt: { type: string, format: date-time }
-                      block: { type: object }
-                      contracts: { type: object }
-                      book:
-                        type: object
-                        required: [timestamp, bestBidUsdcPerMon, bestAskUsdcPerMon, spreadBps]
-                      estimates:
-                        type: array
-                        items:
-                          type: object
-                          required:
-                            [side, targetNotionalUsdc, filledNotionalUsdc, filledMon, complete]
-                      caveats:
-                        type: array
-                        items: { type: string }
-        '503':
-          description: Fresh Hanji Monad CLOB evidence is unavailable.
-
   /markets/dex/base:
     get:
       operationId: getBaseDexMarket
@@ -2755,8 +2649,7 @@ paths:
       description: >-
         One bundled guard assessment, free within the lifecycle's guard budget
         (4 across the 24h window). The family is chosen per call
-        (base_perp, hyperliquid_perp, base_lending, monad_lending,
-        multichain_evm_lending, solana_lending) and params are validated against
+        (base_perp, hyperliquid_perp, base_lending, multichain_evm_lending, solana_lending) and params are validated against
         that family's native route schema. A BLOCK verdict is a complete
         assessment and consumes a budget slot; a schema or assessor technical
         failure does not. solana_lending additionally requires the exact
@@ -2983,7 +2876,7 @@ paths:
         - name: reviewedUniswapV3AmountIn
           in: query
           required: false
-          description: Exact source-token amount for the reviewed concentrated-liquidity pre-trade lane. Requires all reviewedUniswapV3 parameters, decisionInputCheck=1, and destinationAsset. Admitted routes are Monad MON/WMON→USDC, Base ETH/WETH→USDC, and Base PancakeSwap V3 USDC→USDT only.
+          description: Exact source-token amount for the reviewed concentrated-liquidity pre-trade lane. Requires all reviewedUniswapV3 parameters, decisionInputCheck=1, and destinationAsset. Admitted routes include Base ETH/WETH→USDC and Base PancakeSwap V3 USDC→USDT.
           schema: { type: string, pattern: '^(?:0\.(?:0*[1-9][0-9]*)|[1-9][0-9]*(?:\.[0-9]+)?)$' }
         - name: reviewedUniswapV3MaxQuoteDeviationBps
           in: query
@@ -3350,59 +3243,6 @@ paths:
       responses:
         '200': { description: Cryptographic verification result and expiry state. }
 
-  /safety/monad-perp-guard:
-    get:
-      operationId: assessMonadPerpGuard
-      tags: [Safety]
-      summary: Monad perp risk decision (Perpl)
-      description: >-
-        Read-only risk gate for a caller-declared Perpl AUSD-margined position
-        on Monad mainnet. It evaluates the underlying cross-oracle consensus
-        integrity on canonical mainnet feeds, binds the declared leverage to
-        the reviewed profile capped by the live venue initial-margin
-        requirement, and escalates on observed Perpl mark/oracle or consensus
-        divergence; the AUSD margin peg is disclosed as not independently
-        verified. It never signs, submits, or authorizes an order. API-key
-        access or x402 payment is accepted.
-      security:
-        - apiKey: []
-        - {}
-      parameters:
-        - {
-            name: protocolId,
-            in: query,
-            required: true,
-            schema: { type: string, enum: [perpl-perps-monad-mainnet] },
-          }
-        - {
-            name: action,
-            in: query,
-            required: true,
-            schema: { type: string, enum: [open_long, open_short] },
-          }
-        - { name: assetSymbol, in: query, required: true, schema: { type: string, example: BTC } }
-        - {
-            name: marginAssetSymbol,
-            in: query,
-            required: true,
-            schema: { type: string, enum: [AUSD] },
-          }
-        - {
-            name: sizeUsd,
-            in: query,
-            required: true,
-            schema: { type: number, exclusiveMinimum: 0, example: 20000 },
-          }
-        - {
-            name: marginValueUsd,
-            in: query,
-            required: true,
-            schema: { type: number, exclusiveMinimum: 0, example: 4000 },
-          }
-      responses:
-        '200': { description: Complete ALLOW, CAUTION, or BLOCK perp decision. }
-        '400': { $ref: '#/components/responses/ValidationError' }
-        '402': { $ref: '#/components/responses/CreditExhausted' }
   /safety/bnb-perp-guard:
     get:
       operationId: assessBnbPerpGuard
@@ -3771,124 +3611,6 @@ paths:
       operationId: verifySolanaPerpGuardDecision
       tags: [Safety]
       summary: Verify a Solana perp guard decision
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [decision]
-              properties:
-                decision: { type: object, additionalProperties: true }
-      responses:
-        '200': { description: Cryptographic verification result and expiry state. }
-
-  /safety/monad-lending-guard:
-    get:
-      operationId: assessMonadLendingGuard
-      tags: [Safety]
-      summary: Monad lending risk decision
-      description: >-
-        Read-only risk gate for a caller-declared post-action lending position on
-        Monad (chain ID 143). It checks live Aave V3 or Morpho Blue controls and
-        oracle safety evidence; it never signs, submits, or authorizes a transaction.
-        API-key access or x402 payment is accepted. Morpho Blue requires a marketId.
-      security:
-        - apiKey: []
-        - {}
-      parameters:
-        - {
-            name: protocolId,
-            in: query,
-            required: true,
-            schema: { type: string, enum: [aave-v3-monad, morpho-blue-monad] },
-          }
-        - {
-            name: action,
-            in: query,
-            required: true,
-            schema: { type: string, enum: [supply, borrow] },
-          }
-        - {
-            name: collateralSymbol,
-            in: query,
-            required: true,
-            schema: { type: string, example: WETH },
-          }
-        - { name: loanSymbol, in: query, required: true, schema: { type: string, example: USDC } }
-        - {
-            name: collateralValueUsd,
-            in: query,
-            required: true,
-            schema: { type: number, exclusiveMinimum: 0, example: 10000 },
-          }
-        - {
-            name: debtValueUsd,
-            in: query,
-            required: true,
-            schema: { type: number, minimum: 0, example: 5000 },
-          }
-        - {
-            name: marketId,
-            in: query,
-            required: false,
-            description: Required 32-byte Morpho Blue market ID.,
-            schema: { type: string, pattern: '^0x[0-9a-fA-F]{64}$' },
-          }
-      responses:
-        '200': { description: Complete ALLOW, CAUTION, or BLOCK lending decision. }
-        '400': { $ref: '#/components/responses/ValidationError' }
-        '402': { $ref: '#/components/responses/CreditExhausted' }
-    post:
-      operationId: createMonadLendingGuardExactDecision
-      tags: [Safety]
-      summary: Bind a Monad lending decision to one exact direct call
-      description: >-
-        Creates a portable EIP-712 decision for a read-only assessment and one
-        unsigned direct Monad lending call. The decision remains non-authorizing
-        and must be bound to user authorization before execution.
-      security:
-        - apiKey: []
-        - {}
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [guard, transaction]
-              properties:
-                guard: { type: object, description: The same lending fields accepted by GET. }
-                transaction:
-                  {
-                    type: object,
-                    description: Exact unsigned direct call,
-                    sender,
-                    nonce,
-                    and zero value.,
-                  }
-      responses:
-        '200':
-          {
-            description: Complete decision,
-            optionally carrying an attestation when an eligible attester is configured.,
-          }
-        '400': { $ref: '#/components/responses/ValidationError' }
-        '402': { $ref: '#/components/responses/CreditExhausted' }
-
-  /safety/monad-lending-guard/verify:
-    get:
-      operationId: getMonadLendingGuardVerificationSchema
-      tags: [Safety]
-      summary: Get Monad lending guard attestation schema
-      security: []
-      responses:
-        '200': { description: Attester status and supported EIP-712 schema. }
-    post:
-      operationId: verifyMonadLendingGuardDecision
-      tags: [Safety]
-      summary: Verify a Monad lending guard decision
       security: []
       requestBody:
         required: true
@@ -5292,8 +5014,7 @@ paths:
         Converts Insight's strict oracle assessment and an optional fresh venue quote into a
         data-sufficiency decision: `allow` / `caution` / `block`. A result evaluates only the
         declared data inputs; it never certifies contract code, custody, MEV outcome, execution,
-        or profitability. On Monad (chain ID 143), the result surfaces Pyth Core evidence when
-        available. `allow` requires both a passing oracle assessment and an eligible supplied
+        or profitability. `allow` requires both a passing oracle assessment and an eligible supplied
         venue quote; without decision-input evidence, a healthy oracle result remains `caution`.
 
         **Ways to pay:** use an API key with sufficient credits, or pay $0.02 USDC per successful
@@ -5305,13 +5026,13 @@ paths:
         - name: asset
           in: query
           required: true
-          description: Asset symbol, e.g. MON, ETH, BTC.
-          schema: { type: string, example: MON }
+          description: Asset symbol, e.g. ETH, BTC.
+          schema: { type: string, example: ETH }
         - name: chainId
           in: query
           required: true
-          description: Execution chain ID; Monad mainnet is 143.
-          schema: { type: integer, example: 143 }
+          description: Execution chain ID.
+          schema: { type: integer, example: 8453 }
         - name: action
           in: query
           required: true
@@ -5325,7 +5046,7 @@ paths:
         - name: targetProviders
           in: query
           required: false
-          description: Optional comma-separated provider scope. On Monad, `pyth` reads the pinned Pyth Core fast path; one provider remains insufficient for an `allow` response.
+          description: Optional comma-separated provider scope; one provider remains insufficient for an `allow` response.
           schema: { type: string, example: pyth }
         - name: destinationAsset
           in: query
@@ -5367,7 +5088,7 @@ paths:
         - name: reviewedUniswapV3AmountIn
           in: query
           required: false
-          description: Exact source-token amount for the reviewed Monad/Base concentrated-liquidity lane. Requires decisionInputCheck=1, destinationAsset, and both reviewedUniswapV3 bps limits. The Base USDC→USDT profile is PancakeSwap V3; all other admitted profiles are Uniswap V3.
+          description: Exact source-token amount for the reviewed Base concentrated-liquidity lane. Requires decisionInputCheck=1, destinationAsset, and both reviewedUniswapV3 bps limits. The Base USDC→USDT profile is PancakeSwap V3; all other admitted profiles are Uniswap V3.
           schema: { type: string, pattern: '^(?:0\.(?:0*[1-9][0-9]*)|[1-9][0-9]*(?:\.[0-9]+)?)$' }
         - name: reviewedUniswapV3MaxQuoteDeviationBps
           in: query

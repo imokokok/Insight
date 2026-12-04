@@ -51,12 +51,6 @@ const FIXED_SCOPE_PROBES = [
     name: 'base-lending',
   },
   {
-    // These product assessments run on chains that are no longer settlement
-    // rails; they use the merchant's configured supported payment rails.
-    path: '/api/v1/safety/monad-lending-guard',
-    name: 'monad-lending',
-  },
-  {
     path: '/api/v1/safety/hyperevm-lending-guard',
     name: 'hyperevm-lending',
   },

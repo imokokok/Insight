@@ -196,43 +196,6 @@ const FEED_HEALTH_SNAPSHOTS_DDL = [
      ON feed_health_snapshots (evaluated_at)`,
 ];
 
-// Monad DEX market domain (egress retirement v6). Mirrors Supabase
-// public.dex_market_sync_cursors + public.dex_market_swap_events
-// (migration 0095): cursor is the resumability pointer (one row per
-// (chain_id, dex, pool_address)); swap events are the evidence ledger keyed
-// on the natural identity, 35-day retention (migration 0137).
-const DEX_MARKET_DDL = [
-  `CREATE TABLE IF NOT EXISTS dex_market_sync_cursors (
-    chain_id INTEGER NOT NULL,
-    dex TEXT NOT NULL,
-    pool_address TEXT NOT NULL,
-    last_scanned_block TEXT NOT NULL,
-    last_scanned_timestamp TEXT NOT NULL,
-    coverage_started_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    PRIMARY KEY (chain_id, dex, pool_address)
-  )`,
-  `CREATE TABLE IF NOT EXISTS dex_market_swap_events (
-    chain_id INTEGER NOT NULL,
-    dex TEXT NOT NULL,
-    pool_address TEXT NOT NULL,
-    tx_hash TEXT NOT NULL,
-    log_index TEXT NOT NULL,
-    block_number TEXT NOT NULL,
-    block_hash TEXT NOT NULL,
-    block_timestamp TEXT NOT NULL,
-    amount0_raw TEXT NOT NULL,
-    amount1_raw TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    PRIMARY KEY (chain_id, dex, pool_address, tx_hash, log_index)
-  )`,
-  `CREATE INDEX IF NOT EXISTS dex_market_swap_events_window_idx
-     ON dex_market_swap_events (chain_id, dex, pool_address, block_timestamp DESC)`,
-  // 35-day retention support (migration 0137).
-  `CREATE INDEX IF NOT EXISTS dex_market_swap_events_retention_idx
-     ON dex_market_swap_events (block_timestamp)`,
-];
-
 // Daily-report domain (egress retirement v7). Mirrors Supabase
 // public.daily_reports (one row per UTC report_date, upsert on publish).
 // JSON payloads stored as TEXT — stringify on write, parse on read so the
@@ -325,7 +288,6 @@ const ALL_DDL: string[] = [
   ...MANIP_COST_POOL_SNAPSHOTS_DDL,
   ...COVERAGE_SLO_DDL,
   ...FEED_HEALTH_SNAPSHOTS_DDL,
-  ...DEX_MARKET_DDL,
   ...REPUTATION_HISTORY_DDL,
   ...ORACLE_REPUTATION_DDL,
   ...DAILY_REPORTS_DDL,

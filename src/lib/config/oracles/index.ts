@@ -3,7 +3,6 @@ import { OracleProvider } from '@/types/oracle';
 import { api3Config } from './api3';
 import { bandConfig } from './band';
 import { chainlinkConfig } from './chainlink';
-import { chronicleConfig } from './chronicle';
 import { diaConfig } from './dia';
 import { flareConfig } from './flare';
 import { pythConfig } from './pyth';
@@ -16,11 +15,10 @@ import { winklinkConfig } from './winklink';
 
 import type { OracleConfig } from './types';
 
-const oracleConfigs: Record<OracleProvider, OracleConfig> = {
+const oracleConfigs: Partial<Record<OracleProvider, OracleConfig>> = {
   [OracleProvider.CHAINLINK]: chainlinkConfig,
   [OracleProvider.PYTH]: pythConfig,
   [OracleProvider.STORK]: storkConfig,
-  [OracleProvider.CHRONICLE]: chronicleConfig,
   [OracleProvider.API3]: api3Config,
   [OracleProvider.REDSTONE]: redstoneConfig,
   [OracleProvider.DIA]: diaConfig,

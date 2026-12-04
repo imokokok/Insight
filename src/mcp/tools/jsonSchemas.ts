@@ -255,12 +255,6 @@ export const CorrelationJsonSchema = z.object({
 
 export const CoverageJsonSchema = z.object({});
 
-/** Wire schema for the one reviewed WMON/USDC Monad DEX market. */
-export const MonadDexMarketJsonSchema = z.object({});
-
-/** Wire schema for the reviewed Hanji Monad CLOB market. */
-export const HanjiMonadMarketJsonSchema = z.object({});
-
 /** Wire schema for the one reviewed WETH/USDC Base DEX market. */
 export const BaseDexMarketJsonSchema = z.object({});
 
@@ -565,48 +559,6 @@ export const HyperliquidPerpMarketJsonSchema = z.object({
     .describe('Reviewed Hyperliquid perpetual market: BTC, ETH, or HYPE. Defaults to BTC.'),
 });
 
-/** Wire schema for the Monad pre-signing lending gate. */
-export const MonadLendingGuardJsonSchema = z
-  .object({
-    protocolId: z.enum(['aave-v3-monad', 'morpho-blue-monad']),
-    action: z.enum(['supply', 'borrow']),
-    collateralSymbol: z.string().regex(/^[A-Za-z][A-Za-z0-9.-]{0,15}$/),
-    loanSymbol: z.string().regex(/^[A-Za-z][A-Za-z0-9.-]{0,15}$/),
-    collateralValueUsd: z.number().finite().positive(),
-    debtValueUsd: z.number().finite().nonnegative(),
-    marketId: z
-      .string()
-      .regex(/^0x[a-fA-F0-9]{64}$/)
-      .optional(),
-  })
-  .superRefine((value, context) => {
-    if (value.protocolId === 'morpho-blue-monad' && !value.marketId) {
-      context.addIssue({
-        code: 'custom',
-        path: ['marketId'],
-        message: 'marketId is required for Morpho Blue',
-      });
-    }
-  });
-
-export const MonadLendingGuardExactJsonSchema = z
-  .object({
-    guard: MonadLendingGuardJsonSchema,
-    transaction: z
-      .object({
-        chainId: z.literal(143),
-        from: z.string().regex(/^0x[a-fA-F0-9]{40}$/),
-        to: z.string().regex(/^0x[a-fA-F0-9]{40}$/),
-        data: z.string().regex(/^0x(?:[a-fA-F0-9]{2})+$/),
-        nonce: z.union([z.string().regex(/^0$|^[1-9][0-9]*$/), z.number().int().nonnegative()]),
-        value: z
-          .union([z.string().regex(/^0$|^[1-9][0-9]*$/), z.number().int().nonnegative()])
-          .optional(),
-      })
-      .strict(),
-  })
-  .strict();
-
 /** Wire schema for the HyperEVM HyperLend Core pre-signing lending gate. */
 export const HyperEvmLendingGuardJsonSchema = z
   .object({
@@ -770,7 +722,7 @@ export const ExecutionPreflightJsonSchema = PreTradeSafetyJsonSchema.extend({
         .strict()
         .optional()
         .describe(
-          'Optional strict reviewed-pool lane. Admits Monad MON/WMON→USDC and Base ETH/WETH→USDC through Uniswap V3, Base USDC↔USDT through PancakeSwap V3, and Base USDC↔USDT through the reviewed Uniswap V3 0.05% pool; other routes fail closed.'
+          'Optional strict reviewed-pool lane. Admits Base ETH/WETH→USDC through Uniswap V3, Base USDC↔USDT through PancakeSwap V3, and Base USDC↔USDT through the reviewed Uniswap V3 0.05% pool; other routes fail closed.'
         ),
       reviewedAerodromeSlipstream: z
         .object({
@@ -1008,7 +960,6 @@ export const PositionLifecycleGuardJsonSchema = z.object({
       'hyperliquid_perp',
       'solana_perp',
       'base_lending',
-      'monad_lending',
       'multichain_evm_lending',
       'solana_lending',
     ])

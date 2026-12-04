@@ -16,7 +16,6 @@
  * - Synthetix V3 Base (`synthetix-perps-v3-base`): proxy still has code,
  *   getMarkets() returns 108 markets incl. all 6 reviewed ids. Constants
  *   correct; activity not independently observed -> activityStatus UNKNOWN.
- * - Monad PancakeSwap profile: consistent with official framing; unchanged.
  *
  * Extension: add a descriptor to the relevant group below (or call
  * `registerReviewedProfile`). A future decoder is referenced by `decoderId`;
@@ -412,49 +411,6 @@ const MULTICHAIN_EVM_LENDING: ReviewedProfileDescriptor[] = [
 ];
 
 // ---------------------------------------------------------------------------
-// lending · Monad (chainId 143)
-// src/lib/lending/monadLendingAction.ts:117 / monadLendingProtocols.ts
-// ---------------------------------------------------------------------------
-const MONAD_LENDING: ReviewedProfileDescriptor[] = [
-  {
-    profileId: 'aave-v3-monad',
-    family: 'lending',
-    chainId: 143,
-    reviewedAt: REVIEW_DATE,
-    evidenceRefs: [
-      ev('src/lib/lending/monadLendingAction.ts:117', 'official', 'MonadLendingProtocolIdSchema'),
-      ev('src/lib/lending/monadLendingProtocols.ts:12', 'official', 'AAVE_V3_MONAD_POOL'),
-      ev('src/lib/lending/monadLendingProtocols.ts:27-37', 'official', 'AAVE_V3_MONAD_ASSETS'),
-    ],
-    chainAnchor: {
-      pool: '0x69a5f9ad4f96ebf0a0c792dd42a01cc5c0102fef',
-      activitySignal: unknownSignal(),
-    },
-    lastHeartbeatAt: null,
-    status: 'ACTIVE',
-    activityStatus: 'UNKNOWN',
-    notes: 'Monad Aave v3 Pool; MONAD_CHAIN_ID=143 at monadLendingProtocols.ts:10.',
-  },
-  {
-    profileId: 'morpho-blue-monad',
-    family: 'lending',
-    chainId: 143,
-    reviewedAt: REVIEW_DATE,
-    evidenceRefs: [
-      ev('src/lib/lending/monadLendingProtocols.ts:19', 'official', 'MORPHO_BLUE_MONAD'),
-    ],
-    chainAnchor: {
-      pool: '0xbbbbbbbbbb9cc5e90e3b3af64bdaf62c37eeffcb',
-      activitySignal: unknownSignal(),
-    },
-    lastHeartbeatAt: null,
-    status: 'ACTIVE',
-    activityStatus: 'UNKNOWN',
-    notes: 'Morpho Blue immutable Monad singleton.',
-  },
-];
-
-// ---------------------------------------------------------------------------
 // lending · HyperEVM (chainId 999)
 // src/lib/lending/hyperEvmLendingAction.ts:65 / hyperEvmLendingProtocols.ts
 // ---------------------------------------------------------------------------
@@ -691,27 +647,6 @@ const EVM_SWAP: ReviewedProfileDescriptor[] = [
     activityStatus: 'UNKNOWN',
     notes: 'Reviewed volatile major pair, block 131435862.',
   },
-  {
-    profileId: 'monad-pancakeswap-v3-wmon-usdc-500',
-    family: 'swap',
-    chainId: 143,
-    reviewedAt: REVIEW_DATE,
-    evidenceRefs: [
-      ev('src/lib/dex/baseAgentSwapGuard.ts:66-73', 'official'),
-      ev('src/lib/dex/pancakeSwapV3.ts:84-105', 'official', 'Monad deployment + WMON/USDC pool'),
-      P0_1_CHAIN('C2/C3：PancakeSwap V3 在 Monad 真实部署、与官方口径不矛盾；逐池量级未取到'),
-    ],
-    chainAnchor: {
-      pool: '0x63e48b725540a3db24acf6682a29f877808c53f2',
-      bytecodeHash: '0x35fd982b4dd2ca117a46c8ee159413c5fae65feb122ab257c5db26b78604e1be',
-      activitySignal: { kind: 'venueApi', maxSilenceHours: 24 },
-    },
-    lastHeartbeatAt: null,
-    status: 'ACTIVE',
-    activityStatus: 'UNKNOWN',
-    notes:
-      'P0-1 结论：与官方口径不矛盾，常量不改；feeTier=500；逐池量级仍不确定（见证据报告 C3）。',
-  },
 ];
 
 // ---------------------------------------------------------------------------
@@ -805,24 +740,6 @@ const PERP: ReviewedProfileDescriptor[] = [
     activityStatus: 'UNKNOWN',
     notes:
       'API-based venue；未找到可比对链上合约地址常量，以 protocolId 身份锚点占位，后续用 decoder 补。',
-  },
-  {
-    profileId: 'perpl-perps-monad-mainnet',
-    family: 'perp',
-    chainId: 143,
-    reviewedAt: REVIEW_DATE,
-    evidenceRefs: [
-      ev('src/lib/perps/monadPerpGuard.ts:42', 'official', 'MONAD_PERP_GUARD_PERPL_PROTOCOL_ID'),
-      ev('src/lib/perps/perplPerpMarket.ts:25', 'official', "PERPL_MAINNET_NETWORK='eip155:143'"),
-    ],
-    chainAnchor: {
-      paramSlot: 'perpl-perps-monad-mainnet',
-      activitySignal: { kind: 'venueApi', maxSilenceHours: 24 },
-    },
-    lastHeartbeatAt: null,
-    status: 'ACTIVE',
-    activityStatus: 'UNKNOWN',
-    notes: 'API-based venue；未找到可比对链上合约地址常量，以 protocolId 身份锚点占位。',
   },
   {
     profileId: 'drift-v2-mainnet',
@@ -955,7 +872,6 @@ const PREDICTION: ReviewedProfileDescriptor[] = [
 const PROFILES: ReviewedProfileDescriptor[] = [
   ...BASE_LENDING,
   ...MULTICHAIN_EVM_LENDING,
-  ...MONAD_LENDING,
   ...HYPEREVM_LENDING,
   ...SOLANA_LENDING,
   ...EVM_SWAP,

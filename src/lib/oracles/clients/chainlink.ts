@@ -70,9 +70,6 @@ const CHAINLINK_QUALITY_CONFIG = {
     [Blockchain.FLARE]: 0.0,
     [Blockchain.SUPRA_CHAIN]: 0.0,
     [Blockchain.BANDCHAIN]: 0.0,
-    // New chain (mainnet 2025-11, feeds since 2025-11-24). Conservative
-    // reliability until an observed track record justifies raising it.
-    [Blockchain.MONAD]: 0.93,
     // HyperEVM mainnet feeds (chainId 999). Conservative until an observed
     // track record justifies raising it.
     [Blockchain.HYPEREVM]: 0.95,

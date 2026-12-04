@@ -622,7 +622,7 @@
         "operationId": "executionPreflight",
         "summary": "Decision Integrity — execution preflight (chain-neutral ALLOW/CAUTION/BLOCK)",
         "tags": ["Safety"],
-        "description": "Returns an action-facing ALLOW, CAUTION, or BLOCK result by combining the strict oracle safety assessment with an optional caller-supplied venue quote. The result covers data sufficiency only, not contract security, custody, MEV outcome, execution, or profitability. Monad requests surface Pyth Core evidence when available.",
+        "description": "Returns an action-facing ALLOW, CAUTION, or BLOCK result by combining the strict oracle safety assessment with an optional caller-supplied venue quote. The result covers data sufficiency only, not contract security, custody, MEV outcome, execution, or profitability.",
         "parameters": [
           {
             "name": "asset",
@@ -630,9 +630,9 @@
             "required": true,
             "schema": {
               "type": "string",
-              "examples": ["MON"]
+              "examples": ["ETH"]
             },
-            "description": "Asset symbol, e.g. MON, ETH, BTC"
+            "description": "Asset symbol, e.g. ETH, BTC"
           },
           {
             "name": "chainId",
@@ -640,9 +640,9 @@
             "required": true,
             "schema": {
               "type": "integer",
-              "examples": [143]
+              "examples": [8453]
             },
-            "description": "Execution chain ID; Monad mainnet is 143"
+            "description": "Execution chain ID"
           },
           {
             "name": "action",
@@ -671,7 +671,7 @@
               "type": "string",
               "examples": ["pyth"]
             },
-            "description": "Optional comma-separated provider scope. On Monad, targetProviders=pyth reads the pinned Pyth Core fast path; one provider remains insufficient for ALLOW."
+            "description": "Optional comma-separated provider scope; one provider remains insufficient for ALLOW."
           },
           {
             "name": "destinationAsset",

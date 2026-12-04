@@ -19,8 +19,6 @@ import {
   X402_BASE_LENDING_GUARD_ROUTE,
   X402_BASE_PERP_GUARD_ROUTE,
   X402_HYPERLIQUID_PERP_GUARD_ROUTE,
-  X402_MONAD_LENDING_GUARD_ROUTE,
-  X402_MONAD_PERP_GUARD_ROUTE,
   X402_HYPEREVM_LENDING_GUARD_ROUTE,
   X402_MULTICHAIN_EVM_LENDING_GUARD_ROUTE,
   X402_POSITION_LIFECYCLE_ROUTE,
@@ -329,8 +327,8 @@ export const BAZAAR_DISCOVERY_EXTENSION = declareDiscoveryExtension({
  */
 export const BAZAAR_PREFLIGHT_DISCOVERY_EXTENSION = declareDiscoveryExtension({
   input: {
-    asset: 'MON',
-    chainId: 143,
+    asset: 'ETH',
+    chainId: 1,
     action: 'swap',
     tradeAmountUsd: 1000,
     destinationAsset: 'USDC',
@@ -339,14 +337,14 @@ export const BAZAAR_PREFLIGHT_DISCOVERY_EXTENSION = declareDiscoveryExtension({
     type: 'object',
     properties: {
       asset: { type: 'string', description: 'Asset symbol, e.g. MON, ETH, BTC' },
-      chainId: { type: 'number', description: 'Execution chain ID; Monad mainnet is 143' },
+      chainId: { type: 'number', description: 'Execution chain ID' },
       action: { type: 'string', enum: ['swap', 'borrow', 'lend', 'liquidate', 'repay'] },
       tradeAmountUsd: { type: 'number', description: 'Trade size in USD' },
       destinationAsset: { type: 'string', description: 'Optional destination asset for the route' },
       targetProviders: {
         type: 'string',
         description:
-          'Optional comma-separated provider scope. On Monad, `pyth` uses the pinned Pyth Core fast path; one provider remains insufficient for ALLOW.',
+          'Optional comma-separated provider scope; one provider remains insufficient for ALLOW.',
       },
       decisionInputCheck: {
         type: 'string',
@@ -364,7 +362,6 @@ export const BAZAAR_PREFLIGHT_DISCOVERY_EXTENSION = declareDiscoveryExtension({
       gates: {
         oracleSafety: { status: 'passed' },
         venueQuote: { status: 'not_assessed' },
-        nativeOracle: { provider: 'pyth', status: 'passed', onChainVerified: true },
       },
     },
   },
@@ -540,63 +537,6 @@ export const BAZAAR_HYPERLIQUID_PERP_GUARD_DISCOVERY_EXTENSION = declareDiscover
   },
 });
 
-/** Marketplace contract for the Monad Perpl perp decision-input gate. */
-export const BAZAAR_MONAD_PERP_GUARD_DISCOVERY_EXTENSION = declareDiscoveryExtension({
-  input: {
-    protocolId: 'perpl-perps-monad-mainnet',
-    action: 'open_long',
-    assetSymbol: 'BTC',
-    marginAssetSymbol: 'AUSD',
-    sizeUsd: 25_000,
-    marginValueUsd: 5_000,
-  },
-  inputSchema: {
-    type: 'object',
-    properties: {
-      protocolId: { type: 'string', enum: ['perpl-perps-monad-mainnet'] },
-      action: { type: 'string', enum: ['open_long', 'open_short'] },
-      assetSymbol: {
-        type: 'string',
-        description: 'Reviewed Perpl perp asset symbol (BTC, MON, ETH or SOL)',
-      },
-      marginAssetSymbol: {
-        type: 'string',
-        enum: ['AUSD'],
-        description: 'Perpl margin asset; its peg is disclosed as not independently verified',
-      },
-      sizeUsd: {
-        type: 'number',
-        description: 'Caller-declared post-action notional position value in USD',
-      },
-      marginValueUsd: {
-        type: 'number',
-        description: 'Caller-declared post-action margin value in USD',
-      },
-    },
-    required: [
-      'protocolId',
-      'action',
-      'assetSymbol',
-      'marginAssetSymbol',
-      'sizeUsd',
-      'marginValueUsd',
-    ],
-  },
-  output: {
-    example: {
-      schema: 'insight.monad-perp-guard.v1',
-      verdict: 'ALLOW',
-      projected: {
-        sizeUsd: 25_000,
-        marginValueUsd: 5_000,
-        effectiveLeverage: 5,
-        liquidationBufferPct: 80,
-        conservativeMaxSizeUsd: 112_500,
-      },
-    },
-  },
-});
-
 /** Marketplace contract for the Solana Drift v2 perp decision-input gate. */
 export const BAZAAR_SOLANA_PERP_GUARD_DISCOVERY_EXTENSION = declareDiscoveryExtension({
   input: {
@@ -734,57 +674,6 @@ export const BAZAAR_PREDICTION_GUARD_DISCOVERY_EXTENSION = declareDiscoveryExten
       protocolId: 'polymarket-prediction-mainnet',
       action: 'buy_up',
       reasons: [],
-    },
-  },
-});
-
-/** Marketplace contract for the Monad direct-lending decision gate. */
-export const BAZAAR_MONAD_LENDING_GUARD_DISCOVERY_EXTENSION = declareDiscoveryExtension({
-  input: {
-    protocolId: 'aave-v3-monad',
-    action: 'borrow',
-    collateralSymbol: 'WETH',
-    loanSymbol: 'USDC',
-    collateralValueUsd: 10_000,
-    debtValueUsd: 4_000,
-  },
-  inputSchema: {
-    type: 'object',
-    properties: {
-      protocolId: { type: 'string', enum: ['aave-v3-monad', 'morpho-blue-monad'] },
-      action: { type: 'string', enum: ['supply', 'borrow'] },
-      collateralSymbol: { type: 'string', description: 'On-chain collateral token symbol' },
-      loanSymbol: { type: 'string', description: 'On-chain loan token symbol' },
-      collateralValueUsd: {
-        type: 'number',
-        description: 'Caller-declared post-action collateral value in USD',
-      },
-      debtValueUsd: {
-        type: 'number',
-        description: 'Caller-declared post-action debt value in USD',
-      },
-      marketId: { type: 'string', description: 'Required immutable Morpho Blue Monad market id' },
-      transaction: {
-        type: 'object',
-        description:
-          'POST only: exact unsigned Monad transaction {chainId:143,from,to,data,nonce,value}.',
-      },
-    },
-    required: [
-      'protocolId',
-      'action',
-      'collateralSymbol',
-      'loanSymbol',
-      'collateralValueUsd',
-      'debtValueUsd',
-    ],
-  },
-  output: {
-    example: {
-      schema: 'insight.monad-lending-guard.v1',
-      verdict: 'ALLOW',
-      projected: { ltv: 0.4, liquidationBufferPct: 50, conservativeMaxDebtUsd: 7200 },
-      next: { execution: 'not_performed' },
     },
   },
 });
@@ -1124,7 +1013,7 @@ export const BASE_AGENT_SWAP_GUARD_MCP_TOOL_NAME = AGENT_SWAP_GUARD_MCP_TOOL_NAM
 export const BAZAAR_AGENT_SWAP_GUARD_MCP_DISCOVERY_EXTENSION = declareDiscoveryExtension({
   toolName: AGENT_SWAP_GUARD_MCP_TOOL_NAME,
   description:
-    'Pre-signing Agent Swap Guard for an AI agent on Base mainnet, BNB Smart Chain, or Monad. Reviews one supported direct Aerodrome Slipstream or PancakeSwap V3 swap; independently validates source and destination decision prices, a pinned venue quote, price impact, TWAP, slippage, route contract identities, and byte-exact unsigned approval/swap calldata. Returns ALLOW, CAUTION, or BLOCK; only ALLOW includes calls for human confirmation. It never signs, routes, relays, or broadcasts a trade.',
+    'Pre-signing Agent Swap Guard for an AI agent on Base mainnet or BNB Smart Chain. Reviews one supported direct Aerodrome Slipstream or PancakeSwap V3 swap; independently validates source and destination decision prices, a pinned venue quote, price impact, TWAP, slippage, route contract identities, and byte-exact unsigned approval/swap calldata. Returns ALLOW, CAUTION, or BLOCK; only ALLOW includes calls for human confirmation. It never signs, routes, relays, or broadcasts a trade.',
   transport: 'streamable-http',
   inputSchema: BaseAgentSwapGuardInputSchema.toJSONSchema() as {
     type: 'object';
@@ -1195,7 +1084,7 @@ function mcpRouteConfigFor(cfg: X402Config, amountAtomic: string, discoveryToolN
   const agentSwapGuard = discoveryToolName === AGENT_SWAP_GUARD_MCP_TOOL_NAME;
   return {
     description: agentSwapGuard
-      ? 'AI-agent Swap Guard (Base, BNB Smart Chain, and Monad): a paid pre-signing decision for one reviewed direct swap. It returns ALLOW, CAUTION, or BLOCK and only returns unsigned calldata on ALLOW; it never signs, routes, relays, or broadcasts a trade.'
+      ? 'AI-agent Swap Guard (Base and BNB Smart Chain): a paid pre-signing decision for one reviewed direct swap. It returns ALLOW, CAUTION, or BLOCK and only returns unsigned calldata on ALLOW; it never signs, routes, relays, or broadcasts a trade.'
       : 'MCP tools/call over JSON-RPC (streamable HTTP): pay-per-call access to the Insight oracle tool catalog for x402 agents without an API key. Price scales with the tool metering class (C1..C4).',
     mimeType: 'application/json',
     accepts: acceptsFor(cfg, amountAtomic),
@@ -1222,8 +1111,8 @@ export interface X402ServerDeps {
 /**
  * Build one facilitator client per distinct facilitator URL needed by the
  * configured payment options. Networks inherit `cfg.facilitatorUrl` unless
- * `cfg.facilitatorUrls[network]` overrides them (e.g. Monad mainnet routes to
- * the Monad facilitator because CDP does not serve it). CDP bearer-JWT auth
+ * `cfg.facilitatorUrls[network]` overrides them when a configured network
+ * requires a separate facilitator. CDP bearer-JWT auth
  * and configured static Bearer credentials are attached server-side only.
  *
  * Every client is wrapped by {@link createResilientFacilitator}: verify/settle
@@ -1461,11 +1350,6 @@ export async function buildX402HttpServer(
       BAZAAR_HYPERLIQUID_PERP_GUARD_DISCOVERY_EXTENSION,
       'Hyperliquid Perp Guard: a read-only, pre-trade decision-input integrity gate for one declared Hyperliquid HyperCore order intent (asset index, size, leverage, price). GET evaluates underlying oracle integrity and the declared leverage against Hyperliquid margin requirements; POST binds the exact unsigned exchange envelope — including intent hash, asset index, size, price, and expiry — into an Insight EIP-712 decision attestation. It never signs, submits, or authorizes an order.'
     ),
-    [X402_MONAD_LENDING_GUARD_ROUTE]: routeConfigFor(
-      cfg,
-      BAZAAR_MONAD_LENDING_GUARD_DISCOVERY_EXTENSION,
-      'Monad Lending Guard: a read-only, pre-signing decision for direct Aave V3 Monad calls or exact Morpho Blue Monad markets. GET returns a preview; POST binds one unsigned direct call and may return an Insight EIP-712 decision attestation. It never authorizes or broadcasts a transaction.'
-    ),
     [X402_HYPEREVM_LENDING_GUARD_ROUTE]: routeConfigFor(
       cfg,
       BAZAAR_HYPEREVM_LENDING_GUARD_DISCOVERY_EXTENSION,
@@ -1488,11 +1372,6 @@ export async function buildX402HttpServer(
     [X402_SOLANA_SWAP_GUARD_ROUTE]: routeConfigWithoutDiscovery(
       cfg,
       'Solana Swap Guard: a read-only, pre-signing gate for one exact unsigned Orca Whirlpool swap message on Solana mainnet (reviewed USDC/USDT and SOL/USDC lanes). It re-derives pool, vault, tick-array, and oracle identities from live mainnet state, prices the pool from its own sqrtPrice, runs both oracle checks, and simulates the exact unsigned message before any ALLOW. It never signs, submits, or authorizes a transaction.'
-    ),
-    [X402_MONAD_PERP_GUARD_ROUTE]: routeConfigFor(
-      cfg,
-      BAZAAR_MONAD_PERP_GUARD_DISCOVERY_EXTENSION,
-      'Monad Perp Guard: a read-only, pre-trade decision gate for opening a Perpl AUSD-margined perpetual position on Monad mainnet (reviewed BTC, MON, ETH, and SOL markets). GET evaluates the underlying cross-oracle consensus integrity on canonical mainnet feeds, binds the declared leverage to a reviewed static profile capped by the live Perpl initial-margin ratio, and attaches disclosed venue evidence (Perpl mark/oracle divergence, funding rate, open interest, market status, consensus-vs-oracle deviation; the AUSD margin peg is disclosed as not independently verified). POST binds one exact unsigned Perpl order. It never signs, submits, or authorizes an order.'
     ),
     [X402_BNB_PERP_GUARD_ROUTE]: routeConfigFor(
       cfg,

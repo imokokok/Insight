@@ -198,13 +198,6 @@ describe('Telegram scenario contract', () => {
         protocolId: 'morpho-blue-hyperevm',
         marketId: `0x${'1'.repeat(64)}`,
       },
-      {
-        ...common,
-        chainId: 143,
-        protocolId: 'euler-v2-monad',
-        marketAddress: `0x${'1'.repeat(40)}`,
-        collateralVaultAddress: `0x${'2'.repeat(40)}`,
-      },
       { ...common, chainId: 56, protocolId: 'lista-moolah-bnb', marketId: `0x${'1'.repeat(64)}` },
       {
         ...common,
@@ -264,7 +257,6 @@ describe('Telegram scenario contract', () => {
     const cases = [
       { protocolId: 'synthetix-perps-v3-base', assetSymbol: 'SOL', marginAssetSymbol: 'USDC' },
       { protocolId: 'aster-perps-bnb-mainnet', assetSymbol: 'BTC', marginAssetSymbol: 'USDT' },
-      { protocolId: 'perpl-perps-monad-mainnet', assetSymbol: 'MON', marginAssetSymbol: 'AUSD' },
     ];
     for (const input of cases)
       expect(
@@ -367,7 +359,6 @@ describe('Telegram scenario contract', () => {
       'base-pancakeswap-v3-usdc-usdt',
       'bnb-pancakeswap-v3-usdt-usdc',
       'bnb-pancakeswap-v3-usdt-wbnb',
-      'monad-wmon-usdc',
       'hyperevm-hyperswap-v3-whype-usdc-500',
     ] as const;
     for (const profileId of profiles) {

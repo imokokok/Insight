@@ -1,6 +1,5 @@
 import { baseUniswapV3WethUsdcProfile, baseUniswapV3WethUsdc500Profile } from './baseUniswapV3';
 import { hyperSwapV3WhypeUsdcProfile } from './hyperswapV3';
-import { monadUniswapV3WmonUsdcProfile } from './monadUniswapV3';
 import { reviewedPancakeSwapV3Profile } from './pancakeSwapV3';
 import {
   exactV3StyleAmountInRaw,
@@ -17,7 +16,6 @@ import {
 } from './uniswapV3Market';
 
 export type ReviewedUniswapV3PreTradeProfile =
-  | 'monad-wmon-usdc'
   | 'base-weth-usdc'
   | 'base-uniswap-v3-weth-usdc-500'
   | 'base-pancakeswap-v3-usdc-usdt'
@@ -96,13 +94,6 @@ function selectProfile(request: ReviewedUniswapV3PreTradeRequest): SelectedProfi
       profile: 'hyperevm-hyperswap-v3-whype-usdc-500',
       definition: hyperSwapV3WhypeUsdcProfile(),
       direction: 'token1-to-token0',
-    };
-  }
-  if (request.chainId === 143 && (asset === 'MON' || asset === 'WMON') && destination === 'USDC') {
-    return {
-      profile: 'monad-wmon-usdc',
-      definition: monadUniswapV3WmonUsdcProfile(),
-      direction: 'token0-to-token1',
     };
   }
   if (request.chainId === 8453 && (asset === 'ETH' || asset === 'WETH') && destination === 'USDC') {

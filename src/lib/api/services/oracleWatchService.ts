@@ -424,8 +424,6 @@ async function computeOracleWatchSignal(
 
   // Keep every provider in the response for operators, but allow only the
   // same observations that entered consensus to affect Watch's strict gates.
-  // In particular, Stork Monad is intentionally shadow-only until its source
-  // overlap review promotes it.
   const successProviders = result.providers.filter((p) => p.status === 'success');
   const quorumProviders = successProviders.filter(
     (p) => p.countsTowardOracleQuorum && !p.isOutlier

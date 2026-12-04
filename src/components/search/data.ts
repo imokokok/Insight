@@ -18,19 +18,15 @@ import {
 } from 'lucide-react';
 
 import { providerNames, chainNames, symbols } from '@/lib/constants';
-import {
-  OracleProvider,
-  Blockchain,
-  ORACLE_PROVIDER_VALUES,
-  BLOCKCHAIN_VALUES,
-} from '@/types/oracle';
+import { PRICE_ORACLE_ORDER } from '@/lib/oracles/metadata';
+import { OracleProvider, Blockchain, BLOCKCHAIN_VALUES } from '@/types/oracle';
 
 import { type SearchResult, type SearchResultType } from './types';
 
 import type { LucideIcon } from 'lucide-react';
 
 // Oracle icons mapping
-const oracleIcons: Record<OracleProvider, LucideIcon> = {
+const oracleIcons: Partial<Record<OracleProvider, LucideIcon>> = {
   [OracleProvider.CHAINLINK]: Shield,
   [OracleProvider.PYTH]: Radio,
   [OracleProvider.STORK]: Radio,
@@ -47,19 +43,17 @@ const oracleIcons: Record<OracleProvider, LucideIcon> = {
 };
 
 // Oracle descriptions mapping
-const oracleDescriptions: Record<OracleProvider, string> = {
+const oracleDescriptions: Partial<Record<OracleProvider, string>> = {
   [OracleProvider.CHAINLINK]: 'Decentralized oracle network providing reliable price feeds',
   [OracleProvider.PYTH]:
-    'On-chain Pyth Core price feeds on Monad with publish-time and confidence evidence',
+    'On-chain Pyth Core price feeds on Solana and HyperEVM with publish-time and confidence evidence',
   [OracleProvider.STORK]:
-    'Monad on-chain Stork pushed feeds with fixed-point value and timestamp evidence',
-  [OracleProvider.CHRONICLE]:
-    'Monad on-chain Chronicle push feeds with source timestamp and contract evidence',
+    'Stork pushed feeds on BNB, Base, and HyperEVM with fixed-point value and timestamp evidence',
   [OracleProvider.API3]: 'First-party oracle solution with Airnode technology',
   [OracleProvider.REDSTONE]: 'Innovative oracle with on-chain data streaming',
   [OracleProvider.DIA]: 'Open-source oracle for financial data',
   [OracleProvider.WINKLINK]: 'TRON ecosystem oracle for price data',
-  [OracleProvider.SUPRA]: 'Intralayer oracle with fast and reliable data feeds',
+  [OracleProvider.SUPRA]: 'Supra DORA data feeds',
   [OracleProvider.TWAP]: 'Time-weighted average price oracle for DeFi',
   [OracleProvider.REFLECTOR]: 'Stellar-based oracle with multi-signature consensus',
   [OracleProvider.FLARE]: 'Native FTSO oracle on Flare Network with decentralized price feeds',
@@ -69,16 +63,23 @@ const oracleDescriptions: Record<OracleProvider, string> = {
 // Generate oracle search results
 // Note: Oracle detail pages have been removed, links now point to cross-oracle comparison
 function getOracleSearchResults(): SearchResult[] {
-  return ORACLE_PROVIDER_VALUES.map((provider) => ({
-    id: `oracle-${provider}`,
-    title: providerNames[provider],
-    description: oracleDescriptions[provider],
-    type: 'oracle' as SearchResultType,
-    href: `/price-insight`,
-    icon: oracleIcons[provider],
-    keywords: [provider.toLowerCase(), providerNames[provider].toLowerCase(), 'oracle'],
-    priority: 10,
-  }));
+  return PRICE_ORACLE_ORDER.flatMap((provider) => {
+    const icon = oracleIcons[provider];
+    const description = oracleDescriptions[provider];
+    if (!icon || !description) return [];
+    return [
+      {
+        id: `oracle-${provider}`,
+        title: providerNames[provider],
+        description,
+        type: 'oracle' as SearchResultType,
+        href: `/price-insight`,
+        icon,
+        keywords: [provider.toLowerCase(), providerNames[provider].toLowerCase(), 'oracle'],
+        priority: 10,
+      },
+    ];
+  });
 }
 
 // Blockchain icons mapping

@@ -32,7 +32,6 @@ describe('x402 capability payment bindings', () => {
     [X402_PAYMENT_SCOPE.ethereum, ['eip155:1']],
     [X402_PAYMENT_SCOPE.base, ['eip155:8453']],
     [X402_PAYMENT_SCOPE.bnb, ['eip155:56']],
-    [X402_PAYMENT_SCOPE.monad, ['eip155:1', 'eip155:8453', 'eip155:56']],
     [X402_PAYMENT_SCOPE.polygon, ['eip155:1', 'eip155:8453', 'eip155:56']],
     [X402_PAYMENT_SCOPE.arbitrum, ['eip155:1', 'eip155:8453', 'eip155:56']],
     [X402_PAYMENT_SCOPE.hyperevm, ['eip155:1', 'eip155:8453', 'eip155:56']],
@@ -300,7 +299,7 @@ describe('x402 capability payment bindings', () => {
   });
 
   it('leaves genuinely chain-neutral tools on the merchant-configured rail', () => {
-    expect(x402PaymentScopeForMcpTool('pre_trade_safety_check', { chainId: 143 })).toEqual(
+    expect(x402PaymentScopeForMcpTool('pre_trade_safety_check', { chainId: 1 })).toEqual(
       X402_PAYMENT_SCOPE.configured
     );
   });
