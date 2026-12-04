@@ -261,6 +261,15 @@
     "hono": "^4.13.7",
     "ip-address": "^10.7.3",
     "minimatch": "^11.0.1",
+    "eslint": {
+      "minimatch": "^3.1.5"
+    },
+    "@eslint/config-array": {
+      "minimatch": "^3.1.5"
+    },
+    "@eslint/eslintrc": {
+      "minimatch": "^3.1.5"
+    },
     "eslint-plugin-import": {
       "minimatch": "^3.1.5"
     },

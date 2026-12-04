@@ -56,10 +56,17 @@ export enum Blockchain {
   FLARE = 'flare',
   SUPRA_CHAIN = 'supra-chain',
   BANDCHAIN = 'bandchain',
+  /** Legacy key retained only to decode historical observations. */
   MONAD = 'monad',
   HYPEREVM = 'hyperevm',
 }
 
 export const ORACLE_PROVIDER_VALUES: readonly OracleProvider[] = Object.values(OracleProvider);
 
-export const BLOCKCHAIN_VALUES: readonly Blockchain[] = Object.values(Blockchain);
+/**
+ * Chains accepted by current product inputs. Keep the legacy Monad enum for
+ * decoding archived observations, but do not expose it as a supported chain.
+ */
+export const BLOCKCHAIN_VALUES: readonly Blockchain[] = Object.values(Blockchain).filter(
+  (chain) => chain !== Blockchain.MONAD
+);

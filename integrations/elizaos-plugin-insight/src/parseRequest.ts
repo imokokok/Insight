@@ -62,7 +62,7 @@ export function parseCheckRequest(
   }
   if (chainId === null) {
     const textChain = messageText.match(
-      /\b(?:on|for)\s+(ethereum|base|arbitrum|polygon|optimism|op|avalanche|avax|sei|x-layer|monad|bsc|bnb|base-sepolia)\b/i
+      /\b(?:on|for)\s+(ethereum|base|arbitrum|polygon|optimism|op|avalanche|avax|sei|x-layer|bsc|bnb|base-sepolia)\b/i
     );
     chainId = textChain ? CHAIN_IDS[textChain[1].toLowerCase()] : 8453;
   }
@@ -104,7 +104,7 @@ function messageTextAsSource(text: string): Record<string, unknown> {
     if (single) source.asset = single[1];
   }
   const chain = text.match(
-    /\bon\s+(ethereum|base|arbitrum|polygon|optimism|avalanche|sei|x-layer|monad|bsc|bnb)\b/i
+    /\bon\s+(ethereum|base|arbitrum|polygon|optimism|avalanche|sei|x-layer|bsc|bnb)\b/i
   );
   if (chain) source.chain = chain[1];
   const amount = text.match(/\$\s?([\d,.]+)/);

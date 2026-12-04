@@ -975,10 +975,10 @@ export async function handleMcpPaidToolCall({
 
   let httpServer: Awaited<ReturnType<typeof getMcpX402HttpServer>>;
   try {
-    // Every per-tool quote declares the requested tool itself. Bazaar indexes
-    // MCP resources by (resource URL, toolName), so a shared catalog-level
-    // toolName would advertise a tool the quote is not for.
-    httpServer = await getMcpX402HttpServer(paymentConfig, priceAtomic, toolName);
+    // The per-call amount remains tool- and input-specific. Bazaar metadata is
+    // reserved for the one bare GET product shelf, so a quote for each tool call
+    // cannot turn into a separate marketplace item.
+    httpServer = await getMcpX402HttpServer(paymentConfig, priceAtomic);
   } catch (error) {
     logger.warn('x402 MCP payment rail unavailable', {
       requestId,
