@@ -1610,6 +1610,74 @@ paths:
         '503':
           description: Fresh Hyperliquid perpetual-market evidence is unavailable.
 
+  /markets/dex/hyperliquid/catalog:
+    get:
+      operationId: getHyperliquidHip3Catalog
+      tags: [DEX Markets]
+      summary: Read-only HIP-3 DEX and market directory
+      description: >-
+        Without dex, returns the builder-deployed DEX directory. With dex,
+        returns a bounded page of exchange-reported market metadata and
+        perp contexts without scanning individual books. Every entry remains
+        REVIEW_REQUIRED; this endpoint does not approve an oracle or market.
+      security:
+        - apiKey: []
+      parameters:
+        - name: dex
+          in: query
+          required: false
+          schema: { type: string, maxLength: 32 }
+        - name: offset
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0, maximum: 100000, default: 0 }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 200, default: 100 }
+      responses:
+        '200': { description: Read-only HIP-3 DEX directory or paged market catalog. }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '402': { $ref: '#/components/responses/CreditExhausted' }
+        '404': { description: Requested builder-deployed DEX does not exist. }
+        '503': { description: Hyperliquid HIP-3 metadata is unavailable. }
+
+  /markets/outcomes/hyperliquid:
+    get:
+      operationId: getHyperliquidHip4OutcomeCatalog
+      tags: [Prediction Markets]
+      summary: Read-only HIP-4 outcomes and templates directory
+      description: >-
+        Returns a bounded page of outcome metadata plus the selected network's
+        outcome-template roles and keyword definitions. It does not fetch order
+        books or independently verify event rules or settlement sources.
+      security:
+        - apiKey: []
+      parameters:
+        - name: protocolId
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [hyperliquid-hip4-outcomes-testnet, hyperliquid-hip4-outcomes-mainnet]
+        - name: offset
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0, maximum: 100000, default: 0 }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 200, default: 100 }
+        - name: search
+          in: query
+          required: false
+          schema: { type: string, maxLength: 64 }
+      responses:
+        '200': { description: Paged HIP-4 outcomes and template metadata. }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '402': { $ref: '#/components/responses/CreditExhausted' }
+        '503': { description: Selected-network HIP-4 metadata is unavailable. }
+
   /markets/settlement-evidence:
     get:
       operationId: getSettlementEvidence
@@ -3327,7 +3395,7 @@ paths:
       summary: Read-only Hyperliquid HIP-4 outcome market guard
       description: >-
         Reads HIP-4 outcome metadata and both selected-network outcome side
-        books. Supports the machine-readable priceBinary and binaryPrice
+        books. Supports the machine-readable priceBinary, priceBucket, and binaryPrice
         profiles, reports bounded displayed depth and venue quotes rather than
         true probabilities, and never signs, submits, or authorizes an order.
       security:
@@ -3428,6 +3496,38 @@ paths:
           {
             description: Selected-network HIP-4 metadata or fresh order-book evidence is unavailable.,
           }
+
+  /safety/hyperliquid-outcome-settlement:
+    get:
+      operationId: verifyHyperliquidOutcomeSettlement
+      tags: [Safety]
+      summary: Cross-check a HIP-4 venue settlement
+      description: >-
+        Compares the venue's settledOutcome record with current outcomeMeta and
+        recomputes supported recurring priceBinary or priceBucket payouts from
+        the venue-reported price detail. The status identifies a same-venue
+        arithmetic cross-check, not independent oracle or event-source proof.
+        The returned SHA-256 digest can be bound into a PriorSeal intent.
+      security:
+        - apiKey: []
+        - {}
+      parameters:
+        - name: protocolId
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [hyperliquid-hip4-outcomes-testnet, hyperliquid-hip4-outcomes-mainnet]
+        - name: outcomeId
+          in: query
+          required: true
+          schema: { type: integer, minimum: 1, maximum: 1000000000 }
+      responses:
+        '200':
+          { description: Same-venue settlement arithmetic cross-check and commit-ready digest. }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '402': { $ref: '#/components/responses/CreditExhausted' }
+        '503': { description: Selected-network settlement or metadata is unavailable. }
 
   /safety/hyperliquid-perp-guard:
     get:

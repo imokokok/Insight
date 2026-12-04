@@ -212,6 +212,41 @@ describe('Hyperliquid HIP-4 outcome guard', () => {
     expect(urls).toHaveLength(3);
   });
 
+  it('supports recurring priceBucket outcomes only with an ordered threshold pair and index 0 through 2', async () => {
+    const result = await assessHyperliquidOutcomeGuard(
+      { protocolId: 'hyperliquid-hip4-outcomes-mainnet', outcomeId: 7, action: 'buy_yes' },
+      {
+        fetcher: fetcher({
+          description:
+            'class:priceBucket|underlying:BTC|expiry:20270101-0000|priceThresholds:60000,70000|index:1',
+        }),
+        now: () => now,
+      }
+    );
+
+    expect(result.verdict).toBe('CAUTION');
+    expect(result.market).toMatchObject({
+      templateClass: 'priceBucket',
+      settlementRule: 'perp_mark_at_expiry_bucket',
+      bucketIndex: 1,
+      priceThresholds: { lower: 60000, upper: 70000 },
+      targetPrice: null,
+    });
+
+    const unsupported = await assessHyperliquidOutcomeGuard(
+      { protocolId: 'hyperliquid-hip4-outcomes-mainnet', outcomeId: 7, action: 'buy_yes' },
+      {
+        fetcher: fetcher({
+          description:
+            'class:priceBucket|underlying:BTC|expiry:20270101-0000|priceThresholds:70000,60000|index:3',
+        }),
+        now: () => now,
+      }
+    );
+    expect(unsupported.verdict).toBe('BLOCK');
+    expect(unsupported.quotes.source).toBeNull();
+  });
+
   it('blocks an IOC when the bounded visible levels cannot cover its exact requested size', async () => {
     const result = await prepareHyperliquidOutcomeIoc(
       orderInput({ size: '21', maxNotionalUsd: 100, maxPriceImpactBps: 100 }),
