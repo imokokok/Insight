@@ -137,10 +137,18 @@ afterEach(() => {
 describe('beginPositionLifecycle', () => {
   it('creates the lifecycle, returning the raw token exactly once', async () => {
     let lifecycleInsert: Record<string, unknown> | null = null;
+    let monitorInsert: Record<string, unknown> | null = null;
+    const monitorId = '33333333-3333-4333-8333-333333333333';
     queueFrom([
       builder({ count: 0 }),
       builder({
-        value: { ...ROW, token_hash: 'stored-hash' },
+        value: { id: monitorId },
+        onMethod: (method, args) => {
+          if (method === 'insert') monitorInsert = args[0] as Record<string, unknown>;
+        },
+      }),
+      builder({
+        value: { ...ROW, window_id: monitorId, token_hash: 'stored-hash' },
         onMethod: (method, args) => {
           if (method === 'insert') lifecycleInsert = args[0] as Record<string, unknown>;
         },
@@ -154,14 +162,23 @@ describe('beginPositionLifecycle', () => {
       apiKeyId: 'key-1',
     });
 
+    expect(monitorInsert).toMatchObject({
+      symbol: 'ETH',
+      chain: 'arbitrum',
+      status: 'active',
+      poll_cap: 48,
+      min_poll_interval_seconds: 1800,
+      token_hash: expect.any(String),
+    });
     expect(lifecycleInsert).toMatchObject({
-      window_id: null,
+      window_id: monitorId,
       guard_budget: 4,
       receipt_state: 'available',
       token_hash: expect.any(String),
     });
     expect(result.lifecycleToken).toMatch(/^plc_[0-9a-f]{64}$/);
     expect(result.usage.guard.budget).toBe(4);
+    expect(result.usage.monitor.poll.url).toContain('/monitor');
   });
 
   it('refuses a 4th open lifecycle before writing either row', async () => {
@@ -181,11 +198,17 @@ describe('beginPositionLifecycle', () => {
   });
 
   it('reports a failed lifecycle insert without side records', async () => {
-    queueFrom([builder({ dbError: { message: 'insert failed' } })]);
+    const monitorId = '33333333-3333-4333-8333-333333333333';
+    const from = queueFrom([
+      builder({ value: { id: monitorId } }),
+      builder({ dbError: { message: 'insert failed' } }),
+      builder({}),
+    ]);
 
     await expect(beginPositionLifecycle({ symbol: 'ETH', paymentMethod: 'x402' })).rejects.toThrow(
       'Position lifecycle persistence failed'
     );
+    expect(from).toHaveBeenCalledTimes(3);
   });
 });
 

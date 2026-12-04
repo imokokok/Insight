@@ -775,13 +775,13 @@
     },
     {
       "name": "position_lifecycle",
-      "description": "Use it to buy a 24h Position Lifecycle bundle and run the guard, receipt and close steps inside it. Each call selects the branch with \"op\": begin, guard, receipt or close. Do not use it for a single pre-trade guard (use trade_guard op check_safety), for unrelated positions, or with a token after close. Returns the lifecycleId plus one-time plc_ token and expiry for begin, and the guard verdict, signed execution receipt or combined lifecycle summary for the in-window steps. Absorbs the deprecated names position_lifecycle_begin and position_lifecycle_step.",
+      "description": "Use it to buy a 24h Position Lifecycle bundle, monitor the position, run guard and receipt steps, or close the lifecycle. Each call selects the branch with \"op\": begin, monitor, guard, receipt or close. Monitoring is included in the bundle and uses the same one-time lifecycle token. Do not use it for a single pre-trade guard, for unrelated positions, or with a token after close.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "op": {
             "type": "string",
-            "enum": ["begin", "guard", "receipt", "close"]
+            "enum": ["begin", "monitor", "guard", "receipt", "close"]
           },
           "symbol": {
             "description": "Position subject for the lifecycle",

@@ -1,7 +1,8 @@
 /**
  * @fileoverview Hard caps for the Position Lifecycle product.
  *
- * Three open lifecycles are allowed per API key.
+ * Position Lifecycle includes a bounded monitor, so its monitor polls and open
+ * inventory are capped alongside open lifecycles.
  *
  * The numbers live here as code constants rather than environment config: the
  * REST routes, MCP tools and both services import this one module, so a change
@@ -14,6 +15,7 @@
  * trigger (migration 0130) to bound concurrent purchases atomically.
  */
 
+import { rateLimitStore } from '@/lib/api/middleware/rateLimitStore';
 import { createServiceRoleClient } from '@/lib/supabase/server';
 import { createLogger } from '@/lib/utils/logger';
 
@@ -21,9 +23,11 @@ const logger = createLogger('product-limits');
 
 export const PRODUCT_24H_LIMITS = {
   maxOpenLifecyclesPerKey: 3,
+  maxMonitorPollsPerMinute: 10,
+  monitorPollRateWindowMs: 60_000,
 } as const;
 
-export type ProductLimitScope = 'open_lifecycles';
+export type ProductLimitScope = 'open_lifecycles' | 'poll_rate';
 
 /** A structured refusal; the route layer maps it onto HTTP 429 (+ Retry-After for rate limits only). */
 export class ProductLimitError extends Error {
@@ -31,8 +35,8 @@ export class ProductLimitError extends Error {
     readonly scope: ProductLimitScope,
     readonly limit: number,
     readonly current: number,
-    readonly retryAfterSeconds: null,
-    readonly retryAfterBasis: 'recheck'
+    readonly retryAfterSeconds: number | null,
+    readonly retryAfterBasis: 'recheck' | 'rate_window'
   ) {
     super(`Product limit reached: ${scope}`);
     this.name = 'ProductLimitError';
@@ -75,6 +79,23 @@ export async function assertOpenLifecycleSlot(apiKeyId: string | null | undefine
   }
 }
 
+/** Count monitor polls against one shared rolling-minute budget. */
+export async function consumePollRate(subject: string): Promise<void> {
+  const { count, resetTime } = await rateLimitStore.increment(
+    `product:position-monitor:poll:${subject}`,
+    PRODUCT_24H_LIMITS.monitorPollRateWindowMs
+  );
+  if (count > PRODUCT_24H_LIMITS.maxMonitorPollsPerMinute) {
+    throw new ProductLimitError(
+      'poll_rate',
+      PRODUCT_24H_LIMITS.maxMonitorPollsPerMinute,
+      count,
+      Math.max(1, Math.ceil((resetTime - Date.now()) / 1000)),
+      'rate_window'
+    );
+  }
+}
+
 /** True when a Supabase error came from the migration-0130 concurrency trigger. */
 export function isConcurrencyTriggerError(message: string | undefined): boolean {
   return (message ?? '').includes('product_concurrency_limit');
@@ -87,9 +108,15 @@ export function isConcurrencyTriggerError(message: string | undefined): boolean 
  * frees on a clock, so telling an agent to wait invites a retry storm.
  */
 export function productLimitMessage(error: ProductLimitError): string {
+  if (error.scope === 'poll_rate') {
+    return (
+      `product_limit (${error.scope}): limit ${error.limit}, current ${error.current}. ` +
+      `Retry after ${error.retryAfterSeconds}s — the rolling minute must reset.`
+    );
+  }
   return (
     `product_limit (${error.scope}): limit ${error.limit}, current ${error.current}. ` +
-    'No Retry-After: a slot frees only when a lifecycle is closed ' +
+    'No Retry-After: a lifecycle slot frees only when a lifecycle is closed ' +
     'or after its 24h expiry. Release a slot before retrying.'
   );
 }
