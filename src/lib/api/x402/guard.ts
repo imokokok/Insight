@@ -10,17 +10,16 @@ import { createLogger } from '@/lib/utils/logger';
 
 import {
   getX402PaymentOptions,
-  SOLANA_DEVNET_CAIP2,
+  X402_EVM_NETWORK_IDS,
   SOLANA_MAINNET_CAIP2,
   tokenDecimalsForNetwork,
-  X402_EVM_NETWORK_IDS,
+  X402_EVM_PAYMENT_NETWORK_IDS,
   type X402Config,
   type X402NetworkId,
 } from './config';
 import { X402_ONBOARDING_HEADER_NAMES, type X402OnboardingHeaderName } from './corsExposeHeaders';
 import {
   HYPERCORE_X402_MAINNET,
-  HYPERCORE_X402_TESTNET,
   coreUsdAmountFromAtomic,
   createHypercoreFacilitatorClient,
   hypercorePayloadFromHeader,
@@ -437,13 +436,15 @@ const X402SettlementAuditSchema = z
       .string()
       .regex(/^\d+(?:\.\d{1,6})?$/)
       .optional(),
+    // Historical rows remain readable after a rail is retired. New verified
+    // payment requirements are separately restricted below.
     network: z
       .enum([
         ...X402_EVM_NETWORK_IDS,
         SOLANA_MAINNET_CAIP2,
-        SOLANA_DEVNET_CAIP2,
+        'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1',
         HYPERCORE_X402_MAINNET,
-        HYPERCORE_X402_TESTNET,
+        'hyperliquid:testnet',
       ] as const)
       .nullable(),
     asset: z.string().max(64).optional(),
@@ -494,9 +495,9 @@ const X402SettlementAuditSchema = z
   });
 
 const SupportedX402NetworkSchema = z.enum([
-  ...X402_EVM_NETWORK_IDS,
+  ...X402_EVM_PAYMENT_NETWORK_IDS,
   SOLANA_MAINNET_CAIP2,
-  SOLANA_DEVNET_CAIP2,
+  HYPERCORE_X402_MAINNET,
 ] as const);
 
 type SupportedX402Network = z.infer<typeof SupportedX402NetworkSchema>;

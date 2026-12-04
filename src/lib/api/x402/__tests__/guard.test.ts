@@ -104,7 +104,7 @@ beforeEach(() => {
 
 const CFG: X402Config = {
   enabled: true,
-  network: 'eip155:84532',
+  network: 'eip155:8453',
   payTo: '0xAbC0000000000000000000000000000000000001',
   amountAtomic: '20000',
   priceUsd: 0.02,
@@ -133,13 +133,13 @@ describe('x402 guard', () => {
     it('formats verified Solana USDC requirements without assuming the EVM network', () => {
       expect(
         paymentAuditFields({
-          network: 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1',
-          asset: '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU',
+          network: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
+          asset: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
           amount: '20000',
         })
       ).toEqual({
-        network: 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1',
-        asset: '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU',
+        network: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
+        asset: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
         amountUsdc: '0.02',
       });
     });
@@ -147,6 +147,13 @@ describe('x402 guard', () => {
     it('omits unsupported or malformed payment requirements from audit facts', () => {
       expect(
         paymentAuditFields({ network: 'solana:unknown', asset: 'not-a-mint', amount: '20000' })
+      ).toEqual({ network: null });
+      expect(
+        paymentAuditFields({
+          network: 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1',
+          asset: '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU',
+          amount: '20000',
+        })
       ).toEqual({ network: null });
     });
 
@@ -455,8 +462,8 @@ describe('x402 guard', () => {
         paymentPayload: { x402Version: 2 },
         paymentRequirements: {
           scheme: 'exact',
-          network: 'eip155:84532',
-          asset: '0x036CbD53842c5426634e7929541eC2318f3dCF7e',
+          network: 'eip155:8453',
+          asset: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
           amount: '20000',
         },
       });
@@ -467,7 +474,7 @@ describe('x402 guard', () => {
         // CDP v2 settle responses omit `amount`; the guard must fall back to
         // the configured atomic charge so audit rows keep their amount.
         amount: undefined,
-        network: 'eip155:84532',
+        network: 'eip155:8453',
         headers: { 'PAYMENT-RESPONSE': 'receipt' },
         requirements: {},
       });
@@ -494,7 +501,7 @@ describe('x402 guard', () => {
           tx_hash: `0x${'a'.repeat(64)}`,
           payer: `0x${'b'.repeat(40)}`,
           amount_usdc: '0.02',
-          network: 'eip155:84532',
+          network: 'eip155:8453',
           verdict: 'PASS',
           acquisition_source: 'docs',
         })
@@ -508,8 +515,8 @@ describe('x402 guard', () => {
         paymentPayload: { x402Version: 2 },
         paymentRequirements: {
           scheme: 'exact',
-          network: 'eip155:84532',
-          asset: '0x036CbD53842c5426634e7929541eC2318f3dCF7e',
+          network: 'eip155:8453',
+          asset: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
           amount: '20000',
         },
       });
@@ -533,8 +540,8 @@ describe('x402 guard', () => {
         paymentPayload: { x402Version: 2 },
         paymentRequirements: {
           scheme: 'exact',
-          network: 'eip155:84532',
-          asset: '0x036CbD53842c5426634e7929541eC2318f3dCF7e',
+          network: 'eip155:8453',
+          asset: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
           amount: '20000',
         },
       });

@@ -10,7 +10,7 @@ const config: X402Config = {
   bnbAssets: ['usdc'],
   enabled: true,
   evmEnabled: true,
-  evmNetworks: ['eip155:999'],
+  evmNetworks: ['eip155:1', 'eip155:8453', 'eip155:56'],
   evmPayTos: {},
   facilitatorBearerToken: null,
   facilitatorBearerTokens: {},
@@ -28,10 +28,18 @@ const config: X402Config = {
     timeoutMs: 15_000,
   },
   maxTimeoutSeconds: 60,
-  network: 'eip155:999',
+  network: 'eip155:8453',
   payTo: '0x5FBbbCbF2Ade44F5c604E5E55f11945E1ADdD231',
   priceUsd: 0.02,
-  solana: null,
+  solana: {
+    network: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
+    payTo: 'seFkxFkXEY9JGEpCyPfCWTuPZG9WK6ucf95zvKCfsRX',
+    usdcMint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+    amountAtomic: '20000',
+    priceUsd: 0.02,
+    rpcUrl: null,
+    feePayerOverride: null,
+  },
 };
 
 function resource(manifest: ReturnType<typeof buildX402DiscoveryManifest>, path: string) {
@@ -59,12 +67,33 @@ test('x402 discovery derives every fixed route from its live payment scope', () 
   const basePerp = resource(manifest, '/api/v1/safety/base-perp-guard');
   const monadLending = resource(manifest, '/api/v1/safety/monad-lending-guard');
 
-  assert.equal(preTrade.accepts[0]?.network, 'eip155:999');
+  assert.deepEqual(
+    preTrade.accepts.map((entry) => entry.network).sort(),
+    ['eip155:1', 'eip155:8453', 'eip155:56', 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp'].sort()
+  );
   assert.equal(baseLending.accepts[0]?.network, 'eip155:8453');
   assert.equal(baseLending.accepts[0]?.asset, '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913');
   assert.equal(basePerp.accepts[0]?.network, 'eip155:8453');
-  assert.equal(monadLending.accepts[0]?.network, 'eip155:143');
-  assert.equal(monadLending.accepts[0]?.asset, '0x754704Bc059F8C67012fEd69BC8A327a5aafb603');
+  assert.deepEqual(
+    monadLending.accepts.map((entry) => entry.network).sort(),
+    ['eip155:1', 'eip155:8453', 'eip155:56', 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp'].sort()
+  );
+  assert.equal(
+    monadLending.accepts.find((entry) => entry.network === 'eip155:8453')?.asset,
+    '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913'
+  );
+  const allowed = new Set([
+    'eip155:1',
+    'eip155:8453',
+    'eip155:56',
+    'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
+  ]);
+  assert.ok(
+    manifest.resources.every((entry) =>
+      entry.accepts.every((acceptance) => allowed.has(acceptance.network))
+    ),
+    'static accepts[] must use only the four non-dynamic x402 rails'
+  );
 
   const urls = manifest.resources.map((entry) => entry.url);
   assert.equal(new Set(urls).size, urls.length, 'resource URLs must be unique');
@@ -82,7 +111,10 @@ test('request-bound and expiring payment requirements are not misrepresented as 
   assert.ok(multichain, 'multichain route must remain discoverable as request-bound');
   assert.equal(multichain.paymentScope, 'validated-request-chain');
   assert.equal(multichain.acceptsByChainId['8453']?.[0]?.network, 'eip155:8453');
-  assert.equal(multichain.acceptsByChainId['42161']?.[0]?.network, 'eip155:42161');
+  assert.deepEqual(
+    multichain.acceptsByChainId['42161']?.map((entry) => entry.network).sort(),
+    ['eip155:1', 'eip155:8453', 'eip155:56', 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp'].sort()
+  );
 
   const preTradeUrl = 'https://www.oracleinsight.xyz/api/v1/safety/pre-trade';
   assert.ok(
@@ -130,6 +162,9 @@ test('plan-priced resources retain their fixed amounts across route scopes', () 
     const entry = resource(manifest, path);
     assert.equal(entry.method, method);
     assert.equal(entry.accepts[0]?.amount, amount);
-    assert.equal(entry.accepts[0]?.network, 'eip155:999');
+    assert.equal(
+      entry.accepts.find((acceptance) => acceptance.network === 'eip155:8453')?.network,
+      'eip155:8453'
+    );
   }
 });

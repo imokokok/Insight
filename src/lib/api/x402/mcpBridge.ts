@@ -30,6 +30,7 @@ import {
 import {
   effectiveNetworkMinAmountAtomic,
   getX402PaymentOptions,
+  isX402EvmPaymentNetwork,
   type X402Config,
   usdToAtomicUnits,
   X402_CREDIT_USD,
@@ -397,6 +398,28 @@ function floorExclusionForScope(
   scope: X402PaymentScope,
   priceAtomic: string
 ): { reason: 'floor_excluded'; floorAtomic: string } | null {
+  if (scope.kind === 'evm' && !isX402EvmPaymentNetwork(scope.network)) {
+    // This execution chain has no native x402 rail. Its quote uses the
+    // merchant's configured supported EVM rails, so explain their floors
+    // instead of looking up a retired chain's floor.
+    const configuredNetworks = Array.from(
+      new Set(cfg.evmNetworks?.length ? cfg.evmNetworks : [cfg.network])
+    ).filter(isX402EvmPaymentNetwork);
+    const floors = configuredNetworks.map((network) =>
+      effectiveNetworkMinAmountAtomic(cfg, network)
+    );
+    if (floors.length > 0 && floors.every((floor) => floor !== null)) {
+      const floorValues = floors.map((floor) => BigInt(floor!));
+      if (floorValues.every((floor) => BigInt(priceAtomic) < floor)) {
+        const lowestFloor = floorValues.reduce((lowest, floor) =>
+          floor < lowest ? floor : lowest
+        );
+        return { reason: 'floor_excluded', floorAtomic: lowestFloor.toString() };
+      }
+    }
+    return null;
+  }
+
   const network =
     scope.kind === 'evm'
       ? scope.network

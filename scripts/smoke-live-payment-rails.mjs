@@ -37,6 +37,13 @@ const ATTEMPTS = Number(process.env.SMOKE_ATTEMPTS ?? 3);
 const PRE_TRADE_URL = `${BASE_URL}/api/v1/safety/pre-trade?asset=ETH&chainId=8453&action=swap&tradeAmountUsd=1`;
 const MCP_URL = `${BASE_URL}/api/mcp/mpp`;
 const X402_MANIFEST_URL = `${BASE_URL}/.well-known/x402`;
+const ALLOWED_X402_NETWORKS = new Set([
+  'eip155:1',
+  'eip155:8453',
+  'eip155:56',
+  'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
+  'hyperliquid:mainnet',
+]);
 const FIXED_SCOPE_PROBES = [
   {
     path: '/api/v1/safety/base-lending-guard',
@@ -44,13 +51,13 @@ const FIXED_SCOPE_PROBES = [
     name: 'base-lending',
   },
   {
+    // These product assessments run on chains that are no longer settlement
+    // rails; they use the merchant's configured supported payment rails.
     path: '/api/v1/safety/monad-lending-guard',
-    expectedNetwork: 'eip155:143',
     name: 'monad-lending',
   },
   {
     path: '/api/v1/safety/hyperevm-lending-guard',
-    expectedNetwork: 'eip155:999',
     name: 'hyperevm-lending',
   },
 ];
@@ -73,6 +80,13 @@ function x402Networks(payload, source) {
     return [];
   }
   return [...new Set(payload.accepts.map((option) => option?.network).filter(Boolean))].sort();
+}
+
+function assertAllowedX402Networks(networks, source) {
+  const unsupported = networks.filter((network) => !ALLOWED_X402_NETWORKS.has(network));
+  if (unsupported.length > 0) {
+    fail(source, `unsupported x402 payment networks: ${unsupported.join(', ')}`);
+  }
 }
 
 function decodeX402Challenge(value) {
@@ -162,6 +176,8 @@ async function smokeRestRail() {
       );
       const manifestNetworks = x402Networks(advertised, 'manifest');
       const challengeNetworks = x402Networks(challenge, 'rest');
+      assertAllowedX402Networks(manifestNetworks, 'manifest');
+      assertAllowedX402Networks(challengeNetworks, 'rest');
       // The manifest may omit dynamic, route-specific options. It must never
       // advertise a rail the endpoint will not actually accept.
       const unavailableAdvertisedNetworks = manifestNetworks.filter(
@@ -233,13 +249,32 @@ async function smokeFixedScopeParity() {
     fail('manifest-scopes', 'response has no resources array');
     return;
   }
+  for (const resource of manifest.resources) {
+    assertAllowedX402Networks(x402Networks(resource, 'manifest-scopes'), 'manifest-scopes');
+  }
+  for (const resource of manifest.requestBoundResources ?? []) {
+    for (const accepts of Object.values(resource?.acceptsByChainId ?? {})) {
+      assertAllowedX402Networks(
+        (Array.isArray(accepts) ? accepts : []).map((entry) => entry?.network).filter(Boolean),
+        'manifest-scopes'
+      );
+    }
+  }
+  assertAllowedX402Networks(
+    (manifest.dynamicPaymentOptions ?? []).map((entry) => entry?.network).filter(Boolean),
+    'manifest-scopes'
+  );
 
   await Promise.all(
     FIXED_SCOPE_PROBES.map(async ({ path, expectedNetwork, name }) => {
       const url = `${BASE_URL}${path}`;
       const advertised = manifest.resources.find((resource) => resource?.url === url);
       const advertisedNetworks = x402Networks(advertised, `manifest-${name}`);
-      if (!advertisedNetworks.includes(expectedNetwork)) {
+      assertAllowedX402Networks(advertisedNetworks, `manifest-${name}`);
+      if (advertisedNetworks.length === 0) {
+        fail(`manifest-${name}`, 'no x402 settlement rails are advertised');
+      }
+      if (expectedNetwork && !advertisedNetworks.includes(expectedNetwork)) {
         fail(
           `manifest-${name}`,
           `missing expected ${expectedNetwork}: ${advertisedNetworks.join(', ')}`
@@ -257,6 +292,7 @@ async function smokeFixedScopeParity() {
       }
       const challenge = decodeX402Challenge(response.headers.get('payment-required'));
       const liveNetworks = x402Networks(challenge, `live-${name}`);
+      assertAllowedX402Networks(liveNetworks, `live-${name}`);
       const staleNetworks = advertisedNetworks.filter((network) => !liveNetworks.includes(network));
       if (staleNetworks.length > 0) {
         fail(
@@ -264,7 +300,9 @@ async function smokeFixedScopeParity() {
           `advertised networks are absent from the live challenge: ${staleNetworks.join(', ')}`
         );
       }
-      if (!liveNetworks.includes(expectedNetwork)) {
+      if (liveNetworks.length === 0) {
+        fail(`live-${name}`, '402 challenge has no accepted x402 settlement rail');
+      } else if (expectedNetwork && !liveNetworks.includes(expectedNetwork)) {
         fail(`live-${name}`, `missing expected ${expectedNetwork}: ${liveNetworks.join(', ')}`);
       }
     })

@@ -10,7 +10,7 @@ import {
 import {
   getX402PaymentOptions,
   parseX402Config,
-  SOLANA_DEVNET_CAIP2,
+  SOLANA_MAINNET_CAIP2,
   X402_BASE_LENDING_GUARD_ROUTE,
   X402_BASE_PERP_GUARD_ROUTE,
   X402_BNB_PERP_GUARD_ROUTE,
@@ -49,7 +49,6 @@ const REFRESHED_FEE_PAYER = 'PEAxftCwr8ZcYKESZSL24zSMMScCD8sLFVauLz2uBw6';
 const BLOCKHASH = '11111111111111111111111111111111';
 const REFRESHED_BLOCKHASH = 'PEAxftCwr8ZcYKESZSL24zSMMScCD8sLFVauLz2uBw6';
 const PAYAI_FACILITATOR_URL = 'https://facilitator.payai.network';
-const UVD_FACILITATOR_URL = 'https://facilitator.ultravioletadao.xyz';
 const EVM_PAY_TO = '0xAbC0000000000000000000000000000000000001';
 
 class TestRequestAdapter implements HTTPAdapter {
@@ -147,7 +146,7 @@ describe('x402 SVM resource-server registration', () => {
             {
               x402Version: 2,
               scheme: 'exact',
-              network: SOLANA_DEVNET_CAIP2,
+              network: SOLANA_MAINNET_CAIP2,
               extra: { feePayer: FEE_PAYER },
             },
           ],
@@ -173,7 +172,7 @@ describe('x402 SVM resource-server registration', () => {
       X402_ENABLED: 'true',
       X402_EVM_ENABLED: 'false',
       X402_SOLANA_ENABLED: 'true',
-      X402_SOLANA_NETWORK: SOLANA_DEVNET_CAIP2,
+      X402_SOLANA_NETWORK: SOLANA_MAINNET_CAIP2,
       X402_SOLANA_PAY_TO: PAY_TO,
       X402_SOLANA_RPC_URL: 'https://rpc.example/solana',
       X402_SOLANA_FACILITATOR_URL: 'https://facilitator.example',
@@ -194,7 +193,7 @@ describe('x402 SVM resource-server registration', () => {
       accepts: Array<{ network: string; extra?: Record<string, string> }>;
       resource?: Record<string, unknown>;
     };
-    const solana = quote.accepts.find((entry) => entry.network === SOLANA_DEVNET_CAIP2);
+    const solana = quote.accepts.find((entry) => entry.network === SOLANA_MAINNET_CAIP2);
 
     expect(solana?.extra).toMatchObject({
       feePayer: FEE_PAYER,
@@ -208,12 +207,12 @@ describe('x402 SVM resource-server registration', () => {
     );
   });
 
-  it('builds a HyperEVM quote only after UVD advertises x402 v2 exact support', async () => {
+  it('builds an Ethereum quote only after the facilitator advertises x402 v2 exact support', async () => {
     const fetchMock = jest.fn(async (input: string | URL | Request) => {
       const url = String(input);
-      if (url === `${UVD_FACILITATOR_URL}/supported`) {
+      if (url === 'https://facilitator.example/supported') {
         return Response.json({
-          kinds: [{ x402Version: 2, scheme: 'exact', network: 'eip155:999' }],
+          kinds: [{ x402Version: 2, scheme: 'exact', network: 'eip155:1' }],
           extensions: [],
           signers: {},
         });
@@ -225,8 +224,8 @@ describe('x402 SVM resource-server registration', () => {
     const cfg = parseX402Config({
       X402_ENABLED: 'true',
       X402_PAY_TO: EVM_PAY_TO,
-      X402_EVM_NETWORKS: 'eip155:999',
-      X402_FACILITATOR_URLS: `eip155:999=${UVD_FACILITATOR_URL}`,
+      X402_EVM_NETWORKS: 'eip155:1',
+      X402_FACILITATOR_URL: 'https://facilitator.example',
     });
     const server = await buildX402HttpServer(cfg);
     const result = await server.processHTTPRequest({
@@ -240,13 +239,13 @@ describe('x402 SVM resource-server registration', () => {
     const quote = JSON.parse(
       Buffer.from(result.response.headers['PAYMENT-REQUIRED'] ?? '', 'base64url').toString('utf8')
     ) as { accepts: Array<Record<string, unknown>> };
-    expect(quote.accepts.find((entry) => entry.network === 'eip155:999')).toMatchObject({
+    expect(quote.accepts.find((entry) => entry.network === 'eip155:1')).toMatchObject({
       amount: '20000',
-      asset: '0xb88339CB7199b77E23DB6E890353E22632Ba630f',
-      network: 'eip155:999',
+      asset: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
+      network: 'eip155:1',
       payTo: EVM_PAY_TO,
       scheme: 'exact',
-      extra: { name: 'USDC', version: '2' },
+      extra: { name: 'USD Coin', version: '2' },
     });
   });
 
@@ -364,8 +363,8 @@ describe('x402 SVM resource-server registration', () => {
 
     const cfg = parseX402Config({
       X402_ENABLED: 'true',
-      X402_NETWORK: 'eip155:999',
-      X402_EVM_NETWORKS: 'eip155:999',
+      X402_NETWORK: 'eip155:8453',
+      X402_EVM_NETWORKS: 'eip155:8453',
       X402_PAY_TO: EVM_PAY_TO,
       X402_FACILITATOR_URL: 'https://facilitator.example',
     });
@@ -439,10 +438,10 @@ describe('x402 SVM resource-server registration', () => {
   });
 
   it('registers the scheme for every advertised amount when a floor excludes the default price', async () => {
-    // Regression for the `X402_NETWORK_MIN_AMOUNT=eip155:999=10000` outage:
+    // Regression for a network-specific floor that excludes the default price:
     // the default route amount (2000 micro-USDC) is below the floor, while the
     // MCP tool price (20000) is above it. Registering schemes from the default
-    // amount alone left eip155:999 unregistered and the SDK threw
+    // amount alone left the rail unregistered and the SDK threw
     // `RouteConfigurationError: No scheme implementation registered for exact`.
     const fetchMock = jest.fn(async (input: string | URL | Request) => {
       const url = String(input);
@@ -450,7 +449,7 @@ describe('x402 SVM resource-server registration', () => {
         throw new Error(`unexpected fetch: ${url}`);
       }
       return Response.json({
-        kinds: [{ x402Version: 2, scheme: 'exact', network: 'eip155:999' }],
+        kinds: [{ x402Version: 2, scheme: 'exact', network: 'eip155:8453' }],
         extensions: [],
         signers: {},
       });
@@ -461,9 +460,9 @@ describe('x402 SVM resource-server registration', () => {
       X402_ENABLED: 'true',
       X402_PAY_TO: EVM_PAY_TO,
       X402_PRICE_USD: '0.002',
-      X402_EVM_NETWORKS: 'eip155:999',
+      X402_EVM_NETWORKS: 'eip155:8453',
       X402_FACILITATOR_URL: 'https://facilitator.example',
-      X402_NETWORK_MIN_AMOUNT: 'eip155:999=10000',
+      X402_NETWORK_MIN_AMOUNT: 'eip155:8453=10000',
     });
     expect(getX402PaymentOptions(cfg)).toEqual([]);
 
@@ -480,7 +479,7 @@ describe('x402 SVM resource-server registration', () => {
       Buffer.from(result.response.headers['PAYMENT-REQUIRED'] ?? '', 'base64url').toString('utf8')
     ) as { accepts: Array<Record<string, unknown>> };
     expect(quote.accepts).toEqual([
-      expect.objectContaining({ network: 'eip155:999', amount: '20000', scheme: 'exact' }),
+      expect.objectContaining({ network: 'eip155:8453', amount: '20000', scheme: 'exact' }),
     ]);
   });
 
@@ -497,7 +496,7 @@ describe('x402 SVM resource-server registration', () => {
           {
             x402Version: 2,
             scheme: 'exact',
-            network: SOLANA_DEVNET_CAIP2,
+            network: SOLANA_MAINNET_CAIP2,
             extra: {
               feePayer: supportedCalls === 1 ? FEE_PAYER : REFRESHED_FEE_PAYER,
               recentBlockhash: supportedCalls === 1 ? BLOCKHASH : REFRESHED_BLOCKHASH,
@@ -515,7 +514,7 @@ describe('x402 SVM resource-server registration', () => {
       X402_ENABLED: 'true',
       X402_EVM_ENABLED: 'false',
       X402_SOLANA_ENABLED: 'true',
-      X402_SOLANA_NETWORK: SOLANA_DEVNET_CAIP2,
+      X402_SOLANA_NETWORK: SOLANA_MAINNET_CAIP2,
       X402_SOLANA_PAY_TO: PAY_TO,
       X402_SOLANA_FACILITATOR_URL: 'https://facilitator.example',
     });
@@ -531,7 +530,7 @@ describe('x402 SVM resource-server registration', () => {
     const quote = JSON.parse(
       Buffer.from(result.response.headers['PAYMENT-REQUIRED'] ?? '', 'base64url').toString('utf8')
     ) as { accepts: Array<{ network: string; extra?: Record<string, string> }> };
-    const solana = quote.accepts.find((entry) => entry.network === SOLANA_DEVNET_CAIP2);
+    const solana = quote.accepts.find((entry) => entry.network === SOLANA_MAINNET_CAIP2);
 
     expect(supportedCalls).toBe(2);
     expect(solana?.extra).toMatchObject({
@@ -554,7 +553,7 @@ describe('x402 SVM resource-server registration', () => {
           {
             x402Version: 2,
             scheme: 'exact',
-            network: SOLANA_DEVNET_CAIP2,
+            network: SOLANA_MAINNET_CAIP2,
             extra:
               supportedCalls === 1
                 ? { feePayer: FEE_PAYER }
@@ -575,7 +574,7 @@ describe('x402 SVM resource-server registration', () => {
       X402_ENABLED: 'true',
       X402_EVM_ENABLED: 'false',
       X402_SOLANA_ENABLED: 'true',
-      X402_SOLANA_NETWORK: SOLANA_DEVNET_CAIP2,
+      X402_SOLANA_NETWORK: SOLANA_MAINNET_CAIP2,
       X402_SOLANA_PAY_TO: PAY_TO,
       X402_SOLANA_FACILITATOR_URL: PAYAI_FACILITATOR_URL,
     });
@@ -591,7 +590,7 @@ describe('x402 SVM resource-server registration', () => {
     const quote = JSON.parse(
       Buffer.from(result.response.headers['PAYMENT-REQUIRED'] ?? '', 'base64url').toString('utf8')
     ) as { accepts: Array<{ network: string; extra?: Record<string, string> }> };
-    const solana = quote.accepts.find((entry) => entry.network === SOLANA_DEVNET_CAIP2);
+    const solana = quote.accepts.find((entry) => entry.network === SOLANA_MAINNET_CAIP2);
 
     expect(supportedCalls).toBe(2);
     expect(solana?.extra).toMatchObject({
@@ -624,12 +623,12 @@ describe('multichain MCP indexer quote', () => {
   function productionLikeConfig() {
     const cfg = parseX402Config({
       X402_ENABLED: 'true',
-      X402_NETWORK: 'eip155:999',
-      X402_EVM_NETWORKS: 'eip155:999',
+      X402_NETWORK: 'eip155:8453',
+      X402_EVM_NETWORKS: 'eip155:1,eip155:8453,eip155:56',
       X402_PAY_TO: EVM_PAY_TO,
       X402_FACILITATOR_URL: 'https://facilitator.example',
       X402_SOLANA_ENABLED: 'true',
-      X402_SOLANA_NETWORK: SOLANA_DEVNET_CAIP2,
+      X402_SOLANA_NETWORK: SOLANA_MAINNET_CAIP2,
       X402_SOLANA_PAY_TO: PAY_TO,
       X402_SOLANA_RPC_URL: 'https://rpc.example/solana',
       X402_SOLANA_FACILITATOR_URL: 'https://facilitator.example',
@@ -645,13 +644,13 @@ describe('multichain MCP indexer quote', () => {
       if (url === 'https://facilitator.example/supported') {
         return Response.json({
           kinds: [
-            { x402Version: 2, scheme: 'exact', network: 'eip155:999' },
+            { x402Version: 2, scheme: 'exact', network: 'eip155:1' },
             { x402Version: 2, scheme: 'exact', network: 'eip155:8453' },
             { x402Version: 2, scheme: 'exact', network: 'eip155:56' },
             {
               x402Version: 2,
               scheme: 'exact',
-              network: SOLANA_DEVNET_CAIP2,
+              network: SOLANA_MAINNET_CAIP2,
               extra: { feePayer: FEE_PAYER },
             },
           ],
@@ -673,7 +672,7 @@ describe('multichain MCP indexer quote', () => {
     }) as unknown as typeof fetch;
   }
 
-  it('advertises HyperEVM, Base, BNB, and Solana on the bare GET quote', async () => {
+  it('advertises only Ethereum, Base, BNB, and Solana mainnet on the bare GET quote', async () => {
     mockFacilitator();
     const quoteConfig = productionLikeConfig();
     const server = await buildX402HttpServer(quoteConfig, undefined, {
@@ -693,7 +692,7 @@ describe('multichain MCP indexer quote', () => {
     ) as { accepts: Array<{ network: string; amount: string }> };
 
     expect(quote.accepts.map((entry) => entry.network).sort()).toEqual(
-      ['eip155:999', 'eip155:8453', 'eip155:56', SOLANA_DEVNET_CAIP2].sort()
+      ['eip155:1', 'eip155:8453', 'eip155:56', SOLANA_MAINNET_CAIP2].sort()
     );
     // Each rail keeps the amount that network actually settles this price at.
     const expectedPairs = getX402PaymentOptions(quoteConfig, '20000')
@@ -708,7 +707,7 @@ describe('multichain MCP indexer quote', () => {
   it('drops a rail whose floor exceeds the quoted amount', () => {
     const quoteConfig = productionLikeConfig();
     const low = getX402PaymentOptions(quoteConfig, '2000').map((option) => option.network);
-    expect(low).toContain('eip155:999');
+    expect(low).toContain('eip155:1');
     expect(low).toContain('eip155:8453');
     expect(low).not.toContain('eip155:56');
 

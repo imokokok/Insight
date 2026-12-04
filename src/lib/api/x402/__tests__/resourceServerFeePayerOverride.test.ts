@@ -1,6 +1,6 @@
 import { type HTTPAdapter } from '@x402/core/server';
 
-import { parseX402Config, SOLANA_DEVNET_CAIP2 } from '../config';
+import { parseX402Config, SOLANA_MAINNET_CAIP2 } from '../config';
 import { buildX402HttpServer, resetX402HttpServerForTests } from '../resourceServer';
 
 const PAY_TO = 'seFkxFkXEY9JGEpCyPfCWTuPZG9WK6ucf95zvKCfsRX';
@@ -74,7 +74,7 @@ describe('x402 Solana fee payer override', () => {
           {
             x402Version: 2,
             scheme: 'exact',
-            network: SOLANA_DEVNET_CAIP2,
+            network: SOLANA_MAINNET_CAIP2,
             extra: {
               feePayer: FEE_PAYER,
               recentBlockhash: BLOCKHASH,
@@ -92,7 +92,7 @@ describe('x402 Solana fee payer override', () => {
       X402_ENABLED: 'true',
       X402_EVM_ENABLED: 'false',
       X402_SOLANA_ENABLED: 'true',
-      X402_SOLANA_NETWORK: SOLANA_DEVNET_CAIP2,
+      X402_SOLANA_NETWORK: SOLANA_MAINNET_CAIP2,
       X402_SOLANA_PAY_TO: PAY_TO,
       X402_SOLANA_FACILITATOR_URL: 'https://facilitator.example',
       X402_SOLANA_FEE_PAYER: OVERRIDE_FEE_PAYER,
@@ -109,7 +109,7 @@ describe('x402 Solana fee payer override', () => {
     const quote = JSON.parse(
       Buffer.from(result.response.headers['PAYMENT-REQUIRED'] ?? '', 'base64url').toString('utf8')
     ) as { accepts: Array<{ network: string; extra?: Record<string, string> }> };
-    const solana = quote.accepts.find((entry) => entry.network === SOLANA_DEVNET_CAIP2);
+    const solana = quote.accepts.find((entry) => entry.network === SOLANA_MAINNET_CAIP2);
 
     expect(solana?.extra).toMatchObject({
       feePayer: OVERRIDE_FEE_PAYER,

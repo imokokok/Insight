@@ -26,7 +26,7 @@ function discoveryResources() {
     X402_ENABLED: 'true',
     X402_PAY_TO: PAY_TO,
     X402_NETWORK: 'eip155:8453',
-    X402_EVM_NETWORKS: 'eip155:8453,eip155:56,eip155:999,eip155:137,eip155:42161',
+    X402_EVM_NETWORKS: 'eip155:1,eip155:8453,eip155:56',
     X402_AMOUNT: '0.02',
   } as NodeJS.ProcessEnv);
   const manifest = buildX402DiscoveryManifest(config) as {
