@@ -2,7 +2,6 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "entry": [
     "scripts/collect-snapshot.ts",
-    "scripts/collect-oracle-watch.ts",
     "scripts/backfill-feed-health.ts",
     "scripts/project-turso-price.ts",
     "scripts/collect-settlement-evidence.ts",
