@@ -222,7 +222,7 @@ export const PRODUCT_MCP_TOOLS: McpToolDefinition[] = [
     name: 'position_lifecycle',
     pricing: { credits: 100, usd: '0.100' },
     description:
-      'Use it to buy a 24h Position Lifecycle bundle, monitor the position, run guard and receipt steps, or close the lifecycle. Each call selects the branch with "op": begin, monitor, guard, receipt or close. Monitoring is included in the bundle and uses the same one-time lifecycle token. Do not use it for a single pre-trade guard, for unrelated positions, or with a token after close.',
+      'Use it to buy a 24h Position Lifecycle bundle, monitor the position, run guard and receipt steps, or close the lifecycle. Each call selects the branch with "op": begin, monitor, guard, receipt or close. Monitoring is included in the bundle and uses the same one-time lifecycle token. Returns the lifecycle token and selected operation result. It absorbs the deprecated position_lifecycle_begin and position_lifecycle_step tools. Do not use it for a single pre-trade guard, for unrelated positions, or with a token after close.',
     parameters: productParameters(POSITION_LIFECYCLE_OPS),
     inputSchema: productInputSchema(
       POSITION_LIFECYCLE_OPS,

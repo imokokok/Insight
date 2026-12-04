@@ -761,7 +761,7 @@
   },
   {
     "name": "position_lifecycle",
-    "description": "Use it to buy a 24h Position Lifecycle bundle, monitor the position, run guard and receipt steps, or close the lifecycle. Each call selects the branch with \"op\": begin, monitor, guard, receipt or close. Monitoring is included in the bundle and uses the same one-time lifecycle token. Do not use it for a single pre-trade guard, for unrelated positions, or with a token after close.",
+    "description": "Use it to buy a 24h Position Lifecycle bundle, monitor the position, run guard and receipt steps, or close the lifecycle. Each call selects the branch with \"op\": begin, monitor, guard, receipt or close. Monitoring is included in the bundle and uses the same one-time lifecycle token. Returns the lifecycle token and selected operation result. It absorbs the deprecated position_lifecycle_begin and position_lifecycle_step tools. Do not use it for a single pre-trade guard, for unrelated positions, or with a token after close.",
     "inputSchema": {
       "type": "object",
       "properties": {
