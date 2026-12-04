@@ -11,7 +11,7 @@ import type { Metadata } from 'next';
 export const metadata: Metadata = {
   title: 'Pay-per-Call Quickstart: x402 and MPP — Insight',
   description:
-    'Call the Insight pre-trade risk verdict with no account or API key: pay in USDC on configured EVM or Solana networks via x402, or the configured EVM network via optional MPP.',
+    "Use Insight's single x402 marketplace product for pre-trade decision intelligence. Each paid MCP call receives a live quote based on its tool, operation, and billable inputs; existing direct REST and MPP integrations remain available.",
   keywords: [
     'x402 quickstart',
     'MPP quickstart',
@@ -30,10 +30,10 @@ const MCP_MPP_ENDPOINT = 'https://www.oracleinsight.xyz/api/mcp/mpp';
 
 const PAY_FACTS = [
   {
-    value: '$0.002–$0.040',
+    value: 'Live quote',
     label: 'Per MCP call',
     detail:
-      'Op-priced Trade Guard plus product prices; USDC on configured EVM or Solana x402 networks',
+      'Priced by tool, operation, and billable inputs; the live HTTP 402 quote is authoritative',
   },
   {
     value: '0',
@@ -81,8 +81,13 @@ const QUERY_PARAMS = [
 const METERING_CLASSES = [
   { cls: 'C1', atomic: '2000', usd: '$0.002', detail: 'Lightweight reads (most catalog tools)' },
   { cls: 'C2', atomic: '4000', usd: '$0.004', detail: 'Standard analysis tools' },
-  { cls: 'C3', atomic: '20000', usd: '$0.02', detail: 'Pre-trade risk verdict' },
-  { cls: 'C4', atomic: '40000', usd: '$0.04', detail: 'Heaviest composite tools' },
+  { cls: 'C3', atomic: '20000', usd: '$0.02', detail: 'Other metered checks, where applicable' },
+  {
+    cls: 'C4',
+    atomic: '40000',
+    usd: '$0.04',
+    detail: 'Trade Guard safety and heavier composite operations',
+  },
 ];
 
 const curlCode = `# Call without credentials: HTTP 402 with a PAYMENT-REQUIRED quote header
@@ -247,10 +252,8 @@ curl -X POST https://www.oracleinsight.xyz/api/v1/safety/attestation/verify \\
 npm install verify-insight-receipt`;
 
 /**
- * One "first paid call in ~10 minutes" row per guard family. The REST call is
- * the same 402-then-pay round trip as the pre-trade example above; only the
- * path and query differ. Prices follow the metering classes: every guard
- * decision is C3 ($0.02); the two 24h products are plan-priced.
+ * Direct REST compatibility routes that expose capabilities in the unified
+ * pre-trade product. They remain callable without becoming marketplace listings.
  */
 const GUARD_QUICKSTARTS = [
   {
@@ -260,7 +263,6 @@ const GUARD_QUICKSTARTS = [
     query: 'asset=ETH&chainId=8453&action=swap&tradeAmountUsd=1000&destinationAsset=USDC',
     mcp: 'execution_preflight',
     decides: 'ALLOW / CAUTION / BLOCK data-sufficiency for one declared action',
-    price: '$0.02 (C3)',
   },
   {
     family: 'Base Lending Guard',
@@ -270,7 +272,6 @@ const GUARD_QUICKSTARTS = [
       'protocolId=aave-v3-base&action=borrow&collateralSymbol=WETH&loanSymbol=USDC&collateralValueUsd=10000&debtValueUsd=4000',
     mcp: 'base_lending_guard · base_lending_guard_exact_call',
     decides: 'Aave V3, Morpho Blue, Compound V3, Moonwell on Base',
-    price: '$0.02 (C3)',
   },
   {
     family: 'Base Perp Guard',
@@ -280,7 +281,6 @@ const GUARD_QUICKSTARTS = [
       'protocolId=synthetix-perps-v3-base&action=open_long&assetSymbol=ETH&marginAssetSymbol=USDC&sizeUsd=25000&marginValueUsd=5000',
     mcp: 'base_perp_guard · base_perp_guard_exact_call',
     decides: 'Synthetix Perps V3 open: oracle integrity + leverage caps',
-    price: '$0.02 (C3)',
   },
   {
     family: 'Hyperliquid Perp Guard',
@@ -290,7 +290,6 @@ const GUARD_QUICKSTARTS = [
       'protocolId=hyperliquid-perps-mainnet&action=open_long&assetSymbol=BTC&marginAssetSymbol=USDC&sizeUsd=25000&marginValueUsd=5000',
     mcp: 'hyperliquid_perp_guard · hyperliquid_perp_guard_exact_call',
     decides: 'HyperCore order intent: oracle integrity + leverage vs margin',
-    price: '$0.02 (C3)',
   },
   {
     family: 'Solana Perp Guard',
@@ -300,7 +299,6 @@ const GUARD_QUICKSTARTS = [
       'protocolId=drift-v2-mainnet&action=open_long&assetSymbol=SOL&marginAssetSymbol=USDC&sizeUsd=5000&marginValueUsd=500',
     mcp: 'solana_perp_guard',
     decides: 'Drift v2 open: oracle integrity + leverage + on-chain venue evidence',
-    price: '$0.02 (C3)',
   },
   {
     family: 'HyperEVM Lending Guard',
@@ -310,7 +308,6 @@ const GUARD_QUICKSTARTS = [
       'protocolId=hyperlend-core-hyperevm&action=supply&collateralSymbol=WHYPE&loanSymbol=USDC&collateralValueUsd=10000&debtValueUsd=0',
     mcp: 'hyperevm_lending_guard · hyperevm_lending_guard_exact_call',
     decides: 'HyperLend Core (Aave V3 fork) on HyperEVM chain 999',
-    price: '$0.02 (C3)',
   },
   {
     family: 'Multichain EVM Lending Guard',
@@ -320,7 +317,6 @@ const GUARD_QUICKSTARTS = [
       'chainId=42161&protocolId=aave-v3-arbitrum&action=borrow&collateralSymbol=WETH&loanSymbol=USDC&collateralValueUsd=10000&debtValueUsd=4000',
     mcp: 'multichain_evm_lending_guard · _exact_call',
     decides: 'Aave, Venus, Lista, Compound, Dolomite, Euler v2, Fluid T1',
-    price: '$0.02 (C3)',
   },
   {
     family: 'Solana Lending Guard',
@@ -329,7 +325,6 @@ const GUARD_QUICKSTARTS = [
     query: '(POST body: exact unsigned Kamino / Marginfi / Jupiter Earn / Save instruction)',
     mcp: 'solana_lending_guard · loopscale_vault_deposit',
     decides: 'One direct Solana deposit instruction, simulated before attestation',
-    price: '$0.02 (C3)',
   },
   {
     family: 'Solana Swap Guard',
@@ -338,7 +333,6 @@ const GUARD_QUICKSTARTS = [
     query: '(POST body: exact unsigned Orca Whirlpool USDC/USDT swap message)',
     mcp: 'solana_swap_guard · settle/verify_solana_swap_guard_settlement',
     decides: 'One reviewed Orca Whirlpool USDC/USDT swap, priced against oracle consensus',
-    price: '$0.02 (C3); settlement C4',
   },
   {
     family: 'Verified Swap Intent',
@@ -348,7 +342,6 @@ const GUARD_QUICKSTARTS = [
       'sourceAsset=ETH&destinationAsset=USDC&subjectChainId=1&settlementChainId=1&declaredNotionalUsd=1000',
     mcp: 'agent_begin_trade · verify_execution_pair',
     decides: 'Two schema-v3 gates + one execution-receipt credit per swap',
-    price: '$0.02 (C3)',
   },
   {
     family: 'Position Lifecycle Bundle (24h)',
@@ -357,11 +350,10 @@ const GUARD_QUICKSTARTS = [
     query: '(POST body: {"symbol":"BTC","chain":"base"}; returns a one-time lifecycle token)',
     mcp: 'REST-first (bundled calls are token-authed)',
     decides: '4 guard assessments + 1 attested execution receipt',
-    price: '$0.10 per lifecycle',
   },
 ];
 
-const guardQuickstartCode = `# Every guard follows the same three steps as pre-trade:
+const guardQuickstartCode = `# Existing direct REST compatibility routes support this payment flow:
 # 1) call without credentials -> HTTP 402 quote
 # 2) sign the quoted option with your x402 client
 # 3) retry -> verdict JSON + PAYMENT-RESPONSE settlement header
@@ -380,6 +372,69 @@ curl -sD - -o /dev/null -X POST \\
 # The purchase returns a one-time lifecycle token; the bundled window polls,
 # guard assessments, and receipt are then token-authenticated, never re-charged.`;
 
+function GuardFamilyQuickstarts() {
+  return (
+    <section id="guard-families" className="scroll-mt-20 py-14 sm:py-20">
+      <div className="editorial-frame mx-auto max-w-[1440px] px-5 sm:px-8 lg:px-12">
+        <div className="grid gap-4 border-b border-slate-900/15 pb-5 lg:grid-cols-[0.8fr_1.7fr]">
+          <p className="editorial-index">08 — Guard family quickstarts</p>
+          <div>
+            <h2 className="text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl">
+              Existing REST routes for the product capability families.
+            </h2>
+            <p className="mt-4 max-w-2xl text-lg leading-relaxed text-slate-600">
+              These existing REST paths remain callable for direct integrations and are listed here
+              as compatibility routes for capabilities covered by the unified product. The x402
+              marketplace still publishes only <code className="font-mono">/api/mcp</code>; none of
+              these paths is a separate marketplace listing. Existing payment and API-key behavior
+              on these routes is unchanged. The MCP catalog provides the corresponding tool
+              functions under the same product.
+            </p>
+          </div>
+        </div>
+
+        <div className="mt-6 overflow-x-auto border-b border-slate-900/15">
+          <table className="w-full min-w-[720px] text-left text-sm">
+            <thead>
+              <tr className="border-b border-slate-900/15 text-xs uppercase tracking-[0.1em] text-slate-500">
+                <th className="py-3 pr-4 font-semibold">Family</th>
+                <th className="py-3 pr-4 font-semibold">Endpoint / MCP tool</th>
+                <th className="py-3 pr-4 font-semibold">What it decides</th>
+              </tr>
+            </thead>
+            <tbody>
+              {GUARD_QUICKSTARTS.map((g) => (
+                <tr key={g.path} className="border-b border-slate-900/10 last:border-b-0">
+                  <td className="py-3 pr-4 align-top">
+                    <span className="font-semibold text-slate-900">{g.family}</span>
+                    <br />
+                    <code className="font-mono text-xs text-slate-600">
+                      {g.method} {g.path}
+                    </code>
+                    <br />
+                    <span className="text-xs text-slate-500">{g.query}</span>
+                  </td>
+                  <td className="py-3 pr-4 font-mono text-xs text-slate-600">{g.mcp}</td>
+                  <td className="py-3 pr-4 text-slate-600">{g.decides}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="mt-4 max-w-2xl text-sm leading-relaxed text-slate-600">
+          POST exact-call routes and the lifecycle flow take a JSON body instead of query params;
+          the Solana routes simulate the exact unsigned message before returning a decision. These
+          APIs are read-only assessment paths: Insight never signs, broadcasts, or authorizes a
+          transaction.
+        </p>
+        <div className="mt-6">
+          <CodeBlock code={guardQuickstartCode} label="guard-quickstart.sh" />
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export default function X402QuickstartPage() {
   return (
     <div className="editorial-workspace evidence-workbench commercial-workbench min-h-screen">
@@ -387,10 +442,14 @@ export default function X402QuickstartPage() {
         <EditorialWorkspaceHeader
           index="14"
           stage="Integrate"
-          eyebrow="Pay per call, no account · x402 across EVM and Solana · optional MPP"
-          title="One wallet. One HTTP call. One verifiable verdict."
-          description="The REST pre-trade safety check can advertise x402 payment options on configured EVM and Solana networks; optional MPP remains on the configured EVM network. The full MCP catalog supports x402 and API keys. Payment is verified first and settled only after a successful check. Settlements are auditable on-chain, and verdicts carry verifiable attestations."
-          evidence={['No signup', 'Settle only on success', 'Offline-verifiable receipts']}
+          eyebrow="One x402 marketplace product · dynamic per-call pricing · optional payment integrations"
+          title="One pre-trade product. A live quote for every call."
+          description="The x402 marketplace publishes one unified product at /api/mcp. Its catalog brings oracle evidence, risk analysis, scenario-specific decisions, proofs, and position-lifecycle functions together. Each paid tools/call is priced from its tool, operation, and billable inputs; the live HTTP 402 requirement is authoritative. Existing direct REST routes and MPP integrations remain callable, but are not separate x402 marketplace listings. Insight provides assessment and evidence; it never signs, broadcasts, or enforces an action."
+          evidence={[
+            'One marketplace listing',
+            'Live quote per paid call',
+            'Offline-verifiable evidence',
+          ]}
           action={
             <div className="flex flex-wrap items-center gap-2">
               <Link
@@ -414,9 +473,12 @@ export default function X402QuickstartPage() {
         <EvidenceProcessRail
           label="Paid call lifecycle"
           items={[
-            { label: 'Request', detail: '402 advertises x402 and optional MPP terms' },
-            { label: 'Sign & retry', detail: 'EVM or Solana USDC · x402 payment header' },
-            { label: 'Verdict', detail: 'Facilitator settles on-chain · receipt is verifiable' },
+            { label: 'Request', detail: 'One product listing at POST /api/mcp' },
+            {
+              label: 'Sign & retry',
+              detail: 'Use the live quote for this tool, operation, and input',
+            },
+            { label: 'Assessment', detail: 'Reasons, evidence, and an optional signed record' },
           ]}
         />
 
@@ -450,10 +512,12 @@ export default function X402QuickstartPage() {
                 The HTTP 402 response is the price tag.
               </h2>
               <p className="mt-4 max-w-2xl text-lg leading-relaxed text-slate-600">
-                Before writing any code, inspect what an agent sees. Protocol-specific response
-                headers carry the quote: x402 clients read{' '}
-                <code className="font-mono">PAYMENT-REQUIRED</code>, while MPP clients read{' '}
-                <code className="font-mono">WWW-Authenticate</code>.
+                The marketplace has one resource: the unified MCP endpoint. Its manifest shows a
+                representative flagship amount; each paid{' '}
+                <code className="font-mono">tools/call</code> receives a live quote based on the
+                selected tool, operation, and billable inputs. Read{' '}
+                <code className="font-mono">PAYMENT-REQUIRED</code> before signing. The REST snippet
+                below documents an existing direct API route, not another marketplace listing.
               </p>
             </div>
           </div>
@@ -497,7 +561,10 @@ export default function X402QuickstartPage() {
             <code className="font-mono">X402_FACILITATOR_URLS</code> for per-network{' '}
             <code className="font-mono">network=https://facilitator</code> routing. Only list
             networks advertised by that facilitator&apos;s{' '}
-            <code className="font-mono">/supported</code> endpoint.
+            <code className="font-mono">/supported</code> endpoint. In the single MCP product,
+            HyperCore is request-bound: when configured, eligible{' '}
+            <code className="font-mono">tools/call</code> requests receive its terms in the live 402
+            challenge.
           </p>
         </div>
       </section>
@@ -626,26 +693,28 @@ export default function X402QuickstartPage() {
             <p className="editorial-index">06 — MCP tools/call</p>
             <div>
               <h2 className="text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl">
-                Three product tools over MCP, paid per call.
+                One marketplace product. A unified MCP catalog.
               </h2>
               <p className="mt-4 max-w-2xl text-lg leading-relaxed text-slate-600">
                 The Model Context Protocol endpoint at{' '}
                 <code className="font-mono text-base">{MCP_ENDPOINT}</code> lets any agent browse
-                the 16 advertised names for free (initialize, tools/list, ping): the three product
-                tools <code className="font-mono text-base">trade_guard</code>,{' '}
-                <code className="font-mono text-base">trade_proof</code>,{' '}
+                the unified catalog for free (initialize, tools/list, ping). It exposes the
+                canonical tools <code className="font-mono text-base">trade_guard</code>,{' '}
+                <code className="font-mono text-base">trade_proof</code>, and{' '}
                 <code className="font-mono text-base">position_lifecycle</code>, plus 13 deprecated
-                aliases that are callable at the same price until 2027-01-06. Unauthenticated{' '}
-                <code className="font-mono text-base">tools/call</code> is priced by the tool&apos;s
-                metering class and settles through the same x402 rail. Product prices: Trade Guard
-                is op-priced at $0.002–$0.040 per call ($0.040 is both the trade-safety per-call
-                price and the product ceiling); Trade Proof is $0.040; Position Lifecycle is $0.100.
-                With an <code className="font-mono text-base">X-API-Key</code>, calls draw from the
-                credit wallet instead. New accounts receive a one-time 400-credit grant after email
-                verification, so an agent can start without a wallet. The MPP pilot at{' '}
-                <code className="font-mono text-base">{MCP_MPP_ENDPOINT}</code>
-                accepts only <code className="font-mono text-base">pre_trade_safety_check</code>;
-                its challenge is bound to the tool arguments and settles only after success.
+                aliases that remain callable at their existing prices until 2027-01-06. These are
+                functions inside one product listing, not separate marketplace products. Each paid{' '}
+                <code className="font-mono text-base">tools/call</code> is quoted dynamically by
+                tool, operation, and billable inputs; the live{' '}
+                <code className="font-mono text-base">PAYMENT-REQUIRED</code> amount governs. For
+                example, Trade Guard read operations start at $0.002 or $0.004, safety and
+                preparation operations are $0.040, Trade Proof operations are $0.040 when
+                chargeable, and a Position Lifecycle begins at $0.100. With an{' '}
+                <code className="font-mono text-base">X-API-Key</code>, calls draw from the credit
+                wallet instead. New accounts receive a one-time 400-credit grant after email
+                verification. The MPP pilot at{' '}
+                <code className="font-mono text-base">{MCP_MPP_ENDPOINT}</code> remains a separate
+                payment integration and is not an x402 marketplace listing.
               </p>
             </div>
           </div>
@@ -717,65 +786,7 @@ export default function X402QuickstartPage() {
         </div>
       </section>
 
-      <section id="guard-families" className="scroll-mt-20 py-14 sm:py-20">
-        <div className="editorial-frame mx-auto max-w-[1440px] px-5 sm:px-8 lg:px-12">
-          <div className="grid gap-4 border-b border-slate-900/15 pb-5 lg:grid-cols-[0.8fr_1.7fr]">
-            <p className="editorial-index">08 — Guard family quickstarts</p>
-            <div>
-              <h2 className="text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl">
-                First paid call in ~10 minutes, for every guard.
-              </h2>
-              <p className="mt-4 max-w-2xl text-lg leading-relaxed text-slate-600">
-                Every guard family below is a x402 v2 resource: call it without credentials, receive
-                the HTTP 402 quote, pay, and retry — the same three steps as the pre-trade example
-                in section 02, only the path and parameters differ. Each row also names the MCP tool
-                equivalent, so an agent can pick either surface. All guard decisions are C3 ($0.02
-                per complete decision); the two 24h products are flat-priced.
-              </p>
-            </div>
-          </div>
-
-          <div className="mt-6 overflow-x-auto border-b border-slate-900/15">
-            <table className="w-full min-w-[720px] text-left text-sm">
-              <thead>
-                <tr className="border-b border-slate-900/15 text-xs uppercase tracking-[0.1em] text-slate-500">
-                  <th className="py-3 pr-4 font-semibold">Family</th>
-                  <th className="py-3 pr-4 font-semibold">Endpoint / MCP tool</th>
-                  <th className="py-3 pr-4 font-semibold">What it decides</th>
-                  <th className="py-3 font-semibold">Price</th>
-                </tr>
-              </thead>
-              <tbody>
-                {GUARD_QUICKSTARTS.map((g) => (
-                  <tr key={g.path} className="border-b border-slate-900/10 last:border-b-0">
-                    <td className="py-3 pr-4 align-top">
-                      <span className="font-semibold text-slate-900">{g.family}</span>
-                      <br />
-                      <code className="font-mono text-xs text-slate-600">
-                        {g.method} {g.path}
-                      </code>
-                      <br />
-                      <span className="text-xs text-slate-500">{g.query}</span>
-                    </td>
-                    <td className="py-3 pr-4 font-mono text-xs text-slate-600">{g.mcp}</td>
-                    <td className="py-3 pr-4 text-slate-600">{g.decides}</td>
-                    <td className="py-3 font-semibold text-slate-900">{g.price}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <p className="mt-4 max-w-2xl text-sm leading-relaxed text-slate-600">
-            POST exact-call guards and the two 24h products take a JSON body instead of query
-            params; the Solana guards simulate the exact unsigned message before returning a
-            decision. Every guard is read-only: it never signs, broadcasts, or authorizes a
-            transaction.
-          </p>
-          <div className="mt-6">
-            <CodeBlock code={guardQuickstartCode} label="guard-quickstart.sh" />
-          </div>
-        </div>
-      </section>
+      <GuardFamilyQuickstarts />
 
       <section className="py-14 sm:py-20">
         <div className="editorial-frame mx-auto max-w-[1440px] px-5 sm:px-8 lg:px-12">
@@ -786,8 +797,9 @@ export default function X402QuickstartPage() {
                 Query parameters and discovery.
               </h2>
               <p className="mt-4 max-w-2xl text-lg leading-relaxed text-slate-600">
-                Four parameters are required; the rest tune the check. Machine-readable discovery
-                lives at the site root for agents that prefer manifests over HTML.
+                The query parameters below describe the direct REST compatibility example. The x402
+                marketplace manifest at the site root contains one unified MCP resource; its live
+                per-call quote is supplied in the HTTP 402 challenge.
               </p>
             </div>
           </div>
@@ -831,7 +843,7 @@ export default function X402QuickstartPage() {
                 icon: KeyRound,
                 label: 'MCP server card',
                 href: 'https://www.oracleinsight.xyz/.well-known/mcp/server-card.json',
-                detail: 'Three product tools plus 13 deprecated aliases, no handshake needed',
+                detail: 'One product, three canonical tools plus 13 deprecated aliases',
               },
               {
                 icon: Coins,

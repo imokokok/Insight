@@ -14,7 +14,9 @@ import {
   X402_MCP_ROUTE,
 } from './config';
 import template from './discoveryManifest.template.json';
+import { priceAtomicForTool } from './mcpBridge';
 import { paidRestRouteAmountOverride } from './paidRouteAmounts';
+import { MCP_INDEXER_QUOTE_TOOL } from './resourceServer';
 
 type TemplateAcceptance = { amount: string };
 type TemplateResource = {
@@ -82,6 +84,7 @@ function pathFromUrl(url: string): string {
 }
 
 function staticScopeForPath(path: string): X402PaymentScope {
+  if (path === X402_MCP_ROUTE) return X402_PAYMENT_SCOPE.multichain;
   return X402_REST_PAYMENT_SCOPE_BY_PATH[path] ?? X402_PAYMENT_SCOPE.configured;
 }
 
@@ -122,13 +125,10 @@ function isRequestBoundResource(path: string): boolean {
 }
 
 function amountForPath(cfg: X402Config, path: string): string {
+  if (path === X402_MCP_ROUTE) {
+    return priceAtomicForTool(MCP_INDEXER_QUOTE_TOOL, { op: 'check_safety' });
+  }
   return paidRestRouteAmountOverride(path) ?? cfg.amountAtomic;
-}
-
-function mayIssueHypercoreQuote(path: string, scoped: X402Config): boolean {
-  // MCP uses its separate x402 bridge. Isolated native scopes clear HyperCore;
-  // chain-neutral and non-payment-chain assessments retain the configured rail.
-  return path !== X402_MCP_ROUTE && scoped.hypercore !== null;
 }
 
 const MULTICHAIN_SCOPES: ReadonlyArray<readonly [string, X402PaymentScope]> = [
@@ -185,12 +185,13 @@ export function buildX402DiscoveryManifest(cfg: X402Config): X402DiscoveryManife
     if (accepts.length === 0) continue;
     resources.push({ ...resource, accepts });
 
-    if (mayIssueHypercoreQuote(path, scoped) && scoped.hypercore) {
+    const hypercore = path === X402_MCP_ROUTE ? cfg.hypercore : scoped.hypercore;
+    if (hypercore) {
       dynamicPaymentOptions.push({
         asset: 'USDC',
         method: resource.method,
-        network: scoped.hypercore.network,
-        payTo: scoped.hypercore.payTo,
+        network: hypercore.network,
+        payTo: hypercore.payTo,
         quoteRequired: true,
         resourceUrl: resource.url,
         scheme: 'exact',
@@ -200,10 +201,10 @@ export function buildX402DiscoveryManifest(cfg: X402Config): X402DiscoveryManife
 
   return {
     ...manifestTemplate,
-    // Keep the marketing/boundary copy in the template (single source of
-    // truth — it carries the advisory-only boundary one-liner) and append
-    // only the runtime-composition notes here.
-    description: `${manifestTemplate.description} Static accepts are generated from the same route-scoped configuration as live x402 challenges. Request-bound and HyperCore options are explicitly identified so callers retrieve their binding terms from the live unpaid 402 response.`,
+    // Keep the product positioning and advisory boundary in the template.
+    // The manifest publishes one MCP product; its shelf amount is a reference
+    // quote, while each paid tools/call receives its own live dynamic amount.
+    description: `${manifestTemplate.description} The manifest contains one marketplace resource. Its accepts amount is the representative flagship quote; each tools/call is priced from its tool, operation, and billable inputs, and the live HTTP 402 requirement is authoritative. When configured, request-bound HyperCore payment is declared for eligible calls. Existing direct REST routes remain callable but are not listed as separate products.`,
     dynamicPaymentOptions,
     requestBoundResources,
     resources,
