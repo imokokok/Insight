@@ -34,7 +34,6 @@ import {
 import { resetFacilitatorResilienceForTests } from '../facilitatorResilience';
 import {
   BASE_AGENT_SWAP_GUARD_MCP_TOOL_NAME,
-  BAZAAR_SERVICE_METADATA,
   bazaarMcpDiscoveryExtensionFor,
   buildX402HttpServer,
   MCP_INDEXER_QUOTE_TOOL,
@@ -198,7 +197,10 @@ describe('x402 SVM resource-server registration', () => {
       recentBlockhash: BLOCKHASH,
       lastValidBlockHeight: '123',
     });
-    expect(quote.resource).toMatchObject(BAZAAR_SERVICE_METADATA);
+    expect(quote.resource).toMatchObject({ mimeType: 'application/json' });
+    expect(quote.resource).not.toHaveProperty('serviceName');
+    expect(quote.resource).not.toHaveProperty('tags');
+    expect(quote.resource).not.toHaveProperty('iconUrl');
     expect(fetchMock).toHaveBeenCalledWith(
       'https://rpc.example/solana',
       expect.objectContaining({ method: 'POST' })
@@ -308,16 +310,6 @@ describe('x402 SVM resource-server registration', () => {
     // (methods + expected amounts) from silently lagging that list.
     expect(listedPaths).toEqual(new Set<string>(X402_PAID_REST_ROUTE_PATHS));
 
-    // GET-query guards must advertise a Bazaar discovery contract. These five
-    // shipped without one (CDP validate accepted the 402 but would not list
-    // them); the assertion keeps the omission from returning.
-    const bazaarDiscoverable = new Set([
-      X402_HYPERLIQUID_PERP_GUARD_ROUTE,
-      X402_SOLANA_PERP_GUARD_ROUTE,
-      X402_BNB_PERP_GUARD_ROUTE,
-      X402_PREDICTION_GUARD_ROUTE,
-    ]);
-
     for (const route of routes) {
       const result = await server.processHTTPRequest({
         adapter: new TestRequestAdapter(),
@@ -334,16 +326,11 @@ describe('x402 SVM resource-server registration', () => {
       };
       expect(quote.accepts.length).toBeGreaterThan(0);
       expect(quote.accepts[0]).toMatchObject({ network: 'eip155:8453', amount: route.amount });
-      if (bazaarDiscoverable.has(route.path)) {
-        expect(quote.extensions?.bazaar?.info?.input).toMatchObject({
-          type: 'http',
-          method: 'GET',
-        });
-      }
+      expect(quote.extensions?.bazaar).toBeUndefined();
     }
   });
 
-  it('puts the Base Swap Guard Bazaar tool contract in its paid MCP quote', async () => {
+  it('does not create separate Bazaar products for paid MCP tool calls', async () => {
     const fetchMock = jest.fn(async (input: string | URL | Request) => {
       if (String(input) !== 'https://facilitator.example/supported') {
         throw new Error(`unexpected fetch: ${String(input)}`);
@@ -395,12 +382,9 @@ describe('x402 SVM resource-server registration', () => {
         extra: { name: 'USD Coin', version: '2' },
       }),
     ]);
-    expect(quote.resource?.description).toContain('AI-agent Swap Guard (Base and BNB Smart Chain)');
-    expect(quote.extensions?.bazaar?.info?.input).toMatchObject({
-      type: 'mcp',
-      toolName: BASE_AGENT_SWAP_GUARD_MCP_TOOL_NAME,
-      transport: 'streamable-http',
-    });
+    expect(quote.resource?.description).toContain('unified MCP endpoint');
+    expect(quote.resource?.description).not.toContain('AI-agent Swap Guard');
+    expect(quote.extensions?.bazaar).toBeUndefined();
   });
 
   describe('per-tool MCP discovery declarations', () => {

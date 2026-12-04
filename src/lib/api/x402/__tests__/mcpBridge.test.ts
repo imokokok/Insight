@@ -340,8 +340,7 @@ describe('handleMcpPaidToolCall settlement gating', () => {
         facilitatorUrl: 'https://base.example',
         solana: null,
       }),
-      '20000',
-      'prepare_base_agent_swap_guard'
+      '20000'
     );
   });
 
@@ -370,8 +369,7 @@ describe('handleMcpPaidToolCall settlement gating', () => {
         facilitatorUrl: 'https://bnb.example',
         solana: null,
       }),
-      '20000',
-      'prepare_base_agent_swap_guard'
+      '20000'
     );
   });
 
@@ -408,8 +406,7 @@ describe('handleMcpPaidToolCall settlement gating', () => {
 
     expect(mockedServerFactory).toHaveBeenCalledWith(
       expect.objectContaining({ network: 'eip155:8453', evmNetworks: ['eip155:8453'] }),
-      '20000',
-      'multichain_evm_lending_guard'
+      '20000'
     );
   });
 
