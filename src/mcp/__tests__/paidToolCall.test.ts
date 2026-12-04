@@ -143,13 +143,13 @@ function mcpGet(headers: Record<string, string> = {}): Request {
 const CFG = {
   enabled: true,
   evmEnabled: true,
-  network: 'eip155:999' as const,
-  evmNetworks: ['eip155:999'] as const,
+  network: 'eip155:8453' as const,
+  evmNetworks: ['eip155:8453'] as const,
   payTo: '0xAbC0000000000000000000000000000000000001',
   amountAtomic: '20000',
   priceUsd: 0.02,
   facilitatorUrl: 'https://x402.org/facilitator',
-  facilitatorUrls: { 'eip155:999': 'https://hyper.example' },
+  facilitatorUrls: { 'eip155:8453': 'https://base.example' },
   facilitatorTimeoutMs: 15_000,
   maxTimeoutSeconds: 60,
   facilitatorCdpAuth: null,
@@ -258,8 +258,8 @@ describe('x402 paid MCP tools/call', () => {
       paymentPayload: { x402Version: 2 },
       paymentRequirements: {
         scheme: 'exact',
-        network: 'eip155:84532',
-        asset: '0x036CbD53842c5426634e7929541eC2318f3dCF7e',
+        network: 'eip155:8453',
+        asset: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
         amount: '2000',
       },
     });
@@ -268,7 +268,7 @@ describe('x402 paid MCP tools/call', () => {
       transaction: `0x${'a'.repeat(64)}`,
       payer: `0x${'b'.repeat(40)}`,
       amount: undefined, // CDP v2 settle omits amount; bridge falls back to the quote.
-      network: 'eip155:84532',
+      network: 'eip155:8453',
       headers: { 'PAYMENT-RESPONSE': 'receipt' },
       requirements: {},
     });
@@ -355,8 +355,8 @@ describe('x402 paid MCP tools/call', () => {
       paymentPayload: { x402Version: 2 },
       paymentRequirements: {
         scheme: 'exact',
-        network: 'eip155:84532',
-        asset: '0x036CbD53842c5426634e7929541eC2318f3dCF7e',
+        network: 'eip155:8453',
+        asset: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
         amount: '2000',
       },
     });
@@ -609,8 +609,8 @@ describe('x402 paid MCP tools/call', () => {
       paymentPayload: { x402Version: 2 },
       paymentRequirements: {
         scheme: 'exact',
-        network: 'eip155:84532',
-        asset: '0x036CbD53842c5426634e7929541eC2318f3dCF7e',
+        network: 'eip155:8453',
+        asset: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
         amount: '2000',
       },
     });
