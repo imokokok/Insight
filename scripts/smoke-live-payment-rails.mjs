@@ -36,6 +36,7 @@ const ATTEMPTS = Number(process.env.SMOKE_ATTEMPTS ?? 3);
 // Keep the unpaid release probe aligned with the Base request used by 402Flow.
 const PRE_TRADE_URL = `${BASE_URL}/api/v1/safety/pre-trade?asset=ETH&chainId=8453&action=swap&tradeAmountUsd=1`;
 const MCP_URL = `${BASE_URL}/api/mcp/mpp`;
+const MCP_MARKETPLACE_URL = `${BASE_URL}/api/mcp`;
 const X402_MANIFEST_URL = `${BASE_URL}/.well-known/x402`;
 const ALLOWED_X402_NETWORKS = new Set([
   'eip155:1',
@@ -81,6 +82,25 @@ function assertAllowedX402Networks(networks, source) {
   if (unsupported.length > 0) {
     fail(source, `unsupported x402 payment networks: ${unsupported.join(', ')}`);
   }
+}
+
+function assertUnifiedMarketplaceManifest(manifest, source) {
+  if (!Array.isArray(manifest?.resources)) {
+    fail(source, 'response has no resources array');
+    return [];
+  }
+  if (manifest.resources.length !== 1) {
+    fail(source, `expected one marketplace resource, got ${manifest.resources.length}`);
+  }
+  const product = manifest.resources.find((resource) => resource?.url === MCP_MARKETPLACE_URL);
+  if (!product) {
+    fail(source, `single marketplace resource must be ${MCP_MARKETPLACE_URL}`);
+    return [];
+  }
+  const networks = x402Networks(product, source);
+  if (networks.length === 0) fail(source, 'unified MCP product has no x402 settlement rails');
+  assertAllowedX402Networks(networks, source);
+  return networks;
 }
 
 function decodeX402Challenge(value) {
@@ -162,28 +182,10 @@ async function smokeRestRail() {
     ) {
       fail('rest', 'Bazaar query example does not match the canonical Base probe request');
     }
-    if (!Array.isArray(manifest?.resources)) {
-      fail('manifest', 'response has no resources array');
-    } else {
-      const advertised = manifest.resources.find(
-        (resource) => resource?.url === PRE_TRADE_URL.split('?')[0]
-      );
-      const manifestNetworks = x402Networks(advertised, 'manifest');
-      const challengeNetworks = x402Networks(challenge, 'rest');
-      assertAllowedX402Networks(manifestNetworks, 'manifest');
-      assertAllowedX402Networks(challengeNetworks, 'rest');
-      // The manifest may omit dynamic, route-specific options. It must never
-      // advertise a rail the endpoint will not actually accept.
-      const unavailableAdvertisedNetworks = manifestNetworks.filter(
-        (network) => !challengeNetworks.includes(network)
-      );
-      if (unavailableAdvertisedNetworks.length > 0) {
-        fail(
-          'manifest',
-          `advertised x402 networks are absent from the live challenge: ${unavailableAdvertisedNetworks.join(', ')}; live networks: ${challengeNetworks.join(', ') || '(none)'}`
-        );
-      }
-    }
+    assertUnifiedMarketplaceManifest(manifest, 'manifest');
+    // REST guards remain directly callable and are checked against their own
+    // live challenges below; the unified marketplace lists only the MCP product.
+    assertAllowedX402Networks(x402Networks(challenge, 'rest'), 'rest');
   }
 
   if (!EXPECT_MPP) {
@@ -243,9 +245,7 @@ async function smokeFixedScopeParity() {
     fail('manifest-scopes', 'response has no resources array');
     return;
   }
-  for (const resource of manifest.resources) {
-    assertAllowedX402Networks(x402Networks(resource, 'manifest-scopes'), 'manifest-scopes');
-  }
+  assertUnifiedMarketplaceManifest(manifest, 'manifest-scopes');
   for (const resource of manifest.requestBoundResources ?? []) {
     for (const accepts of Object.values(resource?.acceptsByChainId ?? {})) {
       assertAllowedX402Networks(
@@ -262,19 +262,8 @@ async function smokeFixedScopeParity() {
   await Promise.all(
     FIXED_SCOPE_PROBES.map(async ({ path, expectedNetwork, name }) => {
       const url = `${BASE_URL}${path}`;
-      const advertised = manifest.resources.find((resource) => resource?.url === url);
-      const advertisedNetworks = x402Networks(advertised, `manifest-${name}`);
-      assertAllowedX402Networks(advertisedNetworks, `manifest-${name}`);
-      if (advertisedNetworks.length === 0) {
-        fail(`manifest-${name}`, 'no x402 settlement rails are advertised');
-      }
-      if (expectedNetwork && !advertisedNetworks.includes(expectedNetwork)) {
-        fail(
-          `manifest-${name}`,
-          `missing expected ${expectedNetwork}: ${advertisedNetworks.join(', ')}`
-        );
-      }
-
+      // Direct REST endpoints are not separate marketplace products; verify
+      // that each still issues its own allowed payment challenge.
       const response = await fetchWithRetry(
         url,
         { method: 'GET', headers: { accept: 'application/json' } },
@@ -287,13 +276,6 @@ async function smokeFixedScopeParity() {
       const challenge = decodeX402Challenge(response.headers.get('payment-required'));
       const liveNetworks = x402Networks(challenge, `live-${name}`);
       assertAllowedX402Networks(liveNetworks, `live-${name}`);
-      const staleNetworks = advertisedNetworks.filter((network) => !liveNetworks.includes(network));
-      if (staleNetworks.length > 0) {
-        fail(
-          `manifest-${name}`,
-          `advertised networks are absent from the live challenge: ${staleNetworks.join(', ')}`
-        );
-      }
       if (liveNetworks.length === 0) {
         fail(`live-${name}`, '402 challenge has no accepted x402 settlement rail');
       } else if (expectedNetwork && !liveNetworks.includes(expectedNetwork)) {
