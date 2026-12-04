@@ -649,6 +649,108 @@ describe('multichain MCP indexer quote', () => {
     }) as unknown as typeof fetch;
   }
 
+  function syntheticProductionRailConfig() {
+    return parseX402Config({
+      X402_ENABLED: 'true',
+      X402_NETWORK: 'eip155:8453',
+      X402_EVM_NETWORKS: 'eip155:1,eip155:8453,eip155:56',
+      X402_PAY_TO: EVM_PAY_TO,
+      X402_FACILITATOR_URL: 'https://cdp.example',
+      X402_FACILITATOR_URLS: 'eip155:1=https://uvd.example,eip155:56=https://aeon.example',
+      X402_SOLANA_ENABLED: 'true',
+      X402_SOLANA_NETWORK: SOLANA_MAINNET_CAIP2,
+      X402_SOLANA_PAY_TO: PAY_TO,
+      X402_SOLANA_RPC_URL: 'https://rpc.example/solana',
+      X402_SOLANA_FACILITATOR_URL: 'https://payai.example',
+    });
+  }
+
+  function mockProductionFacilitatorsWithoutEthereum() {
+    global.fetch = jest.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url === 'https://cdp.example/supported') {
+        // The default facilitator advertises Ethereum, but Ethereum is
+        // explicitly routed through UVD, which does not support that rail.
+        return Response.json({
+          kinds: [
+            { x402Version: 2, scheme: 'exact', network: 'eip155:1' },
+            { x402Version: 2, scheme: 'exact', network: 'eip155:8453' },
+            {
+              x402Version: 2,
+              scheme: 'exact',
+              network: SOLANA_MAINNET_CAIP2,
+              extra: { feePayer: FEE_PAYER },
+            },
+          ],
+          extensions: [],
+          signers: {},
+        });
+      }
+      if (url === 'https://uvd.example/supported') {
+        return Response.json({ kinds: [], extensions: [], signers: {} });
+      }
+      if (url === 'https://aeon.example/supported') {
+        return Response.json({
+          kinds: [{ x402Version: 2, scheme: 'exact', network: 'eip155:56' }],
+          extensions: [],
+          signers: {},
+        });
+      }
+      if (url === 'https://payai.example/supported') {
+        return Response.json({
+          kinds: [
+            {
+              x402Version: 2,
+              scheme: 'exact',
+              network: SOLANA_MAINNET_CAIP2,
+              extra: { feePayer: FEE_PAYER },
+            },
+          ],
+          extensions: [],
+          signers: {},
+        });
+      }
+      if (url === 'https://rpc.example/solana') {
+        return Response.json({
+          jsonrpc: '2.0',
+          id: '1',
+          result: {
+            context: { slot: 1 },
+            value: { blockhash: BLOCKHASH, lastValidBlockHeight: 123 },
+          },
+        });
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    }) as unknown as typeof fetch;
+  }
+
+  it('keeps available mapped rails and fails closed when an explicit facilitator lacks its rail', async () => {
+    mockProductionFacilitatorsWithoutEthereum();
+    const cfg = syntheticProductionRailConfig();
+
+    const configuredServer = await buildX402HttpServer(cfg);
+    const result = await configuredServer.processHTTPRequest({
+      adapter: new TestRequestAdapter(),
+      path: X402_PRE_TRADE_ROUTE,
+      method: 'GET',
+    });
+    expect(result.type).toBe('payment-error');
+    if (result.type !== 'payment-error') throw new Error('expected the Base 402 quote');
+    const quote = JSON.parse(
+      Buffer.from(result.response.headers['PAYMENT-REQUIRED'] ?? '', 'base64url').toString('utf8')
+    ) as { accepts: Array<{ network: string }> };
+    expect(quote.accepts.map((entry) => entry.network).sort()).toEqual(
+      ['eip155:8453', 'eip155:56', SOLANA_MAINNET_CAIP2].sort()
+    );
+
+    const ethereumConfig = x402ConfigForPaymentScope(cfg, X402_PAYMENT_SCOPE.ethereum);
+    if (!ethereumConfig) throw new Error('expected the configured Ethereum scope');
+    await expect(buildX402HttpServer(ethereumConfig)).rejects.toMatchObject({
+      name: 'X402PaymentRailUnavailableError',
+      networks: ['eip155:1'],
+    });
+  });
+
   it('advertises only Ethereum, Base, BNB, and Solana mainnet on the bare GET quote', async () => {
     mockFacilitator();
     const quoteConfig = productionLikeConfig();

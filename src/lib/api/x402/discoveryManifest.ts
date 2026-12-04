@@ -112,11 +112,14 @@ function toAcceptance(option: X402PaymentOption, cfg: X402Config): DiscoveryAcce
 function acceptsForScope(
   cfg: X402Config,
   scope: X402PaymentScope,
-  amountAtomic: string
+  amountAtomic: string,
+  supportedNetworks?: ReadonlySet<string>
 ): DiscoveryAcceptance[] {
   const scoped = x402ConfigForPaymentScope(cfg, scope);
   return scoped
-    ? getX402PaymentOptions(scoped, amountAtomic).map((option) => toAcceptance(option, scoped))
+    ? getX402PaymentOptions(scoped, amountAtomic)
+        .filter((option) => !supportedNetworks || supportedNetworks.has(option.network))
+        .map((option) => toAcceptance(option, scoped))
     : [];
 }
 
@@ -148,7 +151,10 @@ const MULTICHAIN_SCOPES: ReadonlyArray<readonly [string, X402PaymentScope]> = [
  * document cannot honestly provide a reusable payment requirement. Consumers
  * must retrieve that option from the live unpaid 402 response.
  */
-export function buildX402DiscoveryManifest(cfg: X402Config): X402DiscoveryManifest {
+export function buildX402DiscoveryManifest(
+  cfg: X402Config,
+  supportedNetworks?: ReadonlySet<string>
+): X402DiscoveryManifest {
   const resources: DiscoveryResource[] = [];
   const requestBoundResources: X402DiscoveryManifest['requestBoundResources'] = [];
   const dynamicPaymentOptions: X402DiscoveryManifest['dynamicPaymentOptions'] = [];
@@ -161,7 +167,7 @@ export function buildX402DiscoveryManifest(cfg: X402Config): X402DiscoveryManife
       const acceptsByChainId = Object.fromEntries(
         MULTICHAIN_SCOPES.map(([chainId, scope]) => [
           chainId,
-          acceptsForScope(cfg, scope, amountAtomic),
+          acceptsForScope(cfg, scope, amountAtomic, supportedNetworks),
         ]).filter(([, accepts]) => accepts.length > 0)
       );
       if (Object.keys(acceptsByChainId).length > 0) {
@@ -179,9 +185,9 @@ export function buildX402DiscoveryManifest(cfg: X402Config): X402DiscoveryManife
     const scope = staticScopeForPath(path);
     const scoped = x402ConfigForPaymentScope(cfg, scope);
     if (!scoped) continue;
-    const accepts = getX402PaymentOptions(scoped, amountAtomic).map((option) =>
-      toAcceptance(option, scoped)
-    );
+    const accepts = getX402PaymentOptions(scoped, amountAtomic)
+      .filter((option) => !supportedNetworks || supportedNetworks.has(option.network))
+      .map((option) => toAcceptance(option, scoped));
     if (accepts.length === 0) continue;
     resources.push({ ...resource, accepts });
 

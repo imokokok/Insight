@@ -8,6 +8,7 @@ import { bazaarResourceServerExtension, declareDiscoveryExtension } from '@x402/
 import { ExactSvmScheme } from '@x402/svm/exact/server';
 
 import { BaseAgentSwapGuardInputSchema } from '@/lib/dex/baseAgentSwapGuard';
+import { createLogger } from '@/lib/utils/logger';
 import mcpToolCatalog from '@/mcp/tools/generatedCatalog.json';
 
 import { assertX402RestScopeCoverage } from './capabilityPayment';
@@ -55,6 +56,22 @@ import { isSolanaPublicKey } from './solanaEncoding';
 
 let cached: x402HTTPResourceServer | null = null;
 let cachedKey = '';
+
+const logger = createLogger('x402-resource-server');
+
+/** A chain-scoped caller has no eligible quote when its configured facilitator lacks that rail. */
+export class X402PaymentRailUnavailableError extends Error {
+  readonly networks: readonly string[];
+
+  constructor(networks: readonly string[]) {
+    const sortedNetworks = [...new Set(networks)].sort();
+    super(
+      `No configured facilitator advertises x402 v2 exact support for: ${sortedNetworks.join(', ')}`
+    );
+    this.name = 'X402PaymentRailUnavailableError';
+    this.networks = sortedNetworks;
+  }
+}
 
 /**
  * Searchable identity for the one Bazaar-indexed Pre-Trade product shelf.
@@ -1328,6 +1345,50 @@ export async function buildX402HttpServer(
   // query params from each request context before the 402 goes out.
   server.registerExtension(bazaarResourceServerExtension);
 
+  // A configured multi-rail scope may include a facilitator/network pair that
+  // is not actually available. Check each network against its configured
+  // facilitator; support advertised by a different facilitator cannot rescue
+  // an explicit mapping because verify/settle are routed to that owner.
+  const configuredNetworks = [...new Set(paymentOptions.map((option) => option.network))].sort();
+  const routeSupport = await Promise.all(
+    facilitatorRoutes.map(async (route) => {
+      try {
+        const supported = await route.client.getSupported();
+        return { networks: route.networks, kinds: supported.kinds };
+      } catch (error) {
+        logger.warn('facilitator support probe failed; mapped rails omitted', {
+          networks: [...route.networks].sort(),
+          errorName: error instanceof Error ? error.name : 'unknown',
+        });
+        return { networks: route.networks, kinds: [] };
+      }
+    })
+  );
+  const supportedNetworks = new Set<string>();
+  for (const route of routeSupport) {
+    for (const network of route.networks) {
+      if (
+        route.kinds.some(
+          (kind) => kind.x402Version === 2 && kind.scheme === 'exact' && kind.network === network
+        )
+      ) {
+        supportedNetworks.add(network);
+      }
+    }
+  }
+  const unsupportedNetworks = configuredNetworks.filter(
+    (network) => !supportedNetworks.has(network)
+  );
+  if (unsupportedNetworks.length > 0) {
+    logger.warn('facilitator-unsupported x402 rails omitted from payment quotes', {
+      networks: unsupportedNetworks,
+    });
+  }
+  if (paymentOptions.length > 0 && supportedNetworks.size === 0) {
+    throw new X402PaymentRailUnavailableError(configuredNetworks);
+  }
+  await server.initialize();
+
   const paidRestRouteConfigs = {
     [X402_PRE_TRADE_ROUTE]: routeConfigFor(cfg),
     [X402_EXECUTION_PREFLIGHT_ROUTE]: routeConfigFor(
@@ -1409,24 +1470,22 @@ export async function buildX402HttpServer(
   assertPaidRestRouteCoverage(Object.keys(paidRestRouteConfigs));
   assertX402RestScopeCoverage(Object.keys(paidRestRouteConfigs));
 
-  const httpServer = new x402HTTPResourceServer(server, {
+  const routeConfigs = {
     ...paidRestRouteConfigs,
     [X402_MCP_ROUTE]: mcpRouteConfigFor(
       cfg,
       options?.mcpAmountAtomic ?? cfg.amountAtomic,
       options?.mcpDiscoveryToolName
     ),
-  });
-  await httpServer.initialize();
-
-  const unsupportedNetworks = paymentOptions
-    .filter((option) => !server.getSupportedKind(2, option.network, 'exact'))
-    .map((option) => option.network);
-  if (unsupportedNetworks.length > 0) {
-    throw new Error(
-      `a configured facilitator does not advertise x402 v2 exact support for: ${unsupportedNetworks.join(', ')}. Check its /supported endpoint and X402_EVM_NETWORKS/X402_SOLANA_NETWORK.`
+  };
+  for (const routeConfig of Object.values(routeConfigs)) {
+    routeConfig.accepts = routeConfig.accepts.filter((option) =>
+      supportedNetworks.has(option.network)
     );
   }
+
+  const httpServer = new x402HTTPResourceServer(server, routeConfigs);
+  await httpServer.initialize();
 
   return httpServer;
 }

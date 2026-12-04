@@ -85,6 +85,17 @@ test('x402 marketplace discovery exposes one unified Pre-Trade product', () => {
   );
 });
 
+test('live facilitator support filters unavailable rails from the single product listing', () => {
+  const manifest = buildX402DiscoveryManifest(
+    config,
+    new Set(['eip155:56', 'eip155:8453', SOLANA_MAINNET])
+  );
+  assert.deepEqual(
+    manifest.resources[0]?.accepts.map((entry) => entry.network).sort(),
+    ['eip155:56', 'eip155:8453', SOLANA_MAINNET].sort()
+  );
+});
+
 test('the static template declares only the unified MCP marketplace resource', () => {
   const template = JSON.parse(
     readFileSync(

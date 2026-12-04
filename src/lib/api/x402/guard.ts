@@ -30,6 +30,15 @@ import { isSolanaPublicKey, isSolanaSignature } from './solanaEncoding';
 
 const logger = createLogger('x402-guard');
 
+function unsupportedNetworksForRailError(error: unknown): readonly string[] | undefined {
+  if (!(error instanceof Error) || error.name !== 'X402PaymentRailUnavailableError')
+    return undefined;
+  const networks = (error as Error & { networks?: unknown }).networks;
+  return Array.isArray(networks) && networks.every((network) => typeof network === 'string')
+    ? networks
+    : undefined;
+}
+
 // Settlement audits are useful evidence, but never payment-path correctness
 // requirements. Bound their database work tightly so an unavailable database
 // cannot retain Vercel functions for the default PostgREST timeout or keep
@@ -1008,10 +1017,12 @@ export async function handlePaidPreTradeRequest(
     // by emitting a quote on another configured rail. Return a retryable,
     // explicit failure instead of leaking the initializer error or turning a
     // configuration gap into an opaque 500.
+    const unsupportedNetworks = unsupportedNetworksForRailError(error);
     logger.warn('x402 payment rail unavailable', {
       requestId,
       path: request.nextUrl.pathname,
       errorName: error instanceof Error ? error.name : 'unknown',
+      ...(unsupportedNetworks ? { unsupportedNetworks } : {}),
     });
     const response = NextResponse.json(
       {
