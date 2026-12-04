@@ -1,5 +1,5 @@
 /** Read-only HIP-4 outcome-market guard for Hyperliquid mainnet and testnet.
- * It supports only two machine-readable binary price profiles and never calls
+ * It supports machine-readable binary price profiles and never calls
  * a venue quote a true probability or grants transaction authority.
  */
 
@@ -72,7 +72,13 @@ export interface HyperliquidOutcomeGuardResult {
     expiry: string | null;
     expiryAt: string | null;
     targetPrice: number | null;
-    settlementRule: 'perp_mark_at_expiry' | 'perp_seconds_twap_ending_at_time' | null;
+    settlementRule:
+      | 'perp_mark_at_expiry'
+      | 'perp_mark_at_expiry_bucket'
+      | 'perp_seconds_twap_ending_at_time'
+      | null;
+    bucketIndex: 0 | 1 | 2 | null;
+    priceThresholds: { lower: number; upper: number } | null;
     settlementSeconds: number | null;
     priceDescription: string | null;
     sideNames: string[];
@@ -428,7 +434,7 @@ function unsupportedOutcomeResult(
         id: 'template-review',
         status: 'block',
         detail:
-          'Only class:priceBinary and template:binaryPrice outcomes with validated machine-readable settlement fields are supported.',
+          'Only class:priceBinary, class:priceBucket, and template:binaryPrice outcomes with validated machine-readable settlement fields are supported.',
       },
     ],
     reasons: ['HIP-4 outcome template is not in the reviewed binary price profile.'],
@@ -522,7 +528,9 @@ async function assessSupportedOutcomeBooks(
     detail:
       market.settlementRule === 'perp_seconds_twap_ending_at_time'
         ? `This binaryPrice template uses the venue-defined ${market.settlementSeconds}-second TWAP of ${market.priceDescription} price ending at its specified time; this service does not independently verify that feed or settlement.`
-        : 'This priceBinary outcome resolves from the underlying perp mark at expiry; this service does not independently verify the venue settlement.',
+        : market.settlementRule === 'perp_mark_at_expiry_bucket'
+          ? `This priceBucket outcome uses bucket ${market.bucketIndex} and its metadata thresholds against the underlying perp mark at expiry; this service does not independently verify the venue settlement.`
+          : 'This priceBinary outcome resolves from the underlying perp mark at expiry; this service does not independently verify the venue settlement.',
   });
   checks.push({
     id: 'network',
@@ -585,19 +593,45 @@ async function assessSupportedOutcomeBooks(
   };
 }
 
-export async function assessHyperliquidOutcomeGuard(
-  rawInput: HyperliquidOutcomeGuardInput,
-  dependencies: { fetcher?: Fetcher; now?: () => number; signal?: AbortSignal } = {}
-): Promise<HyperliquidOutcomeGuardResult> {
-  const input = HyperliquidOutcomeGuardInputSchema.parse(rawInput);
-  const fetcher = dependencies.fetcher ?? fetch;
-  const evaluatedAtMs = (dependencies.now ?? Date.now)();
-  const metadata = await info(
-    input.protocolId,
-    { type: 'outcomeMeta' },
-    fetcher,
-    dependencies.signal
+function parsePriceThresholds(description: Map<string, string>) {
+  const parts = description.get('priceThresholds')?.split(',');
+  if (
+    parts?.length !== 2 ||
+    !parts.every((value) => /^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/.test(value)) ||
+    compareDecimalStrings(parts[0]!, parts[1]!) >= 0
+  ) {
+    return null;
+  }
+  return {
+    lower: finite(parts[0], 'priceThresholds.lower', Number.MIN_VALUE),
+    upper: finite(parts[1], 'priceThresholds.upper', Number.MIN_VALUE),
+  };
+}
+
+function hasValidSettlementFields(
+  templateClass: string | null,
+  targetPrice: number | null,
+  priceThresholds: { lower: number; upper: number } | null,
+  bucketIndex: 0 | 1 | 2 | null,
+  settlementSeconds: number | null,
+  priceDescription: string | null
+): boolean {
+  if (templateClass === 'priceBinary') return targetPrice !== null;
+  if (templateClass === 'priceBucket') return priceThresholds !== null && bucketIndex !== null;
+  if (templateClass !== 'template:binaryPrice') return false;
+  return (
+    targetPrice !== null &&
+    settlementSeconds !== null &&
+    Number.isSafeInteger(settlementSeconds) &&
+    settlementSeconds > 0 &&
+    settlementSeconds <= 31_536_000 &&
+    priceDescription !== null &&
+    priceDescription.trim().length > 0 &&
+    priceDescription.length <= 100
   );
+}
+
+function parseOutcomeMarket(metadata: unknown, outcomeId: number) {
   if (
     !isRecord(metadata) ||
     !Array.isArray(metadata.outcomes) ||
@@ -606,12 +640,13 @@ export async function assessHyperliquidOutcomeGuard(
     throw new HyperliquidOutcomeGuardError('Hyperliquid returned invalid HIP-4 outcome metadata.');
   }
   const rawMarket = metadata.outcomes.find(
-    (entry) => isRecord(entry) && Number(entry.outcome) === input.outcomeId
+    (entry) => isRecord(entry) && Number(entry.outcome) === outcomeId
   );
-  if (!isRecord(rawMarket))
+  if (!isRecord(rawMarket)) {
     throw new HyperliquidOutcomeGuardError(
       'Requested HIP-4 outcome was not found on the selected network.'
     );
+  }
   if (
     typeof rawMarket.description !== 'string' ||
     rawMarket.description.length > 2_000 ||
@@ -628,6 +663,7 @@ export async function assessHyperliquidOutcomeGuard(
       : null;
   const templateClass = description.get('class') ?? templateId;
   const isRecurringPriceBinary = templateClass === 'priceBinary';
+  const isRecurringPriceBucket = templateClass === 'priceBucket';
   const isTemplateBinaryPrice = templateClass === 'template:binaryPrice';
   const underlyingRaw = description.get(isTemplateBinaryPrice ? 'perp' : 'underlying') ?? null;
   const underlying =
@@ -641,6 +677,12 @@ export async function assessHyperliquidOutcomeGuard(
     targetPriceRaw !== undefined && /^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/.test(targetPriceRaw)
       ? finite(targetPriceRaw, 'targetPrice', Number.MIN_VALUE)
       : null;
+  const priceThresholds = parsePriceThresholds(description);
+  const bucketIndexRaw = description.get('index');
+  const bucketIndex =
+    bucketIndexRaw !== undefined && /^[0-2]$/.test(bucketIndexRaw)
+      ? (Number(bucketIndexRaw) as 0 | 1 | 2)
+      : null;
   const settlementSecondsRaw = description.get('seconds');
   const settlementSeconds =
     settlementSecondsRaw !== undefined && /^(?:0|[1-9][0-9]*)$/.test(settlementSecondsRaw)
@@ -649,9 +691,11 @@ export async function assessHyperliquidOutcomeGuard(
   const priceDescription = description.get('priceDescription') ?? null;
   const settlementRule = isRecurringPriceBinary
     ? 'perp_mark_at_expiry'
-    : isTemplateBinaryPrice
-      ? 'perp_seconds_twap_ending_at_time'
-      : null;
+    : isRecurringPriceBucket
+      ? 'perp_mark_at_expiry_bucket'
+      : isTemplateBinaryPrice
+        ? 'perp_seconds_twap_ending_at_time'
+        : null;
   const sideNames = rawMarket.sideSpecs
     .slice(0, 4)
     .map((entry) => (isRecord(entry) && typeof entry.name === 'string' ? entry.name : ''));
@@ -660,28 +704,28 @@ export async function assessHyperliquidOutcomeGuard(
   );
   const yesIndex = normalizedSideNames.findIndex((name) => name === 'yes');
   const noIndex = normalizedSideNames.findIndex((name) => name === 'no');
+  const validRuleFields = hasValidSettlementFields(
+    templateClass,
+    targetPrice,
+    priceThresholds,
+    bucketIndex,
+    settlementSeconds,
+    priceDescription
+  );
   const supported =
-    (isRecurringPriceBinary || isTemplateBinaryPrice) &&
+    (isRecurringPriceBinary || isRecurringPriceBucket || isTemplateBinaryPrice) &&
     underlying !== null &&
     expiryAtMs !== null &&
-    targetPrice !== null &&
-    (isRecurringPriceBinary ||
-      (settlementSeconds !== null &&
-        Number.isSafeInteger(settlementSeconds) &&
-        settlementSeconds > 0 &&
-        settlementSeconds <= 31_536_000 &&
-        priceDescription !== null &&
-        priceDescription.trim().length > 0 &&
-        priceDescription.length <= 100)) &&
+    validRuleFields &&
     sideNames.length === 2 &&
     yesIndex >= 0 &&
     noIndex >= 0;
-  const yesEncoding = 10 * input.outcomeId + yesIndex;
-  const noEncoding = 10 * input.outcomeId + noIndex;
+  const yesEncoding = 10 * outcomeId + yesIndex;
+  const noEncoding = 10 * outcomeId + noIndex;
   const yesAssetId = yesIndex >= 0 ? 100_000_000 + yesEncoding : null;
   const noAssetId = noIndex >= 0 ? 100_000_000 + noEncoding : null;
   const market: HyperliquidOutcomeGuardResult['market'] = {
-    outcomeId: input.outcomeId,
+    outcomeId,
     name: typeof rawMarket.name === 'string' ? rawMarket.name.slice(0, 160) : 'Unnamed outcome',
     description: rawMarket.description,
     templateClass,
@@ -690,21 +734,40 @@ export async function assessHyperliquidOutcomeGuard(
     expiryAt: expiryAtMs === null ? null : new Date(expiryAtMs).toISOString(),
     targetPrice,
     settlementRule,
+    bucketIndex: isRecurringPriceBucket ? bucketIndex : null,
+    priceThresholds: isRecurringPriceBucket ? priceThresholds : null,
     settlementSeconds,
     priceDescription,
     sideNames,
     yesAssetId,
     noAssetId,
   };
-  if (!supported) return unsupportedOutcomeResult(input, evaluatedAtMs, market);
+  return { market, supported, yesEncoding, noEncoding, yesAssetId, noAssetId };
+}
+
+export async function assessHyperliquidOutcomeGuard(
+  rawInput: HyperliquidOutcomeGuardInput,
+  dependencies: { fetcher?: Fetcher; now?: () => number; signal?: AbortSignal } = {}
+): Promise<HyperliquidOutcomeGuardResult> {
+  const input = HyperliquidOutcomeGuardInputSchema.parse(rawInput);
+  const fetcher = dependencies.fetcher ?? fetch;
+  const evaluatedAtMs = (dependencies.now ?? Date.now)();
+  const metadata = await info(
+    input.protocolId,
+    { type: 'outcomeMeta' },
+    fetcher,
+    dependencies.signal
+  );
+  const parsed = parseOutcomeMarket(metadata, input.outcomeId);
+  if (!parsed.supported) return unsupportedOutcomeResult(input, evaluatedAtMs, parsed.market);
   return assessSupportedOutcomeBooks(
     input,
     evaluatedAtMs,
-    market,
-    yesEncoding,
-    noEncoding,
-    yesAssetId!,
-    noAssetId!,
+    parsed.market,
+    parsed.yesEncoding,
+    parsed.noEncoding,
+    parsed.yesAssetId!,
+    parsed.noAssetId!,
     input.protocolId,
     fetcher,
     dependencies.signal
