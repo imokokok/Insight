@@ -2670,18 +2670,13 @@ paths:
                     example: arbitrum,
                   }
       responses:
-        '200': {
-            description: Lifecycle opened,
-            with the one-time lifecycle token,
-            embedded
-            windowId,
-            and usage hints for watch/guard/receipt/close.,
-          }
+        '200':
+          description: Lifecycle opened with the one-time token and monitor, guard, receipt, and close usage hints.
         '400': { $ref: '#/components/responses/ValidationError' }
         '402': { $ref: '#/components/responses/CreditExhausted' }
         '429':
           description: >-
-            This API key already holds 3 open lifecycles (or 5 open windows).
+            This API key already holds 3 open lifecycles.
             No Retry-After header: close one to free a slot. The body carries
             scope, limit, current and a hint.
 
@@ -2708,6 +2703,31 @@ paths:
           { description: Combined lifecycle summary (guard usage, receipt state, watch coverage). }
         '401': { description: Invalid or missing lifecycle token. }
         '404': { description: Position lifecycle not found. }
+
+  /safety/position-lifecycle/{lifecycleId}/monitor:
+    get:
+      operationId: pollPositionLifecycleMonitor
+      tags: [Safety]
+      summary: Poll the position signal included in an open lifecycle
+      description: >-
+        Polls the position signal covered by a purchased Position Lifecycle.
+        Polling is included in the lifecycle purchase and is not billed per call.
+        Authenticate with the one-time lifecycle token in
+        `Authorization: Bearer plc_<hex>`. Polls observe the lifecycle's
+        snapshotted cadence and bounded poll allowance; rate-limited calls
+        return 429 with Retry-After. Historical signal checks remain retained.
+      security: [{}]
+      parameters:
+        - in: path
+          name: lifecycleId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Position signal, Pulse attestation, and monitor usage. }
+        '401': { description: Invalid or missing lifecycle token. }
+        '404': { description: Position lifecycle not found. }
+        '410': { description: Lifecycle or its monitor is closed or expired. }
+        '429': { description: Poll cadence, poll budget, or rate limit reached. }
 
   /safety/position-lifecycle/{lifecycleId}/guard:
     post:

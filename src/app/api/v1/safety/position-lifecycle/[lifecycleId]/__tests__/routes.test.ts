@@ -6,17 +6,24 @@
  * budget accounting, and successes surface the budget/receipt state.
  */
 
+import { enforceCapabilityRateLimit } from '@/lib/api/capabilityRateLimit';
 import { ApiResponseBuilder } from '@/lib/api/handler';
 import {
   closePositionLifecycle,
   issueBundledReceipt,
+  pollPositionLifecycleMonitor,
   PositionLifecycleError,
   runBundledGuard,
 } from '@/lib/api/services/positionLifecycleService';
 
 import { POST as guardPost } from '../guard/route';
+import { GET as monitorGet } from '../monitor/route';
 import { POST as receiptPost } from '../receipt/route';
 import { POST as closePost } from '../route';
+
+jest.mock('@/lib/api/capabilityRateLimit', () => ({
+  enforceCapabilityRateLimit: jest.fn().mockResolvedValue(null),
+}));
 
 jest.mock('next/server', () => {
   class NextResponse {
@@ -49,6 +56,7 @@ jest.mock('@/lib/api/utils', () => ({ CACHE_PRESETS: { noStore: 'no-store' } }))
 jest.mock('@/lib/api/services/positionLifecycleService', () => ({
   runBundledGuard: jest.fn(),
   issueBundledReceipt: jest.fn(),
+  pollPositionLifecycleMonitor: jest.fn(),
   closePositionLifecycle: jest.fn(),
   PositionLifecycleError: class extends Error {
     code: string;
@@ -62,7 +70,9 @@ jest.mock('@/lib/api/services/positionLifecycleService', () => ({
 
 const mockRunGuard = runBundledGuard as jest.Mock;
 const mockIssueReceipt = issueBundledReceipt as jest.Mock;
+const mockPollMonitor = pollPositionLifecycleMonitor as jest.Mock;
 const mockClose = closePositionLifecycle as jest.Mock;
+const mockCapabilityLimit = enforceCapabilityRateLimit as jest.Mock;
 const mockSuccess = ApiResponseBuilder.success as jest.Mock;
 const mockError = ApiResponseBuilder.error as jest.Mock;
 
@@ -93,6 +103,17 @@ beforeEach(() => {
     receipt: { uid: 'uid-1', data: { fillStatus: 'FILLED' } },
     receiptState: 'consumed',
   });
+  mockPollMonitor.mockResolvedValue({
+    signal: { symbol: 'ETH', chain: 'arbitrum', recommendation: 'proceed' },
+    attestation: null,
+    monitor: {
+      monitorId: 'window-1',
+      pollCount: 1,
+      pollCap: 48,
+      expiresAt: '2026-11-04T00:00:00Z',
+    },
+  });
+  mockCapabilityLimit.mockResolvedValue(null);
   mockClose.mockResolvedValue({
     lifecycleId: LIFECYCLE_ID,
     status: 'closed',
@@ -248,5 +269,22 @@ describe('close route', () => {
     const response = await closePost(makeRequest({ authorization: `Bearer wrong` }), context());
 
     expect(response.status).toBe(401);
+  });
+});
+
+describe('position monitor route', () => {
+  it('polls only through the lifecycle id and one-time bearer token', async () => {
+    const response = await monitorGet(makeRequest({ authorization: `Bearer ${TOKEN}` }), context());
+
+    expect(mockPollMonitor).toHaveBeenCalledWith(LIFECYCLE_ID, TOKEN);
+    expect(response.status).toBe(200);
+    expect(mockCapabilityLimit).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects a missing token before reaching the monitor service', async () => {
+    const response = await monitorGet(makeRequest(), context());
+
+    expect(response.status).toBe(401);
+    expect(mockPollMonitor).not.toHaveBeenCalled();
   });
 });

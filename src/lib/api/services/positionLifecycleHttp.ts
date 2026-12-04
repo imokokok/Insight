@@ -15,6 +15,7 @@ import { z } from 'zod';
 
 import { ApiResponseBuilder } from '@/lib/api/handler';
 import { PositionLifecycleError } from '@/lib/api/services/positionLifecycleService';
+import { PositionMonitorError } from '@/lib/api/services/positionMonitorEngine';
 import { ProductLimitError } from '@/lib/api/services/productLimits';
 import { productLimitErrorResponse } from '@/lib/api/services/productLimitsHttp';
 import { CACHE_PRESETS } from '@/lib/api/utils';
@@ -64,7 +65,9 @@ export function lifecycleErrorResponse(error: unknown, requestId?: string): Next
             ? 410
             : error.code === 'RECEIPT_UNAVAILABLE'
               ? 409
-              : 429; // GUARD_BUDGET_REACHED
+              : error.code === 'MONITOR_UNAVAILABLE'
+                ? 410
+                : 429; // GUARD_BUDGET_REACHED
 
     const messages: Record<PositionLifecycleError['code'], string> = {
       NOT_FOUND: 'Position lifecycle not found.',
@@ -73,6 +76,7 @@ export function lifecycleErrorResponse(error: unknown, requestId?: string): Next
       LIFECYCLE_EXPIRED: 'This position lifecycle has expired.',
       GUARD_BUDGET_REACHED: 'This position lifecycle has exhausted its guard budget.',
       RECEIPT_UNAVAILABLE: 'The bundled execution receipt was already issued.',
+      MONITOR_UNAVAILABLE: 'This lifecycle has no active position monitor.',
     };
 
     const response = NextResponse.json(
@@ -83,6 +87,34 @@ export function lifecycleErrorResponse(error: unknown, requestId?: string): Next
       { status, headers: { 'Cache-Control': CACHE_PRESETS.noStore } }
     );
     if (status === 429) response.headers.set('Retry-After', '300');
+    return response;
+  }
+  if (error instanceof PositionMonitorError) {
+    const status =
+      error.code === 'INVALID_TOKEN'
+        ? 401
+        : error.code === 'NOT_FOUND'
+          ? 404
+          : error.code === 'WINDOW_CLOSED' || error.code === 'WINDOW_EXPIRED'
+            ? 410
+            : 429;
+    const messages: Record<PositionMonitorError['code'], string> = {
+      NOT_FOUND: 'Position monitor not found.',
+      INVALID_TOKEN: 'Invalid or missing lifecycle token for this monitor.',
+      WINDOW_CLOSED: 'The position monitor is closed.',
+      WINDOW_EXPIRED: 'The position monitor has expired.',
+      POLL_CAP_REACHED: 'The position monitor has exhausted its poll budget.',
+      POLL_TOO_SOON: 'The position monitor cannot be polled yet.',
+    };
+    const response = NextResponse.json(
+      ApiResponseBuilder.error(error.code, messages[error.code], {
+        requestId,
+        details: { code: error.code, retryable: status === 429 },
+      }),
+      { status, headers: { 'Cache-Control': CACHE_PRESETS.noStore } }
+    );
+    if (error.retryAfterSeconds)
+      response.headers.set('Retry-After', String(error.retryAfterSeconds));
     return response;
   }
   return null;

@@ -21,6 +21,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
 import { POSITION_LIFECYCLE_PLAN } from '@/lib/billing/positionLifecycle';
 import type { PositionLifecycleGuardFamily } from '@/lib/billing/positionLifecycle';
+import { POSITION_MONITOR_POLICY } from '@/lib/billing/positionMonitorPolicy';
 import { recordExecutionReceipt } from '@/lib/execution/executionReceiptAudit';
 import { issueExecutionReceipt } from '@/lib/execution/executionReceiptService';
 import type { ExecutionReceiptIssueBody } from '@/lib/execution/issueSchema';
@@ -33,12 +34,15 @@ import {
   isLifecycleGuardFamily,
   POSITION_LIFECYCLE_GUARD_REGISTRY,
 } from './positionLifecycleGuards';
+import { closePositionMonitorWindow, pollPositionMonitorWindow } from './positionMonitorEngine';
 import {
   assertOpenLifecycleSlot,
   isConcurrencyTriggerError,
   ProductLimitError,
   PRODUCT_24H_LIMITS,
 } from './productLimits';
+
+import type { PositionMonitorPollResult, PositionMonitorSummary } from './positionMonitorEngine';
 
 const logger = createLogger('position-lifecycle');
 
@@ -76,6 +80,10 @@ export interface BeginLifecycleInput {
 }
 
 export interface BeginLifecycleUsage {
+  monitor: {
+    note: string;
+    poll: { method: 'GET'; url: string; authorization: string };
+  };
   guard: {
     method: 'POST';
     url: string;
@@ -130,6 +138,7 @@ export interface LifecycleSummary {
   guardBudget: number;
   receiptState: 'available' | 'consumed';
   receiptUid: string | null;
+  monitor: PositionMonitorSummary | null;
 }
 
 export type LifecycleFailureCode =
@@ -138,7 +147,8 @@ export type LifecycleFailureCode =
   | 'LIFECYCLE_CLOSED'
   | 'LIFECYCLE_EXPIRED'
   | 'GUARD_BUDGET_REACHED'
-  | 'RECEIPT_UNAVAILABLE';
+  | 'RECEIPT_UNAVAILABLE'
+  | 'MONITOR_UNAVAILABLE';
 
 /** A structured refusal; the route layer maps codes onto HTTP statuses. */
 export class PositionLifecycleError extends Error {
@@ -227,6 +237,33 @@ export async function beginPositionLifecycle(
   const subjectChainId = chain ? (BLOCKCHAIN_TO_CHAIN_ID[chain as Blockchain] ?? null) : null;
 
   const client = createServiceRoleClient();
+  const { data: monitorRow, error: monitorError } = await client
+    .from('oracle_watch_windows')
+    .insert({
+      symbol: input.symbol,
+      chain,
+      subject_chain_id: subjectChainId,
+      status: 'active',
+      token_hash: tokenHash,
+      expires_at: expiresAt,
+      payment_method: input.paymentMethod,
+      api_key_id: input.apiKeyId ?? null,
+      poll_cap: POSITION_MONITOR_POLICY.pollCap,
+      min_poll_interval_seconds: POSITION_MONITOR_POLICY.minPollIntervalSeconds,
+    })
+    .select('id')
+    .single();
+
+  if (monitorError || !monitorRow) {
+    logger.error(
+      'Position monitor insert failed',
+      new Error(monitorError?.message ?? 'unknown supabase error'),
+      { symbol: input.symbol, chain }
+    );
+    throw new Error('Position lifecycle monitor setup failed', { cause: monitorError });
+  }
+  const monitorId = (monitorRow as { id: string }).id;
+
   const { data, error } = await client
     .from('position_lifecycles')
     .insert({
@@ -238,7 +275,7 @@ export async function beginPositionLifecycle(
       expires_at: expiresAt,
       guard_budget: POSITION_LIFECYCLE_PLAN.guardBudget,
       receipt_state: 'available',
-      window_id: null,
+      window_id: monitorId,
       payment_method: input.paymentMethod,
       api_key_id: input.apiKeyId ?? null,
     })
@@ -249,8 +286,29 @@ export async function beginPositionLifecycle(
     logger.error(
       'Position lifecycle insert failed',
       new Error(error?.message ?? 'unknown supabase error'),
-      { symbol: input.symbol, chain }
+      { symbol: input.symbol, chain, monitorId }
     );
+    // This deletes only the new monitor orphaned by the failed lifecycle
+    // insert; historical monitor and check rows are never touched.
+    try {
+      const { error: cleanupError } = await client
+        .from('oracle_watch_windows')
+        .delete()
+        .eq('id', monitorId);
+      if (cleanupError) {
+        logger.error('Position monitor orphan cleanup failed', new Error(cleanupError.message), {
+          symbol: input.symbol,
+          chain,
+          monitorId,
+        });
+      }
+    } catch (cleanupError) {
+      logger.error(
+        'Position monitor orphan cleanup failed',
+        cleanupError instanceof Error ? cleanupError : new Error(String(cleanupError)),
+        { symbol: input.symbol, chain, monitorId }
+      );
+    }
     if (isConcurrencyTriggerError(error?.message)) {
       throw new ProductLimitError(
         'open_lifecycles',
@@ -265,6 +323,7 @@ export async function beginPositionLifecycle(
 
   logger.info('Position lifecycle opened', {
     lifecycleId: (data as LifecycleRow).id,
+    monitorId,
     symbol: input.symbol,
     chain,
     paymentMethod: input.paymentMethod,
@@ -273,10 +332,15 @@ export async function beginPositionLifecycle(
 
   const base = `/api/v1/safety/position-lifecycle/${(data as LifecycleRow).id}`;
   const authorization = 'Bearer <lifecycleToken>';
+  const poll = { method: 'GET' as const, url: `${base}/monitor`, authorization };
   return {
     lifecycle: toView(data as LifecycleRow),
     lifecycleToken: TOKEN_PREFIX + rawToken,
     usage: {
+      monitor: {
+        note: 'The included position monitor uses the same lifecycle token.',
+        poll,
+      },
       guard: {
         method: 'POST',
         url: `${base}/guard`,
@@ -411,6 +475,19 @@ export async function runBundledGuard(
   }
 }
 
+/** Poll the signal covered by this lifecycle using its one-time token. */
+export async function pollPositionLifecycleMonitor(
+  lifecycleId: string,
+  presentedToken: string,
+  source: 'rest' | 'mcp' = 'rest'
+): Promise<PositionMonitorPollResult> {
+  const client = createServiceRoleClient();
+  const row = await loadLifecycle(client, lifecycleId, presentedToken);
+  assertOpen(row);
+  if (!row.window_id) throw new PositionLifecycleError('MONITOR_UNAVAILABLE');
+  return pollPositionMonitorWindow(row.window_id, presentedToken, source);
+}
+
 /**
  * Issue the bundled execution receipt. The single credit is claimed
  * atomically before issuance and released if issuance fails on technical
@@ -535,6 +612,9 @@ export async function closePositionLifecycle(
   const client = createServiceRoleClient();
   const row = await loadLifecycle(client, lifecycleId, presentedToken);
   const expired = Date.parse(row.expires_at) <= Date.now();
+  const monitor = row.window_id
+    ? await closePositionMonitorWindow(row.window_id, presentedToken)
+    : null;
 
   let closedAt = row.closed_at;
   if (row.status === 'active') {
@@ -570,6 +650,7 @@ export async function closePositionLifecycle(
     guardBudget: row.guard_budget,
     receiptState: row.receipt_state,
     receiptUid: row.receipt_uid,
+    monitor,
   };
 }
 

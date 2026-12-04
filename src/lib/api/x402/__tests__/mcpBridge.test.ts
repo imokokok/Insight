@@ -607,6 +607,24 @@ describe('product-priced tools (position lifecycle)', () => {
     expect(mockedServerFactory).not.toHaveBeenCalled();
     expect(fakeServer.processSettlement).not.toHaveBeenCalled();
   });
+
+  it('runs the canonical included monitor op without an x402 settlement', async () => {
+    const res = await handleMcpPaidToolCall({
+      request: new Request('http://x/api/mcp'),
+      cfg,
+      toolName: 'position_lifecycle',
+      toolArgs: {
+        op: 'monitor',
+        lifecycle_id: 'lc-1',
+        lifecycle_token: `plc_${'a'.repeat(64)}`,
+      },
+      runBusiness: async () => jsonRpcResult({ content: [{ type: 'text', text: 'monitor' }] }),
+    });
+
+    expect(res.status).toBe(200);
+    expect(mockedServerFactory).not.toHaveBeenCalled();
+    expect(fakeServer.processSettlement).not.toHaveBeenCalled();
+  });
 });
 
 describe('toResponse 402 body compat', () => {

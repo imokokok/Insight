@@ -7,6 +7,7 @@ import { type ProductLimitError, type ProductLimitScope } from './productLimits'
 
 const MESSAGES: Record<ProductLimitScope, string> = {
   open_lifecycles: 'This API key already holds the maximum number of open 24h position lifecycles.',
+  poll_rate: 'The position monitor poll rate limit has been reached.',
 };
 
 /**
@@ -19,8 +20,10 @@ export function productLimitErrorResponse(
   error: ProductLimitError,
   requestId?: string
 ): NextResponse {
+  const errorCode =
+    error.scope === 'poll_rate' ? 'RATE_LIMIT_EXCEEDED' : 'PRODUCT_CONCURRENCY_LIMIT';
   const response = NextResponse.json(
-    ApiResponseBuilder.error('PRODUCT_CONCURRENCY_LIMIT', MESSAGES[error.scope], {
+    ApiResponseBuilder.error(errorCode, MESSAGES[error.scope], {
       requestId,
       retryable: true,
       details: {
@@ -28,11 +31,16 @@ export function productLimitErrorResponse(
         limit: error.limit,
         current: error.current,
         hint:
-          'Release a slot first: close an open lifecycle or wait for its 24h expiry. ' +
-          'No Retry-After is sent because slots do not free on a timer.',
+          error.scope === 'poll_rate'
+            ? `Wait ${error.retryAfterSeconds} seconds for the rolling-minute poll allowance to reset.`
+            : 'Release a slot first: close an open lifecycle or wait for its 24h expiry. ' +
+              'No Retry-After is sent because concurrency slots do not free on a timer.',
       },
     }),
     { status: 429, headers: { 'Cache-Control': CACHE_PRESETS.noStore } }
   );
+  if (error.retryAfterSeconds !== null) {
+    response.headers.set('Retry-After', String(error.retryAfterSeconds));
+  }
   return response;
 }

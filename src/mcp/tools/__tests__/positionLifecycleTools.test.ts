@@ -2,6 +2,7 @@ import {
   beginPositionLifecycle,
   closePositionLifecycle,
   issueBundledReceipt,
+  pollPositionLifecycleMonitor,
   PositionLifecycleError,
   runBundledGuard,
 } from '@/lib/api/services/positionLifecycleService';
@@ -10,13 +11,16 @@ import {
   positionLifecycleBeginTool,
   positionLifecycleCloseTool,
   positionLifecycleGuardTool,
+  positionLifecycleMonitorTool,
   positionLifecycleReceiptTool,
 } from '../positionLifecycleTools';
+import { PRODUCT_MCP_TOOLS } from '../unified/productTools';
 
 jest.mock('@/lib/api/services/positionLifecycleService', () => ({
   beginPositionLifecycle: jest.fn(),
   runBundledGuard: jest.fn(),
   issueBundledReceipt: jest.fn(),
+  pollPositionLifecycleMonitor: jest.fn(),
   closePositionLifecycle: jest.fn(),
   PositionLifecycleError: class extends Error {
     constructor(readonly code: string) {
@@ -29,6 +33,9 @@ jest.mock('@/lib/api/services/positionLifecycleService', () => ({
 const mockBegin = beginPositionLifecycle as jest.MockedFunction<typeof beginPositionLifecycle>;
 const mockGuard = runBundledGuard as jest.MockedFunction<typeof runBundledGuard>;
 const mockReceipt = issueBundledReceipt as jest.MockedFunction<typeof issueBundledReceipt>;
+const mockMonitor = pollPositionLifecycleMonitor as jest.MockedFunction<
+  typeof pollPositionLifecycleMonitor
+>;
 const mockClose = closePositionLifecycle as jest.MockedFunction<typeof closePositionLifecycle>;
 
 const TOKEN_ARGS = { lifecycleId: 'lc-1', lifecycleToken: 'plc_abc' };
@@ -51,6 +58,10 @@ describe('positionLifecycleBeginTool', () => {
       },
       lifecycleToken: 'plc_abc',
       usage: {
+        monitor: {
+          note: 'Included in the bundle',
+          poll: { method: 'GET', url: '/monitor', authorization: 'Bearer <lifecycleToken>' },
+        },
         guard: {
           method: 'POST',
           url: '/g',
@@ -137,6 +148,61 @@ describe('positionLifecycleGuardTool', () => {
     await expect(
       positionLifecycleGuardTool.handler({ ...TOKEN_ARGS, family: 'base_perp', params: {} })
     ).rejects.toThrow('exhausted its guard budget');
+  });
+});
+
+describe('positionLifecycleMonitorTool', () => {
+  it('polls the signal using the lifecycle token without a separate charge', async () => {
+    mockMonitor.mockResolvedValueOnce({
+      signal: {
+        symbol: 'ETH',
+        chain: 'base',
+        recommendation: 'proceed',
+        reason: 'all_gates_passed',
+      },
+      attestation: null,
+      monitor: {
+        monitorId: 'window-1',
+        pollCount: 2,
+        pollCap: 48,
+        expiresAt: '2026-01-02T00:00:00Z',
+      },
+    } as never);
+
+    const result = await positionLifecycleMonitorTool.handler(TOKEN_ARGS);
+
+    expect(mockMonitor).toHaveBeenCalledWith('lc-1', 'plc_abc', 'mcp');
+    expect(result).toContain('Recommendation: proceed');
+    expect(result).toContain('Poll budget: 2/48');
+  });
+
+  it('routes the canonical position_lifecycle monitor op to the lifecycle service', async () => {
+    mockMonitor.mockResolvedValueOnce({
+      signal: {
+        symbol: 'ETH',
+        chain: 'base',
+        recommendation: 'proceed',
+        reason: 'all_gates_passed',
+      },
+      attestation: null,
+      monitor: {
+        monitorId: 'window-1',
+        pollCount: 1,
+        pollCap: 48,
+        expiresAt: '2026-01-02T00:00:00Z',
+      },
+    } as never);
+
+    const tool = PRODUCT_MCP_TOOLS.find((candidate) => candidate.name === 'position_lifecycle');
+    if (!tool) throw new Error('position_lifecycle tool was not registered');
+    const result = await tool.handler({
+      op: 'monitor',
+      lifecycle_id: 'lc-1',
+      lifecycle_token: 'plc_abc',
+    } as never);
+
+    expect(mockMonitor).toHaveBeenCalledWith('lc-1', 'plc_abc', 'mcp');
+    expect(result).toContain('Poll budget: 1/48');
   });
 });
 

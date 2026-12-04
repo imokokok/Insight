@@ -422,7 +422,7 @@ export const PositionLifecycleBeginInputSchema = z.object({
 
 /** 16. Run one bundled lifecycle step. */
 export const PositionLifecycleStepInputSchema = z.object({
-  op: z.enum(['guard', 'receipt', 'close']),
+  op: z.enum(['monitor', 'guard', 'receipt', 'close']),
   lifecycle_id: z.string().min(1),
   lifecycle_token: z.string().min(1).describe('One-time plc_ token from the purchase'),
   family: z

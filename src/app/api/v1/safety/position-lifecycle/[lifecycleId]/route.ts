@@ -10,7 +10,7 @@ import { closePositionLifecycle } from '@/lib/api/services/positionLifecycleServ
 import { CACHE_PRESETS } from '@/lib/api/utils';
 
 /**
- * Close the lifecycle (idempotent) and return guard and receipt usage. Also
+ * Close the lifecycle (idempotent) and return monitor, guard, and receipt usage. Also
  * works on an expired lifecycle — the summary is the record of what the
  * lifecycle covered.
  */
@@ -36,6 +36,7 @@ export const POST = async (
           lifecycleId: summary.lifecycleId,
           guardUsed: summary.guardUsed,
           receiptState: summary.receiptState,
+          monitorPolls: summary.monitor?.pollsIssued ?? 0,
         },
       }),
       { headers: { 'Cache-Control': CACHE_PRESETS.noStore } }
