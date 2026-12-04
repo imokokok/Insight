@@ -26,8 +26,14 @@ export async function GET() {
   const shelfAmount = priceAtomicForTool(MCP_INDEXER_QUOTE_TOOL, { op: 'check_safety' });
   try {
     const server = await getMcpX402HttpServer(paymentConfig, shelfAmount, MCP_INDEXER_QUOTE_TOOL);
+    // The SDK's RoutesConfig type does not expose a string index signature,
+    // though the runtime map includes this registered route.
+    const routeMap = server.routes as unknown as Record<
+      string,
+      { accepts?: Array<{ network: string }> } | undefined
+    >;
     const supportedNetworks = new Set(
-      (server.routes[X402_MCP_ROUTE]?.accepts ?? []).map((option) => option.network)
+      (routeMap[X402_MCP_ROUTE]?.accepts ?? []).map((option) => option.network)
     );
     return NextResponse.json(buildX402DiscoveryManifest(cfg, supportedNetworks), {
       headers: { 'Cache-Control': 'no-store' },
