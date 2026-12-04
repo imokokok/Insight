@@ -57,6 +57,15 @@ import { getMcpX402HttpServer, MCP_INDEXER_QUOTE_TOOL } from './resourceServer';
 
 const logger = createLogger('x402-mcp-bridge');
 
+function unsupportedNetworksForRailError(error: unknown): readonly string[] | undefined {
+  if (!(error instanceof Error) || error.name !== 'X402PaymentRailUnavailableError')
+    return undefined;
+  const networks = (error as Error & { networks?: unknown }).networks;
+  return Array.isArray(networks) && networks.every((network) => typeof network === 'string')
+    ? networks
+    : undefined;
+}
+
 // Directory crawlers legitimately ask for unsigned quotes before deciding to
 // pay. Sample those routine events, but keep every signed rejection and every
 // completed-payment lifecycle event visible to operators.
@@ -980,11 +989,13 @@ export async function handleMcpPaidToolCall({
     // cannot turn into a separate marketplace item.
     httpServer = await getMcpX402HttpServer(paymentConfig, priceAtomic);
   } catch (error) {
+    const unsupportedNetworks = unsupportedNetworksForRailError(error);
     logger.warn('x402 MCP payment rail unavailable', {
       requestId,
       toolName,
       paymentScope: paymentScope?.kind ?? 'undeclared',
       errorName: error instanceof Error ? error.name : 'unknown',
+      ...(unsupportedNetworks ? { unsupportedNetworks } : {}),
     });
     return attachRequestId(unavailablePaymentScopeResponse(toolName, paymentScope), requestId);
   }
