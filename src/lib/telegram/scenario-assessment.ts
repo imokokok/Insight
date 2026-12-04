@@ -12,9 +12,6 @@ import { BaseLendingProtocolIdSchema } from '@/lib/lending/baseLendingAction';
 import { assessBaseLendingGuard } from '@/lib/lending/baseLendingGuard';
 import { assessHyperEvmLendingGuard } from '@/lib/lending/hyperEvmLendingGuard';
 import { HYPEREVM_CHAIN_ID } from '@/lib/lending/hyperEvmLendingProtocols';
-import { MonadLendingProtocolIdSchema } from '@/lib/lending/monadLendingAction';
-import { assessMonadLendingGuard } from '@/lib/lending/monadLendingGuard';
-import { MONAD_CHAIN_ID } from '@/lib/lending/monadLendingProtocols';
 import { assessMultichainEvmLendingGuard } from '@/lib/lending/multichainEvmLendingGuard';
 import { lendingProtocolChainId } from '@/lib/lending/multichainEvmLendingProtocols';
 import {
@@ -24,10 +21,6 @@ import {
 import { fetchBasePerpLiquidityEvidence } from '@/lib/perps/basePerpLiquidityEvidence';
 import { assessBnbPerpGuard, BNB_PERP_GUARD_ASTER_PROTOCOL_ID } from '@/lib/perps/bnbPerpGuard';
 import { assessHyperliquidPerpGuard } from '@/lib/perps/hyperliquidPerpGuard';
-import {
-  assessMonadPerpGuard,
-  MONAD_PERP_GUARD_PERPL_PROTOCOL_ID,
-} from '@/lib/perps/monadPerpGuard';
 import { importPosition } from '@/lib/protocols/importer';
 import { getBlockNumber } from '@/lib/protocols/importer/rpcClient';
 import { getProtocolById } from '@/lib/protocols/protocolRegistry';
@@ -53,13 +46,9 @@ const TELEGRAM_LENDING_PROTOCOL_IDS = [
   'fluid-vault-t1-arbitrum',
   'morpho-blue-hyperevm',
   'euler-v2-hyperevm',
-  'aave-v3-monad',
-  'morpho-blue-monad',
-  'euler-v2-monad',
   'hyperlend-core-hyperevm',
 ] as const;
 const BASE_LENDING_PROTOCOLS = new Set(BaseLendingProtocolIdSchema.options);
-const MONAD_LENDING_PROTOCOLS = new Set(MonadLendingProtocolIdSchema.options);
 const TELEGRAM_PUBLIC_POSITION_READ_PROTOCOLS = new Set([
   'aave-v3-base',
   'aave-v3-polygon',
@@ -72,7 +61,6 @@ const TELEGRAM_PUBLIC_POSITION_READ_PROTOCOLS = new Set([
 const POSITION_IMPORT_PROTOCOL_ID: Record<string, string> = { 'venus-core-bnb': 'venus-bnb-chain' };
 function expectedLendingChainId(protocolId: (typeof TELEGRAM_LENDING_PROTOCOL_IDS)[number]) {
   if (BASE_LENDING_PROTOCOLS.has(protocolId as never)) return 8453;
-  if (MONAD_LENDING_PROTOCOLS.has(protocolId as never)) return MONAD_CHAIN_ID;
   if (protocolId === 'hyperlend-core-hyperevm') return HYPEREVM_CHAIN_ID;
   return lendingProtocolChainId(protocolId as Parameters<typeof lendingProtocolChainId>[0]);
 }
@@ -80,14 +68,7 @@ function expectedLendingChainId(protocolId: (typeof TELEGRAM_LENDING_PROTOCOL_ID
 const lending = z
   .object({
     chainId: z
-      .union([
-        z.literal(56),
-        z.literal(137),
-        z.literal(143),
-        z.literal(42161),
-        z.literal(8453),
-        z.literal(999),
-      ])
+      .union([z.literal(56), z.literal(137), z.literal(42161), z.literal(8453), z.literal(999)])
       .optional(),
     protocolId: z.enum(TELEGRAM_LENDING_PROTOCOL_IDS),
     accountAddress: z
@@ -205,7 +186,6 @@ const perps = z
       'hyperliquid-perps-mainnet',
       SYNTHETIX_PERPS_V3_BASE_PROTOCOL_ID,
       BNB_PERP_GUARD_ASTER_PROTOCOL_ID,
-      MONAD_PERP_GUARD_PERPL_PROTOCOL_ID,
     ]),
     accountAddress: z
       .string()
@@ -213,7 +193,7 @@ const perps = z
       .optional(),
     action: z.enum(['open_long', 'open_short']),
     assetSymbol: z.string().regex(/^[A-Za-z][A-Za-z0-9.-]{0,15}$/),
-    marginAssetSymbol: z.enum(['USDC', 'USDT', 'AUSD']),
+    marginAssetSymbol: z.enum(['USDC', 'USDT']),
     sizeUsd: z.number().finite().positive().max(1_000_000_000_000),
     marginValueUsd: z.number().finite().positive().max(1_000_000_000_000),
   })
@@ -233,7 +213,6 @@ const perps = z
       'hyperliquid-perps-mainnet': ['BTC', 'ETH'],
       [SYNTHETIX_PERPS_V3_BASE_PROTOCOL_ID]: ['BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'PEPE'],
       [BNB_PERP_GUARD_ASTER_PROTOCOL_ID]: ['BTC', 'ETH'],
-      [MONAD_PERP_GUARD_PERPL_PROTOCOL_ID]: ['BTC', 'ETH', 'SOL', 'MON'],
     };
     if (!supportedAssets[input.protocolId]?.includes(input.assetSymbol.toUpperCase())) {
       context.addIssue({
@@ -242,12 +221,7 @@ const perps = z
         message: 'Asset is not in the reviewed market set',
       });
     }
-    const expectedMargin =
-      input.protocolId === BNB_PERP_GUARD_ASTER_PROTOCOL_ID
-        ? 'USDT'
-        : input.protocolId === MONAD_PERP_GUARD_PERPL_PROTOCOL_ID
-          ? 'AUSD'
-          : 'USDC';
+    const expectedMargin = input.protocolId === BNB_PERP_GUARD_ASTER_PROTOCOL_ID ? 'USDT' : 'USDC';
     if (input.marginAssetSymbol !== expectedMargin) {
       context.addIssue({
         code: 'custom',
@@ -265,7 +239,6 @@ const dex = z
       'base-pancakeswap-v3-usdc-usdt',
       'bnb-pancakeswap-v3-usdt-usdc',
       'bnb-pancakeswap-v3-usdt-wbnb',
-      'monad-wmon-usdc',
       'hyperevm-hyperswap-v3-whype-usdc-500',
       'solana-jupiter-sol-usdc',
     ]),
@@ -317,7 +290,7 @@ function dexRoute(
           ? [forward ? 'USDC' : 'USDT', forward ? 'USDT' : 'USDC', 8453]
           : profileId.includes('usdt-wbnb')
             ? [forward ? 'USDT' : 'WBNB', forward ? 'WBNB' : 'USDT', 56]
-            : [forward ? 'WMON' : 'USDC', forward ? 'USDC' : 'WMON', 143];
+            : [forward ? 'WETH' : 'USDC', forward ? 'USDC' : 'WETH', 8453];
   return {
     venue: aerodrome
       ? ('aerodrome-slipstream' as const)
@@ -576,15 +549,13 @@ export async function createTelegramScenarioAssessment(raw: unknown) {
     const { chainId: _declaredChainId, accountAddress: _accountAddress, ...guardInput } = input;
     const decision = BASE_LENDING_PROTOCOLS.has(input.protocolId as never)
       ? await assessBaseLendingGuard(guardInput as Parameters<typeof assessBaseLendingGuard>[0])
-      : MONAD_LENDING_PROTOCOLS.has(input.protocolId as never)
-        ? await assessMonadLendingGuard(guardInput as Parameters<typeof assessMonadLendingGuard>[0])
-        : input.protocolId === 'hyperlend-core-hyperevm'
-          ? await assessHyperEvmLendingGuard(
-              guardInput as Parameters<typeof assessHyperEvmLendingGuard>[0]
-            )
-          : await assessMultichainEvmLendingGuard({ ...input, chainId } as Parameters<
-              typeof assessMultichainEvmLendingGuard
-            >[0]);
+      : input.protocolId === 'hyperlend-core-hyperevm'
+        ? await assessHyperEvmLendingGuard(
+            guardInput as Parameters<typeof assessHyperEvmLendingGuard>[0]
+          )
+        : await assessMultichainEvmLendingGuard({ ...input, chainId } as Parameters<
+            typeof assessMultichainEvmLendingGuard
+          >[0]);
     let endBlock: string | null = null;
     try {
       endBlock = (await getBlockNumber(chainId)).toString();
@@ -664,9 +635,7 @@ export async function createTelegramScenarioAssessment(raw: unknown) {
           ? await assessBasePerpGuard(guardInput as Parameters<typeof assessBasePerpGuard>[0], {
               fetchLiquidityEvidence: fetchBasePerpLiquidityEvidence,
             })
-          : input.protocolId === BNB_PERP_GUARD_ASTER_PROTOCOL_ID
-            ? await assessBnbPerpGuard(guardInput as Parameters<typeof assessBnbPerpGuard>[0])
-            : await assessMonadPerpGuard(guardInput as Parameters<typeof assessMonadPerpGuard>[0]);
+          : await assessBnbPerpGuard(guardInput as Parameters<typeof assessBnbPerpGuard>[0]);
     assessment = {
       ...decision,
       ...(input.accountAddress

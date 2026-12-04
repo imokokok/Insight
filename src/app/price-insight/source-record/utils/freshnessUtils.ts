@@ -65,13 +65,10 @@ export const ORACLE_UPDATE_FREQUENCIES: Record<OracleProvider, number> = {
 export const REALTIME_ORACLES: OracleProvider[] = [OracleProviderEnum.REDSTONE];
 
 /**
- * Supra's generic DORA API cadence differs from the reviewed Monad Push
- * contract. The Monad reader enforces a 30-minute source-timestamp bound, so
- * the UI must not grade a valid on-chain observation against the API's 60s
- * expectation.
+ * Supra's generic DORA API cadence is provider-wide; chain-specific freshness
+ * is validated at the source adapter before observations enter the registry.
  */
-export function getExpectedUpdateFrequency(provider: OracleProvider, chain?: string): number {
-  if (provider === OracleProviderEnum.SUPRA && chain === 'monad') return 30 * 60;
+export function getExpectedUpdateFrequency(provider: OracleProvider): number {
   return ORACLE_UPDATE_FREQUENCIES[provider] || 3600;
 }
 

@@ -155,8 +155,6 @@ export const GetMarketQuoteInputSchema = z.object({
       'bnb_pancakeswap_v3',
       'base_quickswap_v2',
       'base_venue_identity',
-      'monad_uniswap_v3',
-      'monad_hanji',
       'solana_jupiter',
       'hyperliquid_perp',
     ])
@@ -434,7 +432,6 @@ export const PositionLifecycleStepInputSchema = z.object({
       'hyperliquid_perp',
       'solana_perp',
       'base_lending',
-      'monad_lending',
       'multichain_evm_lending',
       'solana_lending',
     ])

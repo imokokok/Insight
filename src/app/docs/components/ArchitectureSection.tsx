@@ -112,11 +112,6 @@ const cronJobs = [
     purpose: 'Sync per-asset risk parameters from lending protocols',
   },
   {
-    name: 'monad-dex-market',
-    schedule: '10 min',
-    purpose: 'Index finalized Monad Uniswap V3 swaps through a durable event cursor',
-  },
-  {
     name: 'feed-reactivation',
     schedule: '12 hours',
     purpose: 'Re-probe deactivated feeds and revive recovered ones',

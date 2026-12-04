@@ -10,7 +10,6 @@ name: DB Health Watch
 #
 # Schedule is deliberately offset from every other writer:
 #   :00/:15/:30/:45  Snapshot Collect (Supabase-dispatched)
-#   :07/:17/:27/…    Monad DEX collector
 #   :08              Oracle Watch Collect
 #   :09/:24/:39/:54  Coverage SLO (migration 0143)
 #   :10              Turso control-plane alert (hourly, migration 0143)

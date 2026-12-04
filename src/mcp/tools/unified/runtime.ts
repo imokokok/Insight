@@ -38,9 +38,7 @@ import {
   getQuickSwapV2MarketTool,
   getBaseDexMarketTool,
   getBaseDexVenueIntegrationsTool,
-  getHanjiMonadMarketTool,
   getHyperliquidPerpMarketTool,
-  getMonadDexMarketTool,
   getSolanaDexRouteTool,
 } from '../dexMarketTools';
 import { executionPreflightTool } from '../executionPreflightTools';
@@ -64,7 +62,6 @@ import {
   verifyHyperliquidPerpExecutionTool,
 } from '../hyperliquidPerpTools';
 import { loopscaleVaultDepositTool } from '../loopscaleVaultDepositTools';
-import { monadLendingGuardExactCallTool, monadLendingGuardTool } from '../monadLendingGuardTools';
 import {
   multichainEvmLendingGuardExactCallTool,
   multichainEvmLendingGuardTool,
@@ -156,8 +153,6 @@ export const LEGACY_MCP_TOOLS: McpToolDefinition[] = [
   getCorrelationTool,
   getCoverageTool,
   getMetricsTool,
-  getMonadDexMarketTool,
-  getHanjiMonadMarketTool,
   getBaseDexMarketTool,
   getBaseDexVenueIntegrationsTool,
   getAerodromeSlipstreamMarketTool,
@@ -183,8 +178,6 @@ export const LEGACY_MCP_TOOLS: McpToolDefinition[] = [
   bnbPerpGuardTool,
   hyperliquidPerpGuardTool,
   hyperliquidPerpGuardExactCallTool,
-  monadLendingGuardTool,
-  monadLendingGuardExactCallTool,
   hyperEvmLendingGuardTool,
   hyperEvmLendingGuardExactCallTool,
   multichainEvmLendingGuardTool,

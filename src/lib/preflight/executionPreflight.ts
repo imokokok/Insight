@@ -16,7 +16,6 @@ import {
   type PreTradeSafetyInput,
   type PreTradeSafetyResult,
 } from '@/lib/safety/preTrade';
-import { OracleProvider } from '@/types/oracle';
 
 export type ExecutionPreflightVerdict = 'allow' | 'caution' | 'block';
 export type ExecutionPreflightGateStatus = 'passed' | 'caution' | 'failed' | 'not_assessed';
@@ -37,7 +36,7 @@ export interface ExecutionPreflightResult {
   chain: {
     id: number;
     name: string | null;
-    profile: 'monad_pyth' | 'generic' | 'chain_agnostic';
+    profile: 'generic' | 'chain_agnostic';
   };
   gates: {
     /** Existing multi-source oracle safety decision, never weakened here. */
@@ -57,14 +56,6 @@ export interface ExecutionPreflightResult {
       requested: boolean;
       eligibleToProceed: boolean | null;
     };
-    /** Monad-specific signal is surfaced as evidence, not a substitute for quorum. */
-    nativeOracle: {
-      provider: OracleProvider.PYTH | null;
-      status: ExecutionPreflightGateStatus;
-      source: string | null;
-      dataAgeSeconds: number | null;
-      onChainVerified: boolean;
-    };
   };
   reasons: string[];
   requiredBeforeAllow: string[];
@@ -77,40 +68,6 @@ function oracleGateStatus(verdict: PreTradeSafetyResult['verdict']): ExecutionPr
   if (verdict === 'PASS') return 'passed';
   if (verdict === 'CAUTION') return 'caution';
   return 'failed';
-}
-
-function nativeOracleGate(
-  result: PreTradeSafetyResult,
-  chainId: number
-): ExecutionPreflightResult['gates']['nativeOracle'] {
-  if (chainId !== 143) {
-    return {
-      provider: null,
-      status: 'not_assessed' as const,
-      source: null,
-      dataAgeSeconds: null,
-      onChainVerified: false,
-    };
-  }
-
-  const pyth = result.providerPrices[OracleProvider.PYTH];
-  if (!pyth || pyth.status !== 'success') {
-    return {
-      provider: OracleProvider.PYTH,
-      status: 'failed' as const,
-      source: pyth?.source ?? null,
-      dataAgeSeconds: pyth?.dataAgeSeconds ?? null,
-      onChainVerified: false,
-    };
-  }
-
-  return {
-    provider: OracleProvider.PYTH,
-    status: pyth.isStale ? ('caution' as const) : ('passed' as const),
-    source: pyth.source ?? null,
-    dataAgeSeconds: pyth.dataAgeSeconds,
-    onChainVerified: true,
-  };
 }
 
 /**
@@ -137,7 +94,6 @@ export function composeExecutionPreflight(
           ? ('passed' as const)
           : ('failed' as const),
   };
-  const nativeOracle = nativeOracleGate(assessment, input.chainId);
 
   const reasons = [...assessment.warnings];
   const requiredBeforeAllow: string[] = [];
@@ -167,25 +123,6 @@ export function composeExecutionPreflight(
     );
   }
 
-  if (nativeOracle.status === 'failed') {
-    // The Monad profile promises Pyth Core evidence. Other chain profiles do
-    // not have this gate. Do not relabel an independently healthy generic
-    // assessment as an allow when the profile's native observation is absent.
-    if (input.chainId === 143 && verdict === 'allow') {
-      verdict = 'caution';
-      reasons.unshift('Monad Pyth Core evidence is unavailable for this preflight.');
-    }
-    requiredBeforeAllow.push('Restore a fresh, readable Monad Pyth Core observation.');
-  } else if (nativeOracle.status === 'caution') {
-    if (input.chainId === 143 && verdict === 'allow') {
-      verdict = 'caution';
-      reasons.unshift('Monad Pyth Core evidence is stale for this preflight.');
-    }
-    requiredBeforeAllow.push(
-      'Wait for a fresh Monad Pyth Core update or obtain independent confirmation.'
-    );
-  }
-
   const blockchain = getBlockchainByChainId(input.chainId);
   return {
     verdict,
@@ -201,8 +138,7 @@ export function composeExecutionPreflight(
     chain: {
       id: input.chainId,
       name: blockchain ?? null,
-      profile:
-        input.chainId === 143 ? 'monad_pyth' : input.chainId > 0 ? 'generic' : 'chain_agnostic',
+      profile: input.chainId > 0 ? 'generic' : 'chain_agnostic',
     },
     gates: {
       oracleSafety: {
@@ -213,7 +149,6 @@ export function composeExecutionPreflight(
         staleDataRisk: assessment.staleDataRisk,
       },
       venueQuote,
-      nativeOracle,
     },
     reasons: [...new Set(reasons)],
     requiredBeforeAllow: [...new Set(requiredBeforeAllow)],

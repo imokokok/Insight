@@ -155,8 +155,7 @@ export interface FeedProbeStrategy {
 /**
  * Ordered list of provider probe strategies shared by both probe callers.
  * Order is irrelevant for correctness (entries are matched by provider), but
- * keep provider-grouped for readability. The SUPRA Monad DORA Push identity
- * probe is reactivation-specific and therefore lives in the runner, not here.
+ * keep provider-grouped for readability.
  */
 export const SHARED_PROBE_STRATEGIES: readonly FeedProbeStrategy[] = [
   {

@@ -148,7 +148,7 @@ describe('shared Uniswap V3 market evidence primitives', () => {
     expect(uniswapV3Token1PerToken0FromTick(0, 6, 6)).toBe(1);
   });
 
-  it('admits a non-Monad reviewed profile without inheriting Monad identity', () => {
+  it('admits a reviewed Base profile without inheriting another profile identity', () => {
     expect(() => assertUniswapV3MarketProfile(baseProfile)).not.toThrow();
   });
 

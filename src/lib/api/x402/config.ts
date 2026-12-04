@@ -44,7 +44,6 @@ export const X402_EVM_NETWORK_IDS = [
   'eip155:43114', // Avalanche C-Chain
   'eip155:1329', // Sei
   'eip155:196', // X Layer
-  'eip155:143', // Monad
   'eip155:999', // HyperEVM
   'eip155:56', // BNB Smart Chain (PayAI Permit2; bridged USDC, 18 decimals)
 ] as const;
@@ -119,17 +118,6 @@ const SUPPORTED_NETWORKS: Record<
   'eip155:196': {
     usdc: '0xB6CEceAB302E2E4948951eE7843FC24E92933061',
     tokenName: 'USD Coin',
-  },
-  'eip155:143': {
-    /** Chain: Monad mainnet. Circle native USDC (Circle blog, 2025-11-24). */
-    usdc: '0x754704Bc059F8C67012fEd69BC8A327a5aafb603',
-    /**
-     * On-chain name() = "USDC" (verified via eth_call 2026-10-16 against
-     * rpc.monad.xyz), NOT "USD Coin" — same trap as Base Sepolia. version()
-     * is "2" and DOMAIN_SEPARATOR matches { name: "USDC", version: "2" },
-     * consistent with the @x402/evm >= 2.22 built-in Monad asset config.
-     */
-    tokenName: 'USDC',
   },
   'eip155:999': {
     /** Chain: HyperEVM mainnet. UVD advertises this USDC asset for x402 v2 exact. */
@@ -739,14 +727,8 @@ export const X402_BASE_PERP_GUARD_ROUTE = '/api/v1/safety/base-perp-guard';
  */
 export const X402_HYPERLIQUID_PERP_GUARD_ROUTE = '/api/v1/safety/hyperliquid-perp-guard';
 
-/** Monad lending decision gate; x402 quotes are bound to Monad mainnet. */
-export const X402_MONAD_LENDING_GUARD_ROUTE = '/api/v1/safety/monad-lending-guard';
-
 /** HyperEVM HyperLend Core lending decision gate; x402 quotes are bound to chain 999. */
 export const X402_HYPEREVM_LENDING_GUARD_ROUTE = '/api/v1/safety/hyperevm-lending-guard';
-
-/** Monad Perpl perp decision gate; x402 quotes are bound to Monad mainnet. */
-export const X402_MONAD_PERP_GUARD_ROUTE = '/api/v1/safety/monad-perp-guard';
 
 /** Base, Polygon, Arbitrum and BNB lending gate; x402 quotes derive from the validated chain ID. */
 export const X402_MULTICHAIN_EVM_LENDING_GUARD_ROUTE =
@@ -848,8 +830,6 @@ export const X402_PAID_REST_ROUTE_PATHS = [
   X402_BASE_LENDING_GUARD_ROUTE,
   X402_BASE_PERP_GUARD_ROUTE,
   X402_HYPERLIQUID_PERP_GUARD_ROUTE,
-  X402_MONAD_LENDING_GUARD_ROUTE,
-  X402_MONAD_PERP_GUARD_ROUTE,
   X402_HYPEREVM_LENDING_GUARD_ROUTE,
   X402_MULTICHAIN_EVM_LENDING_GUARD_ROUTE,
   X402_SOLANA_LENDING_GUARD_ROUTE,

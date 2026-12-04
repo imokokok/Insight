@@ -4,25 +4,15 @@ import {
   SPREAD_PERCENTAGES,
   isRedStoneSymbolSupportedAsync,
 } from '@/lib/oracles/constants/redstoneConstants';
-import {
-  REDSTONE_MONAD_CHAIN_ID,
-  REDSTONE_MONAD_PRICE_FEEDS,
-  resolveRedStoneMonadFeed,
-} from '@/lib/oracles/constants/redstoneMonad';
 import { redstoneSymbols } from '@/lib/oracles/constants/supportedSymbols';
 import { resolveOracleAgeSeconds } from '@/lib/oracles/oracleAge';
 import {
   fetchRedStoneFeedSnapshot,
   REDSTONE_AUTHENTICATED_GATEWAY_URL,
 } from '@/lib/oracles/services/redstoneGateway';
-import { redStoneMonadOnChainService } from '@/lib/oracles/services/redstoneMonadOnChainService';
 import { isSymbolActiveInCacheSync } from '@/lib/oracles/utils/dynamicFeedResolver';
 import { withOracleRetry, ORACLE_RETRY_PRESETS } from '@/lib/oracles/utils/retry';
-import {
-  type SnapshotBatchPriceRequest,
-  type SnapshotBatchPriceResult,
-} from '@/lib/oracles/utils/snapshotBatch';
-import { buildApiVerification, buildEvmVerification } from '@/lib/oracles/utils/verificationUtils';
+import { buildApiVerification } from '@/lib/oracles/utils/verificationUtils';
 import { roundTo } from '@/lib/utils/format';
 import { createLogger, normalizeError } from '@/lib/utils/logger';
 import { toMilliseconds } from '@/lib/utils/timestamp';
@@ -33,7 +23,6 @@ import {
   type ConfidenceInterval,
   type RedStoneTokenOnChainData,
 } from '@/types/oracle';
-import { FailureMode, buildSignalVector } from '@/types/oracle/signals';
 
 const logger = createLogger('RedStoneClient');
 
@@ -55,8 +44,6 @@ const REDSTONE_API_CHAINS: readonly Blockchain[] = [
   Blockchain.SCROLL,
   Blockchain.ZKSYNC,
 ];
-
-const REDSTONE_MONAD_RELIABILITY = 0.9;
 
 function buildRedStonePriceUrl(symbol: string): string {
   const url = new URL(
@@ -83,14 +70,9 @@ interface RedStonePriceResponse {
 
 export class RedStoneClient extends BaseOracleClient {
   name = OracleProvider.REDSTONE;
-  supportedChains = [...REDSTONE_API_CHAINS, Blockchain.MONAD];
+  supportedChains = [...REDSTONE_API_CHAINS];
 
-  protected supportedSymbolsList = Array.from(
-    new Set([
-      ...redstoneSymbols,
-      ...REDSTONE_MONAD_PRICE_FEEDS.map((feed) => feed.alias.split('/')[0]),
-    ])
-  );
+  protected supportedSymbolsList = [...redstoneSymbols];
 
   defaultUpdateIntervalMinutes = 10;
   private cache = new OracleCache();
@@ -333,93 +315,12 @@ export class RedStoneClient extends BaseOracleClient {
     };
   }
 
-  /**
-   * Monad uses a contract-backed path. RedStone's ordinary HTTP API must not
-   * be used as evidence that a price was published to Monad.
-   */
-  private async getMonadPrice(symbol: string, signal?: AbortSignal): Promise<PriceData> {
-    const feed = resolveRedStoneMonadFeed(symbol);
-    if (!feed) throw this.createUnsupportedSymbolError(symbol, Blockchain.MONAD);
-
-    const reading = await withOracleRetry(
-      () => redStoneMonadOnChainService.getPrice(feed, signal),
-      'redstone-monad:getPrice',
-      ORACLE_RETRY_PRESETS.standard,
-      signal
-    );
-    const dataAge = Math.max(0, Math.floor(Date.now() / 1000) - reading.updatedAt);
-    return this.validatePriceData(
-      {
-        provider: this.name,
-        chain: Blockchain.MONAD,
-        symbol: feed.alias,
-        price: reading.price,
-        timestamp: reading.timestamp,
-        decimals: reading.decimals,
-        source: `RedStone Monad on-chain feed:${feed.feedName}`,
-        priceId: feed.address,
-        feedId: feed.address,
-        roundId: reading.roundId.toString(),
-        answeredInRound: reading.answeredInRound.toString(),
-        startedAt: reading.startedAt,
-        dataAge,
-        dataSource: 'real',
-        ingestionTimestamp: Date.now(),
-        failureMode: FailureMode.NONE,
-        // This new provider is visible during a shadow period but cannot make
-        // a strict quorum pass until source-overlap review is explicitly done.
-        countsTowardOracleQuorum: false,
-        signalVector: buildSignalVector({
-          dataAgeSeconds: dataAge,
-          isOnChain: true,
-          hasVerification: true,
-          providerUptime: REDSTONE_MONAD_RELIABILITY * 100,
-          hasConfidence: false,
-          hasTimestamp: true,
-          hasDecimals: true,
-          hasSource: true,
-          verificationMethod: 'latestRoundData()+freshness-gate',
-        }),
-        verification: {
-          ...buildEvmVerification(
-            feed.address,
-            REDSTONE_MONAD_CHAIN_ID,
-            'latestRoundData()+decimals()+freshness-gate'
-          ),
-          feedHash: feed.address,
-          rawValue: reading.rawAnswer.toString(),
-          sourceTimestamp: reading.updatedAt,
-          valueExponent: -reading.decimals,
-          assetId: feed.feedName,
-        },
-      },
-      'redstone-monad:getPrice'
-    );
-  }
-
   async getPrice(
     symbol: string,
     chain?: Blockchain,
     options?: { signal?: AbortSignal }
   ): Promise<PriceData> {
     this.validateGetPriceParams(symbol, options);
-
-    const monadFeed = resolveRedStoneMonadFeed(symbol);
-    // Preserve the historical API default for cross-chain assets, but route an
-    // asset that exists only in the Monad registry (for example MON) to its
-    // contract-backed source even when a caller omits `chain`.
-    const targetChain =
-      chain ??
-      (monadFeed !== null && !this.isApiSymbolSupported(symbol)
-        ? Blockchain.MONAD
-        : this.defaultChain);
-    if (targetChain === Blockchain.MONAD) {
-      try {
-        return await this.getMonadPrice(symbol, options?.signal);
-      } catch (error) {
-        this.handleGetPriceError(error, 'RedStone on Monad', 'REDSTONE_PRICE_ERROR');
-      }
-    }
 
     try {
       const realPrice = await this.fetchRealPrice(symbol, options?.signal);
@@ -452,55 +353,6 @@ export class RedStoneClient extends BaseOracleClient {
     }
   }
 
-  async getSnapshotPricesBatch(
-    requests: readonly SnapshotBatchPriceRequest[],
-    signal?: AbortSignal
-  ): Promise<SnapshotBatchPriceResult[]> {
-    const feeds = new Map<string, (typeof REDSTONE_MONAD_PRICE_FEEDS)[number]>();
-    const failures = new Map<string, Error>();
-    for (const request of requests) {
-      const feed =
-        request.chain === Blockchain.MONAD ? resolveRedStoneMonadFeed(request.symbol) : null;
-      if (feed) feeds.set(feed.address.toLowerCase(), feed);
-      else
-        failures.set(
-          request.id,
-          new Error(`No reviewed RedStone Monad feed for ${request.symbol}`)
-        );
-    }
-    if (feeds.size > 0) {
-      try {
-        await withOracleRetry(
-          () => redStoneMonadOnChainService.getPrices([...feeds.values()], signal),
-          'redstone-monad:snapshot-batch',
-          ORACLE_RETRY_PRESETS.standard,
-          signal
-        );
-      } catch {
-        // getPrice below remains the individual safety net.
-      }
-    }
-    return Promise.all(
-      requests.map(async (request): Promise<SnapshotBatchPriceResult> => {
-        const failure = failures.get(request.id);
-        if (failure) return { id: request.id, price: null, error: failure };
-        try {
-          return {
-            id: request.id,
-            price: await this.getPrice(request.symbol, Blockchain.MONAD, { signal }),
-            error: null,
-          };
-        } catch (error) {
-          return {
-            id: request.id,
-            price: null,
-            error: error instanceof Error ? error : new Error(String(error)),
-          };
-        }
-      })
-    );
-  }
-
   clearCache(): void {
     this.cache.stopCleanupInterval();
     this.cache.clear();
@@ -521,20 +373,15 @@ export class RedStoneClient extends BaseOracleClient {
    * chain check — when the cache is cold.
    */
   override isSymbolSupported(symbol: string, chain?: Blockchain): boolean {
-    if (chain === Blockchain.MONAD) return resolveRedStoneMonadFeed(symbol) !== null;
-
     const apiSupportsSymbol = this.isApiSymbolSupported(symbol);
     if (chain === undefined) {
-      return apiSupportsSymbol || resolveRedStoneMonadFeed(symbol) !== null;
+      return apiSupportsSymbol;
     }
     return apiSupportsSymbol && REDSTONE_API_CHAINS.includes(chain);
   }
 
   override getSupportedChainsForSymbol(symbol: string): Blockchain[] {
-    const chains: Blockchain[] = [];
-    if (this.isApiSymbolSupported(symbol)) chains.push(...REDSTONE_API_CHAINS);
-    if (resolveRedStoneMonadFeed(symbol)) chains.push(Blockchain.MONAD);
-    return chains;
+    return this.isApiSymbolSupported(symbol) ? [...REDSTONE_API_CHAINS] : [];
   }
 
   private isApiSymbolSupported(symbol: string): boolean {
@@ -548,9 +395,7 @@ export class RedStoneClient extends BaseOracleClient {
   }
 
   async isSymbolSupportedAsync(symbol: string): Promise<boolean> {
-    return (
-      resolveRedStoneMonadFeed(symbol) !== null || (await isRedStoneSymbolSupportedAsync(symbol))
-    );
+    return isRedStoneSymbolSupportedAsync(symbol);
   }
 
   async getTokenOnChainData(symbol: string): Promise<RedStoneTokenOnChainData | null> {

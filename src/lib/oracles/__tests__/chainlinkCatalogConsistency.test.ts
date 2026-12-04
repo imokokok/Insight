@@ -41,7 +41,6 @@ describe('chainlink catalog consistency', () => {
       Blockchain.OPTIMISM, // 10
       Blockchain.BNB_CHAIN, // 56
       Blockchain.POLYGON, // 137
-      Blockchain.MONAD, // 143
       Blockchain.HYPEREVM, // 999
       Blockchain.BASE, // 8453
       Blockchain.ARBITRUM, // 42161

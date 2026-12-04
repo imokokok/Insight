@@ -58,9 +58,9 @@ const docs: DocCard[] = [
     icon: <Database className="w-6 h-6" />,
     title: 'Data Sources',
     description:
-      '13 oracle providers, independent CEX references, and separate Monad DEX execution-market evidence.',
+      '12 active oracle providers, independent CEX references, and reviewed venue evidence.',
     href: '#data-sources',
-    tags: ['13 Oracle Providers', 'DEX Evidence', '40+ Chains'],
+    tags: ['12 Oracle Providers', 'DEX Evidence', '40+ Chains'],
     accent: 'amber',
     anchor: true,
   },

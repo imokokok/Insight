@@ -6,17 +6,10 @@ import {
   resolvePythHyperEvmFeed,
 } from '@/lib/oracles/constants/pythHyperEvm';
 import {
-  PYTH_MONAD_CHAIN_ID,
-  PYTH_MONAD_CORE_ADDRESS,
-  PYTH_MONAD_SPONSORED_FEEDS,
-  resolvePythMonadFeed,
-} from '@/lib/oracles/constants/pythMonad';
-import {
   PYTH_SOLANA_SPONSORED_FEEDS,
   resolvePythSolanaFeed,
 } from '@/lib/oracles/constants/pythSolana';
 import { pythHyperEvmOnChainService } from '@/lib/oracles/services/pythHyperEvmOnChainService';
-import { pythMonadOnChainService } from '@/lib/oracles/services/pythMonadOnChainService';
 import { pythSolanaOnChainService } from '@/lib/oracles/services/pythSolanaOnChainService';
 import { withOracleRetry, ORACLE_RETRY_PRESETS } from '@/lib/oracles/utils/retry';
 import {
@@ -56,17 +49,12 @@ function solanaVerification(
   };
 }
 
-/** Native Pyth Core reader for the reviewed Monad and Solana sponsored registries. */
+/** Native Pyth Core reader for the reviewed Solana sponsored registry. */
 export class PythClient extends BaseOracleClient {
   name = OracleProvider.PYTH;
-  supportedChains = [Blockchain.MONAD, Blockchain.SOLANA];
-  protected defaultChain = Blockchain.MONAD;
-  protected supportedSymbolsList = [
-    ...new Set([
-      ...PYTH_MONAD_SPONSORED_FEEDS.map((feed) => feed.alias),
-      ...PYTH_SOLANA_SPONSORED_FEEDS.map((feed) => feed.alias),
-    ]),
-  ];
+  supportedChains = [Blockchain.SOLANA];
+  protected defaultChain = Blockchain.SOLANA;
+  protected supportedSymbolsList = PYTH_SOLANA_SPONSORED_FEEDS.map((feed) => feed.alias);
 
   async getPrice(
     symbol: string,
@@ -75,26 +63,21 @@ export class PythClient extends BaseOracleClient {
   ): Promise<PriceData> {
     this.validateGetPriceParams(symbol, options);
     const targetChain = chain ?? this.defaultChain;
-    if (targetChain === Blockchain.MONAD) return this.getMonadPrice(symbol, options?.signal);
     if (targetChain === Blockchain.SOLANA) return this.getSolanaPrice(symbol, options?.signal);
     throw this.createUnsupportedSymbolError(symbol, targetChain);
   }
 
   isSymbolSupported(symbol: string, chain?: Blockchain): boolean {
-    if (chain === Blockchain.MONAD) return resolvePythMonadFeed(symbol) !== null;
     if (chain === Blockchain.SOLANA) return resolvePythSolanaFeed(symbol) !== null;
-    return resolvePythMonadFeed(symbol) !== null || resolvePythSolanaFeed(symbol) !== null;
+    return resolvePythSolanaFeed(symbol) !== null;
   }
 
   getSupportedChainsForSymbol(symbol: string): Blockchain[] {
-    const chains: Blockchain[] = [];
-    if (resolvePythMonadFeed(symbol)) chains.push(Blockchain.MONAD);
-    if (resolvePythSolanaFeed(symbol)) chains.push(Blockchain.SOLANA);
-    return chains;
+    return resolvePythSolanaFeed(symbol) ? [Blockchain.SOLANA] : [];
   }
 
   /**
-   * Collector-only batch path for the reviewed Monad and Solana registries.
+   * Collector-only batch path for the reviewed Solana registry.
    * Successful batch observations retain every normal decoder and validation
    * gate; only missing or rejected entries retry through the single-feed path.
    */
@@ -104,16 +87,10 @@ export class PythClient extends BaseOracleClient {
   ): Promise<SnapshotBatchPriceResult[]> {
     if (requests.length === 0) return [];
     const failures = new Map<string, Error>();
-    const monad = new Map<string, (typeof PYTH_MONAD_SPONSORED_FEEDS)[number]>();
     const solana = new Map<string, (typeof PYTH_SOLANA_SPONSORED_FEEDS)[number]>();
 
     for (const request of requests) {
-      if (request.chain === Blockchain.MONAD) {
-        const feed = resolvePythMonadFeed(request.symbol);
-        if (feed) monad.set(request.id, feed);
-        else
-          failures.set(request.id, new Error(`No reviewed Pyth Monad feed for ${request.symbol}`));
-      } else if (request.chain === Blockchain.SOLANA) {
+      if (request.chain === Blockchain.SOLANA) {
         const feed = resolvePythSolanaFeed(request.symbol);
         if (feed) solana.set(request.id, feed);
         else
@@ -123,19 +100,6 @@ export class PythClient extends BaseOracleClient {
           request.id,
           new Error(`Pyth snapshot batch does not support ${request.chain}`)
         );
-      }
-    }
-
-    if (monad.size > 0) {
-      try {
-        await withOracleRetry(
-          () => pythMonadOnChainService.getPrices([...monad.values()], signal),
-          'pyth-monad:snapshot-batch',
-          ORACLE_RETRY_PRESETS.standard,
-          signal
-        );
-      } catch {
-        // Each request below uses the established individual retry path.
       }
     }
 
@@ -176,13 +140,7 @@ export class PythClient extends BaseOracleClient {
               error: null,
             };
           }
-          return {
-            id: request.id,
-            // getPrices() primed the short, freshness-bounded Monad cache;
-            // this preserves the existing conversion and validation boundary.
-            price: await this.getMonadPrice(request.symbol, signal),
-            error: null,
-          };
+          throw new Error(`Pyth snapshot batch does not support ${request.chain}`);
         } catch (error) {
           return {
             id: request.id,
@@ -192,71 +150,6 @@ export class PythClient extends BaseOracleClient {
         }
       })
     );
-  }
-
-  private async getMonadPrice(symbol: string, signal?: AbortSignal): Promise<PriceData> {
-    const feed = resolvePythMonadFeed(symbol);
-    if (!feed) throw this.createUnsupportedSymbolError(symbol, Blockchain.MONAD);
-    try {
-      const reading = await withOracleRetry(
-        () => pythMonadOnChainService.getPrice(feed, signal),
-        'pyth-monad:getPrice',
-        ORACLE_RETRY_PRESETS.standard,
-        signal
-      );
-      const ageSeconds = Math.max(0, Math.floor(Date.now() / 1000) - reading.publishTime);
-      const data: PriceData = {
-        provider: this.name,
-        chain: Blockchain.MONAD,
-        symbol: feed.alias,
-        price: reading.price,
-        timestamp: reading.timestamp,
-        decimals: Math.max(0, -reading.exponent),
-        confidence: confidenceScore(reading.confidenceRatio),
-        confidenceSource: 'calculated',
-        confidenceInterval: {
-          bid: reading.price - reading.conf,
-          ask: reading.price + reading.conf,
-          widthPercentage: reading.confidenceRatio * 200,
-        },
-        source: `Pyth Core Monad:${feed.alias}`,
-        priceId: reading.feedId,
-        feedId: reading.feedId,
-        exponent: reading.exponent,
-        conf: reading.conf,
-        publishTime: reading.publishTime,
-        dataAge: ageSeconds,
-        dataSource: 'real',
-        ingestionTimestamp: Date.now(),
-        failureMode: FailureMode.NONE,
-        signalVector: buildSignalVector({
-          dataAgeSeconds: ageSeconds,
-          isOnChain: true,
-          hasVerification: true,
-          providerUptime: PYTH_RELIABILITY * 100,
-          hasConfidence: true,
-          hasTimestamp: true,
-          hasDecimals: true,
-          hasSource: true,
-          verificationMethod: 'getPriceUnsafe+freshness-gate',
-        }),
-        verification: {
-          ...buildEvmVerification(
-            PYTH_MONAD_CORE_ADDRESS,
-            PYTH_MONAD_CHAIN_ID,
-            'getPriceUnsafe(bytes32)+freshness-gate'
-          ),
-          feedHash: reading.feedId,
-          rawValue: reading.price.toString(),
-          sourceTimestamp: reading.publishTime,
-          valueExponent: reading.exponent,
-          rawConfidence: reading.conf,
-        },
-      };
-      return this.validatePriceData(data, 'pyth-monad:getPrice');
-    } catch (error) {
-      this.handleGetPriceError(error, 'Pyth Core on Monad', 'PYTH_PRICE_ERROR');
-    }
   }
 
   private async getSolanaPrice(symbol: string, signal?: AbortSignal): Promise<PriceData> {
@@ -320,12 +213,11 @@ export class PythClient extends BaseOracleClient {
   }
 }
 
-/** Production Pyth client that adds HyperEVM while retaining Monad and Solana paths. */
+/** Production Pyth client for Solana and HyperEVM. */
 export class PythMultiChainClient extends PythClient {
-  supportedChains = [Blockchain.MONAD, Blockchain.SOLANA, Blockchain.HYPEREVM];
+  supportedChains = [Blockchain.SOLANA, Blockchain.HYPEREVM];
   protected supportedSymbolsList = [
     ...new Set([
-      ...PYTH_MONAD_SPONSORED_FEEDS.map((feed) => feed.alias),
       ...PYTH_SOLANA_SPONSORED_FEEDS.map((feed) => feed.alias),
       ...PYTH_HYPEREVM_SPONSORED_FEEDS.map((feed) => feed.alias),
     ]),
@@ -408,16 +300,16 @@ export class PythMultiChainClient extends PythClient {
     }
   }
 
-  isSymbolSupported(symbol: string, chain?: Blockchain): boolean {
+  override isSymbolSupported(symbol: string, chain?: Blockchain): boolean {
     if (chain === Blockchain.HYPEREVM) return resolvePythHyperEvmFeed(symbol) !== null;
-    if (chain === undefined && resolvePythHyperEvmFeed(symbol)) return true;
     return super.isSymbolSupported(symbol, chain);
   }
 
-  getSupportedChainsForSymbol(symbol: string): Blockchain[] {
-    const chains = super.getSupportedChainsForSymbol(symbol);
-    if (resolvePythHyperEvmFeed(symbol)) chains.push(Blockchain.HYPEREVM);
-    return chains;
+  override getSupportedChainsForSymbol(symbol: string): Blockchain[] {
+    return [
+      ...(resolvePythSolanaFeed(symbol) ? [Blockchain.SOLANA] : []),
+      ...(resolvePythHyperEvmFeed(symbol) ? [Blockchain.HYPEREVM] : []),
+    ];
   }
 
   async getSnapshotPricesBatch(

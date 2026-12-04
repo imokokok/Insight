@@ -24,26 +24,17 @@ const ALL_TOOL_NAMES = new Set<string>([
 /**
  * One representative argument set per chain a dynamic tool can bind to. A
  * fixed-chain or chain-neutral tool just runs with `{}`; these variants make
- * the BNB/Monad/Solana/HyperEVM realms visible to the guard.
+ * the BNB/Solana/HyperEVM realms visible to the guard.
  */
 const CHAIN_VARIANTS: Readonly<Record<string, readonly unknown[]>> = {
-  get_pancakeswap_v3_market: [
-    { profileId: 'base-reviewed' },
-    { profileId: 'bnb-reviewed' },
-    { profileId: 'monad-reviewed' },
-  ],
-  prepare_pancakeswap_v3_swap: [
-    { profileId: 'base-reviewed' },
-    { profileId: 'bnb-reviewed' },
-    { profileId: 'monad-reviewed' },
-  ],
-  prepare_base_agent_swap_guard: [{ profileId: 'bnb-reviewed' }, { profileId: 'monad-reviewed' }],
+  get_pancakeswap_v3_market: [{ profileId: 'base-reviewed' }, { profileId: 'bnb-reviewed' }],
+  prepare_pancakeswap_v3_swap: [{ profileId: 'base-reviewed' }, { profileId: 'bnb-reviewed' }],
+  prepare_base_agent_swap_guard: [{ profileId: 'bnb-reviewed' }],
   settle_base_agent_swap_guard: [{ decision: { guard: { scope: { chainId: 56 } } } }],
   verify_base_agent_swap_guard_settlement: [{ decision: { settlement: { chainId: 56 } } }],
   check_trade_safety: [
     { chain_id: 56 },
     { chain_id: 8453 },
-    { chain_id: 143 },
     { chain_id: 999 },
     { chain_id: 'solana' },
     { chain_id: 'hyperliquid' },

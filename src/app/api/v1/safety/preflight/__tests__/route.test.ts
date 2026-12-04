@@ -64,7 +64,7 @@ const X402_CONFIG = {
   facilitatorTimeoutMs: 15_000,
   maxTimeoutSeconds: 60,
 };
-const QUERY = 'asset=MON&chainId=143&action=swap&tradeAmountUsd=1000&destinationAsset=USDC';
+const QUERY = 'asset=ETH&chainId=8453&action=swap&tradeAmountUsd=1000&destinationAsset=USDC';
 
 function makeRequest(headers: Record<string, string> = {}, query = QUERY): NextRequest {
   return {
@@ -128,9 +128,9 @@ describe('execution-preflight route', () => {
     expect(response.headers.get('Cache-Control')).toBe('no-store');
     expect(mockAssessPreflight).toHaveBeenCalledWith(
       expect.objectContaining({
-        asset: 'MON',
+        asset: 'ETH',
         destinationAsset: 'USDC',
-        chainId: 143,
+        chainId: 8453,
         action: 'swap',
         tradeAmountUsd: 1000,
       }),
@@ -147,7 +147,7 @@ describe('execution-preflight route', () => {
 
   it('rejects invalid x402 business parameters before computing or settling a preflight', async () => {
     await GET(
-      makeRequest({}, 'asset=MON&chainId=143&action=unsupported&tradeAmountUsd=1000'),
+      makeRequest({}, 'asset=ETH&chainId=8453&action=unsupported&tradeAmountUsd=1000'),
       routeContext()
     );
     const runBusiness = mockHandleX402.mock.calls[0][2] as (requestId: string) => Promise<Response>;

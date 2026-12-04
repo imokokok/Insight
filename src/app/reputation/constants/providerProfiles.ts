@@ -56,54 +56,48 @@ export const PROVIDER_PROFILES: Record<OracleProvider, ProviderProfile> = {
     ],
   },
   pyth: {
-    tagline: 'Pyth Core on Monad',
+    tagline: 'Pyth Core on Solana and HyperEVM',
     description:
-      'Insight reads Pyth Core values directly from the Monad contract and records the feed ID, publish time, exponent, and confidence interval for each observation.',
+      'Insight reads Pyth Core values on Solana and HyperEVM and records the feed ID, publish time, exponent, and confidence interval for each observation.',
     highlights: [
-      'Monad-sponsored on-chain feed registry',
-      'No Hermes API dependency or key',
+      'Reviewed on-chain feed registries',
       'Publish-time freshness gate before use',
       'Raw confidence interval retained as evidence',
     ],
     features: [
-      { icon: Globe, label: 'Integration chain', value: 'Monad' },
-      { icon: Database, label: 'Sponsored feeds', value: '60' },
+      { icon: Globe, label: 'Integration chains', value: 'Solana, HyperEVM' },
+      { icon: Database, label: 'Sponsored feeds', value: 'Reviewed registry' },
       { icon: Shield, label: 'Evidence', value: 'Pyth Core' },
       { icon: Clock, label: 'Freshness policy', value: '≤ 2h' },
     ],
   },
   stork: {
-    tagline: 'Stork Pushed Feeds on Monad',
+    tagline: 'Stork Pushed Feeds on BNB, Base and HyperEVM',
     description:
-      'Insight reads Stork TemporalNumericValue observations directly from the Monad contract, preserving the 18-decimal value, nanosecond source timestamp, feed hash, and contract evidence.',
+      'Insight reads reviewed Stork TemporalNumericValue observations on BNB Chain, Base and HyperEVM, preserving the fixed-point value, nanosecond source timestamp, feed hash, and contract evidence.',
     highlights: [
-      'Direct Monad contract safe read',
+      'Direct contract reads on supported EVM networks',
       'Fixed-point value and nanosecond timestamp evidence',
       'Provider-enforced stale-value rejection',
       'Observation-only until the independent-source review is complete',
     ],
     features: [
-      { icon: Globe, label: 'Integration chain', value: 'Monad' },
+      { icon: Globe, label: 'Integration chains', value: 'BNB, Base, HyperEVM' },
       { icon: Database, label: 'Reviewed feeds', value: '5' },
       { icon: Shield, label: 'Evidence', value: 'Stork contract' },
       { icon: Clock, label: 'Max staleness', value: '≤ 1h' },
     ],
   },
   chronicle: {
-    tagline: 'Chronicle Push Feeds on Monad',
+    tagline: 'Archived Chronicle feed history',
     description:
-      'Insight reads Chronicle values directly from reviewed Monad feed contracts, preserving their 18-decimal raw value, on-chain source timestamp, and contract evidence.',
-    highlights: [
-      'Direct `readWithAge()` Monad contract read',
-      'Source timestamp is freshness-gated before use',
-      'Only reviewed, publicly readable direct-USD feeds',
-      'Observation-only until the independent-source review is complete',
-    ],
+      'Chronicle was previously collected from Monad feed contracts. Its historical observations remain available; the chain integration and recurring collection have been retired.',
+    highlights: ['Historical observations retained', 'No active feed collection'],
     features: [
-      { icon: Globe, label: 'Integration chain', value: 'Monad' },
-      { icon: Database, label: 'Reviewed feeds', value: '22' },
-      { icon: Shield, label: 'Evidence', value: 'Chronicle contract' },
-      { icon: Clock, label: 'Max staleness', value: '≤ 30m' },
+      { icon: Globe, label: 'Status', value: 'Retired' },
+      { icon: Database, label: 'History', value: 'Preserved' },
+      { icon: Shield, label: 'Evidence', value: 'Archived records' },
+      { icon: Clock, label: 'Collection', value: 'Stopped' },
     ],
   },
   api3: {

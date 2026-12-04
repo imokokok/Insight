@@ -11,7 +11,6 @@ import {
   COMPOUND_V3_BASE_COMET,
   MOONWELL_BASE_COMPTROLLER,
 } from '@/lib/lending/baseLendingProtocols';
-import { AAVE_V3_MONAD_POOL } from '@/lib/lending/monadLendingProtocols';
 import { HYPERLEND_CORE_POOL } from '@/lib/lending/hyperEvmLendingProtocols';
 import {
   AAVE_V3_EVM_MARKETS,
@@ -22,7 +21,7 @@ import { CHAINLINK_RPC_CONFIG } from '@/lib/oracles/services/chainlinkDataSource
 
 type EvmProbe = {
   name: string;
-  chainId: 8453 | 143 | 137 | 42161 | 56 | 999;
+  chainId: 8453 | 137 | 42161 | 56 | 999;
   contracts: string[];
   viewCalls?: Array<{ to: string; data: `0x${string}` }>;
 };
@@ -31,15 +30,6 @@ const EVM_PROBES: EvmProbe[] = [
     name: 'Base',
     chainId: 8453,
     contracts: [AaveV3Base.POOL, COMPOUND_V3_BASE_COMET, MOONWELL_BASE_COMPTROLLER],
-  },
-  {
-    name: 'Monad',
-    chainId: 143,
-    // Monad's public RPC presently rejects eth_getCode, while it serves the
-    // view-call path used by the guard. Pin a non-empty Aave reserve-list read
-    // instead of treating an RPC-method incompatibility as deployment absence.
-    contracts: [],
-    viewCalls: [{ to: AAVE_V3_MONAD_POOL, data: '0xd1946dbc' }],
   },
   { name: 'Polygon', chainId: 137, contracts: [AAVE_V3_EVM_MARKETS['aave-v3-polygon'].pool] },
   {

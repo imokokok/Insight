@@ -7,8 +7,8 @@
  * (scripts/anchor-erc8004-reputation.ts) writes them to the canonical ERC-8004
  * Reputation Registry (0x8004BAa17C55a88189AE136b182e5fdA19dE9b63, bound to the
  * Identity Registry at 0x8004A169FB4a3325136EB29fA0ceB6D2e539a432) on the chain
- * the payment settled on — eip155:143 rows anchor on Monad mainnet (Insight
- * agentId 10414), everything else on BNB Chain mainnet (agentId 375779).
+ * on BNB Chain mainnet (Insight agentId 375779). Historic Monad-settled
+ * records remain readable but the active anchor worker skips them.
  *
  * Privacy and semantics are deliberate:
  * - The anchor carries check *completion* and the verdict tag only — never

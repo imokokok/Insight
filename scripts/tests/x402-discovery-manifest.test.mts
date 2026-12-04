@@ -65,7 +65,6 @@ test('x402 discovery derives every fixed route from its live payment scope', () 
   const preTrade = resource(manifest, '/api/v1/safety/pre-trade');
   const baseLending = resource(manifest, '/api/v1/safety/base-lending-guard');
   const basePerp = resource(manifest, '/api/v1/safety/base-perp-guard');
-  const monadLending = resource(manifest, '/api/v1/safety/monad-lending-guard');
 
   assert.deepEqual(
     preTrade.accepts.map((entry) => entry.network).sort(),
@@ -74,14 +73,11 @@ test('x402 discovery derives every fixed route from its live payment scope', () 
   assert.equal(baseLending.accepts[0]?.network, 'eip155:8453');
   assert.equal(baseLending.accepts[0]?.asset, '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913');
   assert.equal(basePerp.accepts[0]?.network, 'eip155:8453');
-  assert.deepEqual(
-    monadLending.accepts.map((entry) => entry.network).sort(),
-    ['eip155:1', 'eip155:8453', 'eip155:56', 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp'].sort()
-  );
   assert.equal(
-    monadLending.accepts.find((entry) => entry.network === 'eip155:8453')?.asset,
-    '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913'
+    manifest.resources.some((entry) => entry.url === '/api/v1/safety/monad-lending-guard'),
+    false
   );
+
   const allowed = new Set([
     'eip155:1',
     'eip155:8453',

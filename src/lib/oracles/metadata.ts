@@ -1,8 +1,5 @@
-import { CHRONICLE_MONAD_PRICE_FEEDS } from '@/lib/oracles/constants/chronicleMonad';
 import { PYTH_HYPEREVM_SPONSORED_FEEDS } from '@/lib/oracles/constants/pythHyperEvm';
-import { PYTH_MONAD_SPONSORED_FEEDS } from '@/lib/oracles/constants/pythMonad';
 import { PYTH_SOLANA_SPONSORED_FEEDS } from '@/lib/oracles/constants/pythSolana';
-import { STORK_MONAD_PUSHED_FEEDS } from '@/lib/oracles/constants/storkMonad';
 import { STORK_OTHER_EVM_PUSHED_FEEDS } from '@/lib/oracles/constants/storkOtherEvm';
 import {
   API3_AVAILABLE_PAIRS,
@@ -10,7 +7,6 @@ import {
   SUPRA_AVAILABLE_PAIRS,
   WINKLINK_AVAILABLE_PAIRS,
 } from '@/lib/oracles/constants/supportedSymbols';
-import { SUPRA_MONAD_PUSHED_FEEDS } from '@/lib/oracles/constants/supraMonad';
 import { BLOCKCHAIN_TO_CHAIN_ID, TWAP_POOL_ADDRESSES } from '@/lib/oracles/constants/twapConstants';
 import { Blockchain, OracleProvider } from '@/types/oracle';
 
@@ -28,7 +24,6 @@ export const PRICE_ORACLE_ORDER: readonly OracleProvider[] = [
   OracleProvider.CHAINLINK,
   OracleProvider.PYTH,
   OracleProvider.STORK,
-  OracleProvider.CHRONICLE,
   OracleProvider.API3,
   OracleProvider.REDSTONE,
   OracleProvider.DIA,
@@ -50,17 +45,12 @@ export const ORACLE_SUPPORTED_CHAINS: Record<OracleProvider, readonly Blockchain
     Blockchain.BNB_CHAIN,
     Blockchain.BASE,
     Blockchain.SOLANA,
-    Blockchain.MONAD,
     Blockchain.HYPEREVM,
   ],
-  [OracleProvider.PYTH]: [Blockchain.MONAD, Blockchain.SOLANA, Blockchain.HYPEREVM],
-  [OracleProvider.STORK]: [
-    Blockchain.MONAD,
-    Blockchain.BNB_CHAIN,
-    Blockchain.BASE,
-    Blockchain.HYPEREVM,
-  ],
-  [OracleProvider.CHRONICLE]: [Blockchain.MONAD],
+  [OracleProvider.PYTH]: [Blockchain.SOLANA, Blockchain.HYPEREVM],
+  [OracleProvider.STORK]: [Blockchain.BNB_CHAIN, Blockchain.BASE, Blockchain.HYPEREVM],
+  // Historical Chronicle rows remain readable, but no active client or feed is registered.
+  [OracleProvider.CHRONICLE]: [],
   [OracleProvider.API3]: [
     Blockchain.ETHEREUM,
     Blockchain.ARBITRUM,
@@ -109,7 +99,6 @@ export const ORACLE_SUPPORTED_CHAINS: Record<OracleProvider, readonly Blockchain
     Blockchain.SUPRA_CHAIN,
     Blockchain.APTOS,
     Blockchain.SUI,
-    Blockchain.MONAD,
   ],
   [OracleProvider.TWAP]: [
     Blockchain.ETHEREUM,
@@ -126,12 +115,10 @@ export const ORACLE_SUPPORTED_CHAINS: Record<OracleProvider, readonly Blockchain
 
 const PAIRS_BY_PROVIDER: Partial<Record<OracleProvider, Record<string, string[]>>> = {
   [OracleProvider.PYTH]: {
-    [Blockchain.MONAD]: PYTH_MONAD_SPONSORED_FEEDS.map((feed) => feed.alias),
     [Blockchain.SOLANA]: PYTH_SOLANA_SPONSORED_FEEDS.map((feed) => feed.alias),
     [Blockchain.HYPEREVM]: PYTH_HYPEREVM_SPONSORED_FEEDS.map((feed) => feed.alias),
   },
   [OracleProvider.STORK]: {
-    [Blockchain.MONAD]: STORK_MONAD_PUSHED_FEEDS.map((feed) => feed.alias),
     [Blockchain.BNB_CHAIN]: STORK_OTHER_EVM_PUSHED_FEEDS.filter(
       (feed) => feed.chain === Blockchain.BNB_CHAIN
     ).map((feed) => feed.alias),
@@ -142,14 +129,10 @@ const PAIRS_BY_PROVIDER: Partial<Record<OracleProvider, Record<string, string[]>
       (feed) => feed.chain === Blockchain.HYPEREVM
     ).map((feed) => feed.alias),
   },
-  [OracleProvider.CHRONICLE]: {
-    [Blockchain.MONAD]: CHRONICLE_MONAD_PRICE_FEEDS.map((feed) => feed.alias),
-  },
   [OracleProvider.API3]: API3_AVAILABLE_PAIRS,
   [OracleProvider.WINKLINK]: WINKLINK_AVAILABLE_PAIRS,
   [OracleProvider.SUPRA]: {
     ...SUPRA_AVAILABLE_PAIRS,
-    [Blockchain.MONAD]: SUPRA_MONAD_PUSHED_FEEDS.map((feed) => feed.alias),
   },
 };
 

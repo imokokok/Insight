@@ -5,10 +5,8 @@
  * Consumes the opt-in reputation_anchor_queue and writes one ERC-8004
  * feedback entry per row to the canonical Reputation Registry
  * (0x8004BAa17C55a88189AE136b182e5fdA19dE9b63, the deployment bound to the
- * Identity Registry at 0x8004A169FB4a3325136EB29fA0ceB6D2e539a432). Routing
- * is by settlement network: rows paid on eip155:143 anchor on Monad mainnet,
- * all other rows anchor on BNB Chain mainnet — same registry addresses,
- * chain-local ownership verification.
+ * Identity Registry at 0x8004A169FB4a3325136EB29fA0ceB6D2e539a432) on BNB
+ * Chain mainnet with chain-local ownership verification.
  *
  * Semantics (see src/lib/erc8004/reputationAnchor.ts):
  *   - value 100 / valueDecimals 0 = "x402-paid decision-input check completed
@@ -21,10 +19,9 @@
  *     registry would revert anyway; we pre-check to keep the queue clean).
  *
  * Keys: ERC8004_REGISTRAR_PRIVATE_KEY (owner of Insight's agentId 375779 on
- * BNB Chain and 10414 on Monad). It signs the feedback transactions and pays
- * gas on both chains; it must never be the owner of a reviewed agentId.
- * Requires SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY. Optional ALCHEMY_BNB_RPC
- * and MONAD_RPC_URL override the default public RPCs.
+ * BNB Chain). It signs feedback transactions and pays gas; it must never be
+ * the owner of a reviewed agentId. Requires SUPABASE_URL +
+ * SUPABASE_SERVICE_ROLE_KEY. Optional ALCHEMY_BNB_RPC overrides the public RPC.
  *
  * Validation responder pass (opt-in): when ERC8004_VALIDATION_REGISTRY is set
  * to a deployed Validation Registry address, the batch also polls requests
@@ -57,7 +54,7 @@ import {
   type Address,
   type PublicClient,
 } from 'viem';
-import { bsc, monad } from 'viem/chains';
+import { bsc } from 'viem/chains';
 import { privateKeyToAccount } from 'viem/accounts';
 import {
   buildValidationResponseHash,
@@ -73,10 +70,8 @@ const IDENTITY_REGISTRY: Address = '0x8004A169FB4a3325136EB29fA0ceB6D2e539a432';
 const REPUTATION_REGISTRY: Address = '0x8004BAa17C55a88189AE136b182e5fdA19dE9b63';
 /**
  * Canonical ERC-8004 registries are deployed at identical addresses on every
- * supported chain, so anchoring routes purely by chain. Since 2026-10-19 the
- * batch anchors on the chain the payment settled on: x402 v2 networks are
- * CAIP-2 ids and `eip155:143` rows anchor on Monad mainnet. Anything else
- * (null, unknown network, other EVM ids) keeps anchoring on BNB Chain.
+ * supported chain. Monad settlement rows remain in the historical queue but
+ * are excluded from this active BNB-only worker.
  */
 const ANCHOR_CHAINS = {
   bsc: {
@@ -87,18 +82,10 @@ const ANCHOR_CHAINS = {
     rpcEnv: 'ALCHEMY_BNB_RPC',
     gasSymbol: 'BNB',
   },
-  monad: {
-    chain: monad,
-    chainId: 143,
-    label: 'Monad mainnet',
-    defaultRpc: 'https://rpc.monad.xyz',
-    rpcEnv: 'MONAD_RPC_URL',
-    gasSymbol: 'MON',
-  },
 } as const;
 type AnchorChainKey = keyof typeof ANCHOR_CHAINS;
-/** Insight's own identities per chain — never a reviewed subject, on any chain. */
-const INSIGHT_AGENT_IDS = new Set([375779n, 10414n]);
+/** Insight's own BNB identity — never a reviewed subject. */
+const INSIGHT_AGENT_IDS = new Set([375779n]);
 const FEEDBACK_URI = 'https://www.oracleinsight.xyz/erc8004/v1/insight-evidence.v1.json';
 const TAG1 = 'oracle-safety-check';
 const VALUE = 100n;
@@ -146,9 +133,9 @@ interface QueueRow {
   attempts: number;
 }
 
-/** Route a queue row to the registry chain its payment settled on. */
-function resolveAnchorChainKey(paymentNetwork: string | null): AnchorChainKey {
-  return paymentNetwork === 'eip155:143' ? 'monad' : 'bsc';
+/** Monad rows stay available for audit but are no longer actively anchored. */
+function resolveAnchorChainKey(paymentNetwork: string | null): AnchorChainKey | null {
+  return paymentNetwork === 'eip155:143' ? null : 'bsc';
 }
 
 function parseArgs(argv: string[]) {
@@ -184,6 +171,7 @@ async function fetchPending(supabase: SupabaseClient, limit: number): Promise<Qu
       'id, request_id, payer, agent_id, verdict, attestation_uid, payment_network, status, attempts'
     )
     .eq('status', 'pending')
+    .or('payment_network.is.null,payment_network.neq.eip155:143')
     .order('created_at', { ascending: true })
     .limit(limit);
   if (error) throw new Error(`queue fetch failed: ${error.message}`);
@@ -361,11 +349,11 @@ async function main(): Promise<void> {
 
   console.log(
     `\nERC-8004 reputation anchor · routed by settlement network\n` +
-      `reputation  ${REPUTATION_REGISTRY} (same address on both chains)\n` +
+      `reputation  ${REPUTATION_REGISTRY} (BNB Chain)\n` +
       `identity    ${IDENTITY_REGISTRY}\n` +
       `validation  ${validationRegistry ?? '(not configured — responder disabled)'}\n` +
       `submitter   ${account.address}\n` +
-      `routing     eip155:143 → Monad mainnet (chain 143) · everything else → BNB mainnet (chain 56)\n` +
+      `routing     BNB mainnet (chain 56); historic Monad-settled rows are excluded\n` +
       `mode        ${args.check ? 'check' : args.dryRun ? 'dry-run' : 'write'} · limit ${args.limit}\n`
   );
 
@@ -401,8 +389,9 @@ async function main(): Promise<void> {
   let failed = 0;
 
   for (const row of rows) {
-    const tag2 = verdictTag(row.verdict);
     const chainKey = resolveAnchorChainKey(row.payment_network);
+    if (chainKey === null) continue;
+    const tag2 = verdictTag(row.verdict);
     const { publicClient, wallet } = clients.get(chainKey)!;
     try {
       const agentId = BigInt(row.agent_id);

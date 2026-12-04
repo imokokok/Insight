@@ -74,7 +74,7 @@ export interface DecisionInputCheckRequest {
   /**
    * Opt in to a block-pinned quote from one reviewed Uniswap V3 pool. The
    * exact input amount is expressed in the source asset's decimal units. This
-   * first release admits MON/USDC on Monad, WETH/USDC on Base, and reviewed
+   * first release admits WETH/USDC on Base and reviewed
    * PancakeSwap V3 USDC/USDT on Base, only in the reviewed forward direction;
    * unsupported routes fail closed.
    */
@@ -191,7 +191,6 @@ export interface DecisionInputAssessment {
     } | null;
     reviewedUniswapV3?: {
       profile:
-        | 'monad-wmon-usdc'
         | 'base-weth-usdc'
         | 'base-uniswap-v3-weth-usdc-500'
         | 'base-pancakeswap-v3-usdc-usdt'
@@ -571,7 +570,6 @@ export const DecisionInputAssessmentSchema = z
         reviewedUniswapV3: z
           .object({
             profile: z.enum([
-              'monad-wmon-usdc',
               'base-weth-usdc',
               'base-uniswap-v3-weth-usdc-500',
               'base-pancakeswap-v3-usdc-usdt',
@@ -883,7 +881,7 @@ export interface AssessDecisionInputOptions {
   redstone?: RedStoneMarketReference | null;
   cex: MarketReference | null;
   dex: ManipCostAdvisory | null;
-  /** Fresh exact-notional evidence from a reviewed Monad or Base V3 pool. */
+  /** Fresh exact-notional evidence from a reviewed Base V3 pool. */
   reviewedUniswapV3?: ReviewedUniswapV3PreTradeEvidence | null;
   /** Fresh exact-notional evidence from the reviewed Base Aerodrome CL100 pool. */
   reviewedAerodromeSlipstream?: ReviewedAerodromeSlipstreamPreTradeEvidence | null;

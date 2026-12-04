@@ -1,9 +1,8 @@
 import { ValidationError } from '@/lib/errors';
 import { API3Client } from '@/lib/oracles/clients/api3';
 import { BandClient } from '@/lib/oracles/clients/band';
-import { ChronicleMonadClient } from '@/lib/oracles/clients/chronicleMonad';
 import { PythClient } from '@/lib/oracles/clients/pyth';
-import { StorkMonadClient } from '@/lib/oracles/clients/storkMonad';
+import { StorkEvmClient } from '@/lib/oracles/clients/storkEvm';
 import { OracleProvider } from '@/types/oracle';
 
 import { getDefaultFactory } from '../factory';
@@ -63,21 +62,16 @@ describe('OracleClientFactory', () => {
     expect(second).toBe(first);
   });
 
-  it('creates and caches the Monad Stork pushed-feed client', () => {
+  it('creates and caches the Stork EVM client', () => {
     const factory = getDefaultFactory();
     const first = factory.getClient(OracleProvider.STORK);
     const second = factory.getClient(OracleProvider.STORK);
 
-    expect(first).toBeInstanceOf(StorkMonadClient);
+    expect(first).toBeInstanceOf(StorkEvmClient);
     expect(second).toBe(first);
   });
 
-  it('creates and caches the Monad Chronicle push-feed client', () => {
-    const factory = getDefaultFactory();
-    const first = factory.getClient(OracleProvider.CHRONICLE);
-    const second = factory.getClient(OracleProvider.CHRONICLE);
-
-    expect(first).toBeInstanceOf(ChronicleMonadClient);
-    expect(second).toBe(first);
+  it('rejects the retired Chronicle client while historical provider ids remain readable', () => {
+    expect(() => getDefaultFactory().getClient(OracleProvider.CHRONICLE)).toThrow(ValidationError);
   });
 });

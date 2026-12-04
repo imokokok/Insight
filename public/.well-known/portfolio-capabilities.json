@@ -33,7 +33,6 @@
           "chains": [
             "eip155:8453",
             "eip155:56",
-            "eip155:143",
             "eip155:999",
             "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"
           ],
@@ -67,7 +66,6 @@
           "chains": [
             "eip155:8453",
             "eip155:56",
-            "eip155:143",
             "eip155:999",
             "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"
           ],

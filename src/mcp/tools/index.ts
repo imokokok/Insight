@@ -27,8 +27,6 @@ import {
   BnbPerpGuardJsonSchema,
   HyperEvmLendingGuardExactJsonSchema,
   HyperEvmLendingGuardJsonSchema,
-  MonadLendingGuardExactJsonSchema,
-  MonadLendingGuardJsonSchema,
   MultichainEvmLendingGuardExactJsonSchema,
   MultichainEvmLendingGuardJsonSchema,
   HyperliquidPerpMarketJsonSchema,
@@ -55,8 +53,6 @@ import {
   SettlementEvidenceJsonSchema,
   LatencyJsonSchema,
   MetricsJsonSchema,
-  HanjiMonadMarketJsonSchema,
-  MonadDexMarketJsonSchema,
   OraclePriceJsonSchema,
   OracleSetupRecommendationJsonSchema,
   PositionLifecycleGuardJsonSchema,
@@ -298,16 +294,6 @@ const JSON_SCHEMA_MAP: Record<
     properties?: Record<string, unknown>;
     required?: string[];
   },
-  get_monad_dex_market: MonadDexMarketJsonSchema.toJSONSchema() as {
-    type: 'object';
-    properties?: Record<string, unknown>;
-    required?: string[];
-  },
-  get_hanji_monad_market: HanjiMonadMarketJsonSchema.toJSONSchema() as {
-    type: 'object';
-    properties?: Record<string, unknown>;
-    required?: string[];
-  },
   get_base_dex_market: BaseDexMarketJsonSchema.toJSONSchema() as {
     type: 'object';
     properties?: Record<string, unknown>;
@@ -412,16 +398,6 @@ const JSON_SCHEMA_MAP: Record<
     required?: string[];
   },
   hyperliquid_perp_guard_exact_call: HyperliquidPerpGuardExactJsonSchema.toJSONSchema() as {
-    type: 'object';
-    properties?: Record<string, unknown>;
-    required?: string[];
-  },
-  monad_lending_guard: MonadLendingGuardJsonSchema.toJSONSchema() as {
-    type: 'object';
-    properties?: Record<string, unknown>;
-    required?: string[];
-  },
-  monad_lending_guard_exact_call: MonadLendingGuardExactJsonSchema.toJSONSchema() as {
     type: 'object';
     properties?: Record<string, unknown>;
     required?: string[];

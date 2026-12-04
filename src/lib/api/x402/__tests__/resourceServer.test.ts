@@ -18,8 +18,6 @@ import {
   X402_HYPEREVM_LENDING_GUARD_ROUTE,
   X402_HYPERLIQUID_PERP_GUARD_ROUTE,
   X402_LOOPSCALE_VAULT_DEPOSIT_ROUTE,
-  X402_MONAD_LENDING_GUARD_ROUTE,
-  X402_MONAD_PERP_GUARD_ROUTE,
   X402_MULTICHAIN_EVM_LENDING_GUARD_ROUTE,
   X402_PAID_REST_ROUTE_PATHS,
   X402_POSITION_LIFECYCLE_ROUTE,
@@ -282,8 +280,6 @@ describe('x402 SVM resource-server registration', () => {
       { path: X402_BASE_LENDING_GUARD_ROUTE, method: 'GET', amount: '20000' },
       { path: X402_BASE_PERP_GUARD_ROUTE, method: 'GET', amount: '20000' },
       { path: X402_HYPERLIQUID_PERP_GUARD_ROUTE, method: 'GET', amount: '20000' },
-      { path: X402_MONAD_LENDING_GUARD_ROUTE, method: 'GET', amount: '20000' },
-      { path: X402_MONAD_PERP_GUARD_ROUTE, method: 'GET', amount: '20000' },
       { path: X402_HYPEREVM_LENDING_GUARD_ROUTE, method: 'GET', amount: '20000' },
       { path: X402_MULTICHAIN_EVM_LENDING_GUARD_ROUTE, method: 'GET', amount: '20000' },
       { path: X402_SOLANA_LENDING_GUARD_ROUTE, method: 'POST', amount: '20000' },
@@ -317,7 +313,6 @@ describe('x402 SVM resource-server registration', () => {
     // them); the assertion keeps the omission from returning.
     const bazaarDiscoverable = new Set([
       X402_HYPERLIQUID_PERP_GUARD_ROUTE,
-      X402_MONAD_PERP_GUARD_ROUTE,
       X402_SOLANA_PERP_GUARD_ROUTE,
       X402_BNB_PERP_GUARD_ROUTE,
       X402_PREDICTION_GUARD_ROUTE,
@@ -400,9 +395,7 @@ describe('x402 SVM resource-server registration', () => {
         extra: { name: 'USD Coin', version: '2' },
       }),
     ]);
-    expect(quote.resource?.description).toContain(
-      'AI-agent Swap Guard (Base, BNB Smart Chain, and Monad)'
-    );
+    expect(quote.resource?.description).toContain('AI-agent Swap Guard (Base and BNB Smart Chain)');
     expect(quote.extensions?.bazaar?.info?.input).toMatchObject({
       type: 'mcp',
       toolName: BASE_AGENT_SWAP_GUARD_MCP_TOOL_NAME,

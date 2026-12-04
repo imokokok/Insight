@@ -11,7 +11,6 @@ import {
   getAerodromeSlipstreamMarketTool,
   getBaseDexMarketTool,
   getHyperliquidPerpMarketTool,
-  getHanjiMonadMarketTool,
   getSolanaDexRouteTool,
 } from '../dexMarketTools';
 import { LEGACY_TOOL_BY_NAME } from '../unified/runtime';
@@ -53,13 +52,12 @@ describe('additional DEX market MCP tools', () => {
     mockedHyperliquidProfile.mockImplementation((market) => ({ coin: market }) as never);
   });
 
-  it('registers the reviewed Base, Aerodrome, Solana, Monad CLOB, and Hyperliquid evidence tools at C1', () => {
+  it('registers the reviewed Base, Aerodrome, Solana, and Hyperliquid evidence tools at C1', () => {
     for (const name of [
       'get_base_dex_market',
       'get_aerodrome_slipstream_market',
       'get_solana_dex_route',
       'get_hyperliquid_perp_market',
-      'get_hanji_monad_market',
     ]) {
       expect(LEGACY_TOOL_BY_NAME.has(name)).toBe(true);
     }
@@ -75,12 +73,10 @@ describe('additional DEX market MCP tools', () => {
     expect(getHyperliquidPerpMarketTool.parameters.safeParse({ market: 'SOL' }).success).toBe(
       false
     );
-    expect(getHanjiMonadMarketTool.parameters.safeParse({}).success).toBe(true);
     expect(getToolCreditCost('get_base_dex_market')).toBe(2);
     expect(getToolCreditCost('get_aerodrome_slipstream_market')).toBe(2);
     expect(getToolCreditCost('get_solana_dex_route')).toBe(2);
     expect(getToolCreditCost('get_hyperliquid_perp_market')).toBe(2);
-    expect(getToolCreditCost('get_hanji_monad_market')).toBe(2);
   });
 
   it('keeps Base pool evidence explicitly separate from oracle consensus', async () => {

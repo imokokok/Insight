@@ -9,9 +9,9 @@ jest.mock('@/lib/safety/preTrade', () => ({
 const mockedSafetyCheck = preTradeSafetyCheck as jest.MockedFunction<typeof preTradeSafetyCheck>;
 
 const input = {
-  asset: 'MON',
+  asset: 'ETH',
   destinationAsset: 'USDC',
-  chainId: 143,
+  chainId: 8453,
   action: 'swap' as const,
   tradeAmountUsd: 1_000,
 };
@@ -35,7 +35,7 @@ function assessment(overrides: Record<string, unknown> = {}) {
         dataAgeSeconds: 12,
         confidence: 0.99,
         reputationScore: 90,
-        source: 'Pyth Core Monad:MON/USD',
+        source: 'Chainlink ETH/USD',
         status: 'success' as const,
       },
     },
@@ -68,14 +68,8 @@ describe('execution preflight', () => {
 
     expect(result.verdict).toBe('caution');
     expect(result.recommendation).toBe('review_before_execution');
-    expect(result.chain.profile).toBe('monad_pyth');
+    expect(result.chain.profile).toBe('generic');
     expect(result.gates.oracleSafety.status).toBe('passed');
-    expect(result.gates.nativeOracle).toMatchObject({
-      provider: 'pyth',
-      status: 'passed',
-      dataAgeSeconds: 12,
-      onChainVerified: true,
-    });
     expect(result.requiredBeforeAllow).toHaveLength(1);
   });
 
@@ -122,60 +116,6 @@ describe('execution preflight', () => {
 
     expect(rejectedQuote.verdict).toBe('block');
     expect(unsafeOracle.verdict).toBe('block');
-  });
-
-  it('does not allow a Monad action when its native Pyth Core observation is unavailable', () => {
-    const result = composeExecutionPreflight(
-      {
-        ...input,
-        decisionInput: {
-          decisionPriceUsd: 1,
-          quotePriceUsd: 1,
-          quoteObservedAt: '2026-10-23T00:00:00.000Z',
-          maxReferenceDeviationBps: 50,
-          maxSlippageBps: 50,
-          maxQuoteAgeSeconds: 30,
-        },
-      },
-      assessment({ providerPrices: {}, decisionInputAssessment: { eligibleToProceed: true } })
-    );
-
-    expect(result.verdict).toBe('caution');
-    expect(result.gates.nativeOracle.status).toBe('failed');
-    expect(result.requiredBeforeAllow).toContain(
-      'Restore a fresh, readable Monad Pyth Core observation.'
-    );
-  });
-
-  it('does not allow a Monad action when its native Pyth Core observation is stale', () => {
-    const result = composeExecutionPreflight(
-      {
-        ...input,
-        decisionInput: {
-          decisionPriceUsd: 1,
-          quotePriceUsd: 1,
-          quoteObservedAt: '2026-10-23T00:00:00.000Z',
-          maxReferenceDeviationBps: 50,
-          maxSlippageBps: 50,
-          maxQuoteAgeSeconds: 30,
-        },
-      },
-      assessment({
-        decisionInputAssessment: { eligibleToProceed: true },
-        providerPrices: {
-          pyth: {
-            ...assessment().providerPrices.pyth,
-            isStale: true,
-          },
-        },
-      })
-    );
-
-    expect(result.verdict).toBe('caution');
-    expect(result.gates.nativeOracle.status).toBe('caution');
-    expect(result.requiredBeforeAllow).toContain(
-      'Wait for a fresh Monad Pyth Core update or obtain independent confirmation.'
-    );
   });
 
   it('issues schema v3 by default without overwriting an explicit caller choice', async () => {

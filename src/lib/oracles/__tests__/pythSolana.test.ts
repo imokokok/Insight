@@ -164,9 +164,6 @@ describe('PythClient on Solana', () => {
         assetId: `0x${'a'.repeat(64)}`,
       },
     });
-    expect(client.getSupportedChainsForSymbol('SOL')).toEqual([
-      Blockchain.MONAD,
-      Blockchain.SOLANA,
-    ]);
+    expect(client.getSupportedChainsForSymbol('SOL')).toEqual([Blockchain.SOLANA]);
   });
 });

@@ -2,13 +2,13 @@ import { OracleProvider, Blockchain } from '@/types/oracle';
 
 import { COMMON_TABS, createOracleConfig } from './helpers';
 
-/** Pyth Core reads reviewed sponsored accounts on Monad and Solana. */
+/** Pyth's active on-chain adapters cover Solana and HyperEVM. */
 export const pythConfig = createOracleConfig({
   provider: OracleProvider.PYTH,
   name: 'Pyth',
   symbol: 'PYTH',
-  defaultChain: Blockchain.MONAD,
-  supportedChains: [Blockchain.MONAD, Blockchain.SOLANA],
+  defaultChain: Blockchain.SOLANA,
+  supportedChains: [Blockchain.SOLANA, Blockchain.HYPEREVM],
   color: '#8B5CF6',
   features: {
     hasPublisherAnalytics: true,

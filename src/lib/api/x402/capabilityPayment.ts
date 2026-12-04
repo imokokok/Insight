@@ -15,9 +15,7 @@ import {
   X402_BASE_LENDING_GUARD_ROUTE,
   X402_BASE_PERP_GUARD_ROUTE,
   X402_LOOPSCALE_VAULT_DEPOSIT_ROUTE,
-  X402_MONAD_LENDING_GUARD_ROUTE,
   X402_HYPEREVM_LENDING_GUARD_ROUTE,
-  X402_MONAD_PERP_GUARD_ROUTE,
   X402_BNB_PERP_GUARD_ROUTE,
   X402_PREDICTION_GUARD_ROUTE,
   X402_TOKENIZED_STOCK_GUARD_ROUTE,
@@ -54,7 +52,6 @@ export const X402_PAYMENT_SCOPE = {
   multichain: { kind: 'multichain', label: 'every configured x402 payment rail' },
   ethereum: { kind: 'evm', network: 'eip155:1', label: 'Ethereum mainnet' },
   base: { kind: 'evm', network: `eip155:${CHAIN_ID.BASE}`, label: 'Base mainnet' },
-  monad: { kind: 'evm', network: `eip155:${CHAIN_ID.MONAD}`, label: 'Monad mainnet' },
   polygon: { kind: 'evm', network: `eip155:${CHAIN_ID.POLYGON}`, label: 'Polygon PoS' },
   arbitrum: { kind: 'evm', network: `eip155:${CHAIN_ID.ARBITRUM}`, label: 'Arbitrum One' },
   bnb: { kind: 'evm', network: `eip155:${CHAIN_ID.BSC}`, label: 'BNB Smart Chain' },
@@ -82,8 +79,6 @@ const X402_MULTICHAIN_UNIFIED_EVM_NETWORKS: readonly X402EvmPaymentNetworkId[] =
 export const X402_REST_PAYMENT_SCOPE_BY_PATH: Readonly<Record<string, X402PaymentScope>> = {
   [X402_BASE_LENDING_GUARD_ROUTE]: X402_PAYMENT_SCOPE.base,
   [X402_BASE_PERP_GUARD_ROUTE]: X402_PAYMENT_SCOPE.base,
-  [X402_MONAD_LENDING_GUARD_ROUTE]: X402_PAYMENT_SCOPE.monad,
-  [X402_MONAD_PERP_GUARD_ROUTE]: X402_PAYMENT_SCOPE.monad,
   [X402_HYPEREVM_LENDING_GUARD_ROUTE]: X402_PAYMENT_SCOPE.hyperevm,
   [X402_SOLANA_LENDING_GUARD_ROUTE]: X402_PAYMENT_SCOPE.solana,
   [X402_SOLANA_PERP_GUARD_ROUTE]: X402_PAYMENT_SCOPE.solana,
@@ -229,10 +224,6 @@ export const X402_MCP_PAYMENT_SCOPE_BY_TOOL: Readonly<Record<string, X402Payment
   base_perp_guard: X402_PAYMENT_SCOPE.base,
   base_perp_guard_exact_call: X402_PAYMENT_SCOPE.base,
   bnb_perp_guard: X402_PAYMENT_SCOPE.bnb,
-  get_monad_dex_market: X402_PAYMENT_SCOPE.monad,
-  get_hanji_monad_market: X402_PAYMENT_SCOPE.monad,
-  monad_lending_guard: X402_PAYMENT_SCOPE.monad,
-  monad_lending_guard_exact_call: X402_PAYMENT_SCOPE.monad,
   hyperevm_lending_guard: X402_PAYMENT_SCOPE.hyperevm,
   hyperevm_lending_guard_exact_call: X402_PAYMENT_SCOPE.hyperevm,
   get_solana_dex_route: X402_PAYMENT_SCOPE.solana,
@@ -288,13 +279,12 @@ function pancakeSwapV3McpPaymentScope(argumentsValue: unknown): X402PaymentScope
   if (profileId === null) return X402_PAYMENT_SCOPE.base;
   if (profileId.startsWith('bnb-')) return X402_PAYMENT_SCOPE.bnb;
   if (profileId.startsWith('base-')) return X402_PAYMENT_SCOPE.base;
-  if (profileId.startsWith('monad-')) return X402_PAYMENT_SCOPE.monad;
   return null;
 }
 
 /**
  * The Agent Swap Guard MCP tools now serve reviewed profiles on
- * more than one chain (Base 8453, BNB 56, Monad 143). Their payment realm is
+ * more than one chain (Base 8453 and BNB 56). Their payment realm is
  * derived from the guarded execution chain carried in the arguments, never a
  * global default: an unparseable request resolves to null and fails closed.
  */
@@ -310,14 +300,13 @@ function baseAgentSwapGuardMcpPaymentScope(
     toolName === 'prepare_bnb_pancakeswap_v3_guard'
   ) {
     // profileId is optional and defaults to the reviewed Base lane. Only a
-    // recognized BNB/Monad prefix selects that realm; an unrecognized prefix
+    // recognized BNB prefix selects that realm; an unrecognized prefix
     // fails closed rather than silently authorizing on Base.
     const profileId =
       typeof argumentsValue.profileId === 'string' ? argumentsValue.profileId : null;
     if (profileId === null) return X402_PAYMENT_SCOPE.base;
     if (profileId.startsWith('bnb-')) return X402_PAYMENT_SCOPE.bnb;
     if (profileId.startsWith('base-')) return X402_PAYMENT_SCOPE.base;
-    if (profileId.startsWith('monad-')) return X402_PAYMENT_SCOPE.monad;
     return null;
   }
 
@@ -338,7 +327,6 @@ function baseAgentSwapGuardMcpPaymentScope(
 
   if (chainId === 56) return X402_PAYMENT_SCOPE.bnb;
   if (chainId === 8453) return X402_PAYMENT_SCOPE.base;
-  if (chainId === 143) return X402_PAYMENT_SCOPE.monad;
   if (chainId === 999) return X402_PAYMENT_SCOPE.hyperevm;
   return null;
 }
@@ -352,21 +340,16 @@ function venueMcpPaymentScope(venue: unknown, profileIdValue: unknown): X402Paym
     return X402_PAYMENT_SCOPE.solana;
   }
   if (venue === 'hyperliquid_perp') return X402_PAYMENT_SCOPE.hypercore;
-  if (
-    typeof venue !== 'string' ||
-    (!venue.startsWith('base_') && !venue.startsWith('bnb_') && !venue.startsWith('monad_'))
-  ) {
+  if (typeof venue !== 'string' || (!venue.startsWith('base_') && !venue.startsWith('bnb_'))) {
     return null;
   }
   const profileId = typeof profileIdValue === 'string' ? profileIdValue : null;
   if (profileId !== null) {
     if (profileId.startsWith('bnb-')) return X402_PAYMENT_SCOPE.bnb;
     if (profileId.startsWith('base-')) return X402_PAYMENT_SCOPE.base;
-    if (profileId.startsWith('monad-')) return X402_PAYMENT_SCOPE.monad;
     return null;
   }
   if (venue.startsWith('bnb_')) return X402_PAYMENT_SCOPE.bnb;
-  if (venue.startsWith('monad_')) return X402_PAYMENT_SCOPE.monad;
   return X402_PAYMENT_SCOPE.base;
 }
 
@@ -447,7 +430,6 @@ function signedEvidenceChainId(value: unknown): number | null {
 function evmScopeFromChainId(chainId: number | null): X402PaymentScope | null {
   if (chainId === 56) return X402_PAYMENT_SCOPE.bnb;
   if (chainId === 8453) return X402_PAYMENT_SCOPE.base;
-  if (chainId === 143) return X402_PAYMENT_SCOPE.monad;
   return x402PaymentScopeForEvmChainId(chainId);
 }
 

@@ -10,9 +10,8 @@ import {
   PYTH_HYPEREVM_CHAIN_ID,
   type PythHyperEvmFeed,
 } from '../constants/pythHyperEvm';
+import { scalePythValue } from '../utils/pythScaling';
 import { RpcClientWithFallback } from '../utils/rpcClientWithFallback';
-
-import { scalePythValue } from './pythMonadOnChainService';
 
 const logger = createLogger('PythHyperEvmOnChainService');
 const PYTH_FEED_DIRECTORY_URL = 'https://pyth.dourolabs.app/hermes/v2/price_feeds';

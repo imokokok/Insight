@@ -2,12 +2,10 @@ import { NextResponse } from 'next/server';
 
 import { verifyCronSecret } from '@/lib/api/cronAuth';
 import { fetchPriceWithDatabase } from '@/lib/oracles/base/databaseOperations';
-import { resolveSupraMonadFeed } from '@/lib/oracles/constants/supraMonad';
 import { getDefaultFactory } from '@/lib/oracles/factory';
 import { feedDiscoveryService } from '@/lib/oracles/services/feedDiscovery';
 import { feedSyncService } from '@/lib/oracles/services/feedSyncService';
 import { seedStorkOtherEvmPushedFeeds } from '@/lib/oracles/services/storkOtherEvmFeedSync';
-import { supraMonadOnChainService } from '@/lib/oracles/services/supraMonadOnChainService';
 import { invalidateAllFeedsCache } from '@/lib/oracles/utils/dynamicFeedResolver';
 import { resolveOracleFeedBlockchain } from '@/lib/oracles/utils/feedChain';
 import { extractBaseSymbol } from '@/lib/oracles/utils/oracleDataUtils';
@@ -18,7 +16,7 @@ import { publishTursoFeedRegistry } from '@/lib/turso/price/controlPlaneReposito
 import { ensureTursoPriceSchema } from '@/lib/turso/price/schema';
 import { mapWithConcurrency } from '@/lib/utils/concurrency';
 import { createLogger, normalizeError } from '@/lib/utils/logger';
-import { Blockchain, OracleProvider, ORACLE_PROVIDER_VALUES } from '@/types/oracle';
+import { OracleProvider, ORACLE_PROVIDER_VALUES } from '@/types/oracle';
 
 import { isFreshTimestamp, resolveSharedProbeStrategy } from './feedProbeRegistry';
 
@@ -273,25 +271,6 @@ async function probeInactiveFeed(feed: OracleFeed): Promise<boolean> {
   try {
     const provider = feed.provider as OracleProvider;
     const chain = resolveOracleFeedBlockchain(feed);
-
-    // Curated Monad DORA Push rows are identity-bound to one pair index under
-    // the shared S-value contract. They cannot be reactivated by the generic
-    // API client without losing that identity; reread the exact Push pair.
-    // Checked before the generic SUPRA index strategy so identity-bound rows
-    // never fall through to a bare index read.
-    if (
-      provider === OracleProvider.SUPRA &&
-      chain === Blockchain.MONAD &&
-      feed.source === 'supra-monad-dora-push-registry'
-    ) {
-      const supraFeed = resolveSupraMonadFeed(feed.symbol);
-      if (!supraFeed) return false;
-      const reading = await runProbeWithTimeout(
-        (signal) => supraMonadOnChainService.getPrice(supraFeed, signal),
-        REACTIVATE_TIMEOUT_MS
-      );
-      return !!reading && isFreshTimestamp(feed, reading.timestamp);
-    }
 
     const strategy = resolveSharedProbeStrategy(feed);
     if (strategy) {

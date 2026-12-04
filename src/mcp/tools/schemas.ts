@@ -236,12 +236,6 @@ export const CorrelationInputSchema = z.object({
 
 export const CoverageInputSchema = z.object({});
 
-/** No caller input: this tool exposes one reviewed Monad DEX market only. */
-export const MonadDexMarketInputSchema = z.object({});
-
-/** No caller input: this tool exposes one reviewed Hanji Monad CLOB market only. */
-export const HanjiMonadMarketInputSchema = z.object({});
-
 /** No caller input: this tool exposes one reviewed Base DEX market only. */
 export const BaseDexMarketInputSchema = z.object({});
 
@@ -867,7 +861,6 @@ export const PositionLifecycleGuardInputSchema = z.object({
       'hyperliquid_perp',
       'solana_perp',
       'base_lending',
-      'monad_lending',
       'multichain_evm_lending',
       'solana_lending',
     ])

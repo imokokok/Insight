@@ -257,7 +257,7 @@ const GUARD_QUICKSTARTS = [
     family: 'Execution preflight',
     path: '/api/v1/safety/preflight',
     method: 'GET',
-    query: 'asset=MON&chainId=143&action=swap&tradeAmountUsd=1000&destinationAsset=USDC',
+    query: 'asset=ETH&chainId=8453&action=swap&tradeAmountUsd=1000&destinationAsset=USDC',
     mcp: 'execution_preflight',
     decides: 'ALLOW / CAUTION / BLOCK data-sufficiency for one declared action',
     price: '$0.02 (C3)',
@@ -300,16 +300,6 @@ const GUARD_QUICKSTARTS = [
       'protocolId=drift-v2-mainnet&action=open_long&assetSymbol=SOL&marginAssetSymbol=USDC&sizeUsd=5000&marginValueUsd=500',
     mcp: 'solana_perp_guard',
     decides: 'Drift v2 open: oracle integrity + leverage + on-chain venue evidence',
-    price: '$0.02 (C3)',
-  },
-  {
-    family: 'Monad Lending Guard',
-    path: '/api/v1/safety/monad-lending-guard',
-    method: 'GET',
-    query:
-      'protocolId=aave-v3-monad&action=borrow&collateralSymbol=WETH&loanSymbol=USDC&collateralValueUsd=10000&debtValueUsd=4000',
-    mcp: 'monad_lending_guard · monad_lending_guard_exact_call',
-    decides: 'Aave V3 Monad, exact Morpho Blue Monad markets',
     price: '$0.02 (C3)',
   },
   {

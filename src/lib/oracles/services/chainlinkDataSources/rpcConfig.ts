@@ -90,22 +90,6 @@ export const CHAINLINK_RPC_CONFIG: Record<number, ChainlinkRPCConfig> = {
     chainId: 10,
     name: 'Optimism',
   },
-  143: {
-    // Monad mainnet: Alchemy is preferred when configured; official endpoints
-    // remain as an independent fallback. No Feed Registry is deployed here —
-    // feed resolution goes through the committed catalog directory (network
-    // key "143", seeded from the official Chainlink reference data directory
-    // feeds-monad-mainnet.json).
-    endpoints: buildEndpoints(ALCHEMY_RPC.monad, [
-      'https://rpc.monad.xyz',
-      'https://rpc1.monad.xyz',
-      'https://rpc2.monad.xyz',
-      'https://rpc3.monad.xyz',
-      'https://rpc-mainnet.monadinfra.com',
-    ]),
-    chainId: 143,
-    name: 'Monad',
-  },
   999: {
     // HyperEVM mainnet. The public endpoint is the only reviewed RPC and is
     // limited to 100 requests/minute/IP, so price reads must stay behind the

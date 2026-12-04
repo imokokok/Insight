@@ -1,6 +1,6 @@
 import { Blockchain } from '@/types/oracle';
 
-/** Stork pushed EVM feeds outside the existing Monad directory. */
+/** Stork pushed feeds on BNB, Base and HyperEVM. */
 export const STORK_OTHER_EVM_CONTRACTS: Readonly<
   Partial<Record<Blockchain, { chainId: number; address: `0x${string}` }>>
 > = {

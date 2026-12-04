@@ -4,13 +4,13 @@ import { OracleProvider, Blockchain } from '@/types/oracle';
 
 import { COMMON_TABS, createOracleConfig } from './helpers';
 
-/** Stork is scoped to its reviewed Monad pushed-feed set. */
+/** Stork's active on-chain adapters cover BNB Chain, Base, and HyperEVM. */
 export const storkConfig = createOracleConfig({
   provider: OracleProvider.STORK,
   name: 'Stork',
   symbol: 'STORK',
-  defaultChain: Blockchain.MONAD,
-  supportedChains: [Blockchain.MONAD],
+  defaultChain: Blockchain.BASE,
+  supportedChains: [Blockchain.BNB_CHAIN, Blockchain.BASE, Blockchain.HYPEREVM],
   color: '#00A7B5',
   icon: <Bird aria-label="Stork" size={40} strokeWidth={1.75} />,
   features: {
