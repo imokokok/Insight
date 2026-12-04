@@ -17,15 +17,18 @@ import {
   closePositionLifecycle,
   issueBundledReceipt,
   PositionLifecycleError,
+  pollPositionLifecycleMonitor,
   runBundledGuard,
   beginPositionLifecycle,
 } from '@/lib/api/services/positionLifecycleService';
+import { PositionMonitorError } from '@/lib/api/services/positionMonitorEngine';
 import { ProductLimitError, productLimitMessage } from '@/lib/api/services/productLimits';
 
 import {
   PositionLifecycleBeginInputSchema,
   PositionLifecycleCloseInputSchema,
   PositionLifecycleGuardInputSchema,
+  PositionLifecycleMonitorInputSchema,
   PositionLifecycleReceiptInputSchema,
 } from './schemas';
 
@@ -42,6 +45,7 @@ const LIFECYCLE_FAILURE_MESSAGES: Record<PositionLifecycleError['code'], string>
   LIFECYCLE_EXPIRED: 'This position lifecycle has expired.',
   GUARD_BUDGET_REACHED: 'This position lifecycle has exhausted its guard budget.',
   RECEIPT_UNAVAILABLE: 'The bundled execution receipt has already been issued.',
+  MONITOR_UNAVAILABLE: 'This lifecycle has no active position monitor.',
 };
 
 function lifecycleFailureMessage(error: PositionLifecycleError): string {
@@ -53,7 +57,7 @@ export const positionLifecycleBeginTool: McpToolDefinition<
 > = {
   name: 'position_lifecycle_begin',
   description:
-    'Purchase a 24h Position Lifecycle Bundle for one position subject (optionally scoped to one chain): ONE product price covers 4 bundled guard assessments and 1 attested execution receipt. This tool charges the full bundle price once — it does not itself assess anything. The response includes a one-time lifecycle token shown exactly once; keep it because every bundled call authenticates with it.',
+    'Purchase a 24h Position Lifecycle Bundle for one position subject (optionally scoped to one chain): one product price covers bounded position-signal monitoring, 4 bundled guard assessments and 1 attested execution receipt. This tool charges the full bundle price once. The response includes a one-time lifecycle token shown exactly once; keep it because every included call authenticates with it.',
   parameters: PositionLifecycleBeginInputSchema,
   handler: async (args, context) => {
     try {
@@ -69,6 +73,7 @@ export const positionLifecycleBeginTool: McpToolDefinition<
         `- Lifecycle: ${lifecycle.lifecycleId} (status ${lifecycle.status})`,
         `- Coverage: ${lifecycle.openedAt} → ${lifecycle.expiresAt}`,
         `- Guard budget: ${lifecycle.guardUsed}/${lifecycle.guardBudget} used; receipt: ${lifecycle.receiptState}`,
+        `- Position monitor: GET ${usage.monitor.poll.url} with the lifecycle token; it is included in the bundle.`,
         `- Payment: ${lifecycle.paymentMethod}`,
         '',
         '**Lifecycle token (shown exactly once — store it now):**',
@@ -81,6 +86,43 @@ export const positionLifecycleBeginTool: McpToolDefinition<
       ].join('\n');
     } catch (error) {
       if (error instanceof ProductLimitError) throw new Error(productLimitMessage(error));
+      throw error;
+    }
+  },
+};
+
+export const positionLifecycleMonitorTool: McpToolDefinition<
+  typeof PositionLifecycleMonitorInputSchema
+> = {
+  name: 'position_lifecycle_monitor',
+  description:
+    'Poll the signal covered by an open Position Lifecycle. The check uses the lifecycle token and the bundle’s bounded monitor budget; it is not separately metered.',
+  parameters: PositionLifecycleMonitorInputSchema,
+  handler: async (args) => {
+    try {
+      const result = await pollPositionLifecycleMonitor(
+        args.lifecycleId,
+        args.lifecycleToken,
+        'mcp'
+      );
+      return [
+        `**Position monitor: ${result.signal.symbol}${result.signal.chain ? ` on ${result.signal.chain}` : ''}**`,
+        `- Recommendation: ${result.signal.recommendation}`,
+        `- Reason: ${result.signal.reason}`,
+        `- Poll budget: ${result.monitor.pollCount}/${result.monitor.pollCap}`,
+        `- Expires: ${result.monitor.expiresAt}`,
+        '',
+        '```json',
+        JSON.stringify(result),
+        '```',
+      ].join('\n');
+    } catch (error) {
+      if (error instanceof ProductLimitError) throw new Error(productLimitMessage(error));
+      if (error instanceof PositionLifecycleError) throw new Error(lifecycleFailureMessage(error));
+      if (error instanceof PositionMonitorError) {
+        const retry = error.retryAfterSeconds ? ` Retry after ${error.retryAfterSeconds}s.` : '';
+        throw new Error(`position_lifecycle monitor failed (${error.code}).${retry}`);
+      }
       throw error;
     }
   },
@@ -159,7 +201,7 @@ export const positionLifecycleCloseTool: McpToolDefinition<
 > = {
   name: 'position_lifecycle_close',
   description:
-    'Close a Position Lifecycle early (idempotent; also works on an expired lifecycle) and return guard and receipt usage. Covered by the lifecycle purchase — no per-call charge. Authenticates with the one-time lifecycle token.',
+    'Close a Position Lifecycle early (idempotent; also works on an expired lifecycle) and return monitor, guard, and receipt usage. Covered by the lifecycle purchase — no per-call charge. Authenticates with the one-time lifecycle token.',
   parameters: PositionLifecycleCloseInputSchema,
   handler: async (args) => {
     try {
@@ -169,6 +211,7 @@ export const positionLifecycleCloseTool: McpToolDefinition<
         `- Lifecycle: ${summary.lifecycleId} (${summary.expired ? 'expired' : 'closed early'})`,
         `- Coverage: ${summary.openedAt} → ${summary.closedAt}`,
         `- Guards: ${summary.guardUsed}/${summary.guardBudget} used; receipt: ${summary.receiptState}${summary.receiptUid ? ` (UID ${summary.receiptUid})` : ''}`,
+        `- Monitor: ${summary.monitor?.pollsIssued ?? 0} polls, ${summary.monitor?.haltCount ?? 0} halts`,
         '',
         '```json',
         JSON.stringify(summary),

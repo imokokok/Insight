@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { positionLifecycleMonitorTool } from '../positionLifecycleTools';
+
 import { POSITION_LIFECYCLE_OPS, TRADE_GUARD_OPS, TRADE_PROOF_OPS } from './aliases';
 import { CORE_MCP_TOOLS } from './coreTools';
 import { callLegacy } from './runtime';
@@ -26,7 +28,7 @@ export const LEGACY_PRODUCT_MCP_TOOLS: McpToolDefinition[] = [
   defineTool({
     name: 'position_lifecycle_step',
     description:
-      'Run one step inside a purchased Position Lifecycle bundle: guard (family-specific safety assessment), receipt (signed execution receipt), or close (combined summary). Guard and receipt cost zero extra credits inside the bundle. Returns the step result (guard verdict, signed receipt, or the combined lifecycle summary). Use it only with a lifecycle token from position_lifecycle_begin. Do not use it for unrelated positions and never reuse a token after close.',
+      'Run one step inside a purchased Position Lifecycle bundle: monitor (poll the included position signal), guard (family-specific safety assessment), receipt (signed execution receipt), or close (combined summary). These covered calls cost zero extra credits inside the bundle. Use them only with the lifecycle token returned by position_lifecycle_begin and never reuse it after close.',
     parameters: PositionLifecycleStepInputSchema,
     inputSchema: jsonSchema(PositionLifecycleStepInputSchema),
     handler: async (args, context) => {
@@ -54,6 +56,12 @@ export const LEGACY_PRODUCT_MCP_TOOLS: McpToolDefinition[] = [
           context
         );
       }
+      if (args.op === 'monitor')
+        return runOp(
+          'position_lifecycle_monitor',
+          { lifecycleId: args.lifecycle_id, lifecycleToken: args.lifecycle_token },
+          context
+        );
       return callLegacy(
         'position_lifecycle_close',
         { lifecycleId: args.lifecycle_id, lifecycleToken: args.lifecycle_token },
@@ -65,7 +73,10 @@ export const LEGACY_PRODUCT_MCP_TOOLS: McpToolDefinition[] = [
 
 /** Every implementation the product dispatchers delegate to, by canonical name. */
 const IMPLEMENTATION_BY_NAME: ReadonlyMap<string, McpToolDefinition> = new Map(
-  [...CORE_MCP_TOOLS, ...LEGACY_PRODUCT_MCP_TOOLS].map((tool) => [tool.name, tool])
+  [...CORE_MCP_TOOLS, ...LEGACY_PRODUCT_MCP_TOOLS, positionLifecycleMonitorTool].map((tool) => [
+    tool.name,
+    tool,
+  ])
 );
 
 function implementationFor(name: string): McpToolDefinition {
@@ -163,6 +174,7 @@ const TRADE_PROOF_IMPLEMENTATION: Readonly<Record<string, string>> = {
 
 const POSITION_LIFECYCLE_IMPLEMENTATION: Readonly<Record<string, string>> = {
   begin: 'position_lifecycle_begin',
+  monitor: 'position_lifecycle_step',
   guard: 'position_lifecycle_step',
   receipt: 'position_lifecycle_step',
   close: 'position_lifecycle_step',
@@ -210,7 +222,7 @@ export const PRODUCT_MCP_TOOLS: McpToolDefinition[] = [
     name: 'position_lifecycle',
     pricing: { credits: 100, usd: '0.100' },
     description:
-      'Use it to buy a 24h Position Lifecycle bundle and run the guard, receipt and close steps inside it. Each call selects the branch with "op": begin, guard, receipt or close. Do not use it for a single pre-trade guard (use trade_guard op check_safety), for unrelated positions, or with a token after close. Returns the lifecycleId plus one-time plc_ token and expiry for begin, and the guard verdict, signed execution receipt or combined lifecycle summary for the in-window steps. Absorbs the deprecated names position_lifecycle_begin and position_lifecycle_step.',
+      'Use it to buy a 24h Position Lifecycle bundle, monitor the position, run guard and receipt steps, or close the lifecycle. Each call selects the branch with "op": begin, monitor, guard, receipt or close. Monitoring is included in the bundle and uses the same one-time lifecycle token. Do not use it for a single pre-trade guard, for unrelated positions, or with a token after close.',
     parameters: productParameters(POSITION_LIFECYCLE_OPS),
     inputSchema: productInputSchema(
       POSITION_LIFECYCLE_OPS,

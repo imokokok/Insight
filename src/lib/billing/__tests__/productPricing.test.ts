@@ -69,6 +69,12 @@ describe('getMcpToolCreditCost', () => {
     expect(PRODUCT_MCP_TOOL_CREDIT_COSTS['position_lifecycle_begin']).toBeDefined();
   });
 
+  it('covers lifecycle monitor polling in the purchase entitlement', () => {
+    expect(getMcpToolCreditCost('position_lifecycle', { op: 'monitor' })).toBe(0);
+    expect(getMcpToolCreditCharge('position_lifecycle', { op: 'monitor' })).toBe(0);
+    expect(isEntitlementCoveredMcpTool('position_lifecycle', { op: 'monitor' })).toBe(true);
+  });
+
   it('marks every in-window tool as covered by the purchase (0 credits)', () => {
     for (const tool of [
       'position_lifecycle_guard',

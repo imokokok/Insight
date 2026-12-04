@@ -114,6 +114,7 @@ const PRODUCT_MCP_TOOL_OP_CREDIT_COSTS: Readonly<Record<string, Readonly<Record<
     },
     position_lifecycle: {
       begin: POSITION_LIFECYCLE_CREDIT_COST,
+      monitor: 0,
       guard: 0,
       receipt: 0,
       close: 0,

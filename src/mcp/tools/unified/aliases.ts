@@ -29,7 +29,7 @@ export const TRADE_GUARD_OPS = [
 
 export const TRADE_PROOF_OPS = ['begin_evidence', 'issue_receipt', 'verify_evidence'] as const;
 
-export const POSITION_LIFECYCLE_OPS = ['begin', 'guard', 'receipt', 'close'] as const;
+export const POSITION_LIFECYCLE_OPS = ['begin', 'monitor', 'guard', 'receipt', 'close'] as const;
 
 export const PRODUCT_TOOL_OPS: Readonly<Record<ProductToolName, readonly string[]>> = {
   trade_guard: TRADE_GUARD_OPS,
@@ -56,7 +56,7 @@ function fixedOp(op: string): (args: unknown) => string {
   return () => op;
 }
 
-/** `position_lifecycle_step` required `guard`|`receipt`|`close`. */
+/** `position_lifecycle_step` selects `monitor`|`guard`|`receipt`|`close`. */
 function positionLifecycleStepOp(args: unknown): string {
   const op = recordOf(args).op;
   return typeof op === 'string' && op.length > 0 ? op : '__missing_op__';

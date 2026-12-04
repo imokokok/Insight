@@ -847,6 +847,15 @@ export const PositionLifecycleBeginInputSchema = z.object({
   chain: SafeChainSchema.optional().describe('Optional chain scope fixed for the lifecycle'),
 });
 
+/** Poll the signal covered by a Position Lifecycle (`position_lifecycle_monitor`). */
+export const PositionLifecycleMonitorInputSchema = z.object({
+  lifecycleId: z.string().min(1).describe('lifecycleId returned by position_lifecycle_begin'),
+  lifecycleToken: z
+    .string()
+    .min(1)
+    .describe('The one-time lifecycle token returned by position_lifecycle_begin (plc_<hex>)'),
+});
+
 /** One bundled guard assessment (`position_lifecycle_guard`). */
 export const PositionLifecycleGuardInputSchema = z.object({
   lifecycleId: z.string().min(1).describe('lifecycleId returned by position_lifecycle_begin'),
