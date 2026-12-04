@@ -57,13 +57,12 @@ let cached: x402HTTPResourceServer | null = null;
 let cachedKey = '';
 
 /**
- * Optional, searchable service fields carried in the `resource` object of
- * every Bazaar-enabled payment requirement. They let facilitator catalogs
- * identify Insight consistently without changing a quote's price, payee, or
- * execution semantics.
+ * Searchable identity for the one Bazaar-indexed Pre-Trade product shelf.
+ * Paid REST routes retain their existing x402 payment and trust behavior but
+ * are not registered as separate marketplace items.
  */
 export const BAZAAR_SERVICE_METADATA = {
-  serviceName: 'Insight Oracle',
+  serviceName: 'Insight Pre-Trade Decision Intelligence',
   tags: ['oracle-safety', 'risk-verdict', 'defi', 'pre-trade', 'x402', 'agent', 'base'],
   iconUrl: 'https://www.oracleinsight.xyz/logos/insight-glacier-cut.svg',
 };
@@ -254,12 +253,9 @@ class FacilitatorHintExactSvmScheme extends ExactSvmScheme {
 }
 
 /**
- * Bazaar discovery metadata (Agentic.Market / CDP indexing). Declared once and
- * embedded in every 402 quote so facilitators can catalog the endpoint after
- * the first settled payment. The input example mirrors the required query
- * params of `PreTradeQuerySchema`; the output example mirrors the top-level
- * fields of `PreTradeSafetyResult` that a paid caller actually consumes.
- * Exported for tests.
+ * Legacy REST discovery descriptors retained for schema compatibility tests.
+ * Paid REST routes no longer emit Bazaar entries; live marketplace discovery
+ * is scoped to the single unified MCP product shelf below.
  */
 export const BAZAAR_DISCOVERY_EXTENSION = declareDiscoveryExtension({
   // No `method` here: the config type omits it and the registered
@@ -894,7 +890,6 @@ function acceptsFor(cfg: X402Config, amountOverride?: string) {
 
 function routeConfigFor(
   cfg: X402Config,
-  extension = BAZAAR_DISCOVERY_EXTENSION,
   description = 'Pre-trade risk verdict: an oracle-integrity verdict (PASS/CAUTION/DANGER/BLOCK) for one trade, with verifiable EIP-712 attestation support. Advisory only — the calling agent owns every decision. BLOCK verdicts are complete checks and are charged. Use when an agent should verify oracle/price data integrity BEFORE executing a swap, borrow, or liquidation.',
   amountOverride?: string
 ) {
@@ -902,8 +897,7 @@ function routeConfigFor(
     description,
     mimeType: 'application/json',
     accepts: acceptsFor(cfg, amountOverride),
-    ...BAZAAR_SERVICE_METADATA,
-    extensions: { ...extension, trust: TRUST_EXTENSION_INFO },
+    extensions: { trust: TRUST_EXTENSION_INFO },
     x402Version: 2,
   };
 }
@@ -1070,9 +1064,13 @@ export function bazaarMcpDiscoveryExtensionFor(
   const cached = bazaarMcpDiscoveryCache.get(toolName);
   if (cached) return cached;
   const tool = MCP_DISCOVERY_TOOL_BY_NAME.get(toolName);
+  const description =
+    toolName === MCP_INDEXER_QUOTE_TOOL
+      ? 'Pre-Trade Decision Intelligence: one x402-listed product at the unified MCP endpoint. Use tools/list and tools/call for oracle evidence, risk analysis, pre-trade decision gates, and evidence verification. The exact charge is quoted per call from the requested tool, operation, and billable inputs; the live HTTP 402 amount is authoritative. Assessment only: Insight never signs, broadcasts, or enforces an action.'
+      : tool?.description;
   const extension = declareDiscoveryExtension({
     toolName,
-    ...(tool?.description ? { description: tool.description } : {}),
+    ...(description ? { description } : {}),
     transport: 'streamable-http',
     inputSchema: tool?.inputSchema ?? MCP_DISCOVERY_FALLBACK_INPUT_SCHEMA,
   });
@@ -1081,16 +1079,18 @@ export function bazaarMcpDiscoveryExtensionFor(
 }
 
 function mcpRouteConfigFor(cfg: X402Config, amountAtomic: string, discoveryToolName?: string) {
-  const agentSwapGuard = discoveryToolName === AGENT_SWAP_GUARD_MCP_TOOL_NAME;
+  // Only the bare indexer shelf quote is a Bazaar product listing. If each
+  // tools/call quote included its toolName, Bazaar would create a separate
+  // product for every operation instead of the one unified MCP product.
+  const isProductShelf = discoveryToolName === MCP_INDEXER_QUOTE_TOOL;
   return {
-    description: agentSwapGuard
-      ? 'AI-agent Swap Guard (Base and BNB Smart Chain): a paid pre-signing decision for one reviewed direct swap. It returns ALLOW, CAUTION, or BLOCK and only returns unsigned calldata on ALLOW; it never signs, routes, relays, or broadcasts a trade.'
-      : 'MCP tools/call over JSON-RPC (streamable HTTP): pay-per-call access to the Insight oracle tool catalog for x402 agents without an API key. Price scales with the tool metering class (C1..C4).',
+    description:
+      'Pre-Trade Decision Intelligence over the unified MCP endpoint. Paid tools/call requests are priced dynamically by tool, operation, and billable inputs; the live HTTP 402 quote gives the exact amount. Assessment only: Insight never signs, broadcasts, or enforces an action.',
     mimeType: 'application/json',
     accepts: acceptsFor(cfg, amountAtomic),
-    ...BAZAAR_SERVICE_METADATA,
+    ...(isProductShelf ? BAZAAR_SERVICE_METADATA : {}),
     extensions: {
-      ...bazaarMcpDiscoveryExtensionFor(discoveryToolName ?? MCP_INDEXER_QUOTE_TOOL),
+      ...(isProductShelf ? bazaarMcpDiscoveryExtensionFor(MCP_INDEXER_QUOTE_TOOL) : {}),
       trust: TRUST_EXTENSION_INFO,
     },
     x402Version: 2,
@@ -1332,32 +1332,26 @@ export async function buildX402HttpServer(
     [X402_PRE_TRADE_ROUTE]: routeConfigFor(cfg),
     [X402_EXECUTION_PREFLIGHT_ROUTE]: routeConfigFor(
       cfg,
-      BAZAAR_PREFLIGHT_DISCOVERY_EXTENSION,
       'Execution preflight: a chain-neutral ALLOW/CAUTION/BLOCK data-sufficiency decision for one declared action. A complete BLOCK result is charged; settlement occurs only after a successful response.'
     ),
     [X402_BASE_LENDING_GUARD_ROUTE]: routeConfigFor(
       cfg,
-      BAZAAR_BASE_LENDING_GUARD_DISCOVERY_EXTENSION,
       'Base Lending Guard: a read-only, pre-signing decision for Aave V3, exact Morpho Blue markets, Compound V3 Base USDC Comet, or reviewed Moonwell Base markets. GET returns a preview; POST accepts one unsigned direct call and may return an Insight EIP-712 decision attestation. It never authorizes or broadcasts a transaction.'
     ),
     [X402_BASE_PERP_GUARD_ROUTE]: routeConfigFor(
       cfg,
-      BAZAAR_BASE_PERP_GUARD_DISCOVERY_EXTENSION,
       'Base Perp Guard: a read-only, pre-trade decision-input integrity gate for opening a Synthetix Perps V3 position on Base (reviewed BTC, ETH, SOL, XRP, DOGE, and PEPE markets, USDC margin). It separately evaluates the underlying and USDC margin oracle integrity and checks caller-declared post-action leverage against reviewed market caps. GET returns a preview; POST accepts one unsigned direct PerpsMarketProxy commitOrder call and may return an Insight EIP-712 decision attestation. It never signs, broadcasts, or authorizes an order.'
     ),
     [X402_HYPERLIQUID_PERP_GUARD_ROUTE]: routeConfigFor(
       cfg,
-      BAZAAR_HYPERLIQUID_PERP_GUARD_DISCOVERY_EXTENSION,
       'Hyperliquid Perp Guard: a read-only, pre-trade decision-input integrity gate for one declared Hyperliquid HyperCore order intent (asset index, size, leverage, price). GET evaluates underlying oracle integrity and the declared leverage against Hyperliquid margin requirements; POST binds the exact unsigned exchange envelope — including intent hash, asset index, size, price, and expiry — into an Insight EIP-712 decision attestation. It never signs, submits, or authorizes an order.'
     ),
     [X402_HYPEREVM_LENDING_GUARD_ROUTE]: routeConfigFor(
       cfg,
-      BAZAAR_HYPEREVM_LENDING_GUARD_DISCOVERY_EXTENSION,
       'HyperEVM Lending Guard: a read-only, pre-signing decision for direct HyperLend Core Pool supply/borrow calls on HyperEVM (chain 999). GET returns a preview; POST binds one unsigned direct call and may return an Insight EIP-712 decision attestation. It never authorizes or broadcasts a transaction.'
     ),
     [X402_MULTICHAIN_EVM_LENDING_GUARD_ROUTE]: routeConfigFor(
       cfg,
-      BAZAAR_MULTICHAIN_EVM_LENDING_GUARD_DISCOVERY_EXTENSION,
       'Multichain EVM Lending Guard: a read-only, pre-signing decision for direct Aave V3 calls on Polygon, Arbitrum or BNB Chain; Venus Core or Lista Moolah isolated-market calls on BNB Chain; Compound V3, Dolomite, Euler v2, and Fluid T1 collateral-only supply on Arbitrum; Euler v2 and Fluid T1 collateral-only supply on Base; and exact Morpho Blue markets on Polygon or Arbitrum. Dolomite is restricted to one sender-owned account and one deposit or borrow action; Fluid vaults must verify against the canonical factory. GET returns a preview; POST binds one unsigned direct call and may return an Insight EIP-712 decision attestation. It never authorizes or broadcasts a transaction.'
     ),
     [X402_SOLANA_LENDING_GUARD_ROUTE]: routeConfigWithoutDiscovery(
@@ -1366,7 +1360,6 @@ export async function buildX402HttpServer(
     ),
     [X402_SOLANA_PERP_GUARD_ROUTE]: routeConfigFor(
       cfg,
-      BAZAAR_SOLANA_PERP_GUARD_DISCOVERY_EXTENSION,
       'Solana Perp Guard: a read-only, pre-trade decision gate for opening a Drift Protocol v2 perpetual position on Solana mainnet (reviewed SOL, BTC, and ETH markets, USDC margin). GET evaluates underlying and USDC cross-oracle consensus integrity on canonical mainnet feeds, checks caller-declared post-action leverage against a reviewed static profile capped by the live Drift margin ratio, and attaches disclosed on-chain venue evidence (Drift mark price vs Pyth Lazer oracle deviation, funding rate, open interest, market status). POST binds one exact unsigned Drift order. It never signs, submits, or authorizes an order.'
     ),
     [X402_SOLANA_SWAP_GUARD_ROUTE]: routeConfigWithoutDiscovery(
@@ -1375,17 +1368,14 @@ export async function buildX402HttpServer(
     ),
     [X402_BNB_PERP_GUARD_ROUTE]: routeConfigFor(
       cfg,
-      BAZAAR_BNB_PERP_GUARD_DISCOVERY_EXTENSION,
       'BNB Perp Guard: a read-only, pre-trade decision gate for opening an Aster Perps USDT-margined perpetual position on BNB Smart Chain (reviewed BTC and ETH markets). GET separately evaluates the underlying and USDT margin cross-oracle consensus integrity on canonical mainnet feeds, binds the declared leverage to a reviewed static profile capped by the live Aster required-margin ratio, and attaches disclosed venue evidence (Aster mark/index divergence, funding rate, open interest, market status, consensus-vs-index deviation). POST binds one exact unsigned Aster order. It never signs, submits, or authorizes an order.'
     ),
     [X402_PREDICTION_GUARD_ROUTE]: routeConfigFor(
       cfg,
-      BAZAAR_PREDICTION_GUARD_DISCOVERY_EXTENSION,
       'Prediction Guard: a read-only screening gate for one reviewed Polymarket or Kalshi market entry. Polymarket assessments use a fresh CLOB top-of-book quote for the selected outcome and fail closed when the quote is unavailable or stale. Cross-oracle consensus is deliberately not applied to event markets; settlement evidence limits are disclosed. Kalshi settlement is official-API-declared and not independently recomputable. It never signs, submits, or authorizes an order.'
     ),
     [X402_TOKENIZED_STOCK_GUARD_ROUTE]: routeConfigFor(
       cfg,
-      BAZAAR_TOKENIZED_STOCK_GUARD_DISCOVERY_EXTENSION,
       'Tokenized Stock Guard: a read-only, pre-signing decision-input check for one Coinbase-tokenized stock (B20) on Base. GET applies the issuer NAV policy — 24h heartbeat, off-hours freeze, paused features, total-return multiplier, and caller-price deviation — and may return an Insight EIP-712 decision attestation. Market session comes from Insight local UTC session windows and the published 2026-2027 NYSE holiday and early-close calendar; this guard does not consume a signed Headless Oracle /v5/status?mic=XNYS receipt, and its calendar may misclassify future calendar changes, unscheduled halts, or session boundaries. It never signs, submits, or authorizes an order.'
     ),
     [X402_LOOPSCALE_VAULT_DEPOSIT_ROUTE]: routeConfigWithoutDiscovery(
@@ -1403,7 +1393,6 @@ export async function buildX402HttpServer(
     ),
     [X402_SWAP_INTENT_ROUTE]: routeConfigFor(
       cfg,
-      BAZAAR_SWAP_INTENT_DISCOVERY_EXTENSION,
       'Verified Swap Intent: two signed schema-v3 Pre-Trade gates for one same-chain swap, plus one Execution Receipt credit after x402 settlement. A BLOCK is a complete, charged decision.'
     ),
     [X402_POSITION_LIFECYCLE_ROUTE]: routeConfigWithoutDiscovery(

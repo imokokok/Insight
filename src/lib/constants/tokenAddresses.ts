@@ -23,6 +23,7 @@ export const CHAIN_ID = {
   POLYGON: 137,
   BSC: 56,
   BASE: 8453,
+  /** Legacy chain id retained for historical records only. */
   MONAD: 143,
   HYPEREVM: 999,
   AVALANCHE: 43114,

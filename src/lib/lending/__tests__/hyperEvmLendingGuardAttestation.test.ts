@@ -151,7 +151,7 @@ describe('HyperEVM Lending Guard attestation', () => {
     });
   });
   it('rejects a transaction whose chainId is not 999', () => {
-    const raw = { ...transaction(), chainId: 143 as never };
+    const raw = { ...transaction(), chainId: 1 as never };
     expect(() =>
       decodeHyperEvmLendingExactCall(raw, {
         protocolId: 'hyperlend-core-hyperevm',

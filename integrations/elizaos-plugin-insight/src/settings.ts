@@ -23,7 +23,6 @@ export const PAYABLE_NETWORKS = [
   'eip155:43114', // Avalanche C-Chain
   'eip155:1329', // Sei
   'eip155:196', // X Layer
-  'eip155:143', // Monad
   'eip155:56', // BNB Smart Chain (AEON mandate scheme)
 ] as const;
 
@@ -33,7 +32,6 @@ export const DEFAULT_PAYABLE_NETWORKS: readonly string[] = [
   'eip155:10',
   'eip155:42161',
   'eip155:137',
-  'eip155:143',
   'eip155:56',
 ];
 
@@ -56,7 +54,6 @@ export const CHAIN_IDS: Record<string, number> = {
   sei: 1329,
   'x-layer': 196,
   xlayer: 196,
-  monad: 143,
   bsc: 56,
   bnb: 56,
   'base-sepolia': 84532,

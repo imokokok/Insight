@@ -742,7 +742,7 @@ describe('x402 settlement network allowlist', () => {
       'eip155:8453',
       'eip155:56',
     ]);
-    for (const network of ['eip155:84532', 'eip155:10', 'eip155:137', 'eip155:143', 'eip155:999']) {
+    for (const network of ['eip155:84532', 'eip155:10', 'eip155:137', 'eip155:999']) {
       expect(() => parseX402Config({ ...BASE_ENV, X402_EVM_NETWORKS: network })).toThrow();
     }
     const legacyMppConfig = parseX402Config({

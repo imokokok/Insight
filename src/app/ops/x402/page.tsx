@@ -87,6 +87,7 @@ function explorerUrl(network: string | null, txHash: string): string | null {
   if (network === 'eip155:43114') return `https://snowtrace.io/tx/${txHash}`;
   if (network === 'eip155:1329') return `https://seitrace.com/tx/${txHash}`;
   if (network === 'eip155:196') return `https://www.oklink.com/x-layer/tx/${txHash}`;
+  // Keep historical transaction links readable after Monad settlement was retired.
   if (network === 'eip155:143') return `https://monadscan.com/tx/${txHash}`;
   if (network === 'eip155:56') return `https://bscscan.com/tx/${txHash}`;
   if (network === 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp') {
