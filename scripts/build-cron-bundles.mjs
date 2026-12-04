@@ -35,7 +35,6 @@ const entryPoints = {
   billing: 'scripts/billing.ts',
   'collect-market-reference': 'scripts/collect-market-reference.ts',
   'collect-manip-cost': 'scripts/collect-manip-cost.ts',
-  'collect-oracle-watch': 'scripts/collect-oracle-watch.ts',
   'collect-snapshot': 'scripts/collect-snapshot.ts',
   'collect-settlement-evidence': 'scripts/collect-settlement-evidence.ts',
   'project-turso-price': 'scripts/project-turso-price.ts',
