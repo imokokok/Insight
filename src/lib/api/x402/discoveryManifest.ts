@@ -125,10 +125,10 @@ function amountForPath(cfg: X402Config, path: string): string {
   return paidRestRouteAmountOverride(path) ?? cfg.amountAtomic;
 }
 
-function mayIssueHypercoreQuote(path: string, scope: X402PaymentScope): boolean {
-  // MCP uses its separate x402 bridge. Fixed-chain scopes intentionally clear
-  // HyperCore, and a multichain request obtains a payment realm from its input.
-  return path !== X402_MCP_ROUTE && scope.kind === 'configured';
+function mayIssueHypercoreQuote(path: string, scoped: X402Config): boolean {
+  // MCP uses its separate x402 bridge. Isolated native scopes clear HyperCore;
+  // chain-neutral and non-payment-chain assessments retain the configured rail.
+  return path !== X402_MCP_ROUTE && scoped.hypercore !== null;
 }
 
 const MULTICHAIN_SCOPES: ReadonlyArray<readonly [string, X402PaymentScope]> = [
@@ -185,12 +185,12 @@ export function buildX402DiscoveryManifest(cfg: X402Config): X402DiscoveryManife
     if (accepts.length === 0) continue;
     resources.push({ ...resource, accepts });
 
-    if (cfg.hypercore && mayIssueHypercoreQuote(path, scope)) {
+    if (mayIssueHypercoreQuote(path, scoped) && scoped.hypercore) {
       dynamicPaymentOptions.push({
         asset: 'USDC',
         method: resource.method,
-        network: cfg.hypercore.network,
-        payTo: cfg.hypercore.payTo,
+        network: scoped.hypercore.network,
+        payTo: scoped.hypercore.payTo,
         quoteRequired: true,
         resourceUrl: resource.url,
         scheme: 'exact',

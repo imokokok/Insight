@@ -19,15 +19,15 @@
       "accepts": [
         {
           "scheme": "exact",
-          "network": "eip155:999",
+          "network": "eip155:8453",
           "amount": "20000",
-          "asset": "0xb88339CB7199b77E23DB6E890353E22632Ba630f",
+          "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
           "assetSymbol": "USDC",
           "assetDecimals": 6,
           "payTo": "0x5FBbbCbF2Ade44F5c604E5E55f11945E1ADdD231",
           "maxTimeoutSeconds": 60,
           "extra": {
-            "name": "USDC",
+            "name": "USD Coin",
             "version": "2"
           }
         }
@@ -40,15 +40,15 @@
       "accepts": [
         {
           "scheme": "exact",
-          "network": "eip155:999",
+          "network": "eip155:8453",
           "amount": "20000",
-          "asset": "0xb88339CB7199b77E23DB6E890353E22632Ba630f",
+          "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
           "assetSymbol": "USDC",
           "assetDecimals": 6,
           "payTo": "0x5FBbbCbF2Ade44F5c604E5E55f11945E1ADdD231",
           "maxTimeoutSeconds": 60,
           "extra": {
-            "name": "USDC",
+            "name": "USD Coin",
             "version": "2"
           }
         }
@@ -61,15 +61,15 @@
       "accepts": [
         {
           "scheme": "exact",
-          "network": "eip155:999",
+          "network": "eip155:8453",
           "amount": "20000",
-          "asset": "0xb88339CB7199b77E23DB6E890353E22632Ba630f",
+          "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
           "assetSymbol": "USDC",
           "assetDecimals": 6,
           "payTo": "0x5FBbbCbF2Ade44F5c604E5E55f11945E1ADdD231",
           "maxTimeoutSeconds": 60,
           "extra": {
-            "name": "USDC",
+            "name": "USD Coin",
             "version": "2"
           }
         }
@@ -88,15 +88,15 @@
       "accepts": [
         {
           "scheme": "exact",
-          "network": "eip155:999",
+          "network": "eip155:8453",
           "amount": "40000",
-          "asset": "0xb88339CB7199b77E23DB6E890353E22632Ba630f",
+          "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
           "assetSymbol": "USDC",
           "assetDecimals": 6,
           "payTo": "0x5FBbbCbF2Ade44F5c604E5E55f11945E1ADdD231",
           "maxTimeoutSeconds": 60,
           "extra": {
-            "name": "USDC",
+            "name": "USD Coin",
             "version": "2"
           }
         }
@@ -109,15 +109,15 @@
       "accepts": [
         {
           "scheme": "exact",
-          "network": "eip155:999",
+          "network": "eip155:8453",
           "amount": "20000",
-          "asset": "0xb88339CB7199b77E23DB6E890353E22632Ba630f",
+          "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
           "assetSymbol": "USDC",
           "assetDecimals": 6,
           "payTo": "0x5FBbbCbF2Ade44F5c604E5E55f11945E1ADdD231",
           "maxTimeoutSeconds": 60,
           "extra": {
-            "name": "USDC",
+            "name": "USD Coin",
             "version": "2"
           }
         }
@@ -130,15 +130,15 @@
       "accepts": [
         {
           "scheme": "exact",
-          "network": "eip155:999",
+          "network": "eip155:8453",
           "amount": "20000",
-          "asset": "0xb88339CB7199b77E23DB6E890353E22632Ba630f",
+          "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
           "assetSymbol": "USDC",
           "assetDecimals": 6,
           "payTo": "0x5FBbbCbF2Ade44F5c604E5E55f11945E1ADdD231",
           "maxTimeoutSeconds": 60,
           "extra": {
-            "name": "USDC",
+            "name": "USD Coin",
             "version": "2"
           }
         }
@@ -151,15 +151,15 @@
       "accepts": [
         {
           "scheme": "exact",
-          "network": "eip155:999",
+          "network": "eip155:8453",
           "amount": "20000",
-          "asset": "0xb88339CB7199b77E23DB6E890353E22632Ba630f",
+          "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
           "assetSymbol": "USDC",
           "assetDecimals": 6,
           "payTo": "0x5FBbbCbF2Ade44F5c604E5E55f11945E1ADdD231",
           "maxTimeoutSeconds": 60,
           "extra": {
-            "name": "USDC",
+            "name": "USD Coin",
             "version": "2"
           }
         }
@@ -172,15 +172,15 @@
       "accepts": [
         {
           "scheme": "exact",
-          "network": "eip155:999",
+          "network": "eip155:8453",
           "amount": "20000",
-          "asset": "0xb88339CB7199b77E23DB6E890353E22632Ba630f",
+          "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
           "assetSymbol": "USDC",
           "assetDecimals": 6,
           "payTo": "0x5FBbbCbF2Ade44F5c604E5E55f11945E1ADdD231",
           "maxTimeoutSeconds": 60,
           "extra": {
-            "name": "USDC",
+            "name": "USD Coin",
             "version": "2"
           }
         }
@@ -226,15 +226,15 @@
       "accepts": [
         {
           "scheme": "exact",
-          "network": "eip155:999",
+          "network": "eip155:8453",
           "amount": "20000",
-          "asset": "0xb88339CB7199b77E23DB6E890353E22632Ba630f",
+          "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
           "assetSymbol": "USDC",
           "assetDecimals": 6,
           "payTo": "0x5FBbbCbF2Ade44F5c604E5E55f11945E1ADdD231",
           "maxTimeoutSeconds": 60,
           "extra": {
-            "name": "USDC",
+            "name": "USD Coin",
             "version": "2"
           }
         }
@@ -247,15 +247,15 @@
       "accepts": [
         {
           "scheme": "exact",
-          "network": "eip155:999",
+          "network": "eip155:8453",
           "amount": "20000",
-          "asset": "0xb88339CB7199b77E23DB6E890353E22632Ba630f",
+          "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
           "assetSymbol": "USDC",
           "assetDecimals": 6,
           "payTo": "0x5FBbbCbF2Ade44F5c604E5E55f11945E1ADdD231",
           "maxTimeoutSeconds": 60,
           "extra": {
-            "name": "USDC",
+            "name": "USD Coin",
             "version": "2"
           }
         }
@@ -268,15 +268,15 @@
       "accepts": [
         {
           "scheme": "exact",
-          "network": "eip155:999",
+          "network": "eip155:8453",
           "amount": "20000",
-          "asset": "0xb88339CB7199b77E23DB6E890353E22632Ba630f",
+          "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
           "assetSymbol": "USDC",
           "assetDecimals": 6,
           "payTo": "0x5FBbbCbF2Ade44F5c604E5E55f11945E1ADdD231",
           "maxTimeoutSeconds": 60,
           "extra": {
-            "name": "USDC",
+            "name": "USD Coin",
             "version": "2"
           }
         }
@@ -289,15 +289,15 @@
       "accepts": [
         {
           "scheme": "exact",
-          "network": "eip155:999",
+          "network": "eip155:8453",
           "amount": "20000",
-          "asset": "0xb88339CB7199b77E23DB6E890353E22632Ba630f",
+          "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
           "assetSymbol": "USDC",
           "assetDecimals": 6,
           "payTo": "0x5FBbbCbF2Ade44F5c604E5E55f11945E1ADdD231",
           "maxTimeoutSeconds": 60,
           "extra": {
-            "name": "USDC",
+            "name": "USD Coin",
             "version": "2"
           }
         }
@@ -310,15 +310,15 @@
       "accepts": [
         {
           "scheme": "exact",
-          "network": "eip155:999",
+          "network": "eip155:8453",
           "amount": "20000",
-          "asset": "0xb88339CB7199b77E23DB6E890353E22632Ba630f",
+          "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
           "assetSymbol": "USDC",
           "assetDecimals": 6,
           "payTo": "0x5FBbbCbF2Ade44F5c604E5E55f11945E1ADdD231",
           "maxTimeoutSeconds": 60,
           "extra": {
-            "name": "USDC",
+            "name": "USD Coin",
             "version": "2"
           }
         }
@@ -331,15 +331,15 @@
       "accepts": [
         {
           "scheme": "exact",
-          "network": "eip155:999",
+          "network": "eip155:8453",
           "amount": "20000",
-          "asset": "0xb88339CB7199b77E23DB6E890353E22632Ba630f",
+          "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
           "assetSymbol": "USDC",
           "assetDecimals": 6,
           "payTo": "0x5FBbbCbF2Ade44F5c604E5E55f11945E1ADdD231",
           "maxTimeoutSeconds": 60,
           "extra": {
-            "name": "USDC",
+            "name": "USD Coin",
             "version": "2"
           }
         }
@@ -352,15 +352,15 @@
       "accepts": [
         {
           "scheme": "exact",
-          "network": "eip155:999",
+          "network": "eip155:8453",
           "amount": "500000",
-          "asset": "0xb88339CB7199b77E23DB6E890353E22632Ba630f",
+          "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
           "assetSymbol": "USDC",
           "assetDecimals": 6,
           "payTo": "0x5FBbbCbF2Ade44F5c604E5E55f11945E1ADdD231",
           "maxTimeoutSeconds": 60,
           "extra": {
-            "name": "USDC",
+            "name": "USD Coin",
             "version": "2"
           }
         }
@@ -373,15 +373,15 @@
       "accepts": [
         {
           "scheme": "exact",
-          "network": "eip155:999",
+          "network": "eip155:8453",
           "amount": "20000",
-          "asset": "0xb88339CB7199b77E23DB6E890353E22632Ba630f",
+          "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
           "assetSymbol": "USDC",
           "assetDecimals": 6,
           "payTo": "0x5FBbbCbF2Ade44F5c604E5E55f11945E1ADdD231",
           "maxTimeoutSeconds": 60,
           "extra": {
-            "name": "USDC",
+            "name": "USD Coin",
             "version": "2"
           }
         }
@@ -394,15 +394,15 @@
       "accepts": [
         {
           "scheme": "exact",
-          "network": "eip155:999",
+          "network": "eip155:8453",
           "amount": "100000",
-          "asset": "0xb88339CB7199b77E23DB6E890353E22632Ba630f",
+          "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
           "assetSymbol": "USDC",
           "assetDecimals": 6,
           "payTo": "0x5FBbbCbF2Ade44F5c604E5E55f11945E1ADdD231",
           "maxTimeoutSeconds": 60,
           "extra": {
-            "name": "USDC",
+            "name": "USD Coin",
             "version": "2"
           }
         }

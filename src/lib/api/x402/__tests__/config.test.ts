@@ -1,7 +1,6 @@
 import {
   getX402Config,
   parseX402Config,
-  SOLANA_DEVNET_CAIP2,
   SOLANA_MAINNET_CAIP2,
   eip3009TokenNameForNetwork,
   facilitatorBearerTokenForNetwork,
@@ -16,7 +15,7 @@ import {
 const BASE_ENV = {
   X402_ENABLED: 'true',
   X402_PAY_TO: '0xAbC0000000000000000000000000000000000001',
-  X402_NETWORK: 'eip155:84532',
+  X402_NETWORK: 'eip155:8453',
   X402_PRICE_USD: '0.02',
 } as NodeJS.ProcessEnv;
 
@@ -37,19 +36,19 @@ describe('x402 config', () => {
   it('is enabled with the flag and a valid address', () => {
     const cfg = getX402Config(BASE_ENV);
     expect(cfg.enabled).toBe(true);
-    expect(cfg.network).toBe('eip155:84532');
+    expect(cfg.network).toBe('eip155:8453');
     expect(cfg.amountAtomic).toBe('20000');
     expect(cfg.facilitatorUrl).toBe('https://x402.org/facilitator');
   });
 
-  it('defaults to testnet config when network is unset', () => {
+  it('defaults to Base mainnet when network is unset', () => {
     const cfg = parseX402Config({ X402_ENABLED: 'true', X402_PAY_TO: '' });
-    expect(cfg.network).toBe('eip155:84532');
-    expect(usdcForNetwork(cfg.network)).toBe('0x036CbD53842c5426634e7929541eC2318f3dCF7e');
+    expect(cfg.network).toBe('eip155:8453');
+    expect(usdcForNetwork(cfg.network)).toBe('0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913');
   });
 
-  it('every supported network USDC address is a well-formed 20-byte address', () => {
-    for (const network of ['eip155:84532', 'eip155:8453', 'eip155:999'] as const) {
+  it('every EVM settlement rail has a well-formed USDC address', () => {
+    for (const network of ['eip155:1', 'eip155:8453', 'eip155:56'] as const) {
       expect(usdcForNetwork(network)).toMatch(/^0x[a-fA-F0-9]{40}$/);
     }
   });
@@ -69,34 +68,21 @@ describe('x402 config', () => {
     expect(usdcForNetwork('eip155:8453')).toBe('0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913');
   });
 
-  it('maps Monad mainnet to the Circle native USDC contract with its on-chain domain name', () => {
+  it('retains Monad token metadata without allowing x402 settlement there', () => {
     expect(usdcForNetwork('eip155:143')).toBe('0x754704Bc059F8C67012fEd69BC8A327a5aafb603');
     expect(tokenNameForNetwork('eip155:143')).toBe('USDC');
-  });
-
-  it('accepts eip155:143 in X402_EVM_NETWORKS', () => {
-    const cfg = parseX402Config({
-      ...BASE_ENV,
-      X402_EVM_NETWORKS: 'eip155:8453,eip155:143',
-    });
-    expect(cfg.evmNetworks).toEqual(['eip155:8453', 'eip155:143']);
-    expect(getX402PaymentOptions(cfg).map((option) => option.asset)).toEqual([
-      '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
-      '0x754704Bc059F8C67012fEd69BC8A327a5aafb603',
-    ]);
+    expect(() => parseX402Config({ ...BASE_ENV, X402_EVM_NETWORKS: 'eip155:143' })).toThrow();
   });
 
   it('uses an explicit EVM recipient per chain while retaining a default recipient', () => {
     const cfg = parseX402Config({
       ...BASE_ENV,
-      X402_EVM_NETWORKS: 'eip155:8453,eip155:42161',
-      X402_EVM_PAY_TOS: 'eip155:42161=0xdef0000000000000000000000000000000000002',
+      X402_EVM_NETWORKS: 'eip155:8453,eip155:56',
+      X402_EVM_PAY_TOS: 'eip155:56=0xdef0000000000000000000000000000000000002',
     });
 
     expect(payToForEvmNetwork(cfg, 'eip155:8453')).toBe(BASE_ENV.X402_PAY_TO);
-    expect(payToForEvmNetwork(cfg, 'eip155:42161')).toBe(
-      '0xdef0000000000000000000000000000000000002'
-    );
+    expect(payToForEvmNetwork(cfg, 'eip155:56')).toBe('0xdef0000000000000000000000000000000000002');
     expect(getX402PaymentOptions(cfg).map((option) => option.payTo)).toEqual([
       BASE_ENV.X402_PAY_TO,
       '0xdef0000000000000000000000000000000000002',
@@ -107,9 +93,9 @@ describe('x402 config', () => {
     const cfg = parseX402Config({
       ...BASE_ENV,
       X402_PAY_TO: '',
-      X402_EVM_NETWORKS: 'eip155:8453,eip155:42161',
+      X402_EVM_NETWORKS: 'eip155:1,eip155:56',
       X402_EVM_PAY_TOS:
-        'eip155:8453=0xabc0000000000000000000000000000000000001,eip155:42161=0xdef0000000000000000000000000000000000002',
+        'eip155:1=0xabc0000000000000000000000000000000000001,eip155:56=0xdef0000000000000000000000000000000000002',
     });
 
     expect(cfg.enabled).toBe(true);
@@ -135,7 +121,7 @@ describe('x402 config', () => {
       parseX402Config({
         ...BASE_ENV,
         X402_PAY_TO: '',
-        X402_EVM_NETWORKS: 'eip155:8453,eip155:42161',
+        X402_EVM_NETWORKS: 'eip155:8453,eip155:56',
         X402_EVM_PAY_TOS: 'eip155:8453=0xabc0000000000000000000000000000000000001',
       })
     ).toThrow(/no recipient/);
@@ -232,10 +218,10 @@ describe('x402 config', () => {
     it('parses network=url pairs', () => {
       const cfg = parseX402Config({
         ...BASE_ENV,
-        X402_FACILITATOR_URLS: 'eip155:143=https://x402-facilitator.molandak.org',
+        X402_FACILITATOR_URLS: 'eip155:56=https://facilitator.payai.network',
       });
       expect(cfg.facilitatorUrls).toEqual({
-        'eip155:143': 'https://x402-facilitator.molandak.org',
+        'eip155:56': 'https://facilitator.payai.network',
       });
     });
 
@@ -247,23 +233,21 @@ describe('x402 config', () => {
         X402_SOLANA_PAY_TO: 'seFkxFkXEY9JGEpCyPfCWTuPZG9WK6ucf95zvKCfsRX',
         X402_FACILITATOR_URLS: `${SOLANA_MAINNET_CAIP2}=https://solana.example.com`,
       });
-      expect(facilitatorUrlForNetwork(cfg, 'eip155:84532')).toBe('https://x402.org/facilitator');
+      expect(facilitatorUrlForNetwork(cfg, 'eip155:8453')).toBe('https://x402.org/facilitator');
       expect(facilitatorUrlForNetwork(cfg, SOLANA_MAINNET_CAIP2)).toBe(
         'https://facilitator.payai.network'
       );
     });
 
-    it('defaults Solana Devnet to PayAI instead of the public x402 facilitator', () => {
-      const cfg = parseX402Config({
-        ...BASE_ENV,
-        X402_SOLANA_ENABLED: 'true',
-        X402_SOLANA_NETWORK: SOLANA_DEVNET_CAIP2,
-        X402_SOLANA_PAY_TO: 'seFkxFkXEY9JGEpCyPfCWTuPZG9WK6ucf95zvKCfsRX',
-      });
-
-      expect(facilitatorUrlForNetwork(cfg, SOLANA_DEVNET_CAIP2)).toBe(
-        'https://facilitator.payai.network'
-      );
+    it('rejects Solana Devnet as a payment network', () => {
+      expect(() =>
+        parseX402Config({
+          ...BASE_ENV,
+          X402_SOLANA_ENABLED: 'true',
+          X402_SOLANA_NETWORK: 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1',
+          X402_SOLANA_PAY_TO: 'seFkxFkXEY9JGEpCyPfCWTuPZG9WK6ucf95zvKCfsRX',
+        })
+      ).toThrow();
     });
 
     it('allows an explicit dedicated Solana facilitator to override the PayAI default', () => {
@@ -308,7 +292,7 @@ describe('x402 config', () => {
       expect(() =>
         parseX402Config({
           ...env,
-          X402_FACILITATOR_URLS: 'eip155:143=http://x402-facilitator.molandak.org',
+          X402_FACILITATOR_URLS: 'eip155:56=http://facilitator.payai.network',
         })
       ).toThrow(/valid https URL/);
       expect(() =>
@@ -317,28 +301,27 @@ describe('x402 config', () => {
       expect(() =>
         parseX402Config({
           ...env,
-          X402_FACILITATOR_URLS:
-            'eip155:143=https://a.example.com,eip155:143=https://b.example.com',
+          X402_FACILITATOR_URLS: 'eip155:56=https://a.example.com,eip155:56=https://b.example.com',
         })
       ).toThrow(/duplicate/);
     });
   });
 
-  it('enables Solana Devnet x402 without requiring an EVM recipient', () => {
+  it('enables Solana mainnet x402 without requiring an EVM recipient', () => {
     const cfg = parseX402Config({
       ...BASE_ENV,
       X402_PAY_TO: '',
       X402_SOLANA_ENABLED: 'true',
-      X402_SOLANA_NETWORK: SOLANA_DEVNET_CAIP2,
+      X402_SOLANA_NETWORK: SOLANA_MAINNET_CAIP2,
       X402_SOLANA_PAY_TO: 'seFkxFkXEY9JGEpCyPfCWTuPZG9WK6ucf95zvKCfsRX',
     });
 
     expect(cfg.enabled).toBe(true);
     expect(cfg.evmEnabled).toBe(false);
     expect(cfg.solana).toEqual({
-      network: SOLANA_DEVNET_CAIP2,
+      network: SOLANA_MAINNET_CAIP2,
       payTo: 'seFkxFkXEY9JGEpCyPfCWTuPZG9WK6ucf95zvKCfsRX',
-      usdcMint: '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU',
+      usdcMint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
       amountAtomic: '20000',
       priceUsd: 0.02,
       rpcUrl: null,
@@ -351,7 +334,7 @@ describe('x402 config', () => {
       ...BASE_ENV,
       X402_EVM_ENABLED: 'false',
       X402_SOLANA_ENABLED: 'true',
-      X402_SOLANA_NETWORK: SOLANA_DEVNET_CAIP2,
+      X402_SOLANA_NETWORK: SOLANA_MAINNET_CAIP2,
       X402_SOLANA_PAY_TO: 'seFkxFkXEY9JGEpCyPfCWTuPZG9WK6ucf95zvKCfsRX',
       X402_SOLANA_RPC_URL: 'https://rpc.example.test/solana',
     });
@@ -375,7 +358,7 @@ describe('x402 config', () => {
       ...BASE_ENV,
       X402_EVM_ENABLED: 'false',
       X402_SOLANA_ENABLED: 'true',
-      X402_SOLANA_NETWORK: SOLANA_DEVNET_CAIP2,
+      X402_SOLANA_NETWORK: SOLANA_MAINNET_CAIP2,
       X402_SOLANA_PAY_TO: 'seFkxFkXEY9JGEpCyPfCWTuPZG9WK6ucf95zvKCfsRX',
     });
 
@@ -403,11 +386,11 @@ describe('x402 config', () => {
     expect(getX402PaymentOptions(cfg)).toEqual([
       {
         family: 'evm',
-        network: 'eip155:84532',
+        network: 'eip155:8453',
         payTo: '0xAbC0000000000000000000000000000000000001',
-        asset: '0x036CbD53842c5426634e7929541eC2318f3dCF7e',
+        asset: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
         amountAtomic: '20000',
-        tokenName: 'USDC',
+        tokenName: 'USD Coin',
       },
       {
         family: 'svm',
@@ -469,7 +452,7 @@ describe('x402 config', () => {
       expect(() =>
         parseX402Config({
           ...BASE_ENV,
-          X402_FACILITATOR_URLS: 'eip155:143=https://api.cdp.coinbase.com/platform/v2/x402',
+          X402_FACILITATOR_URLS: 'eip155:56=https://api.cdp.coinbase.com/platform/v2/x402',
         })
       ).toThrow(/CDP requires authenticated/);
     });
@@ -525,34 +508,34 @@ describe('per-network minimum quote', () => {
   it('applies no floor by default', () => {
     const cfg = parseX402Config({
       ...BASE_ENV,
-      X402_EVM_NETWORKS: 'eip155:8453,eip155:999',
+      X402_EVM_NETWORKS: 'eip155:8453,eip155:56',
     });
     expect(cfg.networkMinAmountAtomic).toBeUndefined();
     expect(getX402PaymentOptions(cfg).map((option) => option.network)).toEqual([
       'eip155:8453',
-      'eip155:999',
+      'eip155:56',
     ]);
   });
 
   it('omits a network whose quote is below its floor', () => {
     const cfg = parseX402Config({
       ...BASE_ENV,
-      X402_EVM_NETWORKS: 'eip155:8453,eip155:999',
-      X402_NETWORK_MIN_AMOUNT: 'eip155:999=100000',
+      X402_EVM_NETWORKS: 'eip155:8453,eip155:56',
+      X402_NETWORK_MIN_AMOUNT: 'eip155:56=100000',
     });
-    expect(cfg.networkMinAmountAtomic).toEqual({ 'eip155:999': '100000' });
+    expect(cfg.networkMinAmountAtomic).toEqual({ 'eip155:56': '100000' });
     expect(getX402PaymentOptions(cfg).map((option) => option.network)).toEqual(['eip155:8453']);
   });
 
   it('keeps a network whose quote meets the floor', () => {
     const cfg = parseX402Config({
       ...BASE_ENV,
-      X402_EVM_NETWORKS: 'eip155:8453,eip155:999',
+      X402_EVM_NETWORKS: 'eip155:8453,eip155:56',
       X402_NETWORK_MIN_AMOUNT: 'eip155:8453=20000',
     });
     expect(getX402PaymentOptions(cfg).map((option) => option.network)).toEqual([
       'eip155:8453',
-      'eip155:999',
+      'eip155:56',
     ]);
   });
 
@@ -574,7 +557,7 @@ describe('per-network minimum quote', () => {
     } as NodeJS.ProcessEnv;
     const floored = parseX402Config({
       ...solanaEnv,
-      X402_NETWORK_MIN_AMOUNT: `${SOLANA_DEVNET_CAIP2}=100000`,
+      X402_NETWORK_MIN_AMOUNT: `${SOLANA_MAINNET_CAIP2}=100000`,
     });
     expect(getX402PaymentOptions(floored).filter((option) => option.family === 'svm')).toHaveLength(
       0
@@ -582,56 +565,57 @@ describe('per-network minimum quote', () => {
 
     const under = parseX402Config({
       ...solanaEnv,
-      X402_NETWORK_MIN_AMOUNT: `${SOLANA_DEVNET_CAIP2}=900`,
+      X402_NETWORK_MIN_AMOUNT: `${SOLANA_MAINNET_CAIP2}=900`,
     });
     expect(getX402PaymentOptions(under, '4000').some((option) => option.family === 'svm')).toBe(
       true
     );
   });
 
-  it('applies the documented Base/HyperEVM/Solana floors (1800/1100/900) when enabled', () => {
+  it('applies configured Base, BNB, and Solana floors independently', () => {
     const cfg = parseX402Config({
       ...BASE_ENV,
-      X402_EVM_NETWORKS: 'eip155:8453,eip155:999',
+      X402_EVM_NETWORKS: 'eip155:8453,eip155:56',
       X402_SOLANA_ENABLED: 'true',
       X402_SOLANA_PAY_TO: 'seFkxFkXEY9JGEpCyPfCWTuPZG9WK6ucf95zvKCfsRX',
-      X402_NETWORK_MIN_AMOUNT: `eip155:8453=1800,eip155:999=1100,${SOLANA_DEVNET_CAIP2}=900`,
+      X402_NETWORK_MIN_AMOUNT: `eip155:8453=1800,eip155:56=5000,${SOLANA_MAINNET_CAIP2}=900`,
     });
-    // Each chain drops out exactly at its own threshold; Solana is filtered
-    // too, not silently skipped.
     expect(getX402PaymentOptions(cfg, '800')).toEqual([]);
     expect(getX402PaymentOptions(cfg, '1100').map((option) => option.network)).toEqual([
-      'eip155:999',
-      SOLANA_DEVNET_CAIP2,
+      SOLANA_MAINNET_CAIP2,
     ]);
     expect(getX402PaymentOptions(cfg, '1800').map((option) => option.network)).toEqual([
       'eip155:8453',
-      'eip155:999',
-      SOLANA_DEVNET_CAIP2,
+      SOLANA_MAINNET_CAIP2,
+    ]);
+    expect(getX402PaymentOptions(cfg, '5000').map((option) => option.network)).toEqual([
+      'eip155:8453',
+      'eip155:56',
+      SOLANA_MAINNET_CAIP2,
     ]);
   });
 
-  it('applies the built-in Base/HyperEVM/Solana floors without X402_NETWORK_MIN_AMOUNT', () => {
+  it('applies built-in Base, BNB, and Solana floors without X402_NETWORK_MIN_AMOUNT', () => {
     const cfg = parseX402Config({
       ...BASE_ENV,
-      X402_EVM_NETWORKS: 'eip155:8453,eip155:999',
+      X402_EVM_NETWORKS: 'eip155:8453,eip155:56',
       X402_SOLANA_ENABLED: 'true',
       X402_SOLANA_NETWORK: SOLANA_MAINNET_CAIP2,
       X402_SOLANA_PAY_TO: 'seFkxFkXEY9JGEpCyPfCWTuPZG9WK6ucf95zvKCfsRX',
     });
     expect(cfg.networkMinAmountAtomic).toBeUndefined();
-    // Base 1800 / HyperEVM 1100 / Solana mainnet 900 apply out of the box.
+    // Base 1800 / BNB 4861 / Solana mainnet 900 apply out of the box.
     expect(getX402PaymentOptions(cfg, '800')).toEqual([]);
     expect(getX402PaymentOptions(cfg, '900').map((option) => option.network)).toEqual([
       SOLANA_MAINNET_CAIP2,
     ]);
-    expect(getX402PaymentOptions(cfg, '1100').map((option) => option.network)).toEqual([
-      'eip155:999',
-      SOLANA_MAINNET_CAIP2,
-    ]);
     expect(getX402PaymentOptions(cfg, '1800').map((option) => option.network)).toEqual([
       'eip155:8453',
-      'eip155:999',
+      SOLANA_MAINNET_CAIP2,
+    ]);
+    expect(getX402PaymentOptions(cfg, '4861').map((option) => option.network)).toEqual([
+      'eip155:8453',
+      'eip155:56',
       SOLANA_MAINNET_CAIP2,
     ]);
   });
@@ -729,12 +713,17 @@ describe('per-network minimum quote', () => {
     try {
       const cfg = parseX402Config({
         ...BASE_ENV,
-        X402_NETWORK_MIN_AMOUNT: '{"eip155:999":"100000"}',
+        X402_NETWORK_MIN_AMOUNT: '{"eip155:56":"100000"}',
       });
-      expect(cfg.networkMinAmountAtomic).toEqual({ 'eip155:999': '100000' });
+      expect(cfg.networkMinAmountAtomic).toEqual({ 'eip155:56': '100000' });
 
-      const zero = parseX402Config({ ...BASE_ENV, X402_NETWORK_MIN_AMOUNT: 'eip155:999=0' });
+      const zero = parseX402Config({ ...BASE_ENV, X402_NETWORK_MIN_AMOUNT: 'eip155:56=0' });
+      const retired = parseX402Config({
+        ...BASE_ENV,
+        X402_NETWORK_MIN_AMOUNT: 'eip155:999=100000',
+      });
       expect(zero.networkMinAmountAtomic).toBeUndefined();
+      expect(retired.networkMinAmountAtomic).toBeUndefined();
       const unknown = parseX402Config({
         ...BASE_ENV,
         X402_NETWORK_MIN_AMOUNT: 'not-a-network=1000',
@@ -747,26 +736,30 @@ describe('per-network minimum quote', () => {
   });
 });
 
-describe('HyperEVM x402 configuration', () => {
-  it('maps the UVD-advertised USDC asset and accepts its dedicated facilitator', () => {
+describe('x402 settlement network allowlist', () => {
+  it('advertises only Ethereum, Base, and BNB as EVM payment rails', () => {
     const cfg = parseX402Config({
       ...BASE_ENV,
-      X402_EVM_NETWORKS: 'eip155:8453,eip155:999',
-      X402_FACILITATOR_URLS: 'eip155:999=https://facilitator.ultravioletadao.xyz',
+      X402_EVM_NETWORKS: 'eip155:1,eip155:8453,eip155:56',
     });
 
-    expect(usdcForNetwork('eip155:999')).toBe('0xb88339CB7199b77E23DB6E890353E22632Ba630f');
-    expect(tokenNameForNetwork('eip155:999')).toBe('USDC');
-    expect(facilitatorUrlForNetwork(cfg, 'eip155:999')).toBe(
-      'https://facilitator.ultravioletadao.xyz'
-    );
-    expect(
-      getX402PaymentOptions(cfg).find((option) => option.network === 'eip155:999')
-    ).toMatchObject({
-      amountAtomic: '20000',
-      asset: '0xb88339CB7199b77E23DB6E890353E22632Ba630f',
-      tokenName: 'USDC',
+    expect(getX402PaymentOptions(cfg).map((option) => option.network)).toEqual([
+      'eip155:1',
+      'eip155:8453',
+      'eip155:56',
+    ]);
+    for (const network of ['eip155:84532', 'eip155:10', 'eip155:137', 'eip155:143', 'eip155:999']) {
+      expect(() => parseX402Config({ ...BASE_ENV, X402_EVM_NETWORKS: network })).toThrow();
+    }
+    const legacyMppConfig = parseX402Config({
+      ...BASE_ENV,
+      X402_EVM_NETWORKS: 'eip155:8453',
+      X402_EVM_PAY_TOS: 'eip155:999=0xabc0000000000000000000000000000000000001',
+      X402_FACILITATOR_URLS: 'eip155:999=https://facilitator.example',
     });
+    expect(getX402PaymentOptions(legacyMppConfig).map((option) => option.network)).toEqual([
+      'eip155:8453',
+    ]);
   });
 });
 
@@ -797,5 +790,8 @@ describe('HyperCore native x402 configuration', () => {
     expect(() => parseX402Config({ ...HYPERCORE_ENV, X402_HYPERCORE_MERCHANT_SECRET: '' })).toThrow(
       /MERCHANT/
     );
+    expect(() =>
+      parseX402Config({ ...HYPERCORE_ENV, X402_HYPERCORE_NETWORK: 'hyperliquid:testnet' })
+    ).toThrow(/hyperliquid:mainnet/);
   });
 });

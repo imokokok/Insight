@@ -4,8 +4,7 @@
  * exact scheme while preserving x402's verify → business → settle lifecycle.
  */
 export const HYPERCORE_X402_MAINNET = 'hyperliquid:mainnet' as const;
-export const HYPERCORE_X402_TESTNET = 'hyperliquid:testnet' as const;
-export type HypercoreX402Network = typeof HYPERCORE_X402_MAINNET | typeof HYPERCORE_X402_TESTNET;
+export type HypercoreX402Network = typeof HYPERCORE_X402_MAINNET;
 
 export interface HypercoreX402Config {
   network: HypercoreX402Network;
@@ -82,8 +81,8 @@ function parseConfiguredUrl(raw: string): string {
 export function parseHypercoreX402Config(env: NodeJS.ProcessEnv): HypercoreX402Config | null {
   if (env.X402_HYPERCORE_ENABLED !== 'true') return null;
   const network = env.X402_HYPERCORE_NETWORK?.trim() || HYPERCORE_X402_MAINNET;
-  if (network !== HYPERCORE_X402_MAINNET && network !== HYPERCORE_X402_TESTNET) {
-    throw new Error('X402_HYPERCORE_NETWORK must be hyperliquid:mainnet or hyperliquid:testnet');
+  if (network !== HYPERCORE_X402_MAINNET) {
+    throw new Error('X402_HYPERCORE_NETWORK must be hyperliquid:mainnet');
   }
   const payTo = env.X402_HYPERCORE_PAY_TO?.trim() ?? '';
   const facilitatorUrl = env.X402_HYPERCORE_FACILITATOR_URL?.trim() ?? '';

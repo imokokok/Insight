@@ -6,6 +6,9 @@ import {
   facilitatorBearerTokenForNetwork,
   facilitatorUrlForNetwork,
   getX402PaymentOptions,
+  isX402EvmPaymentNetwork,
+  X402_EVM_NETWORK_IDS,
+  type X402EvmPaymentNetworkId,
   payToForEvmNetwork,
   type X402Config,
   type X402NetworkId,
@@ -32,12 +35,11 @@ import {
 } from './config';
 
 /**
- * The settlement realm promised by a capability. `configured` deliberately
- * retains the merchant-selected rails for chain-neutral capabilities; a
- * chain-bound capability must instead name its execution chain explicitly.
- * `multichain` is for chain-neutral capabilities that must quote every rail
- * the merchant configured (including Base and BNB, which may not be part of
- * the default `X402_EVM_NETWORKS` list).
+ * The settlement realm promised by a capability. Supported native rails stay
+ * chain-bound. When an assessment targets another product chain, its payment
+ * uses the merchant-configured supported rails. `multichain` quotes the
+ * merchant's configured rails plus Ethereum, Base, and BNB for chain-neutral
+ * capabilities.
  */
 export type X402PaymentScope =
   | { readonly kind: 'configured'; readonly label: string }
@@ -50,6 +52,7 @@ export type X402PaymentScope =
 export const X402_PAYMENT_SCOPE = {
   configured: { kind: 'configured', label: 'the merchant-configured x402 payment rail' },
   multichain: { kind: 'multichain', label: 'every configured x402 payment rail' },
+  ethereum: { kind: 'evm', network: 'eip155:1', label: 'Ethereum mainnet' },
   base: { kind: 'evm', network: `eip155:${CHAIN_ID.BASE}`, label: 'Base mainnet' },
   monad: { kind: 'evm', network: `eip155:${CHAIN_ID.MONAD}`, label: 'Monad mainnet' },
   polygon: { kind: 'evm', network: `eip155:${CHAIN_ID.POLYGON}`, label: 'Polygon PoS' },
@@ -66,7 +69,8 @@ export const X402_PAYMENT_SCOPE = {
  * `X402_EVM_PAY_TOS` or `X402_EVM_NETWORKS`). These are settlement rails, not
  * a price promise: each network's floor still decides whether a quote appears.
  */
-const X402_MULTICHAIN_UNIFIED_EVM_NETWORKS: readonly X402NetworkId[] = [
+const X402_MULTICHAIN_UNIFIED_EVM_NETWORKS: readonly X402EvmPaymentNetworkId[] = [
+  'eip155:1',
   `eip155:${CHAIN_ID.BASE}`,
   `eip155:${CHAIN_ID.BSC}`,
 ];
@@ -257,10 +261,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /** Convert a reviewed EVM execution chain into its x402 payment scope. */
 export function x402PaymentScopeForEvmChainId(chainId: unknown): X402PaymentScope | null {
   if (!Number.isSafeInteger(chainId) || typeof chainId !== 'number') return null;
+  const network = `eip155:${chainId}`;
   const scope = Object.values(X402_PAYMENT_SCOPE).find(
-    (candidate) => candidate.kind === 'evm' && candidate.network === `eip155:${chainId}`
+    (candidate) => candidate.kind === 'evm' && candidate.network === network
   );
-  return scope ?? null;
+  if (scope) return scope;
+  return (X402_EVM_NETWORK_IDS as readonly string[]).includes(network)
+    ? X402_PAYMENT_SCOPE.configured
+    : null;
 }
 
 function multichainGuardChainId(argumentsValue: unknown): unknown {
@@ -614,13 +622,10 @@ function evmEnabled(cfg: X402Config): boolean {
 }
 
 /**
- * Build an isolated x402 configuration that advertises exactly one native
- * payment realm. No scoped capability can accidentally inherit additional
- * EVM, Solana, or HyperCore options from the merchant-wide configuration.
- *
- * `null` is intentional: it means Insight has no matching rail configured
- * for this capability, so the caller must fail closed instead of quoting a
- * payment on a different chain.
+ * Build the x402 configuration for a capability's payment scope. A supported
+ * native rail is isolated; an assessment on another product chain retains the
+ * merchant's configured supported rails. `null` means the required native
+ * rail is not configured and the caller must fail closed.
  */
 export function x402ConfigForPaymentScope(
   cfg: X402Config,
@@ -628,18 +633,23 @@ export function x402ConfigForPaymentScope(
 ): X402Config | null {
   if (!cfg.enabled) return null;
   if (scope.kind === 'configured') return cfg;
+  if (scope.kind === 'evm' && !isX402EvmPaymentNetwork(scope.network)) {
+    // The assessed execution chain can differ from the settlement chain. Keep
+    // the capability payable, but use only merchant-configured allowed rails.
+    return cfg;
+  }
 
   if (scope.kind === 'multichain') {
     // Advertise every rail the merchant configured, not just the default
-    // X402_EVM_NETWORKS list. Base/BNB may be configured only through the
-    // global X402_PAY_TO fallback, so they are unioned explicitly; per-network
-    // floors are still applied by getX402PaymentOptions.
+    // X402_EVM_NETWORKS list. Ethereum/Base/BNB may be configured only through
+    // the global X402_PAY_TO fallback, so they are unioned explicitly;
+    // per-network floors are still applied by getX402PaymentOptions.
     const networks = evmEnabled(cfg)
       ? Array.from(
-          new Set<X402NetworkId>([
-            ...((cfg.evmNetworks ?? []) as X402NetworkId[]),
+          new Set<X402EvmPaymentNetworkId>([
+            ...(cfg.evmNetworks ?? []),
             ...X402_MULTICHAIN_UNIFIED_EVM_NETWORKS,
-            ...(Object.keys(cfg.evmPayTos ?? {}) as X402NetworkId[]),
+            ...Object.keys(cfg.evmPayTos ?? {}).filter(isX402EvmPaymentNetwork),
           ])
         ).filter((network) => payToForEvmNetwork(cfg, network) !== '')
       : [];
@@ -681,25 +691,26 @@ export function x402ConfigForPaymentScope(
     };
   }
 
+  if (scope.kind !== 'evm') return null;
+  if (!isX402EvmPaymentNetwork(scope.network)) return cfg;
   if (!evmEnabled(cfg)) return null;
-  const payTo = payToForEvmNetwork(cfg, scope.network);
+  const network = scope.network;
+  const payTo = payToForEvmNetwork(cfg, network);
   if (payTo === '') return null;
 
-  const facilitatorUrl = facilitatorUrlForNetwork(cfg, scope.network);
-  const facilitatorBearerToken = facilitatorBearerTokenForNetwork(cfg, scope.network);
+  const facilitatorUrl = facilitatorUrlForNetwork(cfg, network);
+  const facilitatorBearerToken = facilitatorBearerTokenForNetwork(cfg, network);
   return {
     ...cfg,
     evmEnabled: true,
-    network: scope.network,
-    evmNetworks: [scope.network],
+    network,
+    evmNetworks: [network],
     payTo,
-    evmPayTos: { [scope.network]: payTo },
+    evmPayTos: { [network]: payTo },
     facilitatorUrl,
-    facilitatorUrls: { [scope.network]: facilitatorUrl },
+    facilitatorUrls: { [network]: facilitatorUrl },
     facilitatorBearerToken,
-    facilitatorBearerTokens: facilitatorBearerToken
-      ? { [scope.network]: facilitatorBearerToken }
-      : {},
+    facilitatorBearerTokens: facilitatorBearerToken ? { [network]: facilitatorBearerToken } : {},
     solana: null,
     hypercore: null,
   };

@@ -494,19 +494,20 @@ export default function X402QuickstartPage() {
           </div>
           <p className="mt-4 max-w-3xl text-sm leading-relaxed text-slate-500">
             Configure comma-separated CAIP-2 ids in{' '}
-            <code className="font-mono">X402_EVM_NETWORKS</code> to advertise multiple EVM chains.
-            The registry includes Ethereum, OP Mainnet, Arbitrum, Polygon, Avalanche, Sei, X Layer,
-            Monad, HyperEVM, BNB Chain, Base, and Base Sepolia. If the variable is unset, x402 uses
-            only <code className="font-mono">X402_NETWORK</code>; that setting remains MPP&apos;s
-            single EVM network. Use <code className="font-mono">X402_PAY_TO</code> for a shared
-            recipient or <code className="font-mono">X402_EVM_PAY_TOS</code> for explicit{' '}
+            <code className="font-mono">X402_EVM_NETWORKS</code> to select the supported EVM
+            settlement rails: Ethereum mainnet, Base, and BNB Smart Chain. Solana and Hyperliquid
+            HyperCore are separate mainnet-only opt-ins. If this variable is unset, x402 uses{' '}
+            <code className="font-mono">X402_NETWORK</code> only when it names an allowed EVM
+            settlement rail; otherwise it defaults to Base. That setting remains MPP&apos;s single
+            EVM network. Assessment endpoints may evaluate other supported product chains while
+            accepting payment on the merchant&apos;s configured x402 rails. Use{' '}
+            <code className="font-mono">X402_PAY_TO</code> for a shared recipient or{' '}
+            <code className="font-mono">X402_EVM_PAY_TOS</code> for explicit{' '}
             <code className="font-mono">network=recipient</code> treasury isolation. Use{' '}
             <code className="font-mono">X402_FACILITATOR_URLS</code> for per-network{' '}
             <code className="font-mono">network=https://facilitator</code> routing. Only list
             networks advertised by that facilitator&apos;s{' '}
-            <code className="font-mono">/supported</code> endpoint. HyperEVM uses{' '}
-            <code className="font-mono">eip155:999</code> with UVD&apos;s
-            <code className="font-mono">https://facilitator.ultravioletadao.xyz</code> override.
+            <code className="font-mono">/supported</code> endpoint.
           </p>
         </div>
       </section>
@@ -569,13 +570,11 @@ export default function X402QuickstartPage() {
             <code className="font-mono">X402_SOLANA_NETWORK</code>, and{' '}
             <code className="font-mono">X402_SOLANA_PAY_TO</code>. To route Solana through a
             different facilitator than EVM, add its CAIP-2 id to{' '}
-            <code className="font-mono">X402_FACILITATOR_URLS</code>. Devnet uses{' '}
-            <code className="font-mono">solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1</code>; mainnet uses{' '}
-            <code className="font-mono">solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp</code> and is
-            opt-in. Create the recipient USDC associated token account and confirm facilitator
-            support before enabling it. Set{' '}
-            <code className="font-mono">X402_EVM_ENABLED=false</code> when enabling Solana without
-            activating an EVM recipient.
+            <code className="font-mono">X402_FACILITATOR_URLS</code>. Solana x402 is mainnet-only (
+            <code className="font-mono">solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp</code>) and opt-in.
+            Create the recipient USDC associated token account and confirm facilitator support
+            before enabling it. Set <code className="font-mono">X402_EVM_ENABLED=false</code> when
+            enabling Solana without activating an EVM recipient.
           </p>
         </div>
       </section>

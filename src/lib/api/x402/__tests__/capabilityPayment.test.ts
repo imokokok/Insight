@@ -15,11 +15,11 @@ const CATALOG_ALL_TOOL_NAMES: string[] = catalog.map((tool) => tool.name);
 
 const EVM_ENV = {
   X402_ENABLED: 'true',
-  X402_NETWORK: 'eip155:999',
-  X402_EVM_NETWORKS: 'eip155:999',
+  X402_NETWORK: 'eip155:8453',
+  X402_EVM_NETWORKS: 'eip155:1,eip155:8453,eip155:56',
   X402_PAY_TO: '0xAbC0000000000000000000000000000000000001',
   X402_FACILITATOR_URL: 'https://facilitator.example',
-  X402_FACILITATOR_URLS: 'eip155:999=https://hyper.example',
+  X402_FACILITATOR_URLS: 'eip155:56=https://bnb.example',
 } as NodeJS.ProcessEnv;
 
 function paymentNetworks(scope: (typeof X402_PAYMENT_SCOPE)[keyof typeof X402_PAYMENT_SCOPE]) {
@@ -29,14 +29,15 @@ function paymentNetworks(scope: (typeof X402_PAYMENT_SCOPE)[keyof typeof X402_PA
 
 describe('x402 capability payment bindings', () => {
   it.each([
+    [X402_PAYMENT_SCOPE.ethereum, ['eip155:1']],
     [X402_PAYMENT_SCOPE.base, ['eip155:8453']],
-    [X402_PAYMENT_SCOPE.monad, ['eip155:143']],
-    [X402_PAYMENT_SCOPE.polygon, ['eip155:137']],
-    [X402_PAYMENT_SCOPE.arbitrum, ['eip155:42161']],
     [X402_PAYMENT_SCOPE.bnb, ['eip155:56']],
-    [X402_PAYMENT_SCOPE.hyperevm, ['eip155:999']],
+    [X402_PAYMENT_SCOPE.monad, ['eip155:1', 'eip155:8453', 'eip155:56']],
+    [X402_PAYMENT_SCOPE.polygon, ['eip155:1', 'eip155:8453', 'eip155:56']],
+    [X402_PAYMENT_SCOPE.arbitrum, ['eip155:1', 'eip155:8453', 'eip155:56']],
+    [X402_PAYMENT_SCOPE.hyperevm, ['eip155:1', 'eip155:8453', 'eip155:56']],
   ] as const)(
-    'isolates %s.label from a globally HyperEVM-configured merchant',
+    'uses a native rail when available and configured rails for %s.label',
     (scope, networks) => {
       expect(paymentNetworks(scope)).toEqual(networks);
     }
@@ -84,8 +85,20 @@ describe('x402 capability payment bindings', () => {
       }
       expect(scoped).not.toBeNull();
       const options = getX402PaymentOptions(scoped!);
-      expect(options).toHaveLength(1);
-      if (scope.kind === 'evm') expect(options[0]?.network).toBe(scope.network);
+      if (
+        scope.kind === 'evm' &&
+        ['eip155:1', 'eip155:8453', 'eip155:56'].includes(scope.network)
+      ) {
+        expect(options).toHaveLength(1);
+        expect(options[0]?.network).toBe(scope.network);
+      } else if (scope.kind === 'evm') {
+        expect(options.map((option) => option.network)).toEqual([
+          'eip155:1',
+          'eip155:8453',
+          'eip155:56',
+          'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
+        ]);
+      }
       if (scope.kind === 'solana') expect(options[0]?.network).toMatch(/^solana:/);
       expect(capability).toBeTruthy();
     }
@@ -120,12 +133,12 @@ describe('x402 capability payment bindings', () => {
 
     // C1/C2 stay below the BNB floor (4861), so BNB is omitted, not discounted.
     expect(networksAt('2000')).toEqual([
-      'eip155:999',
+      'eip155:1',
       'eip155:8453',
       'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
     ]);
     expect(networksAt('4000')).toEqual([
-      'eip155:999',
+      'eip155:1',
       'eip155:8453',
       'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
     ]);

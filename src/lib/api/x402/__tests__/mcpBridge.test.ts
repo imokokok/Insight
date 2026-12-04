@@ -74,7 +74,7 @@ const mockedRecord = recordX402Settlement as jest.MockedFunction<typeof recordX4
 
 const cfg = {
   enabled: true,
-  network: 'eip155:84532',
+  network: 'eip155:8453',
   payTo: '0xAbC0000000000000000000000000000000000001',
 } as unknown as X402Config;
 
@@ -108,8 +108,8 @@ describe('handleMcpPaidToolCall settlement gating', () => {
       type: 'payment-verified',
       paymentPayload: { x402Version: 2 },
       paymentRequirements: {
-        network: 'eip155:84532',
-        asset: '0x036CbD53842c5426634e7929541eC2318f3dCF7e',
+        network: 'eip155:8453',
+        asset: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
         amount: '2000',
       },
     });
@@ -188,17 +188,17 @@ describe('handleMcpPaidToolCall settlement gating', () => {
     expect(res.headers.get('PAYMENT-REQUIRED')).toBeTruthy();
   });
 
-  it('reports floor_excluded for a HyperEVM call below the network floor', async () => {
+  it('uses configured supported rail floors for a HyperEVM assessment', async () => {
     const flooredCfg = {
       ...cfg,
       enabled: true,
       evmEnabled: true,
-      network: 'eip155:999',
-      evmNetworks: ['eip155:999'],
+      network: 'eip155:8453',
+      evmNetworks: ['eip155:8453'],
       amountAtomic: '2000',
       payTo: '0xAbC0000000000000000000000000000000000001',
-      facilitatorUrl: 'https://hyperevm.example',
-      networkMinAmountAtomic: { 'eip155:999': '50000' },
+      facilitatorUrl: 'https://base.example',
+      networkMinAmountAtomic: { 'eip155:8453': '50000' },
     } as X402Config;
 
     const res = await handleMcpPaidToolCall({
@@ -320,10 +320,10 @@ describe('handleMcpPaidToolCall settlement gating', () => {
       ...cfg,
       enabled: true,
       evmEnabled: true,
-      evmNetworks: ['eip155:999'],
+      evmNetworks: ['eip155:8453'],
       payTo: '0xAbC0000000000000000000000000000000000001',
       facilitatorUrl: 'https://base.example',
-      facilitatorUrls: { 'eip155:999': 'https://hyper.example' },
+      facilitatorUrls: {},
     } as X402Config;
 
     await handleMcpPaidToolCall({
@@ -380,10 +380,10 @@ describe('handleMcpPaidToolCall settlement gating', () => {
       ...cfg,
       enabled: true,
       evmEnabled: true,
-      evmNetworks: ['eip155:999'],
+      evmNetworks: ['eip155:8453'],
       payTo: '0xAbC0000000000000000000000000000000000001',
       facilitatorUrl: 'https://merchant.example',
-      facilitatorUrls: { 'eip155:999': 'https://hyper.example' },
+      facilitatorUrls: {},
     } as X402Config;
     const request = new Request('http://x/api/mcp', {
       method: 'POST',
@@ -407,7 +407,7 @@ describe('handleMcpPaidToolCall settlement gating', () => {
     });
 
     expect(mockedServerFactory).toHaveBeenCalledWith(
-      expect.objectContaining({ network: 'eip155:42161', evmNetworks: ['eip155:42161'] }),
+      expect.objectContaining({ network: 'eip155:8453', evmNetworks: ['eip155:8453'] }),
       '20000',
       'multichain_evm_lending_guard'
     );
@@ -681,7 +681,11 @@ describe('unsigned MCP 402 onboarding hints', () => {
     expect(toolName).toBe('check_trade_safety');
     // The bare GET carries no arguments, so the quote must not be narrowed to
     // the argv-derived single-chain scope of `check_trade_safety`.
-    expect(quoteConfig.evmNetworks?.slice().sort()).toEqual(['eip155:56', 'eip155:8453']);
+    expect(quoteConfig.evmNetworks?.slice().sort()).toEqual([
+      'eip155:1',
+      'eip155:56',
+      'eip155:8453',
+    ]);
     expect(quoteConfig.solana).toBeUndefined();
   });
 

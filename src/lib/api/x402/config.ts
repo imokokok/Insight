@@ -21,9 +21,10 @@ export { isCdpFacilitatorUrl, isDaydreamsFacilitatorUrl } from './facilitators';
  * - The master switch (`X402_ENABLED`) must be exactly "true". EVM payment is
  *   enabled with a valid default `X402_PAY_TO` or explicit
  *   `X402_EVM_PAY_TOS` entries, unless `X402_EVM_ENABLED` is exactly "false".
- *   `X402_EVM_NETWORKS` selects advertised EVM networks and defaults to
- *   `X402_NETWORK`. Solana is an independent opt-in that also requires
- *   `X402_SOLANA_PAY_TO`.
+ *   `X402_EVM_NETWORKS` selects from the Ethereum, Base, and BNB x402
+ *   settlement rails. If unset, it uses `X402_NETWORK` only when that value
+ *   is an allowed settlement rail; otherwise it defaults to Base. Solana is
+ *   an independent mainnet-only opt-in that also requires `X402_SOLANA_PAY_TO`.
  * - The receiving address lives in server-side env only. It is NEVER read from
  *   request parameters, so a caller cannot redirect a 402 quote to another
  *   wallet.
@@ -32,7 +33,7 @@ export { isCdpFacilitatorUrl, isDaydreamsFacilitatorUrl } from './facilitators';
  *   deterministic integer amount.
  */
 
-/** EVM networks with a USDC-class settlement asset reachable by a registered facilitator. */
+/** EVM chain metadata shared by product scopes and MPP; x402 rails are allowlisted separately. */
 export const X402_EVM_NETWORK_IDS = [
   'eip155:84532', // Base Sepolia
   'eip155:8453', // Base
@@ -50,7 +51,16 @@ export const X402_EVM_NETWORK_IDS = [
 
 export type X402NetworkId = (typeof X402_EVM_NETWORK_IDS)[number];
 
-/** Native USDC contract and EIP-712 domain name for each supported EVM network. */
+/** EVM networks accepted for x402 settlement. */
+export const X402_EVM_PAYMENT_NETWORK_IDS = ['eip155:1', 'eip155:8453', 'eip155:56'] as const;
+export type X402EvmPaymentNetworkId = (typeof X402_EVM_PAYMENT_NETWORK_IDS)[number];
+const X402_DEFAULT_EVM_PAYMENT_NETWORK: X402EvmPaymentNetworkId = 'eip155:8453';
+
+export function isX402EvmPaymentNetwork(network: string): network is X402EvmPaymentNetworkId {
+  return (X402_EVM_PAYMENT_NETWORK_IDS as readonly string[]).includes(network);
+}
+
+/** Native USDC contract and EIP-712 domain metadata for EVM and MPP clients. */
 const SUPPORTED_NETWORKS: Record<
   X402NetworkId,
   {
@@ -166,21 +176,18 @@ const SUPPORTED_NETWORKS: Record<
 };
 
 export const SOLANA_MAINNET_CAIP2 = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp' as const;
-export const SOLANA_DEVNET_CAIP2 = 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1' as const;
 
-export type X402SolanaNetworkId = typeof SOLANA_MAINNET_CAIP2 | typeof SOLANA_DEVNET_CAIP2;
+export type X402SolanaNetworkId = typeof SOLANA_MAINNET_CAIP2;
 
-/** Any network that can appear in an x402 `accepts[]` payment option. */
-export type X402PaymentNetworkId = X402NetworkId | X402SolanaNetworkId;
+/** Current networks that can appear in an x402 `accepts[]` payment option. */
+export type X402PaymentNetworkId = X402EvmPaymentNetworkId | X402SolanaNetworkId;
+/** EVM/MPP configuration networks plus the supported Solana mainnet rail. */
+export type X402ConfiguredNetworkId = X402NetworkId | X402SolanaNetworkId;
 
 const SOLANA_NETWORKS = {
   [SOLANA_MAINNET_CAIP2]: {
     /** Canonical mainnet USDC mint. */
     usdc: SOLANA_USDC_MINT,
-  },
-  [SOLANA_DEVNET_CAIP2]: {
-    /** Circle USDC devnet mint. */
-    usdc: '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU',
   },
 } as const;
 
@@ -211,7 +218,7 @@ export interface X402SolanaConfig {
 
 export interface X402PaymentOption {
   family: 'evm' | 'svm';
-  network: X402NetworkId | X402SolanaNetworkId;
+  network: X402PaymentNetworkId;
   payTo: string;
   asset: string;
   amountAtomic: string;
@@ -221,8 +228,10 @@ export interface X402PaymentOption {
 }
 
 const NetworkSchema = z.enum(X402_EVM_NETWORK_IDS);
-const SolanaNetworkSchema = z.enum([SOLANA_DEVNET_CAIP2, SOLANA_MAINNET_CAIP2]);
-const PaymentNetworkSchema = z.union([NetworkSchema, SolanaNetworkSchema]);
+const EvmPaymentNetworkSchema = z.enum(X402_EVM_PAYMENT_NETWORK_IDS);
+const SolanaNetworkSchema = z.literal(SOLANA_MAINNET_CAIP2);
+const PaymentNetworkSchema = z.union([EvmPaymentNetworkSchema, SolanaNetworkSchema]);
+const ConfiguredNetworkSchema = z.union([NetworkSchema, SolanaNetworkSchema]);
 
 const USDC_DECIMALS = 6;
 
@@ -266,17 +275,17 @@ const SolanaPayToSchema = z
 export interface X402Config {
   /** True when the master switch is on and at least one network is configured. */
   enabled: boolean;
-  /** EVM remains the MPP rail and the legacy/default x402 payment option. */
+  /** MPP's EVM rail; x402 uses it only when it is on the payment allowlist. */
   evmEnabled?: boolean;
   network: X402NetworkId;
-  /** EVM networks advertised by x402; MPP continues to use `network`. */
-  evmNetworks?: X402NetworkId[];
+  /** EVM networks advertised by x402; always restricted to the payment allowlist. */
+  evmNetworks?: X402EvmPaymentNetworkId[];
   /** Default EVM recipient, retained for backwards-compatible single-wallet deployments. */
   payTo: string;
   /**
-   * Optional EVM-recipient overrides parsed from `X402_EVM_PAY_TOS`.
-   * Entries take precedence over `payTo`, allowing per-chain treasury and
-   * incident isolation without changing the public payment protocol.
+   * Optional EVM-recipient overrides parsed from `X402_EVM_PAY_TOS`. MPP may
+   * use any configured EVM metadata network; x402 only reads overrides for
+   * allowlisted settlement rails.
    */
   evmPayTos?: Partial<Record<X402NetworkId, string>>;
   /** USDC atomic units (6 decimals) charged per successful check. */
@@ -294,14 +303,13 @@ export interface X402Config {
   /**
    * Per-network facilitator overrides parsed from X402_FACILITATOR_URLS
    * (comma-separated "network=url" pairs, e.g.
-   * "eip155:143=https://x402-facilitator.molandak.org"). Networks not listed
-   * fall back to `facilitatorUrl`. Needed when the primary facilitator (e.g.
-   * CDP) does not support every advertised network (e.g. Monad mainnet is
-   * served by the Monad x402 facilitator instead). Solana mainnet is handled
-   * separately so an inherited generic mapping cannot silently route it away
-   * from its PayAI default.
+   * "eip155:56=https://facilitator.payai.network"). Networks not listed fall
+   * back to `facilitatorUrl`. Needed when the primary facilitator does not
+   * support every advertised rail (BNB uses PayAI's Permit2 flow). Solana
+   * mainnet is handled separately so an inherited generic mapping cannot
+   * silently route it away from its PayAI default.
    */
-  facilitatorUrls: Partial<Record<X402PaymentNetworkId, string>>;
+  facilitatorUrls: Partial<Record<X402ConfiguredNetworkId, string>>;
   /** Facilitator HTTP timeout (verify + settle), bounded well below 90s default. */
   facilitatorTimeoutMs: number;
   /** Payment authorization validity window advertised in 402 requirements. */
@@ -315,7 +323,7 @@ export interface X402Config {
   /** Optional static Bearer credential for the default facilitator URL. */
   facilitatorBearerToken?: string | null;
   /** Optional static Bearer credential overrides keyed by payment network. */
-  facilitatorBearerTokens?: Partial<Record<X402PaymentNetworkId, string>>;
+  facilitatorBearerTokens?: Partial<Record<X402ConfiguredNetworkId, string>>;
   /** Optional, independently opted-in Solana x402 option. */
   solana?: X402SolanaConfig | null;
   /** Native HyperCore Core-USDC beta, isolated from ordinary EVM exact rails. */
@@ -356,10 +364,10 @@ function parseEvmPayTos(raw: string | undefined): Partial<Record<X402NetworkId, 
 
 function parseFacilitatorUrls(
   raw: string | undefined
-): Partial<Record<X402PaymentNetworkId, string>> {
+): Partial<Record<X402ConfiguredNetworkId, string>> {
   if (raw === undefined || raw.trim() === '') return {};
 
-  const urls: Partial<Record<X402PaymentNetworkId, string>> = {};
+  const urls: Partial<Record<X402ConfiguredNetworkId, string>> = {};
   for (const pair of raw.split(',')) {
     const trimmed = pair.trim();
     if (trimmed === '') {
@@ -371,7 +379,7 @@ function parseFacilitatorUrls(
         'X402_FACILITATOR_URLS entries must be "network=url" pairs separated by commas'
       );
     }
-    const network = PaymentNetworkSchema.parse(trimmed.slice(0, eq).trim());
+    const network = ConfiguredNetworkSchema.parse(trimmed.slice(0, eq).trim());
     const url = trimmed.slice(eq + 1).trim();
     try {
       const parsed = new URL(url);
@@ -425,10 +433,10 @@ function parseBearerToken(raw: string | undefined, name: string): string | null 
  */
 function parseFacilitatorBearerTokens(
   raw: string | undefined
-): Partial<Record<X402PaymentNetworkId, string>> {
+): Partial<Record<X402ConfiguredNetworkId, string>> {
   if (raw === undefined || raw.trim() === '') return {};
 
-  const tokens: Partial<Record<X402PaymentNetworkId, string>> = {};
+  const tokens: Partial<Record<X402ConfiguredNetworkId, string>> = {};
   for (const pair of raw.split(',')) {
     const trimmed = pair.trim();
     if (trimmed === '') {
@@ -440,7 +448,7 @@ function parseFacilitatorBearerTokens(
         'X402_FACILITATOR_BEARER_TOKENS entries must be "network=token" pairs separated by commas'
       );
     }
-    const network = PaymentNetworkSchema.parse(trimmed.slice(0, eq).trim());
+    const network = ConfiguredNetworkSchema.parse(trimmed.slice(0, eq).trim());
     const token = parseBearerToken(
       trimmed.slice(eq + 1),
       `X402_FACILITATOR_BEARER_TOKENS entry for ${network}`
@@ -514,15 +522,22 @@ function parseNetworkMinAmounts(
   return Object.keys(result).length === 0 ? undefined : result;
 }
 
-function parseEvmNetworks(raw: string | undefined, defaultNetwork: X402NetworkId): X402NetworkId[] {
-  if (raw === undefined || raw.trim() === '') return [defaultNetwork];
+function parseEvmNetworks(
+  raw: string | undefined,
+  defaultNetwork: X402NetworkId
+): X402EvmPaymentNetworkId[] {
+  if (raw === undefined || raw.trim() === '') {
+    return [
+      isX402EvmPaymentNetwork(defaultNetwork) ? defaultNetwork : X402_DEFAULT_EVM_PAYMENT_NETWORK,
+    ];
+  }
 
   const values = raw.split(',').map((value) => value.trim());
   if (values.some((value) => value === '')) {
     throw new Error('X402_EVM_NETWORKS must be a comma-separated list without empty entries');
   }
 
-  const networks = z.array(NetworkSchema).min(1).parse(values);
+  const networks = z.array(EvmPaymentNetworkSchema).min(1).parse(values);
   if (new Set(networks).size !== networks.length) {
     throw new Error('X402_EVM_NETWORKS must not contain duplicate networks');
   }
@@ -576,7 +591,7 @@ function parseFacilitatorCdpAuth(
 export function parseX402Config(
   env: NodeJS.ProcessEnv = readInsightRuntimeEnvironment()
 ): X402Config {
-  const network = NetworkSchema.parse(env.X402_NETWORK ?? 'eip155:84532');
+  const network = NetworkSchema.parse(env.X402_NETWORK ?? 'eip155:8453');
   const evmNetworks = parseEvmNetworks(env.X402_EVM_NETWORKS, network);
   const priceUsd = parsePriceUsd(env.X402_PRICE_USD);
 
@@ -608,7 +623,9 @@ export function parseX402Config(
 
   let solana: X402SolanaConfig | null = null;
   if (solanaFlagEnabled && solanaPayTo !== '') {
-    const solanaNetwork = SolanaNetworkSchema.parse(env.X402_SOLANA_NETWORK ?? SOLANA_DEVNET_CAIP2);
+    const solanaNetwork = SolanaNetworkSchema.parse(
+      env.X402_SOLANA_NETWORK ?? SOLANA_MAINNET_CAIP2
+    );
     const solanaPriceUsd = parsePriceUsd(env.X402_SOLANA_PRICE_USD ?? env.X402_PRICE_USD);
     const solanaRpcUrl = parseOptionalHttpsUrl(env.X402_SOLANA_RPC_URL, 'X402_SOLANA_RPC_URL');
     const rawFeePayerOverride = env.X402_SOLANA_FEE_PAYER?.trim() ?? '';
@@ -633,12 +650,10 @@ export function parseX402Config(
     'X402_SOLANA_FACILITATOR_URL'
   );
   if (solana) {
-    // Solana is intentionally isolated from the generic map. PayAI currently
-    // advertises both canonical Solana networks and includes a fresh
-    // facilitator-side blockhash hint; the public x402 Devnet facilitator
-    // advertises support but has rejected valid fresh hashes in live testing.
-    // Operators can still intentionally select another provider through the
-    // dedicated HTTPS-only override.
+    // Solana mainnet is intentionally isolated from the generic map. PayAI
+    // includes a fresh facilitator-side blockhash hint; operators can still
+    // intentionally select another provider through the dedicated HTTPS-only
+    // override.
     facilitatorUrls[solana.network] = solanaFacilitatorUrl ?? PAYAI_SOLANA_FACILITATOR_URL;
   }
   const facilitatorBearerToken = parseBearerToken(
@@ -904,15 +919,18 @@ export function payToForEvmNetwork(cfg: X402Config, network: X402NetworkId): str
   return cfg.evmPayTos?.[network] ?? cfg.payTo;
 }
 
-/** Resolve the configured facilitator for any EVM or Solana payment network. */
-export function facilitatorUrlForNetwork(cfg: X402Config, network: X402PaymentNetworkId): string {
+/** Resolve a configured facilitator for an MPP EVM network or x402 payment rail. */
+export function facilitatorUrlForNetwork(
+  cfg: X402Config,
+  network: X402ConfiguredNetworkId
+): string {
   return cfg.facilitatorUrls?.[network] ?? cfg.facilitatorUrl;
 }
 
-/** Resolve a static server-side Bearer credential for a payment network. */
+/** Resolve a static server-side Bearer credential for an MPP EVM network or x402 rail. */
 export function facilitatorBearerTokenForNetwork(
   cfg: X402Config,
-  network: X402PaymentNetworkId
+  network: X402ConfiguredNetworkId
 ): string | null {
   return cfg.facilitatorBearerTokens?.[network] ?? cfg.facilitatorBearerToken ?? null;
 }
@@ -971,8 +989,7 @@ const BNB_MIN_LISTED_MICRO_ATOMIC = '4861';
  * `X402_NETWORK_MIN_AMOUNT` entry overrides the built-in value for that
  * network; networks without an entry keep the built-in floor.
  *
- * Solana's default is keyed to mainnet only: devnet settlement has no real
- * gas cost, so it stays unfenced unless a floor is configured explicitly.
+ * Solana's default is keyed to mainnet only.
  *
  * Floors change through these constants. `X402_NETWORK_MIN_AMOUNT` is for
  * temporary acceptance runs and emergency rollbacks only; clear it once the
@@ -980,7 +997,6 @@ const BNB_MIN_LISTED_MICRO_ATOMIC = '4861';
  */
 const DEFAULT_NETWORK_MIN_AMOUNT_ATOMIC: Partial<Record<X402PaymentNetworkId, string>> = {
   'eip155:8453': '1800', // Base
-  'eip155:999': '1100', // HyperEVM
   [SOLANA_MAINNET_CAIP2]: '900',
   'eip155:56': BNB_MIN_LISTED_MICRO_ATOMIC, // BNB Smart Chain
 };
@@ -1037,6 +1053,7 @@ export function getX402PaymentOptions(
 
   if (evmEnabled) {
     for (const network of cfg.evmNetworks?.length ? cfg.evmNetworks : [cfg.network]) {
+      if (!isX402EvmPaymentNetwork(network)) continue;
       const microAtomic = amountOverride ?? cfg.amountAtomic;
       const floor = microFloorForNetwork(cfg, network);
       if (floor !== null && BigInt(microAtomic) < floor) {
