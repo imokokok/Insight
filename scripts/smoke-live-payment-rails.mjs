@@ -45,6 +45,8 @@ const ALLOWED_X402_NETWORKS = new Set([
   'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
   'hyperliquid:mainnet',
 ]);
+// HyperEVM lending is an assessed venue; its payment challenge must use one of
+// the configured settlement rails, which the checks below enforce.
 const FIXED_SCOPE_PROBES = [
   {
     path: '/api/v1/safety/base-lending-guard',
@@ -173,15 +175,8 @@ async function smokeRestRail() {
     if (challenge.resource?.url !== PRE_TRADE_URL) {
       fail('rest', 'x402 resource URL does not match the exact Base probe request');
     }
-    const bazaarQuery = challenge.extensions?.bazaar?.info?.input?.queryParams;
-    if (
-      bazaarQuery?.asset !== 'ETH' ||
-      bazaarQuery?.chainId !== 8453 ||
-      bazaarQuery?.action !== 'swap' ||
-      bazaarQuery?.tradeAmountUsd !== 1
-    ) {
-      fail('rest', 'Bazaar query example does not match the canonical Base probe request');
-    }
+    // REST challenges intentionally omit Bazaar metadata; the marketplace
+    // exposes one unified product at /api/mcp and is verified below.
     assertUnifiedMarketplaceManifest(manifest, 'manifest');
     // REST guards remain directly callable and are checked against their own
     // live challenges below; the unified marketplace lists only the MCP product.
