@@ -8,6 +8,14 @@
 - Keep task-owned processes bounded, stop those no longer needed, and verify they stopped. Never stop user-owned or pre-existing processes.
 - Editing files does not authorize commits, pushes, PR creation or merge, deployment, migrations, or other external writes. Perform release or external actions only when the user explicitly requests them.
 
+## Automatic delivery and cleanup
+
+- When the user asks to complete and release an ordinary code or documentation feature or fix in this repository, that request authorizes the normal gated delivery flow: run required checks; use `ship` to commit, push, create or update the PR, and enable auto-merge; after verified merge, use the repository production workflow, then verify the released SHA and post-deploy smoke. Do not ask again between these routine steps.
+- After merge and successful deployment, automatically run the managed `finish`/remove flow for that task's clean worktree and local branch. Never remove a worktree or branch owned by another active task.
+- This authorization does not cover force pushes, history rewrites, remote branch deletion, destructive production data changes, or discarding unmerged unique commits.
+- If checks fail, a conflict occurs, a worktree is dirty or owned by another session, remote/PR state is unknown, or histories have no common base, stop release and cleanup for that task, preserve its state, and report the blocker.
+- Requests limited to review, explanation, or local-only changes do not authorize publishing or deployment.
+
 ## Parallel agent work (mandatory)
 
 - One task = one unique branch and worktree. Declare paths with `npm run wt -- create <slug> --type <type> --paths "..." --goal "..."`; if a claim is refused, coordinate instead of overriding it.
@@ -17,7 +25,7 @@
 - Before changing a dependency manifest or lockfile, run `npm run wt -- deps <slug> --isolate`. Never install through shared or symlinked dependencies. Dependency manifests, cron bundles, and migrations are serial claim categories.
 - Use the allocated ports and `npm run wt:dev` / `npm run wt:e2e` wrappers. Use `handoff` before a long pause and `resume` when taking over.
 - After confirming the change is merged on the target remote, check whether `ship` already removed this worktree. If it remains, confirm there are no uncommitted changes or handoff material to retain, then run `npm run wt -- remove <slug> --delete-branch` to release the task claim and remove its worktree and local branch. Never clean another task's worktree.
-- `ship` is the only commit, push, PR, and auto-merge path; use it only after explicit release authorization.
+- `ship` is the only commit, push, PR, and auto-merge path; use it only after explicit release authorization, including the standing authorization above.
 - Before a manual rebase, reset, branch replacement/deletion, force push, or forced worktree removal, record the old `HEAD`, preserve dirty files, and create and verify a durable recovery ref such as `codex/rescue-<slug>-<date>`. A reflog-only commit is at risk and is not a backup. Prefer the managed `ship`/`finish` flow over manual branch surgery.
 - Remove a worktree or branch only after confirming it is clean and its unique commits are merged into the intended base or protected by a durable recovery ref. Do not force-remove unreviewed work.
 - If GitHub/remote PR, CI, or merge state cannot be read, treat it as unknown; do not infer absence from a blank status or network error, and defer cleanup or branch replacement until verified.
