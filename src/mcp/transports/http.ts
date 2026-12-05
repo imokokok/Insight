@@ -523,7 +523,26 @@ async function tryAnonymousDiscovery(
   }
 
   const identity = `mcp:anon:${getClientIp(request)}`;
-  const rate = await rateLimitStore.increment(identity, ANON_RATE_LIMIT.windowMs);
+  let rate: Awaited<ReturnType<typeof rateLimitStore.increment>>;
+  try {
+    rate = await rateLimitStore.increment(identity, ANON_RATE_LIMIT.windowMs);
+  } catch (error) {
+    if (
+      !(error instanceof Error) ||
+      (error as Error & { code?: unknown }).code !== 'RATE_LIMIT_STORE_UNAVAILABLE'
+    ) {
+      throw error;
+    }
+
+    // Until rate limiting moves to Durable Objects, the retired Supabase
+    // project can reject the RPC with HTTP 402. Keep that outage explicit
+    // and consistent with the public API instead of turning MCP initialize
+    // into an opaque 500.
+    return {
+      response: jsonResponse({ error: 'RATE_LIMIT_STORE_UNAVAILABLE' }, 503),
+      cleanup: async () => {},
+    };
+  }
   if (rate.count > ANON_RATE_LIMIT.maxRequests) {
     return {
       response: jsonResponse({ error: 'Rate limit exceeded' }, 429, {

@@ -3,9 +3,10 @@ import { API3Client } from '@/lib/oracles/clients/api3';
 import { BandClient } from '@/lib/oracles/clients/band';
 import { PythClient } from '@/lib/oracles/clients/pyth';
 import { StorkEvmClient } from '@/lib/oracles/clients/storkEvm';
+import { REPORT_PROVIDERS } from '@/lib/reports/constants';
 import { OracleProvider } from '@/types/oracle';
 
-import { getDefaultFactory } from '../factory';
+import { getDefaultFactory, getSupportedOracleProviders } from '../factory';
 
 jest.mock('@/lib/utils/logger', () => ({
   createLogger: () => ({
@@ -73,5 +74,11 @@ describe('OracleClientFactory', () => {
 
   it('rejects the retired Chronicle client while historical provider ids remain readable', () => {
     expect(() => getDefaultFactory().getClient(OracleProvider.CHRONICLE)).toThrow(ValidationError);
+  });
+
+  it('lists only providers with registered client constructors', () => {
+    expect(getSupportedOracleProviders()).not.toContain(OracleProvider.CHRONICLE);
+    expect(getSupportedOracleProviders()).toContain(OracleProvider.CHAINLINK);
+    expect(REPORT_PROVIDERS).not.toContain(OracleProvider.CHRONICLE);
   });
 });

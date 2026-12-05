@@ -221,4 +221,29 @@ describe('anonymous MCP discovery', () => {
     expect(response.headers.get('retry-after')).toBeDefined();
     await cleanup();
   });
+
+  it('returns the documented 503 when the shared rate limit store is unavailable', async () => {
+    incrementMock.mockRejectedValue(
+      Object.assign(new Error('RATE_LIMIT_STORE_UNAVAILABLE'), {
+        code: 'RATE_LIMIT_STORE_UNAVAILABLE',
+      })
+    );
+
+    const { response, cleanup } = await handleMcpHttpRequest(
+      mcpPost({
+        jsonrpc: '2.0',
+        id: 9,
+        method: 'initialize',
+        params: {
+          protocolVersion: PROTOCOL_VERSION,
+          capabilities: {},
+          clientInfo: { name: 'rate-limit-outage-probe', version: '0.0.0' },
+        },
+      })
+    );
+
+    expect(response.status).toBe(503);
+    await expect(readJson(response)).resolves.toEqual({ error: 'RATE_LIMIT_STORE_UNAVAILABLE' });
+    await cleanup();
+  });
 });
