@@ -133,13 +133,15 @@ test('the ingest path uses the strict scheduler slot resolver', async () => {
   assert.doesNotMatch(ingest, /resolveSnapshotSlot\(scheduledFor\)/);
 });
 
-test('the collector retries registry reads and refuses to commit an empty slot', async () => {
+test('the collector uses the Turso registry and refuses to commit an empty slot', async () => {
   const resolver = await readFile(
     new URL('../../src/lib/oracles/utils/dynamicFeedResolver.ts', import.meta.url),
     'utf8'
   );
-  assert.match(resolver, /FEED_REGISTRY_RETRY_DELAYS_MS = \[2_000, 5_000\]/);
-  assert.match(resolver, /Failed to get oracle feeds; retrying in/);
+  assert.match(resolver, /readTursoFeedRegistry\(client\)/);
+  assert.match(resolver, /REGISTRY_FAILURE_BACKOFF_MS = 30_000/);
+  assert.match(resolver, /registryFailureUntilMs = Date\.now\(\) \+ REGISTRY_FAILURE_BACKOFF_MS/);
+  assert.doesNotMatch(resolver, /getAdminQueries|@\/lib\/supabase\/server/);
 
   const collector = await readFile(
     new URL('../../src/lib/reports/snapshotCollector.ts', import.meta.url),
