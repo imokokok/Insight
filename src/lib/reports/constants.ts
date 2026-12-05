@@ -1,4 +1,5 @@
-import { type OracleProvider, ORACLE_PROVIDER_VALUES } from '@/types/oracle';
+import { getSupportedOracleProviders } from '@/lib/oracles/factory';
+import type { OracleProvider } from '@/types/oracle';
 
 export const REPORT_ASSETS = [
   // Major crypto
@@ -30,7 +31,6 @@ export const REPORT_ASSETS = [
   'SNX',
 ] as const;
 
-// Derive the provider list from the OracleProvider enum so newly added
-// providers are included in the daily report automatically. The previous
-// hand-maintained array silently drifted out of sync with the enum.
-export const REPORT_PROVIDERS: OracleProvider[] = [...ORACLE_PROVIDER_VALUES];
+// The collector constructs each client before checking the feed registry.
+// Keep enum members without a factory constructor out of the collection loop.
+export const REPORT_PROVIDERS: OracleProvider[] = getSupportedOracleProviders();
