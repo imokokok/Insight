@@ -271,7 +271,9 @@ describe('static discovery surfaces', () => {
   it('README does not present a single settlement rail as the current one', () => {
     const raw = readPublicFile('README.md');
     expect(raw).not.toContain('Current x402 rail:');
-    expect(raw).toContain('the live 402 `accepts[]` is authoritative');
+    expect(raw).toContain(
+      'the live `PAYMENT-REQUIRED` response and its `accepts[]` options are authoritative'
+    );
   });
 
   it('402 bazaar description for check_safety uses the product description', () => {
