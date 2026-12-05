@@ -14,7 +14,10 @@ import { createServiceRoleClient, getAdminQueries } from '@/lib/supabase/server'
 
 import { collectSnapshot } from '../snapshotCollector';
 
-jest.mock('@/lib/oracles/factory');
+jest.mock('@/lib/oracles/factory', () => ({
+  ...jest.requireActual('@/lib/oracles/factory'),
+  getDefaultFactory: jest.fn(),
+}));
 jest.mock('@/lib/oracles/services/api3NetworkService');
 jest.mock('@/lib/oracles/services/feedDiscovery');
 jest.mock('@/lib/supabase/server');
