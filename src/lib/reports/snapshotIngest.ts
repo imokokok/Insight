@@ -29,6 +29,11 @@ export interface SnapshotIngestResult {
   persistence: TursoPriceSlotSummary | null;
 }
 
+export interface SnapshotIngestOptions {
+  /** Manual P0 validation writes only the durable Turso slot and skips legacy side effects. */
+  tursoOnlyManualValidation?: boolean;
+}
+
 async function settleNonCritical(name: string, operation: Promise<unknown>): Promise<void> {
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -59,8 +64,18 @@ async function settleNonCritical(name: string, operation: Promise<unknown>): Pro
  */
 export async function runSnapshotIngest(
   scheduledFor: string | undefined,
-  triggerSource: TursoIngestTriggerSource
+  triggerSource: TursoIngestTriggerSource,
+  options: SnapshotIngestOptions = {}
 ): Promise<SnapshotIngestResult> {
+  const tursoOnlyManualValidation = options.tursoOnlyManualValidation ?? false;
+  if (tursoOnlyManualValidation && triggerSource !== 'manual') {
+    throw new Error('Turso-only snapshot validation is restricted to manual runs');
+  }
+  const primary = readTursoPriceWriteMode() === 'primary';
+  if (tursoOnlyManualValidation && !primary) {
+    throw new Error('Turso-only snapshot validation requires TURSO_PRICE_WRITE_MODE=primary');
+  }
+
   // The slot must come from the scheduler, never from the runner clock. A
   // delayed dispatch that used `new Date()` wrote a later slot (observed at
   // 2026-11-04 09:00/10:00), so a missing or unparseable schedule is a hard
@@ -76,7 +91,6 @@ export async function runSnapshotIngest(
     throw error;
   }
   const slotMs = snapshotTs.getTime();
-  const primary = readTursoPriceWriteMode() === 'primary';
   let leaseId: string | null = null;
   let client: ReturnType<typeof getTursoPriceClient> | undefined;
 
@@ -112,20 +126,35 @@ export async function runSnapshotIngest(
     });
     const committed = await commitSnapshotDataSlot(result.inputs, result.snapshotTs);
 
+    if (tursoOnlyManualValidation && client) {
+      const verification = await client.execute({
+        sql: 'SELECT slot_ms FROM snapshot_slots WHERE slot_ms=? LIMIT 1',
+        args: [slotMs],
+      });
+      if (Number(verification.rows[0]?.slot_ms) !== slotMs) {
+        throw new Error(`Turso snapshot_slots does not contain manual slot ${slotMs}`);
+      }
+      logger.info('Verified Turso snapshot_slots contains manual validation slot', { slotMs });
+    }
+
     if (client && leaseId) {
       await completeTursoPriceIngestLease(client, slotMs, leaseId);
     }
 
-    // Both writes are deliberately after the durable slot commit. They retain
-    // their analytical/lifecycle value while no longer consume the intake
-    // critical-path budget or make raw evidence dependent on Supabase.
-    await Promise.all([
-      settleNonCritical(
-        'rich price-record persistence',
-        persistSelectedPriceRecords(result.priceRecords, result.results.length, result.snapshotTs)
-      ),
-      settleNonCritical('feed-health lifecycle', applyFeedHealthLifecycle(result.healthUpdates)),
-    ]);
+    if (tursoOnlyManualValidation) {
+      logger.info('Turso-only manual validation skipped price-cache and feed-health side effects');
+    } else {
+      // Both writes are deliberately after the durable slot commit. They retain
+      // their analytical/lifecycle value while no longer consume the intake
+      // critical-path budget or make raw evidence dependent on Supabase.
+      await Promise.all([
+        settleNonCritical(
+          'rich price-record persistence',
+          persistSelectedPriceRecords(result.priceRecords, result.results.length, result.snapshotTs)
+        ),
+        settleNonCritical('feed-health lifecycle', applyFeedHealthLifecycle(result.healthUpdates)),
+      ]);
+    }
 
     return {
       outcome: 'captured',

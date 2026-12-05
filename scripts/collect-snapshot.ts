@@ -15,8 +15,9 @@
  * Run locally:
  *   npx tsx --env-file=.env.local scripts/collect-snapshot.ts
  *
- * Requires: SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY (service-role, bypasses
- * RLS — same credentials the ml-train workflow already uses).
+ * Normal mode requires the Supabase service-role credentials. The one-off
+ * Turso-only manual validation mode writes the durable slot to Turso and
+ * skips Supabase-backed side effects.
  */
 import { runSnapshotIngest } from '@/lib/reports/snapshotIngest';
 
@@ -35,7 +36,9 @@ async function main(): Promise<void> {
   console.log('[collect-snapshot] starting collection pipeline…');
 
   try {
-    const result = await runSnapshotIngest(process.env.CRON_SCHEDULED_FOR, resolveTriggerSource());
+    const result = await runSnapshotIngest(process.env.CRON_SCHEDULED_FOR, resolveTriggerSource(), {
+      tursoOnlyManualValidation: process.env.SNAPSHOT_TURSO_ONLY_MANUAL_VALIDATION === 'true',
+    });
     console.log(
       `[collect-snapshot] ${result.outcome} slot=${new Date(result.slotMs).toISOString()} ` +
         `projection=${result.projection ?? 'n/a'} inputs=${result.inputCount} ` +
