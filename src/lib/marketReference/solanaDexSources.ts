@@ -2,15 +2,15 @@
  * Solana DEX-derived market-reference universe.
  *
  * The CAIP-19 registry (`SOLANA_SPL_TOKEN_ADDRESSES`) is the single source of
- * truth for which Solana assets exist in this project. Both Solana price
- * sources — DexScreener and GeckoTerminal — price exactly that registry, so a
- * token registered for CAIP-19 identity automatically gains market-reference
- * coverage, and an unregistered symbol is never priced.
+ * truth for which Solana assets exist in this project. Both Solana
+ * DEX-derived price sources — GeckoTerminal and Jupiter — price exactly that
+ * registry, so a token registered for CAIP-19 identity automatically gains
+ * market-reference coverage, and an unregistered symbol is never priced.
  *
- * Resource discipline: both vendors expose batch endpoints (DexScreener: up to
- * 30 addresses per request; GeckoTerminal: up to 100), so each adapter costs
- * exactly ONE HTTP request per collection run regardless of registry size —
- * the marginal cost of a new Solana asset is zero requests.
+ * Resource discipline: GeckoTerminal accepts up to 100 comma-separated
+ * addresses, and Jupiter accepts a comma-separated `ids` batch. Each adapter
+ * memoizes one request per collection run, so adding a Solana asset does not
+ * add another request.
  */
 
 import { SOLANA_SPL_TOKEN_ADDRESSES } from '@/lib/attestations/caip19';
