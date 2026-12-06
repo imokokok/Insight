@@ -31,9 +31,9 @@ const layers = [
   {
     icon: Database,
     title: 'Backend & Database',
-    subtitle: 'Supabase PostgreSQL',
+    subtitle: 'Turso + Supabase PostgreSQL',
     description:
-      'PostgreSQL stores price records, oracle feeds, API keys, reputation history, and daily reports. Row Level Security, database functions, and cron jobs run inside the database.',
+      'Turso is authoritative for the feed registry and canonical latest and snapshot prices. Supabase remains the account and authentication store during migration. Legacy rich price records are not part of the active price path.',
   },
   {
     icon: Workflow,
@@ -59,8 +59,12 @@ const layers = [
 ];
 
 const tables = [
-  { name: 'price_records', purpose: 'Raw and normalized prices with TTL' },
-  { name: 'oracle_feeds', purpose: 'Active feed metadata per provider + chain' },
+  {
+    name: 'price_records',
+    purpose:
+      'Legacy rich records; the active price path uses Turso price_latest and price_snapshots',
+  },
+  { name: 'oracle_feeds', purpose: 'Legacy Supabase mirror; Turso is the registry authority' },
   {
     name: 'hourly_price_snapshots',
     purpose: 'Hourly-grain snapshots (upsert, 120-day retention)',
@@ -154,7 +158,7 @@ const securityItems = [
   {
     title: 'API Key Rate Limiting',
     description:
-      'Each API key carries a plan-based rate limit. Usage is logged per endpoint for billing and abuse detection.',
+      'Sharded Cloudflare Durable Objects keep plan-based rate-limit counters durable across Worker instances. Usage is logged per endpoint for billing and abuse detection.',
   },
   {
     title: 'Row Level Security',

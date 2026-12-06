@@ -9,17 +9,9 @@ import {
   V1_STANDARD_MIDDLEWARES,
 } from '@/lib/api/handler';
 import { createCachedJsonResponse } from '@/lib/api/utils';
-import {
-  getPriceRecordsD1Database,
-  getPriceRecordsFallbackOnMiss,
-  getPriceRecordsMode,
-  listD1PriceRecords,
-} from '@/lib/cloudflare/priceRecords';
 import { MAX_OFFSET_PAGE_WINDOW, isWithinOffsetPageWindow } from '@/lib/database/readBudget';
 import { SafeProviderSchema, SafeSymbolSchema } from '@/lib/security/validation';
-import { createServiceRoleClient } from '@/lib/supabase/server';
-import { loadTursoPriceRecords } from '@/lib/turso/price/recordsQuery';
-import { get7dAgoUtc, getTodayUtc, addDay } from '@/lib/utils/date';
+import { get7dAgoUtc, getTodayUtc } from '@/lib/utils/date';
 import { roundTo } from '@/lib/utils/format';
 
 const SignalsQuerySchema = z
@@ -46,11 +38,9 @@ export const OPTIONS = createOptionsHandler();
 
 export const GET = createApiHandler(
   async (_request: NextRequest, context) => {
-    const { provider, symbol, from, to, limit, offset } = context.validated!.query!;
+    const { from, to } = context.validated!.query!;
     const fromOrDefault = from ?? get7dAgoUtc();
     const toOrDefault = to ?? getTodayUtc();
-
-    const supabase = createServiceRoleClient();
 
     type SignalRecord = {
       provider: string;
@@ -63,85 +53,10 @@ export const GET = createApiHandler(
       metadata: Record<string, unknown> | null;
     };
 
-    const loadRecords = async (): Promise<SignalRecord[]> => {
-      const mode = await getPriceRecordsMode();
-      const fallbackOnMiss = await getPriceRecordsFallbackOnMiss();
-      if (mode === 'd1') {
-        try {
-          const records = await listD1PriceRecords(await getPriceRecordsD1Database(), {
-            provider,
-            symbol,
-            startTime: Date.parse(fromOrDefault),
-            endTime: Date.parse(addDay(toOrDefault)) - 1,
-            limit,
-            offset,
-          });
-          if (records.length > 0 || !fallbackOnMiss) {
-            return records.map((record) => ({
-              provider: record.provider,
-              symbol: record.symbol,
-              timestamp: record.timestamp,
-              price: record.price,
-              confidence: record.confidence ?? null,
-              failure_mode: record.failure_mode ?? null,
-              signal_vector: (record.signal_vector ?? null) as Record<string, number> | null,
-              metadata: null,
-            }));
-          }
-        } catch {
-          if (!fallbackOnMiss) throw new Error('D1 price_records unavailable');
-        }
-      }
-      if (mode === 'turso') {
-        const records = await loadTursoPriceRecords({
-          provider,
-          symbol,
-          startTime: Date.parse(fromOrDefault),
-          endTime: Date.parse(addDay(toOrDefault)) - 1,
-          limit,
-          offset,
-        });
-        if (records !== null && (records.length > 0 || !fallbackOnMiss)) {
-          return records.map((record) => ({
-            provider: record.provider,
-            symbol: record.symbol,
-            timestamp: record.timestamp,
-            price: record.price,
-            confidence: record.confidence ?? null,
-            failure_mode: record.failure_mode ?? null,
-            signal_vector: (record.signal_vector ?? null) as Record<string, number> | null,
-            metadata: null,
-          }));
-        }
-        if (records === null && !fallbackOnMiss) {
-          throw new Error('Turso price_records unavailable');
-        }
-      }
-      let query = supabase
-        .from('price_records')
-        .select(
-          'provider, symbol, timestamp, price, confidence, failure_mode, signal_vector, metadata'
-        )
-        .gte('timestamp', fromOrDefault)
-        .lt('timestamp', addDay(toOrDefault))
-        .order('timestamp', { ascending: false })
-        .range(offset, offset + limit - 1);
-      if (provider) query = query.eq('provider', provider);
-      if (symbol) query = query.eq('symbol', symbol);
-      const { data, error } = await query;
-      if (error) throw error;
-      return (data ?? []) as SignalRecord[];
-    };
-
-    let records: SignalRecord[];
-    try {
-      records = await loadRecords();
-    } catch {
-      return ApiResponseBuilder.serverError(
-        'Failed to fetch signal vector data',
-        context.requestId
-      );
-    }
+    // `price_records` is excluded from the new architecture and S5 found no
+    // rows to migrate. Price samples remain available through price exports,
+    // but they do not carry reconstructable signal vectors.
+    const records: SignalRecord[] = [];
 
     // Filter to only records that have signal_vector data
     const withSignals = records.filter((r) => r.signal_vector !== null);

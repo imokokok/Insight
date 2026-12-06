@@ -52,10 +52,8 @@ test('manual Turso-only snapshot validation skips Supabase side effects and evid
     /SNAPSHOT_TURSO_ONLY_MANUAL_VALIDATION:.*inputs\.turso_only_manual_validation/
   );
   assert.match(snapshotWorkflow, /evidence:\s+if:.*inputs\.turso_only_manual_validation/);
-  assert.match(
-    snapshotWorkflow,
-    /TURSO_PRICE_RECORDS_FALLBACK_ON_MISS:.*inputs\.turso_only_manual_validation.*'false'/
-  );
+  assert.doesNotMatch(snapshotWorkflow, /TURSO_PRICE_RECORDS_MODE|TURSO_PRICE_RECORDS_FALLBACK_ON_MISS/);
+  assert.doesNotMatch(snapshotWorkflow, /api\/cron\/price-records/);
   assert.match(snapshotWorkflow, /TURSO_PRICE_WRITE_MODE.*primary/);
   assert.match(collector, /SNAPSHOT_TURSO_ONLY_MANUAL_VALIDATION === 'true'/);
   assert.match(ingest, /tursoOnlyManualValidation/);

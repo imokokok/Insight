@@ -92,12 +92,6 @@ jobs:
   collect:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    env:
-      CRON_SECRET: ${{ secrets.CRON_SECRET }}
-      # This job runs in Node, so D1 writes use the authenticated Worker route.
-      TURSO_PRICE_RECORDS_MODE: d1
-      TURSO_PRICE_RECORDS_FALLBACK_ON_MISS: ${{ github.event_name == 'workflow_dispatch' && inputs.turso_only_manual_validation && 'false' || 'true' }}
-      TURSO_PRICE_RECORDS_INGEST_URL: https://oracleinsight.xyz/api/cron/price-records
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -117,10 +111,6 @@ jobs:
           else
             if [ -z "${SUPABASE_URL}" ] || [ -z "${SUPABASE_SERVICE_ROLE_KEY}" ]; then
               echo "::error::SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY secrets are required (same credentials already used by ml-train-cron). Add them under Settings → Secrets and variables → Actions."
-              exit 1
-            fi
-            if [ -z "${CRON_SECRET}" ]; then
-              echo "::error::CRON_SECRET is required for the authenticated D1 shadow writer."
               exit 1
             fi
           fi
