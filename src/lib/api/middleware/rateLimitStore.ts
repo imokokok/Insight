@@ -1,9 +1,8 @@
-import { createServiceRoleClient } from '@/lib/supabase/server';
 import { createLogger, normalizeError } from '@/lib/utils/logger';
 
 const logger = createLogger('rate-limit-store');
 
-interface RateLimitResult {
+export interface RateLimitResult {
   count: number;
   resetTime: number;
 }
@@ -13,9 +12,13 @@ interface RateLimitStore {
   clear?(): void;
 }
 
-interface IncrementRateLimitRow {
-  count: number;
-  reset_time: number;
+export interface RateLimitDurableObjectStub {
+  increment(keyHash: string, windowMs: number): Promise<RateLimitResult>;
+}
+
+export interface RateLimitDurableObjectNamespace {
+  idFromName(name: string): unknown;
+  get(id: unknown): RateLimitDurableObjectStub;
 }
 
 interface MemoryRateLimitEntry {
@@ -26,55 +29,39 @@ interface MemoryRateLimitEntry {
 
 class MemoryRateLimitStore implements RateLimitStore {
   private store = new Map<string, MemoryRateLimitEntry>();
-  private MAX_STORE_SIZE = 10000;
-  private CLEANUP_INTERVAL = 60000;
+  private readonly MAX_STORE_SIZE = 10_000;
+  private readonly CLEANUP_INTERVAL = 60_000;
   private lastCleanupAt = 0;
 
-  // Lazy cleanup: scan for expired entries at most once per CLEANUP_INTERVAL
-  // when increment() is called, instead of running a module-level setInterval
-  // that would keep a serverless function alive.
   private lazyCleanup(): void {
     const now = Date.now();
-    if (now - this.lastCleanupAt < this.CLEANUP_INTERVAL) {
-      return;
-    }
+    if (now - this.lastCleanupAt < this.CLEANUP_INTERVAL) return;
     this.lastCleanupAt = now;
 
-    let cleanedCount = 0;
     for (const [key, entry] of this.store.entries()) {
-      if (entry.resetTime < now) {
-        this.store.delete(key);
-        cleanedCount++;
-      }
-    }
-
-    if (cleanedCount > 0) {
-      logger.debug(`Cleaned up ${cleanedCount} expired rate limit entries`);
+      if (entry.resetTime < now) this.store.delete(key);
     }
   }
 
   private cleanupOldestEntries(count: number): void {
     const entries = Array.from(this.store.entries());
     entries.sort((a, b) => a[1].lastAccessTime - b[1].lastAccessTime);
-
-    for (let i = 0; i < Math.min(count, entries.length); i++) {
-      this.store.delete(entries[i][0]);
+    for (let index = 0; index < Math.min(count, entries.length); index++) {
+      this.store.delete(entries[index][0]);
     }
   }
 
   async increment(key: string, windowMs: number): Promise<RateLimitResult> {
     const now = Date.now();
     const resetTime = now + windowMs;
-
     this.lazyCleanup();
 
     if (this.store.size >= this.MAX_STORE_SIZE) {
       this.cleanupOldestEntries(Math.floor(this.MAX_STORE_SIZE * 0.1));
-      logger.warn('Rate limit store reached max size, cleaned up oldest entries');
+      logger.warn('Development rate-limit memory store reached max size');
     }
 
     const entry = this.store.get(key);
-
     if (!entry || entry.resetTime < now) {
       this.store.set(key, { count: 1, resetTime, lastAccessTime: now });
       return { count: 1, resetTime };
@@ -90,100 +77,76 @@ class MemoryRateLimitStore implements RateLimitStore {
   }
 }
 
-class SupabaseRateLimitStore implements RateLimitStore {
-  // Allow short PostgREST latency spikes while keeping the upstream call bounded.
-  // A local fallback would enforce separate per-instance limits.
-  private readonly SUPABASE_RPC_TIMEOUT_MS = 4_000;
-
-  async increment(key: string, windowMs: number): Promise<RateLimitResult> {
-    try {
-      const client = createServiceRoleClient();
-      const { data, error } = await client
-        .rpc('increment_rate_limit', {
-          p_key: key,
-          p_window_ms: windowMs,
-        })
-        .abortSignal(AbortSignal.timeout(this.SUPABASE_RPC_TIMEOUT_MS));
-
-      if (error) {
-        throw error;
-      }
-
-      const rows = data as IncrementRateLimitRow[] | null;
-      if (!rows || rows.length === 0) {
-        throw new Error('No data returned from increment_rate_limit');
-      }
-
-      return {
-        count: rows[0].count,
-        resetTime: rows[0].reset_time,
-      };
-    } catch (error) {
-      logger.error('Supabase rate limit unavailable; rejecting request', normalizeError(error), {
-        rpc: 'increment_rate_limit',
-        ...rateLimitFailureMetadata(error),
-      });
-      const unavailable = new Error('RATE_LIMIT_STORE_UNAVAILABLE', { cause: error });
-      (unavailable as Error & { code?: string }).code = 'RATE_LIMIT_STORE_UNAVAILABLE';
-      throw unavailable;
+function unavailableError(cause: unknown): Error {
+  logger.error(
+    'Durable Object rate-limit store unavailable; rejecting request',
+    normalizeError(cause),
+    {
+      binding: 'RATE_LIMITER',
     }
-  }
+  );
+  const error = new Error('RATE_LIMIT_STORE_UNAVAILABLE', { cause });
+  (error as Error & { code?: string }).code = 'RATE_LIMIT_STORE_UNAVAILABLE';
+  return error;
+}
 
-  clear(): void {
-    // No-op: cleanup is handled by the database migration helper and/or cron.
+async function readDurableObjectNamespace(): Promise<RateLimitDurableObjectNamespace | null> {
+  try {
+    const workerModule = (await import('cloudflare:workers')) as { env?: unknown };
+    const env = workerModule.env;
+    if (!env || typeof env !== 'object') return null;
+    const binding = (env as Record<string, unknown>).RATE_LIMITER;
+    if (!binding || typeof binding !== 'object') return null;
+
+    const namespace = binding as Partial<RateLimitDurableObjectNamespace>;
+    if (typeof namespace.idFromName !== 'function' || typeof namespace.get !== 'function') {
+      throw new Error('Invalid Worker Durable Object binding RATE_LIMITER');
+    }
+    return namespace as RateLimitDurableObjectNamespace;
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      error.message.startsWith('Invalid Worker Durable Object binding')
+    ) {
+      throw error;
+    }
+    return null;
   }
 }
 
-function shouldUseSupabaseRateLimitStore(): boolean {
-  if (process.env.NODE_ENV === 'production' && process.env.RATE_LIMIT_STORE === 'memory') {
-    throw new Error('RATE_LIMIT_STORE=memory is not supported in production');
-  }
-  if (process.env.RATE_LIMIT_STORE === 'supabase') {
-    return true;
-  }
-  if (process.env.NODE_ENV === 'production') {
-    return true;
-  }
-  return false;
+async function hashRateLimitKey(key: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-function rateLimitFailureMetadata(error: unknown): Record<string, unknown> {
-  const source =
-    error instanceof Error
-      ? (error as Error & { code?: unknown; status?: unknown; statusCode?: unknown })
-      : typeof error === 'object' && error !== null
-        ? (error as Record<string, unknown>)
-        : null;
-  if (!source) {
-    return { causeType: typeof error };
-  }
-
-  const code = typeof source.code === 'string' ? source.code.slice(0, 80) : undefined;
-  const status =
-    typeof source.status === 'number' || typeof source.status === 'string'
-      ? source.status
-      : typeof source.statusCode === 'number' || typeof source.statusCode === 'string'
-        ? source.statusCode
-        : undefined;
-  const message = typeof source.message === 'string' ? source.message.slice(0, 300) : undefined;
-  const name = typeof source.name === 'string' ? source.name.slice(0, 80) : undefined;
+export function createRateLimitStore(
+  resolveNamespace: () => Promise<RateLimitDurableObjectNamespace | null> = readDurableObjectNamespace
+): RateLimitStore {
+  const developmentStore = new MemoryRateLimitStore();
 
   return {
-    ...(name ? { causeName: name } : {}),
-    ...(code ? { causeCode: code } : {}),
-    ...(status !== undefined ? { causeStatus: status } : {}),
-    ...(message ? { causeMessage: message } : {}),
+    async increment(key, windowMs) {
+      try {
+        const namespace = await resolveNamespace();
+        if (!namespace) {
+          if (process.env.NODE_ENV !== 'production') {
+            return developmentStore.increment(key, windowMs);
+          }
+          throw new Error('Worker Durable Object binding RATE_LIMITER is missing');
+        }
+
+        const keyHash = await hashRateLimitKey(key);
+        const shard = keyHash.slice(0, 2);
+        const durableObject = namespace.get(namespace.idFromName(`rate-limit-${shard}`));
+        return await durableObject.increment(keyHash, windowMs);
+      } catch (error) {
+        throw unavailableError(error);
+      }
+    },
+    clear() {
+      developmentStore.clear();
+    },
   };
-}
-
-function createRateLimitStore(): RateLimitStore {
-  if (shouldUseSupabaseRateLimitStore()) {
-    logger.info('Using Supabase rate limit storage');
-    return new SupabaseRateLimitStore();
-  }
-
-  logger.warn('Using in-memory rate limit storage - not suitable for serverless environments');
-  return new MemoryRateLimitStore();
 }
 
 export const rateLimitStore = createRateLimitStore();

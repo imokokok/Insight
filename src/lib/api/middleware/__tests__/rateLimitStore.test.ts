@@ -1,9 +1,6 @@
-const mockAbortSignal = jest.fn();
-const mockRpc = jest.fn();
+import { webcrypto } from 'node:crypto';
 
-jest.mock('@/lib/supabase/server', () => ({
-  createServiceRoleClient: jest.fn(() => ({ rpc: mockRpc })),
-}));
+import { createRateLimitStore, type RateLimitDurableObjectNamespace } from '../rateLimitStore';
 
 jest.mock('@/lib/utils/logger', () => ({
   normalizeError: (error: unknown) =>
@@ -16,57 +13,72 @@ jest.mock('@/lib/utils/logger', () => ({
   })),
 }));
 
-describe('Supabase rate-limit outage handling', () => {
+describe('Durable Object rate-limit store', () => {
   const originalNodeEnv = process.env.NODE_ENV;
-  const originalServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  const originalStore = process.env.RATE_LIMIT_STORE;
+  const originalCryptoDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
 
   beforeEach(() => {
-    jest.resetModules();
-    mockAbortSignal.mockReset();
-    mockRpc.mockReset();
-    process.env.NODE_ENV = 'production';
-    process.env.SUPABASE_SERVICE_ROLE_KEY = 'test-service-role-key';
-    delete process.env.RATE_LIMIT_STORE;
+    Object.defineProperty(globalThis, 'crypto', { configurable: true, value: webcrypto });
   });
 
-  afterAll(() => {
-    process.env.NODE_ENV = originalNodeEnv;
-    if (originalServiceRoleKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
-    else process.env.SUPABASE_SERVICE_ROLE_KEY = originalServiceRoleKey;
-    if (originalStore === undefined) delete process.env.RATE_LIMIT_STORE;
-    else process.env.RATE_LIMIT_STORE = originalStore;
-  });
-
-  it('fails closed and retries the shared store on the next request', async () => {
-    const abortTimeoutSpy = jest.spyOn(AbortSignal, 'timeout');
-    mockAbortSignal.mockResolvedValue({ error: new Error('PostgREST unavailable') });
-    mockRpc.mockReturnValue({ abortSignal: mockAbortSignal });
-
-    try {
-      const { rateLimitStore } = await import('../rateLimitStore');
-
-      await expect(rateLimitStore.increment('ip:192.0.2.1', 60_000)).rejects.toMatchObject({
-        code: 'RATE_LIMIT_STORE_UNAVAILABLE',
-      });
-      await expect(rateLimitStore.increment('ip:192.0.2.1', 60_000)).rejects.toMatchObject({
-        code: 'RATE_LIMIT_STORE_UNAVAILABLE',
-      });
-
-      expect(mockRpc).toHaveBeenCalledTimes(2);
-      expect(mockAbortSignal).toHaveBeenCalledTimes(2);
-      expect(abortTimeoutSpy).toHaveBeenNthCalledWith(1, 4_000);
-      expect(abortTimeoutSpy).toHaveBeenNthCalledWith(2, 4_000);
-    } finally {
-      abortTimeoutSpy.mockRestore();
+  afterEach(() => {
+    if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = originalNodeEnv;
+    if (originalCryptoDescriptor) {
+      Object.defineProperty(globalThis, 'crypto', originalCryptoDescriptor);
+    } else {
+      Reflect.deleteProperty(globalThis, 'crypto');
     }
   });
 
-  it('rejects the process-local memory store in production', async () => {
-    process.env.RATE_LIMIT_STORE = 'memory';
+  it('sends a stable SHA-256 key hash to a deterministic shard', async () => {
+    process.env.NODE_ENV = 'production';
+    const stub = { increment: jest.fn().mockResolvedValue({ count: 2, resetTime: 123_000 }) };
+    const namespace: RateLimitDurableObjectNamespace = {
+      idFromName: jest.fn((name: string) => name),
+      get: jest.fn(() => stub),
+    };
+    const store = createRateLimitStore(async () => namespace);
 
-    await expect(import('../rateLimitStore')).rejects.toThrow(
-      'RATE_LIMIT_STORE=memory is not supported in production'
-    );
+    await expect(store.increment('api-key:opaque', 60_000)).resolves.toEqual({
+      count: 2,
+      resetTime: 123_000,
+    });
+
+    const keyHash = stub.increment.mock.calls[0][0] as string;
+    expect(keyHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(namespace.idFromName).toHaveBeenCalledWith(`rate-limit-${keyHash.slice(0, 2)}`);
+    expect(stub.increment).toHaveBeenCalledWith(keyHash, 60_000);
+  });
+
+  it('fails closed in production when the Durable Object binding is missing', async () => {
+    process.env.NODE_ENV = 'production';
+    const store = createRateLimitStore(async () => null);
+
+    await expect(store.increment('ip:192.0.2.1', 60_000)).rejects.toMatchObject({
+      message: 'RATE_LIMIT_STORE_UNAVAILABLE',
+      code: 'RATE_LIMIT_STORE_UNAVAILABLE',
+    });
+  });
+
+  it('uses bounded process memory only outside production', async () => {
+    process.env.NODE_ENV = 'test';
+    const store = createRateLimitStore(async () => null);
+
+    await expect(store.increment('ip:192.0.2.1', 60_000)).resolves.toMatchObject({ count: 1 });
+    await expect(store.increment('ip:192.0.2.1', 60_000)).resolves.toMatchObject({ count: 2 });
+  });
+
+  it('converts Durable Object failures into the established unavailable error', async () => {
+    process.env.NODE_ENV = 'production';
+    const namespace: RateLimitDurableObjectNamespace = {
+      idFromName: () => 'shard',
+      get: () => ({ increment: async () => Promise.reject(new Error('RPC unavailable')) }),
+    };
+    const store = createRateLimitStore(async () => namespace);
+
+    await expect(store.increment('ip:192.0.2.1', 60_000)).rejects.toMatchObject({
+      code: 'RATE_LIMIT_STORE_UNAVAILABLE',
+    });
   });
 });

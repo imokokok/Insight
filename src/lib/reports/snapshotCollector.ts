@@ -27,7 +27,6 @@ import {
   type SnapshotBatchPriceClient,
   type SnapshotBatchPriceRequest,
 } from '@/lib/oracles/utils/snapshotBatch';
-import { savePricesToDatabase } from '@/lib/oracles/utils/storage';
 import {
   reportService,
   REPORT_ASSETS,
@@ -38,7 +37,7 @@ import { oracleSourceMetadataSchema } from '@/lib/reports/types';
 import { type OracleFeed } from '@/lib/supabase/queries';
 import { getAdminQueries } from '@/lib/supabase/server';
 import { mapWithConcurrency } from '@/lib/utils/concurrency';
-import { createLogger, normalizeError } from '@/lib/utils/logger';
+import { createLogger } from '@/lib/utils/logger';
 import { calculateMedian } from '@/lib/utils/statistics';
 import { Blockchain, OracleProvider, type PriceData } from '@/types/oracle';
 import { FailureMode } from '@/types/oracle/signals';
@@ -67,14 +66,12 @@ const MAX_SNAPSHOT_PRICE = 9_999_999_999_999_999.99999999;
 const MAX_DEVIATION_PCT = 9_999.9999;
 
 /**
- * Keep the rich, short-lived record stream useful for signals and exports
- * without duplicating every normal 15-minute snapshot.
+ * Keep the selector for migration reporting while using the canonical
+ * snapshot stream as the only retained price history.
  *
  * `price_snapshots` retains every 15-minute core-asset observation; adaptive
- * feeds retain an hourly baseline plus material changes. `price_records` keeps
- * one rich checkpoint per hour plus every observation that carries an
- * audit-relevant degradation. That preserves near-term investigation evidence
- * without writing redundant normal samples and their later TTL deletes.
+ * feeds retain an hourly baseline plus material changes. `price_records` is
+ * intentionally not migrated; current source row counts are zero.
  */
 export function selectPriceRecordsForPersistence(
   prices: PriceData[],
@@ -300,8 +297,7 @@ async function fetchBatchPrices(
         true,
         true,
         healthOnly ? AbortSignal.timeout(ADDITIONAL_HEALTH_TIMEOUT_MS) : undefined,
-        feedSymbol,
-        { persist: false }
+        feedSymbol
       );
       const check = sanitizePriceForSnapshot(price.price);
       if (!check.valid) {
@@ -1031,35 +1027,18 @@ export async function collectSnapshot(
   };
 }
 
-/**
- * The rich cache is useful but never allowed to determine whether evidence is
- * captured. Primary-mode callers invoke this only after Turso commits.
- */
+/** Rich price records are excluded; canonical snapshot persistence completes first. */
 export async function persistSelectedPriceRecords(
   records: PriceData[],
   observationCount: number,
   snapshotTs: Date
 ): Promise<number> {
-  try {
-    if (records.length === 0) {
-      logger.info('Skipped normal rich price-record batch between hourly checkpoints', {
-        observations: observationCount,
-      });
-      return 0;
-    }
-    const saved = await savePricesToDatabase(records);
-    logger.info('Persisted rich price-record batch', {
-      observations: observationCount,
-      selected: records.length,
-      saved,
-      checkpoint: snapshotTs.getUTCMinutes() === 0 ? 'hourly' : 'audit-exception',
-    });
-    return saved;
-  } catch (error) {
-    // Durable snapshots and feed failure evidence still need to be recorded.
-    logger.warn('Price cache batch persistence failed', normalizeError(error));
-    return 0;
-  }
+  logger.info('Skipped noncanonical price_records cache write', {
+    observations: observationCount,
+    selected: records.length,
+    canonicalSnapshotTime: snapshotTs.toISOString(),
+  });
+  return 0;
 }
 
 /**

@@ -156,7 +156,7 @@ jobs:
           Turso ops|turso-ops-backup.yml|36
           Supabase assets|supabase-assets-backup.yml|36
           Supabase archives|supabase-archives-backup.yml|1000
-          D1 price cache cleanup|d1-price-records-retention.yml|36
+          D1 price records observation|d1-price-records-retention.yml|36
           MAINTENANCE
 
           echo "healthy=$healthy" >> "$GITHUB_OUTPUT"
