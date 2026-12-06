@@ -14,7 +14,12 @@ jest.mock('@/lib/utils/logger', () => ({
 }));
 
 describe('Durable Object rate-limit store', () => {
-  const originalNodeEnv = process.env.NODE_ENV;
+  const originalEnvironment = {
+    CI: process.env.CI,
+    INSIGHT_E2E_RATE_LIMIT_STORE: process.env.INSIGHT_E2E_RATE_LIMIT_STORE,
+    INSIGHT_RUNTIME: process.env.INSIGHT_RUNTIME,
+    NODE_ENV: process.env.NODE_ENV,
+  };
   const originalCryptoDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
 
   beforeEach(() => {
@@ -22,8 +27,10 @@ describe('Durable Object rate-limit store', () => {
   });
 
   afterEach(() => {
-    if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
-    else process.env.NODE_ENV = originalNodeEnv;
+    for (const [key, value] of Object.entries(originalEnvironment)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
     if (originalCryptoDescriptor) {
       Object.defineProperty(globalThis, 'crypto', originalCryptoDescriptor);
     } else {
@@ -53,6 +60,9 @@ describe('Durable Object rate-limit store', () => {
 
   it('fails closed in production when the Durable Object binding is missing', async () => {
     process.env.NODE_ENV = 'production';
+    delete process.env.CI;
+    delete process.env.INSIGHT_E2E_RATE_LIMIT_STORE;
+    delete process.env.INSIGHT_RUNTIME;
     const store = createRateLimitStore(async () => null);
 
     await expect(store.increment('ip:192.0.2.1', 60_000)).rejects.toMatchObject({
@@ -67,6 +77,23 @@ describe('Durable Object rate-limit store', () => {
 
     await expect(store.increment('ip:192.0.2.1', 60_000)).resolves.toMatchObject({ count: 1 });
     await expect(store.increment('ip:192.0.2.1', 60_000)).resolves.toMatchObject({ count: 2 });
+  });
+
+  it('allows the explicit CI E2E memory store without weakening the Cloudflare runtime', async () => {
+    process.env.NODE_ENV = 'production';
+    process.env.CI = 'true';
+    process.env.INSIGHT_E2E_RATE_LIMIT_STORE = 'memory';
+    delete process.env.INSIGHT_RUNTIME;
+    const store = createRateLimitStore(async () => null);
+
+    await expect(store.increment('ip:192.0.2.1', 60_000)).resolves.toMatchObject({ count: 1 });
+    await expect(store.increment('ip:192.0.2.1', 60_000)).resolves.toMatchObject({ count: 2 });
+
+    process.env.INSIGHT_RUNTIME = 'cloudflare';
+    const cloudflareStore = createRateLimitStore(async () => null);
+    await expect(cloudflareStore.increment('ip:192.0.2.1', 60_000)).rejects.toMatchObject({
+      code: 'RATE_LIMIT_STORE_UNAVAILABLE',
+    });
   });
 
   it('converts Durable Object failures into the established unavailable error', async () => {

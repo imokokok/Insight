@@ -129,7 +129,11 @@ export function createRateLimitStore(
       try {
         const namespace = await resolveNamespace();
         if (!namespace) {
-          if (process.env.NODE_ENV !== 'production') {
+          const allowE2eMemoryStore =
+            process.env.CI === 'true' &&
+            process.env.INSIGHT_E2E_RATE_LIMIT_STORE === 'memory' &&
+            process.env.INSIGHT_RUNTIME !== 'cloudflare';
+          if (process.env.NODE_ENV !== 'production' || allowE2eMemoryStore) {
             return developmentStore.increment(key, windowMs);
           }
           throw new Error('Worker Durable Object binding RATE_LIMITER is missing');
