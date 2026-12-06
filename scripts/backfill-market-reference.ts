@@ -38,6 +38,7 @@ import {
 } from '@/lib/marketReference/collector';
 import {
   customerEligibleMarketReferenceVenues,
+  MARKET_REFERENCE_VENUES,
   MARKET_REFERENCE_SOURCE_RIGHTS,
   type MarketReferenceVenue,
 } from '@/lib/dataRights/evidenceRights';
@@ -87,6 +88,16 @@ const CRYPTO_COM_INSTRUMENTS: Record<string, string> = {
 const REQUEST_TIMEOUT_MS = 15_000;
 /** Hard deadline (ms): force-exit so the workflow fails fast, not at 20 min. */
 const HARD_DEADLINE_MS = 11 * 60 * 1000;
+
+function requireMarketReferenceAgreement(venue: string): string {
+  if (!MARKET_REFERENCE_VENUES.includes(venue as MarketReferenceVenue)) {
+    throw new Error(`Backfill venue is not active: ${venue}`);
+  }
+  const agreementReference =
+    MARKET_REFERENCE_SOURCE_RIGHTS[venue as MarketReferenceVenue].agreementReference;
+  if (!agreementReference) throw new Error(`Backfill venue has no reviewed agreement: ${venue}`);
+  return agreementReference;
+}
 
 interface Candle {
   time: Date;
@@ -547,7 +558,7 @@ async function backfillSymbol(
   symbol: string,
   days: number,
   rows: MarketReferenceRow[],
-  customerVenues: ReadonlySet<MarketReferenceVenue>
+  customerVenues: ReadonlySet<string>
 ): Promise<void> {
   const now = new Date();
   const startAll = new Date(now.getTime() - days * 86400_000);
@@ -584,7 +595,7 @@ async function backfillSymbol(
           bid_ask_spread_pct: null,
           data_age_seconds: null,
           rights_scope: 'vendor-licensed',
-          rights_reference: MARKET_REFERENCE_SOURCE_RIGHTS.coinbase.agreementReference,
+          rights_reference: requireMarketReferenceAgreement('coinbase'),
           is_success: true,
           error_message: null,
           collector_version: COLLECTOR_VERSION,
@@ -630,7 +641,7 @@ async function backfillSymbol(
         bid_ask_spread_pct: null,
         data_age_seconds: null,
         rights_scope: 'vendor-licensed',
-        rights_reference: MARKET_REFERENCE_SOURCE_RIGHTS.kraken.agreementReference,
+        rights_reference: requireMarketReferenceAgreement('kraken'),
         is_success: true,
         error_message: null,
         collector_version: COLLECTOR_VERSION,
@@ -676,7 +687,7 @@ async function backfillSymbol(
           bid_ask_spread_pct: null,
           data_age_seconds: null,
           rights_scope: 'vendor-licensed',
-          rights_reference: MARKET_REFERENCE_SOURCE_RIGHTS['crypto.com'].agreementReference,
+          rights_reference: requireMarketReferenceAgreement('crypto.com'),
           is_success: true,
           error_message: null,
           collector_version: COLLECTOR_VERSION,
@@ -713,7 +724,7 @@ async function backfillSymbol(
             data_age_seconds: null,
             source_observed_at: null,
             rights_scope: 'vendor-licensed',
-            rights_reference: MARKET_REFERENCE_SOURCE_RIGHTS.bitstamp.agreementReference,
+            rights_reference: requireMarketReferenceAgreement('bitstamp'),
             is_success: true,
             error_message: null,
             collector_version: COLLECTOR_VERSION,
@@ -756,7 +767,7 @@ async function backfillSymbol(
             data_age_seconds: null,
             source_observed_at: null,
             rights_scope: 'vendor-licensed',
-            rights_reference: MARKET_REFERENCE_SOURCE_RIGHTS.bitfinex.agreementReference,
+            rights_reference: requireMarketReferenceAgreement('bitfinex'),
             is_success: true,
             error_message: null,
             collector_version: COLLECTOR_VERSION,
@@ -797,7 +808,7 @@ async function backfillSymbol(
         data_age_seconds: null,
         source_observed_at: candle.sourceObservedAt?.toISOString() ?? null,
         rights_scope: 'vendor-licensed',
-        rights_reference: MARKET_REFERENCE_SOURCE_RIGHTS.binance.agreementReference,
+        rights_reference: requireMarketReferenceAgreement('binance'),
         is_success: true,
         error_message: null,
         collector_version: COLLECTOR_VERSION,

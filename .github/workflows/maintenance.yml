@@ -1,0 +1,57 @@
+name: Database Maintenance Readiness
+
+on:
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: database-maintenance-readiness
+  cancel-in-progress: false
+
+jobs:
+  readiness-report:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .node-version
+
+      - name: Install runner dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      # W4's first phase is report-only for one week. This job deliberately
+      # does not dump databases, upload to R2, run retention, or restore data.
+      - name: Build readiness report
+        id: report
+        run: |
+          set -euo pipefail
+          report_path="$RUNNER_TEMP/database-maintenance-readiness.md"
+          set +e
+          node --import tsx scripts/maintenance/maintenance-plan.mts --format markdown > "$report_path"
+          result=$?
+          set -e
+          if [ "$result" -ne 0 ] && [ "$result" -ne 2 ]; then
+            cat "$report_path"
+            exit "$result"
+          fi
+          cp "$report_path" database-maintenance-readiness.md
+          echo "status=blocked" >> "$GITHUB_OUTPUT"
+          cat "$report_path"
+
+      - name: Upload report artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: database-maintenance-readiness-${{ github.run_id }}
+          path: database-maintenance-readiness.md
+          if-no-files-found: warn
+          retention-days: 14
