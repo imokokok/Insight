@@ -1,4 +1,10 @@
-import { bindings, defineConfig, defineWorker, exports as workerExports, triggers } from 'cf/config';
+import {
+  bindings,
+  defineConfig,
+  defineWorker,
+  exports as workerExports,
+  triggers,
+} from 'cf/config';
 import { createWorkersCacheConfig } from '@vinext/cloudflare/cache/config';
 
 const cache = await createWorkersCacheConfig();
