@@ -1,0 +1,158 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import {
+  buildMaintenancePlanReport,
+  renderMaintenancePlan,
+} from '../maintenance/maintenance-plan.mjs';
+import { assessSlotContinuity, buildWatchdogReport } from '../maintenance/watchdog.mjs';
+
+test('maintenance plan cannot report ready without live source and restore evidence', () => {
+  const report = buildMaintenancePlanReport({}, new Date('2026-12-06T00:00:00.000Z'));
+  assert.equal(report.status, 'blocked');
+  assert.match(report.blockers.join('\n'), /report-only/i);
+  assert.match(report.blockers.join('\n'), /SUPABASE_NEW_DATABASE_URL/);
+  assert.match(report.blockers.join('\n'), /R2_SECRET_ACCESS_KEY/);
+  assert.match(report.sourceCounts, /unknown/);
+  assert.match(report.targetCounts, /unknown/);
+  assert.match(report.hashes, /not measured/);
+  assert.equal(report.backupScopes.length, 3);
+  assert.equal(report.retentionReference.length, 17);
+  assert.ok(report.retentionReference.every((entry) => entry.liveMapping === 'unverified'));
+  assert.ok(
+    report.retentionReference
+      .filter((entry) => entry.retentionDays !== null)
+      .every((entry) => entry.pendingDeleteCount.startsWith('unknown:'))
+  );
+  assert.ok(
+    report.retentionReference
+      .filter((entry) => entry.retentionDays === null)
+      .every((entry) => entry.pendingDeleteCount.startsWith('not applicable:'))
+  );
+  const markdown = renderMaintenancePlan(report, 'markdown');
+  assert.match(markdown, /Planned backup objects/);
+  assert.match(markdown, /Retention reference \(not a live table inventory\)/);
+  assert.match(markdown, />=10000 \(truncated\)/);
+});
+
+test('maintenance plan stays blocked even when every credential name is present', () => {
+  const env = Object.fromEntries(
+    [
+      'SUPABASE_NEW_DATABASE_URL',
+      'NEON_DATABASE_URL',
+      'TURSO_OPS_DATABASE_URL',
+      'TURSO_OPS_AUTH_TOKEN',
+      'R2_ACCOUNT_ID',
+      'R2_BUCKET',
+      'R2_ACCESS_KEY_ID',
+      'R2_SECRET_ACCESS_KEY',
+      'BACKUP_ENCRYPTION_KEY_B64',
+    ].map((name) => [name, 'present-but-not-verified'])
+  ) as NodeJS.ProcessEnv;
+  const report = buildMaintenancePlanReport(env);
+  assert.equal(report.status, 'blocked');
+  assert.match(report.blockers.join('\n'), /source and restored-target row counts are unknown/i);
+  assert.match(report.blockers.join('\n'), /SHA-256 are unknown/i);
+});
+
+test('slot watchdog reports a complete aligned window as healthy', () => {
+  const intervalMs = 30 * 60 * 1000;
+  const nowMs = intervalMs * 2_000;
+  const lastDueSlot = Math.floor(nowMs / intervalMs) * intervalMs - intervalMs;
+  const firstExpectedSlot = lastDueSlot - 48 * 60 * 60 * 1000;
+  const slots: number[] = [];
+  for (let slot = lastDueSlot; slot >= firstExpectedSlot; slot -= intervalMs) slots.push(slot);
+
+  const report = assessSlotContinuity(slots, nowMs, intervalMs);
+  assert.equal(report.status, 'healthy');
+  assert.equal(report.missingSlots?.length, 0);
+  assert.equal(report.expectedSlots, 97);
+});
+
+test('slot watchdog reports a missing slot as degraded and caps its sample', () => {
+  const intervalMs = 30 * 60 * 1000;
+  const nowMs = intervalMs * 2_000;
+  const lastDueSlot = Math.floor(nowMs / intervalMs) * intervalMs - intervalMs;
+  const firstExpectedSlot = lastDueSlot - 48 * 60 * 60 * 1000;
+  const slots: number[] = [];
+  for (let slot = lastDueSlot; slot >= firstExpectedSlot; slot -= intervalMs) {
+    if (slot !== lastDueSlot - intervalMs * 5) slots.push(slot);
+  }
+
+  const report = assessSlotContinuity(slots, nowMs, intervalMs);
+  assert.equal(report.status, 'degraded');
+  assert.deepEqual(report.missingSlots, [lastDueSlot - intervalMs * 5]);
+  assert.equal(
+    assessSlotContinuity(
+      Array.from({ length: 1001 }, (_, index) => index),
+      nowMs,
+      60_000
+    ).status,
+    'unknown'
+  );
+});
+
+test('watchdog returns unknown quota and slot state when fresh snapshots and slot credentials are absent', async () => {
+  const report = await buildWatchdogReport({}, new Date('2026-12-06T00:00:00.000Z'));
+  assert.equal(report.status, 'blocked');
+  assert.equal(report.slotContinuity.status, 'unknown');
+  assert.ok(
+    report.quotas.some((metric) => metric.provider === 'Supabase' && metric.status === 'unknown')
+  );
+  assert.ok(
+    report.quotas.some((metric) => metric.provider === 'Turso' && metric.status === 'unknown')
+  );
+  assert.ok(report.quotas.every((metric) => metric.status !== 'observed'));
+});
+
+test('watchdog accepts fresh manually supplied snapshots without provider API credentials', async () => {
+  const now = new Date('2026-12-06T00:00:00.000Z');
+  const report = await buildWatchdogReport(
+    {
+      TURSO_ROWS_READ: '12',
+      TURSO_ROWS_READ_LIMIT: '100',
+      TURSO_ROWS_READ_OBSERVED_AT: now.toISOString(),
+      SUPABASE_EGRESS_BYTES: '200',
+      SUPABASE_EGRESS_BYTES_LIMIT: '1000',
+      SUPABASE_EGRESS_BYTES_OBSERVED_AT: now.toISOString(),
+      NEON_COMPUTE_UNIT_SECONDS: '15',
+      NEON_COMPUTE_UNIT_SECONDS_LIMIT: '60',
+      NEON_COMPUTE_UNIT_SECONDS_OBSERVED_AT: now.toISOString(),
+      CLOUDFLARE_WORKER_REQUESTS: '20',
+      CLOUDFLARE_WORKER_REQUESTS_LIMIT: '1000',
+      CLOUDFLARE_WORKER_REQUESTS_OBSERVED_AT: now.toISOString(),
+      CLOUDFLARE_DO_REQUESTS: '30',
+      CLOUDFLARE_DO_REQUESTS_OBSERVED_AT: now.toISOString(),
+    },
+    now
+  );
+  const metric = report.quotas.find(
+    (entry) => entry.provider === 'Turso' && entry.metric === 'rows read this billing period'
+  );
+
+  assert.deepEqual(
+    {
+      status: metric?.status,
+      value: metric?.value,
+      quota: metric?.quota,
+      percent: metric?.percent,
+    },
+    { status: 'observed', value: 12, quota: 100, percent: 12 }
+  );
+  for (const provider of ['Supabase', 'Neon', 'Cloudflare Workers']) {
+    assert.equal(
+      report.quotas.find((entry) => entry.provider === provider)?.status,
+      'observed',
+      `${provider} snapshot should not need an API credential in the report job`
+    );
+  }
+  assert.equal(
+    report.quotas.find(
+      (entry) =>
+        entry.provider === 'Cloudflare Durable Objects' && entry.metric === 'requests this UTC day'
+    )?.status,
+    'unknown',
+    'a snapshot with a missing quota denominator must remain unknown'
+  );
+  assert.equal(report.status, 'blocked');
+});
