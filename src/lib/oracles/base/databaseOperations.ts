@@ -13,21 +13,11 @@ import {
   shouldUseDatabase,
   getPriceFromDatabase,
   getLatestPriceSnapshotFromDatabase,
-  savePriceToDatabase,
   getHistoricalPricesFromDatabase,
   supportsPricePersistence,
 } from '../utils/storage';
 
 const logger = createLogger('databaseOperations');
-
-// Providers whose enriched on-chain/API metadata should not be persisted
-// to the price database because the stored row cannot represent all fields.
-
-// Track consecutive fire-and-forget save failures so that a persistent
-// database connectivity problem is surfaced instead of being silently logged
-// away on every price fetch.
-const SAVE_FAILURE_THRESHOLD = 10;
-let consecutiveSaveFailures = 0;
 
 /**
  * DB cache freshness TTL per provider, in milliseconds. When a cached DB
@@ -295,7 +285,6 @@ export async function fetchPriceWithDatabase(
   signal?: AbortSignal,
   exactFeedSymbol?: string,
   storageOptions: {
-    persist?: boolean;
     allowSnapshotFallback?: boolean;
     recordFeedHealth?: boolean;
   } = {}
@@ -373,71 +362,13 @@ export async function fetchPriceWithDatabase(
 
     try {
       const livePrice = await client.getPrice(fetchSymbol, targetChain, { signal });
-      // A live API or UI request must not turn into a Postgres write.  The
-      // 15-minute snapshot collector owns the short-term cache and persists
-      // its complete result set once per batch.  Keeping this opt-in prevents
-      // request volume from growing `price_records`, its indexes, WAL, and the
-      // later TTL-cleanup work.  A dedicated ingest path may opt in explicitly
-      // when it has a documented need for a one-off durable observation.
-      if (storageOptions.persist === true && supportsPricePersistence(provider)) {
-        await savePriceToDatabase(livePrice)
-          .then((saved) => {
-            if (saved) {
-              consecutiveSaveFailures = 0;
-              return;
-            }
-            consecutiveSaveFailures += 1;
-            logger.warn('Price database save returned no row', {
-              provider,
-              symbol: fetchSymbol,
-              consecutiveFailures: consecutiveSaveFailures,
-            });
-            if (consecutiveSaveFailures >= SAVE_FAILURE_THRESHOLD) {
-              logger.warn(
-                'Price database save has failed consecutively; check database connectivity',
-                {
-                  provider,
-                  symbol: fetchSymbol,
-                  consecutiveFailures: consecutiveSaveFailures,
-                  threshold: SAVE_FAILURE_THRESHOLD,
-                }
-              );
-            }
-          })
-          .catch((err) => {
-            consecutiveSaveFailures += 1;
-            logger.error(
-              'Failed to save price to database',
-              err instanceof Error ? err : new Error(String(err)),
-              { provider, symbol: fetchSymbol }
-            );
-            if (consecutiveSaveFailures >= SAVE_FAILURE_THRESHOLD) {
-              logger.warn(
-                'Price database save has failed consecutively; check database connectivity',
-                {
-                  provider,
-                  symbol: fetchSymbol,
-                  consecutiveFailures: consecutiveSaveFailures,
-                  threshold: SAVE_FAILURE_THRESHOLD,
-                }
-              );
-            }
-          });
-      }
       if (!forceRefresh && shouldRecordFeedHealth) {
         await recordFeedHealthResult(provider, baseSymbol, chain, true);
       }
       return livePrice;
     } catch (liveError) {
-      // Live refresh failed. A price_records row is rich but normally only
-      // hourly; the lean snapshot stream remains 15-minute. Consult it only
-      // now (never on the normal request path) so outage fallback freshness is
-      // retained without adding a read to successful live requests.
-      // Some adapters (notably Chainlink and API3) intentionally do not write
-      // rich price_records because those rows cannot round-trip their evidence.
-      // A caller such as the public dashboard may still opt into the separate,
-      // source-labelled snapshot stream as an outage fallback. Paid/decision
-      // callers keep the existing provider persistence gate by default.
+      // Check the canonical snapshot stream only after a failed live refresh,
+      // so normal requests do not add a second Turso read.
       const canUseSnapshotFallback =
         !requiresStrictDirectFreshness(provider, targetChain) &&
         (supportsPricePersistence(provider) || storageOptions.allowSnapshotFallback === true);
@@ -458,7 +389,7 @@ export async function fetchPriceWithDatabase(
         logger.warn('Live price refresh failed; serving latest durable fallback', {
           provider,
           symbol: baseSymbol,
-          source: fallbackPrice.source ?? 'price_records',
+          source: fallbackPrice.source ?? 'price_snapshots',
           error: liveError instanceof Error ? liveError.message : String(liveError),
         });
         return fallbackPrice;

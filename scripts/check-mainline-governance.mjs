@@ -96,7 +96,7 @@ const requiredDeploymentGateFragments = [
   'CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}',
   'node --import tsx scripts/write-cloudflare-worker-secrets.mts "$RUNNER_TEMP/insight-worker-secrets.json"',
   'npm run build:vinext',
-  'npx cf deploy --prebuilt --secrets-file "$RUNNER_TEMP/insight-worker-secrets.json" --tag "$GITHUB_SHA" --message "$RELEASE_MESSAGE"',
+  'npx cf deploy --prebuilt --mode production --secrets-file "$RUNNER_TEMP/insight-worker-secrets.json" --tag "$GITHUB_SHA" --message "$RELEASE_MESSAGE"',
   'node scripts/assert-production-domain-commit.mts',
   'node --import tsx scripts/auto-rollback-cloudflare.mts',
 ];

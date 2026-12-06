@@ -1,4 +1,4 @@
-name: D1 Price Records Retention
+name: D1 Price Records Read-only Observation
 
 on:
   schedule:
@@ -19,47 +19,72 @@ jobs:
     environment: Production
     timeout-minutes: 3
     steps:
-      - name: Verify required secret
+      - name: Verify Cloudflare read access
         env:
-          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          if [ -z "${CRON_SECRET:-}" ]; then
-            echo '::error::CRON_SECRET is required for authenticated D1 retention.'
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ] || [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]; then
+            echo '::error::Cloudflare API token and account ID are required for D1 observation.'
             exit 1
           fi
 
-      - name: Delete expired D1 cache rows and report the count
+      - name: Verify the retired D1 table remains empty
         env:
-          CRON_SECRET: ${{ secrets.CRON_SECRET }}
-          RETENTION_URL: https://www.oracleinsight.xyz/api/cron/price-records
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          D1_DATABASE_ID: c23c2775-998b-48a5-b428-7b53e25a3d24
         run: |
           set -euo pipefail
           response_file="$(mktemp)"
           status="$(curl --silent --show-error --max-time 20 \
-            --header "Authorization: Bearer ${CRON_SECRET}" \
+            --header "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
             --header 'Content-Type: application/json' \
-            --data '{"operation":"cleanup-expired"}' \
-            --output "$response_file" --write-out '%{http_code}' "$RETENTION_URL" || true)"
+            --data '{"sql":"SELECT COUNT(*) AS row_count FROM price_records"}' \
+            --output "$response_file" --write-out '%{http_code}' \
+            "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/d1/database/${D1_DATABASE_ID}/query" || true)"
           if [ "$status" != '200' ]; then
-            echo "::error::D1 retention endpoint returned HTTP ${status:-transport-error}."
+            echo "::error::D1 observation query returned HTTP ${status:-transport-error}."
             cat "$response_file"
             exit 1
           fi
-          deleted_rows="$(python3 - "$response_file" <<'PY'
+          row_count="$(python3 - "$response_file" <<'PY'
           import json
           import sys
 
           with open(sys.argv[1], encoding='utf-8') as response_file:
               payload = json.load(response_file)
-          deleted = payload.get('deleted_rows') if isinstance(payload, dict) else None
-          if not isinstance(deleted, int) or isinstance(deleted, bool) or deleted < 0:
-              raise SystemExit('D1 retention response did not include a valid deleted_rows count')
-          print(deleted)
+          results = payload.get('result') if isinstance(payload, dict) else None
+          if payload.get('success') is not True or not isinstance(results, list) or not results:
+              raise SystemExit('Cloudflare D1 API did not return a successful query result')
+          first = results[0]
+          rows = first.get('results') if isinstance(first, dict) else None
+          count = rows[0].get('row_count') if isinstance(rows, list) and rows else None
+          if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+              raise SystemExit('D1 observation response did not include a valid row_count')
+          print(count)
           PY
           )"
-          echo "deleted_rows=${deleted_rows}" >> "$GITHUB_OUTPUT"
+          rows_read="$(python3 - "$response_file" <<'PY'
+          import json
+          import sys
+
+          with open(sys.argv[1], encoding='utf-8') as response_file:
+              payload = json.load(response_file)
+          meta = payload['result'][0].get('meta', {})
+          rows_read = meta.get('rows_read', 0)
+          if not isinstance(rows_read, int) or isinstance(rows_read, bool) or rows_read < 0:
+              raise SystemExit('D1 observation response included an invalid rows_read value')
+          print(rows_read)
+          PY
+          )"
           {
-            echo '### D1 price cache retention'
+            echo '### D1 price records observation'
             echo
-            echo "Deleted ${deleted_rows} expired rows at $(date -u +'%Y-%m-%dT%H:%M:%SZ')."
+            echo "Observed ${row_count} rows at $(date -u +'%Y-%m-%dT%H:%M:%SZ')."
+            echo "This query read ${rows_read} D1 rows according to Cloudflare query metadata."
           } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$row_count" -ne 0 ]; then
+            echo "::error::The retired D1 price_records table is not empty. Pause P2 and inspect the unexpected rows."
+            exit 1
+          fi
