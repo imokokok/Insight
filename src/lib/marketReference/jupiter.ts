@@ -3,10 +3,10 @@
  *
  * Jupiter is Solana's dominant swap aggregator, so its price API reflects the
  * deepest aggregated Solana liquidity and serves as the BASELINE for the
- * Solana market-reference trio: Jupiter (baseline) × DexScreener ×
- * GeckoTerminal cross-check. The Lite host (lite-api.jup.ag) is Jupiter's
- * documented free tier (1 request/second, unauthenticated); the paid
- * api.jup.ag host is deliberately NOT used here.
+ * Solana DEX-derived reference pair: Jupiter (baseline) × GeckoTerminal
+ * cross-check. Kraken supplies the CEX reference layer. Jupiter Lite
+ * (lite-api.jup.ag) is the documented free tier (1 request/second,
+ * unauthenticated); the paid api.jup.ag host is deliberately NOT used here.
  *
  * Batch semantics: the `ids` parameter accepts comma-separated mints, so ONE
  * request prices the whole Solana registry per run. Mints Jupiter cannot price
