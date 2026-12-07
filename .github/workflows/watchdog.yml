@@ -16,6 +16,9 @@ concurrency:
 jobs:
   report:
     runs-on: ubuntu-24.04
+    environment:
+      name: Production
+      deployment: false
     timeout-minutes: 10
     steps:
       - name: Checkout
@@ -33,7 +36,7 @@ jobs:
         id: report
         env:
           TURSO_OPS_DATABASE_URL: ${{ secrets.TURSO_OPS_DATABASE_URL }}
-          TURSO_OPS_AUTH_TOKEN: ${{ secrets.TURSO_OPS_AUTH_TOKEN }}
+          TURSO_OPS_AUTH_TOKEN: ${{ secrets.TURSO_WATCHDOG_READONLY_AUTH_TOKEN }}
           SNAPSHOT_SLOT_INTERVAL_MS: ${{ vars.SNAPSHOT_SLOT_INTERVAL_MS }}
           WATCHDOG_SLOT_WINDOW_HOURS: '48'
           TURSO_ROWS_READ: ${{ vars.TURSO_ROWS_READ }}
