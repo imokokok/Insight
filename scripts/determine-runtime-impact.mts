@@ -33,6 +33,7 @@ function isNonRuntimePath(path: string) {
     path.startsWith('.github/') ||
     path.startsWith('docs/') ||
     path.startsWith('scripts/tests/') ||
+    path.startsWith('scripts/maintenance/') ||
     path.startsWith('supabase/migrations/') ||
     NON_RUNTIME_PATHS.has(path)
   );

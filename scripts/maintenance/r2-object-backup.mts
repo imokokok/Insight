@@ -7,7 +7,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const ENCRYPTED_BACKUP_MAGIC = Buffer.from('INSR2B01', 'ascii');
-const MAX_SINGLE_PUT_BYTES = 5 * 1024 * 1024 * 1024;
+const MAX_SINGLE_PUT_BYTES = 5 * 1024 * 1024 * 1024 - 5 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 30 * 60 * 1000;
 
 interface TrustedNonProductionR2Target {
@@ -95,6 +95,12 @@ export function validateR2ObjectPath(accountId: string, bucket: string, key: str
   return `https://${accountId.toLowerCase()}.r2.cloudflarestorage.com`;
 }
 
+export function assertR2SinglePutSize(bytes: number): void {
+  if (bytes > MAX_SINGLE_PUT_BYTES) {
+    throw new Error('Encrypted backup exceeds the 5 GiB minus 5 MiB single-PUT safety limit');
+  }
+}
+
 export async function uploadAndVerifyR2Backup(options: R2BackupOptions): Promise<R2BackupResult> {
   const endpoint = validateR2ObjectPath(options.accountId, options.bucket, options.key);
   const dryRun = options.dryRun ?? true;
@@ -117,9 +123,7 @@ export async function uploadAndVerifyR2Backup(options: R2BackupOptions): Promise
   }
   const inputPath = resolve(options.inputPath);
   const source = await inspectEncryptedBackup(inputPath);
-  if (source.bytes > MAX_SINGLE_PUT_BYTES) {
-    throw new Error('Encrypted backup exceeds the 5 GiB single-PUT safety limit');
-  }
+  assertR2SinglePutSize(source.bytes);
   if (options.expectedSha256 !== undefined) {
     assertSha256(options.expectedSha256);
     if (source.sha256 !== options.expectedSha256) {
