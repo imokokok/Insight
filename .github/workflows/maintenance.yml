@@ -23,11 +23,11 @@ jobs:
     # are never exported to the runner process during the report-only phase.
     env:
       MAINTENANCE_HAS_SUPABASE_NEW_DATABASE_URL: ${{ secrets.SUPABASE_NEW_DATABASE_URL != '' }}
-      MAINTENANCE_HAS_NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL != '' }}
+      MAINTENANCE_HAS_NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL != '' || secrets.NEON_SETTLEMENT_DATABASE_URL != '' }}
       MAINTENANCE_HAS_TURSO_OPS_DATABASE_URL: ${{ secrets.TURSO_OPS_DATABASE_URL != '' }}
       MAINTENANCE_HAS_TURSO_OPS_AUTH_TOKEN: ${{ secrets.TURSO_OPS_AUTH_TOKEN != '' }}
-      MAINTENANCE_HAS_R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID != '' }}
-      MAINTENANCE_HAS_R2_BUCKET: ${{ secrets.R2_BUCKET != '' }}
+      MAINTENANCE_HAS_R2_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID != '' || secrets.R2_ACCOUNT_ID != '' }}
+      MAINTENANCE_HAS_R2_BUCKET: ${{ vars.R2_BUCKET != '' || secrets.R2_BUCKET != '' }}
       MAINTENANCE_HAS_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID != '' }}
       MAINTENANCE_HAS_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY != '' }}
       MAINTENANCE_HAS_BACKUP_ENCRYPTION_KEY_B64: ${{ secrets.BACKUP_ENCRYPTION_KEY_B64 != '' }}
