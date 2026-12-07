@@ -1,6 +1,6 @@
 # Insight database implementation status
 
-This status snapshot includes verified updates through 2026-12-07 17:01 Asia/Shanghai. Completion of an earlier phase does not mean the remaining cutovers, observation periods, or restore gates have passed.
+This status snapshot includes verified updates through 2026-12-07 17:10 Asia/Shanghai. Completion of an earlier phase does not mean the remaining cutovers, observation periods, or restore gates have passed.
 
 ## Phase status
 
@@ -65,3 +65,8 @@ This document does not mark P1, P3, or P4 cutovers complete. P2's observation wi
 - **P3:** The linked new Supabase project `gwzrvltwlannxiqriegq` is `ACTIVE_HEALTHY`; a bounded existence check at 16:55 found no rows in `auth.users`, `auth.identities`, `public.user_profiles`, or `public.api_keys`. Production still points to the old project `naevwrexybqodxinkrug`. The new project has not been cut over: its Production service-role secret, verified redirect/callback settings, final backup/cursor, source-to-target counts and fingerprints, and a verified non-production feed-registry backfill are still required.
 - **P4 / W4:** A Production name-only audit at 16:55 confirmed that the environment is not empty: `CLOUDFLARE_ACCOUNT_ID` is a configured variable, while `NEON_SETTLEMENT_DATABASE_URL`, `TURSO_OPS_DATABASE_URL`, and `TURSO_OPS_AUTH_TOKEN` are configured secrets. `SUPABASE_NEW_DATABASE_URL`, `R2_BUCKET`, R2 access keys, and `BACKUP_ENCRYPTION_KEY_B64` remain absent. PR #945 merged at 16:58:16 as `2ad6469758dededbc8c7491e288aa9f536234cad` after all required checks passed; it maps the existing Neon and Cloudflare account aliases to readiness flags. Production workflow run `47785301254` completed successfully at 16:58:37: impact classification passed and the deploy job was skipped, so no runtime deployment occurred. The last readiness report (`47776985070`) predates this fix and is still `BLOCKED`; run a fresh report after merge. The watchdog workflow had no recorded runs at 16:55. No backup, R2 transfer, restore, or cleanup was run.
 - **S6:** The 0.12 USDC paid probe remains explicitly deferred by the user.
+
+## Continuation update — 2026-12-07 17:10 Asia/Shanghai
+
+- **P1 dispatch:** A metadata-only query at 17:08 confirmed that Supabase Vault contains a record named `github_workflow_dispatch_token`. The secret value, request headers, and response bodies were not read. GitHub still returns HTTP 401 for dispatched workflow requests, so the configured credential is not being accepted. P1 remains blocked until an accepted credential is safely rotated into Vault and the staging-only four-slot gate passes.
+- **P4 / W4:** After PR #945 merged, the report-only readiness workflow run `47786385143` completed at 17:05:54 and uploaded its artifact. The report status remains **BLOCKED**; the Neon URL and Cloudflare account aliases are now recognized. The only missing configuration listed is `SUPABASE_NEW_DATABASE_URL`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and `BACKUP_ENCRYPTION_KEY_B64`. The run made no database or R2 request and scanned no rows. It does not pass W4 or qualify the seven-day acceptance window; no backup, restore, or cleanup has run.
