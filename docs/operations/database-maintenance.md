@@ -4,7 +4,7 @@
 
 P4 is prepared in report-only mode. The new workflows publish daily readiness reports and the watchdog reads a bounded Turso slot window plus read-only usage snapshots when they are supplied. They do not run retention deletes, create database dumps, write R2 objects, restore a database, restart a provider, or change provider configuration.
 
-W4 requires at least seven consecutive days of reports before any backup or cleanup is enabled. The first report date must be recorded after the workflows are merged and first run. Review the full seven-day window, resolve unknown metrics and the live table manifest, then run a separate isolated restore drill. This branch has no production workflow runs, R2 objects, source counts, target counts, or checksum evidence; W4 is not passed.
+W4 requires at least seven consecutive days of reports before any backup or cleanup is enabled. The first report (`47684995939`) ran on 2026-12-07 at 02:23:47 Asia/Shanghai, and a second manual report (`47754352705`) ran at 13:10:47 the same day. Both are report-only and blocked; two runs on one date do not establish daily coverage. The scheduled report for 2026-12-07 was not present when checked at 13:04. The earliest review time is 2026-12-14 02:24:58 Asia/Shanghai, contingent on qualifying daily reports and complete fresh metrics. The latest report has unknown source/restore counts and artifact SHA/object presence; no R2 objects or isolated restore evidence exist, so W4 is not passed.
 
 The old backup and cleanup workflows remain present and unchanged. Do not remove them until W4's report-only review and a separately verified replacement backup are complete. Keep `d1-price-records-retention.yml` until the P2 observation window has passed.
 
@@ -62,7 +62,7 @@ Current Turso cleanup code separately uses 14 days for snapshot-ingest leases an
 
 ## Remaining verification
 
-- Start and complete the seven-day W4 report-only window after merge; review every day's table list, slot continuity, metric freshness, and unknowns.
+- Complete the seven-day W4 report-only window; review every day's table list, slot continuity, metric freshness, and unknowns. The two current blocked reports are `47684995939` and `47754352705`; they do not satisfy the consecutive daily coverage gate.
 - Freeze the P3 production source IDs and exact table manifest; validate the redirect/production cutover gates in the P3 handoff.
 - Provide scoped R2 write/read credentials and encryption-key escrow only after W4 approval; confirm the R2 bucket and object retention policy.
 - Implement and run the first encrypted backup, R2 list/download/checksum, and isolated restore; record source and target counts/fingerprints.
