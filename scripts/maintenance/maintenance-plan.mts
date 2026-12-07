@@ -162,7 +162,11 @@ export function buildMaintenancePlanReport(
   env: NodeJS.ProcessEnv,
   now = new Date()
 ): MaintenancePlanReport {
-  const missing = REQUIRED_ENV.filter((name) => !env[name]);
+  const missing = REQUIRED_ENV.filter((name) => {
+    const presenceFlag = env[`MAINTENANCE_HAS_${name}`];
+    if (presenceFlag !== undefined) return presenceFlag !== 'true';
+    return !env[name];
+  });
   const blockers = [
     'Report-only phase: no database dump, R2 upload, cleanup, or restore was executed.',
     'P3 production source and table manifest are not verified; only the new production Supabase project may be backed up.',
