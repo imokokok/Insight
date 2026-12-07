@@ -124,3 +124,9 @@ This document does not mark P1, P3, or P4 cutovers complete. P2's observation wi
 
 - **Staging project:** After the user approved the $0/month quote, created `Insight Staging` in the `insight` organization, project ref `xrcgknyremzuaibvmkoz`, region `ap-southeast-2`. It is `ACTIVE_HEALTHY`; read-only inspection found no migration history and no `public` tables. No schema or data writes have been applied.
 - **P1/P3 staging:** The Supabase target is now available. GitHub has no `Staging` environment yet, and dedicated Staging Supabase service credentials and a separate staging Turso URL/token are not configured. P1's four-slot W1 and P3 backfill remain blocked until those isolated endpoints and credentials are available; production settings remain untouched.
+
+## Continuation update — 2026-12-07 22:42 Asia/Shanghai
+
+- **Turso Staging:** The existing Turso account is on the Starter plan with overages disabled; the plan snapshot showed 1/100 databases. Created an empty `insight-staging` database in the existing `default` group and `aws-ap-southeast-1` location. The account has no separate Staging token yet, and no production data was copied. See [Turso pricing](https://turso.tech/pricing).
+- **P1 gate:** The isolated Supabase and Turso database endpoints now exist. GitHub still has no `Staging` environment; `SUPABASE_SERVICE_ROLE_KEY` and a database-scoped `TURSO_PRICE_AUTH_TOKEN` have not been installed there. The current untracked collector workflow still targets Production, so it was not dispatched. W1 remains blocked until the workflow is safely changed and Staging-only credentials are configured.
+- **Production boundary:** No production schedule, secret, database, or deployment was changed. The 0.12 USDC paid probe remains deferred.
