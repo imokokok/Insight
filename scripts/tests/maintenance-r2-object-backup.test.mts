@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 import {
+  assertR2SinglePutSize,
   createAwsCliR2Operations,
   secureAndInspectDownloadedBackup,
   uploadAndVerifyR2Backup,
@@ -66,6 +67,15 @@ test('R2 object path validates account, bucket, key traversal, and UTF-8 byte le
   assert.throws(
     () => validateR2ObjectPath(accountId, bucket, 'a'.repeat(600) + '雪'.repeat(150)),
     /unsafe/i
+  );
+});
+
+test('R2 single-PUT size validation enforces the 5 GiB minus 5 MiB maximum', () => {
+  const maximumBytes = 5 * 1024 * 1024 * 1024 - 5 * 1024 * 1024;
+  assert.doesNotThrow(() => assertR2SinglePutSize(maximumBytes));
+  assert.throws(
+    () => assertR2SinglePutSize(maximumBytes + 1),
+    /5 GiB minus 5 MiB single-PUT safety limit/i
   );
 });
 
