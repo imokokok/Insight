@@ -1,6 +1,6 @@
 # Insight database implementation status
 
-This status snapshot includes verified updates through 2026-12-07 18:55 Asia/Shanghai. Completion of an earlier phase does not mean the remaining cutovers, observation periods, or restore gates have passed.
+This status snapshot includes verified updates through 2026-12-07 22:11 Asia/Shanghai. Completion of an earlier phase does not mean the remaining cutovers, observation periods, or restore gates have passed.
 
 ## Phase status
 
@@ -25,7 +25,7 @@ Before the fix, a read-only staging catalog check found `public.handle_new_user(
 
 ## P4 watchdog credential model
 
-The watchdog reads the bounded Turso slot range using `TURSO_OPS_DATABASE_URL` and `TURSO_OPS_AUTH_TOKEN`. Quota metrics are manually supplied snapshots; the watchdog does not call provider usage APIs and does not require provider API tokens. At 2026-12-07 13:04:51 Asia/Shanghai, the repository variables recorded Turso rows read 53,849,418 of 500,000,000 and rows written 1,370,703 of 10,000,000. These are fresh usage snapshots only; slot continuity remains unknown because `TURSO_OPS_DATABASE_URL`, `TURSO_OPS_AUTH_TOKEN`, and `SNAPSHOT_SLOT_INTERVAL_MS` are not configured. Other provider metrics are also unknown. The GitHub issue step uses the workflow's `github.token`. R2 write/read credentials and the backup encryption key are separate future backup gates and have not been verified.
+The watchdog reads the bounded Turso slot range using `TURSO_OPS_DATABASE_URL` and a read-only token. Quota metrics are manually supplied snapshots; the watchdog does not call provider usage APIs and does not require provider API tokens. At 2026-12-07 13:04:51 Asia/Shanghai, the repository variables recorded Turso rows read 53,849,418 of 500,000,000 and rows written 1,370,703 of 10,000,000. Name-only audits at 22:02 found `TURSO_OPS_DATABASE_URL`, the shared `TURSO_OPS_AUTH_TOKEN`, and dedicated `TURSO_WATCHDOG_READONLY_AUTH_TOKEN` in the Production environment; the dedicated token was previously verified as `snapshot_slots:data_read`. `SNAPSHOT_SLOT_INTERVAL_MS` remains absent, so the report cannot assess continuity and fails closed before querying slots. PR #951 contains the Production-bound report job and remains open; it has not run against Production. Its issue-notification job is separated from Production and runs only on the daily schedule. Other provider metrics remain unknown. R2 credentials and the backup encryption key are separate future backup gates and have not been verified.
 
 ## Release and observation boundary
 
@@ -101,3 +101,10 @@ This document does not mark P1, P3, or P4 cutovers complete. P2's observation wi
 - **P4 follow-up checks:** PR #952 (maintenance scripts excluded from runtime deployment impact) passed Quality Gate run `47813430608` and CodeQL run `47813430673`. PR #953 (Cloudflare R2 single-PUT size boundary) passed Quality Gate run `47813441776` and CodeQL run `47813441929`. Both PRs remain open with auto-merge disabled and have not been released.
 - **P4 documentation correction:** PR #949 already merged the PostgreSQL export, row-stream fingerprint, encryption, and R2 upload/download/checksum primitives. They have not run against production; the P3 manifest/credentials, qualifying W4 report window, and isolated restore comparison remain outstanding. The R2 limit correction is only proposed in open PR #953.
 - **Release state:** No production database/R2 backup, restore, or cleanup has run. P1 staging safety, P2 observation, P3 cutover, and W4/W5 acceptance remain open. The 0.12 USDC paid probe remains deferred.
+
+## Continuation update — 2026-12-07 22:11 Asia/Shanghai
+
+- **P1/P3 staging inventory:** GitHub's environment-name API lists only `Preview` and `Production`, with no `Staging`. The linked Insight Supabase account lists exactly one project, `gwzrvltwlannxiqriegq` (`insight`, `ap-southeast-2`, `ACTIVE_HEALTHY`), and no separate staging project. No database calls or writes were made. A decision is pending on quoting a new Staging project in the Insight organization versus using an existing staging project ref.
+- **P2 D1 observer:** Name-only inventories of both Production environment secrets and repository secrets contain no `D1_OBSERVATION_API_TOKEN`. The latest five-run listing still has run `47700643318` as the newest D1 observation; it failed at 2026-12-07 04:55:36 Asia/Shanghai with HTTP 403 / error 7403 and returned no row. No newer successful observation is verified. The separate D1 Read credential remains required.
+- **P4 watchdog permissions:** PR #951 now limits the Production-bound report job to `contents: read` and the bounded read-only query, and moves issue create/comment/close operations into a non-Production job with `issues: write`. Manual dispatch skips that issue job. Commit `9fcf68cbcef40397953db53804cfdf5cadab5f3c` is pushed; Quality Gate and CodeQL are running. The PR remains open with auto-merge disabled, and the Production report has not run because `SNAPSHOT_SLOT_INTERVAL_MS` is still absent.
+- **Release state:** `main` remains `bcb6a69189e9874fd7472c5152708f8f1fb24f78`. P1/P2/P3 and W4/W5 gates remain open; the 0.12 USDC paid probe remains deferred. No production backup, restore, cleanup, or data write was performed.
