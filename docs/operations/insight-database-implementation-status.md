@@ -91,3 +91,7 @@ This document does not mark P1, P3, or P4 cutovers complete. P2's observation wi
 - **PR #950:** The documentation PR is open with auto-merge disabled. Its `40bf004dc83acf4d314e7d115533a1e9cdc2c20d` head passed Quality Gate run `47809744133` and CodeQL run `47809744310`. This continuation note creates a new head and must pass its own checks.
 - **PR #951:** The watchdog Production-binding PR is open with auto-merge disabled. Its `f2361a746bd6b2d081790a4ab4dc54ac1ef8ac16` head passed Quality Gate run `47805582351` and CodeQL run `47805582415`. It remains unmerged, so the Production watchdog has not run.
 - **Release state:** Neither follow-up PR has been merged or deployed. Production slot continuity, P1/P3 cutovers, P2 observation, and W4/W5 restore gates remain unaccepted. The 0.12 USDC paid probe remains deferred.
+
+## Continuation update — 2026-12-07 19:37 Asia/Shanghai
+
+- **P1 staging safety:** Read-only review of the preserved P1 worktree found its untracked `collect.yml` binds both jobs to `Production`, reads Production Supabase/service-role and Turso secrets, and hard-codes the production Turso price database URL. The workflow also references provider RPC and signing secrets. Do not dispatch this workflow for staging. No run or database write was made. P1 needs a reviewed staging-only workflow with dedicated Staging credentials and staging database endpoints before W1 can run; keep the current dirty P1 worktree under its existing path claim.
