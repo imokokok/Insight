@@ -55,6 +55,49 @@ test('maintenance plan stays blocked even when every credential name is present'
   assert.match(report.blockers.join('\n'), /SHA-256 are unknown/i);
 });
 
+test('maintenance plan reads boolean presence flags without receiving credential values', () => {
+  const names = [
+    'SUPABASE_NEW_DATABASE_URL',
+    'NEON_DATABASE_URL',
+    'TURSO_OPS_DATABASE_URL',
+    'TURSO_OPS_AUTH_TOKEN',
+    'R2_ACCOUNT_ID',
+    'R2_BUCKET',
+    'R2_ACCESS_KEY_ID',
+    'R2_SECRET_ACCESS_KEY',
+    'BACKUP_ENCRYPTION_KEY_B64',
+  ];
+  const env = Object.fromEntries(
+    names.map((name) => [`MAINTENANCE_HAS_${name}`, 'true'])
+  ) as NodeJS.ProcessEnv;
+  const report = buildMaintenancePlanReport(env);
+  assert.equal(
+    report.blockers.some((blocker) =>
+      blocker.startsWith('Missing required secrets or configuration:')
+    ),
+    false
+  );
+  assert.equal(report.status, 'blocked');
+});
+
+test('maintenance plan reports only names of configurations that are absent', () => {
+  const report = buildMaintenancePlanReport({
+    MAINTENANCE_HAS_SUPABASE_NEW_DATABASE_URL: 'true',
+    MAINTENANCE_HAS_NEON_DATABASE_URL: 'false',
+    MAINTENANCE_HAS_TURSO_OPS_DATABASE_URL: 'true',
+    MAINTENANCE_HAS_TURSO_OPS_AUTH_TOKEN: 'true',
+    MAINTENANCE_HAS_R2_ACCOUNT_ID: 'true',
+    MAINTENANCE_HAS_R2_BUCKET: 'true',
+    MAINTENANCE_HAS_R2_ACCESS_KEY_ID: 'true',
+    MAINTENANCE_HAS_R2_SECRET_ACCESS_KEY: 'true',
+    MAINTENANCE_HAS_BACKUP_ENCRYPTION_KEY_B64: 'true',
+  });
+  const missing = report.blockers.find((blocker) =>
+    blocker.startsWith('Missing required secrets or configuration:')
+  );
+  assert.equal(missing, 'Missing required secrets or configuration: NEON_DATABASE_URL.');
+});
+
 test('slot watchdog reports a complete aligned window as healthy', () => {
   const intervalMs = 30 * 60 * 1000;
   const nowMs = intervalMs * 2_000;
