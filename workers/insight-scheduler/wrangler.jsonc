@@ -1,0 +1,20 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "insight-scheduler-staging",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-30",
+  "workers_dev": false,
+  "triggers": {
+    "crons": ["*/30 * * * *"],
+  },
+  "vars": {
+    "GITHUB_REPOSITORY": "imokokok/Insight",
+    "GITHUB_REF": "wt/feat-p1-collect-scheduler",
+    "SCHEDULER_MODE": "dry-run",
+  },
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "logs": { "enabled": true, "head_sampling_rate": 1 },
+  },
+}
