@@ -77,8 +77,10 @@ jobs:
 
           with open(sys.argv[1], encoding='utf-8') as response_file:
               payload = json.load(response_file)
-          meta = payload['result'][0].get('meta', {})
-          rows_read = meta.get('rows_read', 0)
+          meta = payload['result'][0].get('meta')
+          if not isinstance(meta, dict):
+              raise SystemExit('D1 observation response did not include query metadata')
+          rows_read = meta.get('rows_read')
           if not isinstance(rows_read, int) or isinstance(rows_read, bool) or rows_read < 0:
               raise SystemExit('D1 observation response included an invalid rows_read value')
           print(rows_read)
