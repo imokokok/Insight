@@ -52,3 +52,8 @@ This document does not mark P1, P3, or P4 cutovers complete. P2's observation wi
 - **P4 backup primitives:** PR #942 merged at 16:09:02 Asia/Shanghai as `36516e8ef41d4d962e922245fa09862507a40fcd`; remote `main` was verified at this SHA. The validator and streaming fingerprint helper are available, but no PostgreSQL export, R2 transfer, live collector, or isolated restore was performed.
 - **P3:** A local strict typecheck passed when its incremental metadata output was directed to `/dev/null`; lint passed with zero errors and 14 warnings, and `git diff --check` passed. The preserved task worktree is 13 commits behind `origin/main`, has 13 dirty/untracked status entries, and overlaps P1 on collector ownership. These local checks do not clear its production cutover gates.
 - **S6:** The 0.12 USDC paid probe remains deferred per the user's instruction.
+
+## Continuation update — 2026-12-07 16:17 Asia/Shanghai
+
+- **P4 watchdog inputs:** The `Database Watchdog` workflow is active, but the latest GitHub Actions run listing returned no watchdog runs. The repository-variable inventory includes only the six Turso rows-read/rows-written snapshot fields. `SNAPSHOT_SLOT_INTERVAL_MS` and the Supabase, Neon, Cloudflare Workers, Durable Objects, and R2 snapshot fields are absent; the Production environment has no variables. Slot continuity and those provider metrics remain unknown, so W4 still lacks a complete fresh-metrics record.
+- **P4 / W4:** Keep the report-only state. The readiness report is blocked on the listed Supabase/Neon/R2/encryption configuration; no W4 backup, restore, database scan, R2 request, or cleanup has been run.
