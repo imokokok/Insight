@@ -8,6 +8,12 @@ W4 requires at least seven consecutive days of reports before any backup or clea
 
 The old backup and cleanup workflows remain present and unchanged. Do not remove them until W4's report-only review and a separately verified replacement backup are complete. Keep `d1-price-records-retention.yml` until the P2 observation window has passed.
 
+### P2 retired D1 observer
+
+The Production GitHub environment must provide the `D1_OBSERVATION_API_TOKEN` secret separately from the deployment token. Create a Cloudflare API token with only the account-level `D1 Read` permission for the account containing the retired database; do not grant D1 write permissions. Keep the non-secret account identifier in the existing `CLOUDFLARE_ACCOUNT_ID` environment variable. See [Cloudflare D1 query API permissions](https://developers.cloudflare.com/api/resources/d1/subresources/database/methods/query/) and [API token permissions](https://developers.cloudflare.com/fundamentals/api/reference/permissions/).
+
+The scheduled observation executes one read-only `SELECT 1 ... LIMIT 1` presence probe against `price_records`, returning at most one result row and recording Cloudflare's `meta.rows_read`. It does not compute an exact table count or mutate data. The row limit bounds returned results, while `rows_read` remains the measured query metadata; do not treat it as billed bytes or a provider usage total. HTTP failures log only the status code, not the API response body. If the dedicated secret is absent or lacks D1 Read access, the workflow fails closed and the observation window remains unverified.
+
 ## Planned backup inventory
 
 The exact production project IDs and relation list must be frozen with the P3 cutover manifest before a backup can run. Never point these jobs at the retired Supabase project or its user data.

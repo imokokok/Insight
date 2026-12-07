@@ -21,48 +21,54 @@ jobs:
     steps:
       - name: Verify Cloudflare read access
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          D1_OBSERVATION_API_TOKEN: ${{ secrets.D1_OBSERVATION_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ] || [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]; then
-            echo '::error::Cloudflare API token and account ID are required for D1 observation.'
+          if [ -z "${D1_OBSERVATION_API_TOKEN:-}" ] || [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]; then
+            echo '::error::D1_OBSERVATION_API_TOKEN and CLOUDFLARE_ACCOUNT_ID are required for D1 observation.'
             exit 1
           fi
 
       - name: Verify the retired D1 table remains empty
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          D1_OBSERVATION_API_TOKEN: ${{ secrets.D1_OBSERVATION_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           D1_DATABASE_ID: c23c2775-998b-48a5-b428-7b53e25a3d24
         run: |
           set -euo pipefail
           response_file="$(mktemp)"
+          trap 'rm -f "$response_file"' EXIT
           status="$(curl --silent --show-error --max-time 20 \
-            --header "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+            --header "Authorization: Bearer ${D1_OBSERVATION_API_TOKEN}" \
             --header 'Content-Type: application/json' \
-            --data '{"sql":"SELECT COUNT(*) AS row_count FROM price_records"}' \
+            --data '{"sql":"SELECT 1 AS present FROM price_records LIMIT 1"}' \
             --output "$response_file" --write-out '%{http_code}' \
             "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/d1/database/${D1_DATABASE_ID}/query" || true)"
           if [ "$status" != '200' ]; then
             echo "::error::D1 observation query returned HTTP ${status:-transport-error}."
-            cat "$response_file"
             exit 1
           fi
-          row_count="$(python3 - "$response_file" <<'PY'
+          has_rows="$(python3 - "$response_file" <<'PY'
           import json
           import sys
 
           with open(sys.argv[1], encoding='utf-8') as response_file:
               payload = json.load(response_file)
           results = payload.get('result') if isinstance(payload, dict) else None
-          if payload.get('success') is not True or not isinstance(results, list) or not results:
+          if (
+              not isinstance(payload, dict)
+              or payload.get('success') is not True
+              or not isinstance(results, list)
+              or not results
+          ):
               raise SystemExit('Cloudflare D1 API did not return a successful query result')
           first = results[0]
           rows = first.get('results') if isinstance(first, dict) else None
-          count = rows[0].get('row_count') if isinstance(rows, list) and rows else None
-          if not isinstance(count, int) or isinstance(count, bool) or count < 0:
-              raise SystemExit('D1 observation response did not include a valid row_count')
-          print(count)
+          if not isinstance(rows, list) or len(rows) > 1:
+              raise SystemExit('D1 observation response did not respect the one-row result bound')
+          if rows and (not isinstance(rows[0], dict) or rows[0].get('present') != 1):
+              raise SystemExit('D1 observation response did not include the expected presence marker')
+          print(1 if rows else 0)
           PY
           )"
           rows_read="$(python3 - "$response_file" <<'PY'
@@ -81,10 +87,10 @@ jobs:
           {
             echo '### D1 price records observation'
             echo
-            echo "Observed ${row_count} rows at $(date -u +'%Y-%m-%dT%H:%M:%SZ')."
+            echo "Rows present: ${has_rows} at $(date -u +'%Y-%m-%dT%H:%M:%SZ')."
             echo "This query read ${rows_read} D1 rows according to Cloudflare query metadata."
           } >> "$GITHUB_STEP_SUMMARY"
-          if [ "$row_count" -ne 0 ]; then
+          if [ "$has_rows" -ne 0 ]; then
             echo "::error::The retired D1 price_records table is not empty. Pause P2 and inspect the unexpected rows."
             exit 1
           fi
