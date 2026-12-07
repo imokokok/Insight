@@ -49,6 +49,17 @@ const nextConfig: NextConfig = {
     '@noble/curves',
     '@noble/ed25519',
   ],
+  webpack(config, { dev }) {
+    if (dev) {
+      // Local Next/Webpack has no Cloudflare runtime resolver. Treat this
+      // platform-only module as absent so rateLimitStore can use its dev store.
+      config.resolve.alias = {
+        ...config.resolve.alias,
+        'cloudflare:workers': false,
+      };
+    }
+    return config;
+  },
   compiler: {
     removeConsole: process.env.NODE_ENV === 'production' ? { exclude: ['error', 'warn'] } : false,
   },
