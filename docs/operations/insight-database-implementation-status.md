@@ -95,3 +95,9 @@ This document does not mark P1, P3, or P4 cutovers complete. P2's observation wi
 ## Continuation update — 2026-12-07 19:37 Asia/Shanghai
 
 - **P1 staging safety:** Read-only review of the preserved P1 worktree found its untracked `collect.yml` binds both jobs to `Production`, reads Production Supabase/service-role and Turso secrets, and hard-codes the production Turso price database URL. The workflow also references provider RPC and signing secrets. Do not dispatch this workflow for staging. No run or database write was made. P1 needs a reviewed staging-only workflow with dedicated Staging credentials and staging database endpoints before W1 can run; keep the current dirty P1 worktree under its existing path claim.
+
+## Continuation update — 2026-12-07 20:00 Asia/Shanghai
+
+- **P4 follow-up checks:** PR #952 (maintenance scripts excluded from runtime deployment impact) passed Quality Gate run `47813430608` and CodeQL run `47813430673`. PR #953 (Cloudflare R2 single-PUT size boundary) passed Quality Gate run `47813441776` and CodeQL run `47813441929`. Both PRs remain open with auto-merge disabled and have not been released.
+- **P4 documentation correction:** PR #949 already merged the PostgreSQL export, row-stream fingerprint, encryption, and R2 upload/download/checksum primitives. They have not run against production; the P3 manifest/credentials, qualifying W4 report window, and isolated restore comparison remain outstanding. The R2 limit correction is only proposed in open PR #953.
+- **Release state:** No production database/R2 backup, restore, or cleanup has run. P1 staging safety, P2 observation, P3 cutover, and W4/W5 acceptance remain open. The 0.12 USDC paid probe remains deferred.

@@ -46,7 +46,7 @@ Before a backup can pass acceptance, a separately approved run must:
 4. Restore into an isolated non-production project, then compare every table count and primary-key-ordered fingerprint with the source. Never restore over production as a drill.
 5. Verify application-level Auth configuration and test sign-in using a test identity created for the isolated restore only. The legacy Auth-user migration/password test remains waived per the user's decision; new production Auth data still belongs in future backups.
 
-Merged code implements AES-256-GCM primitives, a report-only plan, a fail-closed PostgreSQL backup-manifest validator, and an ordered JSON row-stream fingerprint helper. It still does not implement PostgreSQL export, R2 upload/download, a live table fingerprint collector, or isolated restore. Those remain gated on the P3 production manifest, provider credentials, and the seven-day W4 report review.
+PR #949 merged reusable maintenance primitives for validated-manifest PostgreSQL export, ordered JSON row-stream fingerprints, AES-256-GCM encryption, and R2 create-only upload/download/checksum verification. These primitives do not constitute a production backup or an accepted restore: the P3 source/table manifest, approved credentials and target allowlists, qualifying seven-day W4 report review, and isolated restore comparison are still required. No live database or R2 backup/restore has been performed. The merged R2 helper allows a single PUT up to 5 GiB and does not use multipart, matching [Cloudflare's documented single-part maximum](https://developers.cloudflare.com/r2/platform/limits/). PR #953 proposes a conservative local cap 5 MiB below that ceiling and remains open pending review.
 
 ## Read-only watchdog inputs
 
