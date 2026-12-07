@@ -58,7 +58,7 @@ async function settleNonCritical(name: string, operation: Promise<unknown>): Pro
 }
 
 /**
- * Capture one idempotent 15-minute slot. In Turso-primary mode this acquires a
+ * Capture one idempotent 30-minute slot. In Turso-primary mode this acquires a
  * Turso lease before touching upstreams, so independent schedulers and GitHub
  * fallback runs cannot create incompatible payloads for the same slot.
  */

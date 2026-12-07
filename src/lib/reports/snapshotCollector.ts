@@ -4,7 +4,7 @@
  * Extracted from `src/app/api/cron/daily-report/route.ts` so the same pipeline
  * runs from BOTH the Vercel cron route AND the GitHub Actions
  * `scripts/collect-snapshot.ts` job. The GH Actions job escapes Vercel's 60s
- * serverless timeout and runs at 15-minute cadence, dual-writing to
+ * serverless timeout and runs at 30-minute cadence, dual-writing to
  * `hourly_price_snapshots` (upsert, for the daily report) and a
  * policy-controlled `price_snapshots` history for ML/anomaly detection.
  *
@@ -69,7 +69,7 @@ const MAX_DEVIATION_PCT = 9_999.9999;
  * Keep the selector for migration reporting while using the canonical
  * snapshot stream as the only retained price history.
  *
- * `price_snapshots` retains every 15-minute core-asset observation; adaptive
+ * `price_snapshots` retains every 30-minute core-asset observation; adaptive
  * feeds retain an hourly baseline plus material changes. `price_records` is
  * intentionally not migrated; current source row counts are zero.
  */
@@ -851,10 +851,10 @@ export interface SnapshotCollectionResult {
   deactivated: number;
 }
 
-const FINE_SNAPSHOT_INTERVAL_MS = 15 * 60 * 1000;
+const FINE_SNAPSHOT_INTERVAL_MS = 30 * 60 * 1000;
 
 /**
- * Return the stable 15-minute collection slot used as the fine-grained
+ * Return the stable 30-minute collection slot used as the fine-grained
  * snapshot natural key. Dispatcher-provided schedule times survive retries;
  * manual/fallback runs are deterministically bucketed by their start time.
  */
@@ -878,7 +878,7 @@ export function resolveRequiredSnapshotSlot(
   if (!scheduledFor || scheduledFor.trim() === '') {
     throw new SnapshotCollectionError(
       'missing_scheduled_for',
-      'scheduled_for is required to resolve the 15-minute slot'
+      'scheduled_for is required to resolve the 30-minute slot'
     );
   }
   if (!Number.isFinite(new Date(scheduledFor).getTime())) {
