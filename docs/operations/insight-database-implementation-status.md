@@ -85,3 +85,9 @@ This document does not mark P1, P3, or P4 cutovers complete. P2's observation wi
 ## Continuation update — 2026-12-07 19:20 Asia/Shanghai
 
 - **P3 local verification:** In the preserved P3 task worktree, the focused OAuth and normalized registry Jest suites passed 9/9 tests, and `scripts/tests/migration-numbers.test.mts` passed 7/7 tests. These were local tests only; no staging backfill or production database call was made. The worktree remains dirty and is not safe to ship until the P1 ownership conflict, registry backfill, production credentials, and cutover evidence are resolved.
+
+## Continuation update — 2026-12-07 19:29 Asia/Shanghai
+
+- **PR #950:** The documentation PR is open with auto-merge disabled. Its `40bf004dc83acf4d314e7d115533a1e9cdc2c20d` head passed Quality Gate run `47809744133` and CodeQL run `47809744310`. This continuation note creates a new head and must pass its own checks.
+- **PR #951:** The watchdog Production-binding PR is open with auto-merge disabled. Its `f2361a746bd6b2d081790a4ab4dc54ac1ef8ac16` head passed Quality Gate run `47805582351` and CodeQL run `47805582415`. It remains unmerged, so the Production watchdog has not run.
+- **Release state:** Neither follow-up PR has been merged or deployed. Production slot continuity, P1/P3 cutovers, P2 observation, and W4/W5 restore gates remain unaccepted. The 0.12 USDC paid probe remains deferred.
