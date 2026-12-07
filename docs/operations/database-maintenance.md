@@ -8,6 +8,8 @@ W4 requires at least seven consecutive days of reports before any backup or clea
 
 The old backup and cleanup workflows remain present and unchanged. Do not remove them until W4's report-only review and a separately verified replacement backup are complete. Keep `d1-price-records-retention.yml` until the P2 observation window has passed.
 
+The `Database Watchdog` workflow is active, but the latest GitHub Actions run listing returned no watchdog runs. The repository-variable inventory contains the six Turso rows-read/rows-written snapshot fields; `SNAPSHOT_SLOT_INTERVAL_MS` and the Supabase, Neon, Cloudflare Workers, Durable Objects, and R2 snapshot fields are absent. The Production environment has no variables. Slot continuity and the non-Turso usage metrics therefore remain unknown; do not count these inputs as a complete W4 metric set.
+
 ### P2 retired D1 observer
 
 The Production GitHub environment must provide the `D1_OBSERVATION_API_TOKEN` secret separately from the deployment token. Create a Cloudflare API token with only the account-level `D1 Read` permission for the account containing the retired database; do not grant D1 write permissions. Keep the non-secret account identifier in the existing `CLOUDFLARE_ACCOUNT_ID` environment variable. See [Cloudflare D1 query API permissions](https://developers.cloudflare.com/api/resources/d1/subresources/database/methods/query/) and [API token permissions](https://developers.cloudflare.com/fundamentals/api/reference/permissions/).
