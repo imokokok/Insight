@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 import {
@@ -96,6 +97,20 @@ test('maintenance plan reports only names of configurations that are absent', ()
     blocker.startsWith('Missing required secrets or configuration:')
   );
   assert.equal(missing, 'Missing required secrets or configuration: NEON_DATABASE_URL.');
+});
+
+test('maintenance workflow maps configured Neon and Cloudflare values to boolean readiness flags', () => {
+  const workflow = readFileSync(
+    new URL('../../.github/workflows/maintenance.yml', import.meta.url),
+    'utf8'
+  );
+
+  assert.match(
+    workflow,
+    /MAINTENANCE_HAS_NEON_DATABASE_URL:[^\n]*secrets\.NEON_SETTLEMENT_DATABASE_URL != ''/
+  );
+  assert.match(workflow, /MAINTENANCE_HAS_R2_ACCOUNT_ID:[^\n]*vars\.CLOUDFLARE_ACCOUNT_ID != ''/);
+  assert.match(workflow, /MAINTENANCE_HAS_R2_BUCKET:[^\n]*vars\.R2_BUCKET != ''/);
 });
 
 test('slot watchdog reports a complete aligned window as healthy', () => {
