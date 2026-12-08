@@ -113,3 +113,15 @@ test('accepts a run that starts exactly 10 minutes after the schedule tick', () 
     '2026-12-08T07:00:00.000Z'
   );
 });
+
+test('rejects a scheduler resolution after the 10-minute slot boundary', () => {
+  assert.throws(
+    () =>
+      resolve({
+        runCreatedAt: '2026-12-08T07:07:00.000Z',
+        runStartedAt: '2026-12-08T07:16:30.000Z',
+        now: new Date('2026-12-08T07:17:00.001Z'),
+      }),
+    /scheduler exceeded the 10-minute slot window/
+  );
+});
