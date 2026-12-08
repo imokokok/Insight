@@ -31,6 +31,11 @@ on:
         required: false
         type: boolean
         default: false
+      staging_validation:
+        description: Route this dispatch only to the isolated Staging Turso capture
+        required: false
+        type: boolean
+        default: false
 
 # Prevent overlapping 15-min runs. If a run exceeds 15 min (extremely
 # unlikely — typical runtime is ~50s), queue the new run instead of
@@ -45,7 +50,7 @@ on:
 # The upsert on hourly_price_snapshots is idempotent and each
 # price_snapshots row is independent, so overlapping runs are data-safe.
 concurrency:
-  group: ${{ github.ref_name == 'wt/feat-p1-collect-scheduler' && 'snapshot-collect-staging' || 'snapshot-collect' }}
+  group: ${{ github.event_name == 'workflow_dispatch' && inputs.staging_validation && 'snapshot-collect-staging' || 'snapshot-collect' }}
   cancel-in-progress: false
 
 permissions:
@@ -90,7 +95,7 @@ env:
 
 jobs:
   collect:
-    if: ${{ github.ref_name == 'main' }}
+    if: ${{ github.ref_name == 'main' && !(github.event_name == 'workflow_dispatch' && inputs.staging_validation) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -135,7 +140,7 @@ jobs:
         run: node scripts/cron-control.mjs finish
 
   collect-staging:
-    if: ${{ github.ref_name == 'wt/feat-p1-collect-scheduler' }}
+    if: ${{ (github.ref_name == 'main' || github.ref_name == 'wt/feat-p1-collect-scheduler') && github.event_name == 'workflow_dispatch' && inputs.staging_validation }}
     environment:
       name: Staging
     runs-on: ubuntu-24.04
@@ -145,11 +150,12 @@ jobs:
       SUPABASE_SERVICE_ROLE_KEY: ''
       TURSO_PRICE_DATABASE_URL: ${{ vars.TURSO_PRICE_DATABASE_URL }}
       TURSO_PRICE_AUTH_TOKEN: ${{ secrets.STAGING_TURSO_PRICE_AUTH_TOKEN }}
-      TURSO_PRICE_PARTITION_KEY: staging-p1-w1
+      TURSO_PRICE_PARTITION_KEY: staging-p1-w2
       TURSO_PRICE_WRITE_MODE: primary
       TURSO_PRICE_READ_CUTOVER_AT: 2026-12-01T00:00:00.000Z
       SNAPSHOT_TRIGGER_SOURCE: manual
       SNAPSHOT_TURSO_ONLY_MANUAL_VALIDATION: 'true'
+      STAGING_VALIDATION: ${{ inputs.staging_validation }}
       CRON_WORKFLOW: snapshot-collect.yml
       CRON_DISPATCH_ID: ''
       CRON_SCHEDULED_FOR: ${{ inputs.scheduled_for }}
@@ -182,8 +188,8 @@ jobs:
       - name: Verify isolated Staging target and slot
         run: |
           set -eu
-          if [ "$GITHUB_REF_NAME" != "wt/feat-p1-collect-scheduler" ]; then
-            echo "::error::Staging capture is restricted to the P1 task branch."
+          if { [ "$GITHUB_REF_NAME" != "main" ] && [ "$GITHUB_REF_NAME" != "wt/feat-p1-collect-scheduler" ]; } || [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ] || [ "$STAGING_VALIDATION" != "true" ]; then
+            echo "::error::Staging capture is restricted to an explicit Staging dispatch on main or the reviewed P1 branch."
             exit 1
           fi
           if [ "$SUPABASE_URL" != "https://xrcgknyremzuaibvmkoz.supabase.co" ]; then
@@ -202,7 +208,7 @@ jobs:
             echo "::error::Staging validation must write only to Turso primary mode."
             exit 1
           fi
-          node -e 'const raw=process.env.CRON_SCHEDULED_FOR; const date=new Date(raw); if(!raw || !Number.isFinite(date.getTime()) || !raw.endsWith("Z") || ![0,30].includes(date.getUTCMinutes())) { console.error("::error title=Invalid scheduled_for::Expected a UTC ISO-8601 timestamp at minute 00 or 30."); process.exit(1); }'
+          node -e 'const raw=process.env.CRON_SCHEDULED_FOR; const date=new Date(raw); if(!raw || !Number.isFinite(date.getTime()) || !raw.endsWith("Z") || date.getUTCMinutes() % 15 !== 0) { console.error("::error title=Invalid scheduled_for::Expected a UTC ISO-8601 timestamp on a 15-minute boundary."); process.exit(1); }'
       - name: Capture and verify one Staging slot
         run: node --import tsx scripts/collect-snapshot.ts
 
@@ -210,7 +216,7 @@ jobs:
   # Supabase schema-cache or evidence-source issue remains visible in Actions,
   # but can never turn a captured Turso slot into a failed collection run.
   evidence:
-    if: ${{ github.ref_name == 'main' && !(github.event_name == 'workflow_dispatch' && inputs.turso_only_manual_validation) }}
+    if: ${{ github.ref_name == 'main' && !(github.event_name == 'workflow_dispatch' && (inputs.turso_only_manual_validation || inputs.staging_validation)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:

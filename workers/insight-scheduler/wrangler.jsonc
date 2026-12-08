@@ -9,7 +9,7 @@
   },
   "vars": {
     "GITHUB_REPOSITORY": "imokokok/Insight",
-    "GITHUB_REF": "wt/feat-p1-collect-scheduler",
+    "GITHUB_REF": "main",
     "SCHEDULER_MODE": "dry-run",
   },
   "observability": {

@@ -43,7 +43,11 @@ describe('GitHub workflow dispatch', () => {
         method: 'POST',
         body: JSON.stringify({
           ref: STAGING_REF,
-          inputs: { scheduled_for: '2026-12-07T10:30:00.000Z' },
+          inputs: {
+            scheduled_for: '2026-12-07T10:30:00.000Z',
+            staging_validation: 'true',
+            turso_only_manual_validation: 'true',
+          },
         }),
       })
     );
@@ -98,7 +102,7 @@ describe('GitHub workflow dispatch', () => {
     ).rejects.toThrow('HTTP 403');
   });
 
-  it('rejects every target except the Staging snapshot workflow and ref', async () => {
+  it('rejects every target except the Staging snapshot workflow and default ref', async () => {
     const env = {
       GITHUB_REPOSITORY: 'imokokok/Insight',
       GITHUB_REF: STAGING_REF,
@@ -108,7 +112,11 @@ describe('GitHub workflow dispatch', () => {
       'restricted to snapshot-collect.yml'
     );
     await expect(
-      dispatchWorkflow({ ...env, GITHUB_REF: 'main' }, STAGING_WORKFLOW, '2026-12-07T10:30:00Z')
-    ).rejects.toThrow('restricted to the P1 Staging branch');
+      dispatchWorkflow(
+        { ...env, GITHUB_REF: 'wt/feat-p1-collect-scheduler' },
+        STAGING_WORKFLOW,
+        '2026-12-07T10:30:00Z'
+      )
+    ).rejects.toThrow('restricted to the default main ref');
   });
 });

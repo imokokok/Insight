@@ -11,7 +11,7 @@ export interface ScheduledEvent {
 }
 
 export const COLLECT_CRON = '*/30 * * * *';
-export const STAGING_REF = 'wt/feat-p1-collect-scheduler';
+export const STAGING_REF = 'main';
 export const STAGING_WORKFLOW = 'snapshot-collect.yml';
 
 const GITHUB_API_VERSION = '2022-11-28';
@@ -42,7 +42,7 @@ export async function dispatchWorkflow(
     throw new Error('Scheduler dispatch is restricted to ' + STAGING_WORKFLOW);
   }
   if (env.GITHUB_REF !== STAGING_REF) {
-    throw new Error('Scheduler dispatch is restricted to the P1 Staging branch');
+    throw new Error('Scheduler dispatch is restricted to the default main ref');
   }
 
   const request = fetcher ?? globalThis.fetch;
@@ -66,7 +66,11 @@ export async function dispatchWorkflow(
       },
       body: JSON.stringify({
         ref: reference,
-        inputs: { scheduled_for: scheduledFor },
+        inputs: {
+          scheduled_for: scheduledFor,
+          staging_validation: 'true',
+          turso_only_manual_validation: 'true',
+        },
       }),
     }
   );

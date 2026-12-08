@@ -4,7 +4,7 @@
  *
  * Runs as the primary GitHub Actions collector. Its Turso slot lease makes
  * schedule retries and manual recovery runs idempotent, so they never produce
- * a different payload for the same 30-minute slot.
+ * a different payload for the same 15-minute slot.
  *
  * Why a separate table: `hourly_price_snapshots` upserts on
  * `(snapshot_hour, provider, symbol, chain_id)`, so running more frequently
@@ -20,14 +20,15 @@
  * skips Supabase-backed side effects.
  */
 import { runSnapshotIngest } from '@/lib/reports/snapshotIngest';
-import { resolveSnapshotTriggerSource } from '@/lib/reports/snapshotTriggerSource';
 
 function resolveTriggerSource(): 'github_actions' | 'manual' {
-  return resolveSnapshotTriggerSource(
-    process.env.SNAPSHOT_TRIGGER_SOURCE,
-    process.env.GITHUB_EVENT_NAME,
-    process.env.CRON_DISPATCH_ID
-  );
+  if (process.env.SNAPSHOT_TRIGGER_SOURCE === 'manual') return 'manual';
+
+  // A human workflow_dispatch remains an explicit recovery path.
+  if (process.env.GITHUB_EVENT_NAME === 'workflow_dispatch' && !process.env.CRON_DISPATCH_ID) {
+    return 'manual';
+  }
+  return 'github_actions';
 }
 
 async function main(): Promise<void> {
