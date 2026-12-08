@@ -1,0 +1,52 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "priorseal-polymarket-telegram-bot",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-24",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "redact_query_string": true,
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.01,
+    },
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+    },
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "STATE",
+        "class_name": "TelegramBotState",
+      },
+    ],
+  },
+  "services": [
+    {
+      "binding": "INSIGHT_WEB",
+      "service": "insight-web",
+    },
+  ],
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["TelegramBotState"],
+    },
+  ],
+  "vars": {
+    "INSIGHT_BASE_URL": "https://www.oracleinsight.xyz",
+    "INSIGHT_KEY_REGISTRY_URL": "https://www.oracleinsight.xyz/.well-known/oracle-keys.json",
+    "LENDING_MINI_APP_ORIGIN": "https://www.oracleinsight.xyz",
+    "LENDING_MINI_APP_URL": "https://www.oracleinsight.xyz/telegram/scenarios",
+  },
+  "routes": [
+    {
+      "pattern": "telegram-bot-api.priorseal.xyz",
+      "custom_domain": true,
+    },
+  ],
+}
