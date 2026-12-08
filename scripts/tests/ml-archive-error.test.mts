@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { formatSupabaseRestFailure } from '../lib/ml-archive-error.mts';
+import { formatSupabaseRestFailure } from '../lib/ml-archive-error.mjs';
 
 test('reports the structured PostgREST code, message, and request ID', async () => {
   const response = new Response(

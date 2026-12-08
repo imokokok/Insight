@@ -3,7 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 
 import { createClient } from '@libsql/client/web';
 
-import { formatSupabaseRestFailure } from './lib/ml-archive-error.mts';
+import { formatSupabaseRestFailure } from './lib/ml-archive-error.mjs';
 
 const LOOKBACK_WEEKS = Number(process.env.ML_TRAINING_LOOKBACK_WEEKS ?? '8');
 const PAGE_SIZE = 5_000;
