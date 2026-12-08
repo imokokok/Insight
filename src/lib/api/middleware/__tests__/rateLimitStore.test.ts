@@ -58,6 +58,32 @@ describe('Durable Object rate-limit store', () => {
     expect(stub.increment).toHaveBeenCalledWith(keyHash, 60_000);
   });
 
+  it('sends one aggregate usage RPC with a hashed key id and no request-level PII', async () => {
+    process.env.NODE_ENV = 'production';
+    const stub = {
+      increment: jest.fn().mockResolvedValue({ count: 1, resetTime: 123_000 }),
+      recordUsage: jest.fn().mockResolvedValue(undefined),
+    };
+    const namespace: RateLimitDurableObjectNamespace = {
+      idFromName: jest.fn((name: string) => name),
+      get: jest.fn(() => stub),
+    };
+    const store = createRateLimitStore(async () => namespace);
+
+    await store.recordApiUsage({
+      apiKeyId: 'api-key-id-1',
+      endpoint: '/api/v1/prices/BTC',
+      statusCode: 200,
+      responseTimeMs: 25,
+    });
+
+    const apiKeyHash = stub.recordUsage.mock.calls[0][0] as string;
+    expect(apiKeyHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(namespace.idFromName).toHaveBeenCalledWith(`rate-limit-${apiKeyHash.slice(0, 2)}`);
+    expect(stub.recordUsage).toHaveBeenCalledTimes(1);
+    expect(stub.recordUsage).toHaveBeenCalledWith(apiKeyHash, '/api/v1/prices/BTC', 200, 25);
+  });
+
   it('fails closed in production when the Durable Object binding is missing', async () => {
     process.env.NODE_ENV = 'production';
     delete process.env.CI;

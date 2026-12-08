@@ -15,7 +15,7 @@
 // and tests use the node client against file::memory: databases.
 import type { Client } from '@libsql/client';
 
-export const TURSO_OPS_SCHEMA_VERSION = 10;
+export const TURSO_OPS_SCHEMA_VERSION = 12;
 
 const OPS_SCHEMA_RECHECK_MS = 5 * 60_000;
 const schemaEnsures = new WeakMap<Client, { promise: Promise<void>; expiresAt: number }>();
@@ -280,6 +280,34 @@ const ORACLE_REPUTATION_DDL = [
   )`,
 ];
 
+// Hourly API usage aggregates replace one Supabase row per request. The JSON
+// payload contains only bounded endpoint counters and latency histogram bins;
+// IP addresses, user agents, and individual request records are never stored.
+const API_KEY_USAGE_HOURLY_DDL = [
+  `CREATE TABLE IF NOT EXISTS api_key_usage_hourly (
+    api_key_hash TEXT NOT NULL CHECK (length(api_key_hash) = 64),
+    hour_start TEXT NOT NULL,
+    metrics_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (api_key_hash, hour_start)
+  )`,
+  `CREATE INDEX IF NOT EXISTS api_key_usage_hourly_hour_idx
+     ON api_key_usage_hourly (hour_start, api_key_hash)`,
+  `CREATE TABLE IF NOT EXISTS api_key_usage_retention_state (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    cleanup_after_ms INTEGER NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS api_key_usage_capacity_drops (
+    shard_id TEXT NOT NULL CHECK (length(shard_id) = 2),
+    hour_start TEXT NOT NULL,
+    dropped_count INTEGER NOT NULL CHECK (dropped_count > 0),
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (shard_id, hour_start)
+  )`,
+  `CREATE INDEX IF NOT EXISTS api_key_usage_capacity_drops_hour_idx
+     ON api_key_usage_capacity_drops (hour_start, shard_id)`,
+];
+
 const ALL_DDL: string[] = [
   ...OPS_SCHEMA_META_DDL,
   ...MARKET_REFERENCE_SNAPSHOTS_DDL,
@@ -291,6 +319,7 @@ const ALL_DDL: string[] = [
   ...REPUTATION_HISTORY_DDL,
   ...ORACLE_REPUTATION_DDL,
   ...DAILY_REPORTS_DDL,
+  ...API_KEY_USAGE_HOURLY_DDL,
   // Version 9 removes retention indexes duplicated by the existing timestamp
   // indexes. SQLite can scan a B-tree in either direction, so the retained
   // DESC indexes still support the ascending cutoff scans used by cleanup.

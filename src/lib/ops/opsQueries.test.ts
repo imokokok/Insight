@@ -1,6 +1,14 @@
 import { createServiceRoleClient } from '@/lib/supabase/server';
 
-import { getCronHealth } from './opsQueries';
+import { getApiUsage, getCronHealth } from './opsQueries';
+
+const mockReadApiUsageWindow = jest.fn();
+
+jest.mock('@/lib/turso/ops/client', () => ({ getTursoOpsClient: () => ({}) }));
+jest.mock('@/lib/turso/ops/apiKeyUsageRepository', () => ({
+  API_USAGE_HISTOGRAM_BIN_COUNT: 24,
+  readApiKeyUsageWindowWithDrops: (...args: unknown[]) => mockReadApiUsageWindow(...args),
+}));
 
 jest.mock('@/lib/supabase/server', () => ({ createServiceRoleClient: jest.fn() }));
 
@@ -50,5 +58,90 @@ describe('getCronHealth', () => {
     expect(health.jobs[0].stale).toBe(false);
     expect(health.jobs[2].stale).toBe(true);
     expect(health.errored).toBe(true);
+  });
+});
+
+describe('getApiUsage', () => {
+  afterEach(() => jest.useRealTimers());
+
+  it('aggregates closed Turso hour/key snapshots and marks histogram percentiles approximate', async () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-12-07T13:45:00.000Z'));
+    const bucketTwo = Array.from({ length: 24 }, (_, index) => (index === 2 ? 2 : 0));
+    const bucketFour = Array.from({ length: 24 }, (_, index) => (index === 4 ? 1 : 0));
+    mockReadApiUsageWindow.mockResolvedValueOnce({
+      rows: [
+        {
+          apiKeyHash: 'a'.repeat(64),
+          hourStart: '2026-12-06T06:00:00.000Z',
+          metricsJson: '{}',
+          metrics: {
+            '/api/v1/prices': {
+              requests: 2,
+              errors: 1,
+              latencySumMs: 15,
+              latencyHistogram: bucketTwo,
+            },
+          },
+        },
+        {
+          apiKeyHash: 'b'.repeat(64),
+          hourStart: '2026-12-06T06:00:00.000Z',
+          metricsJson: '{}',
+          metrics: {
+            '/api/v1/markets': {
+              requests: 1,
+              errors: 0,
+              latencySumMs: 12,
+              latencyHistogram: bucketFour,
+            },
+          },
+        },
+      ],
+      droppedCount: 7,
+    });
+
+    const usage = await getApiUsage(37);
+
+    expect(usage).toMatchObject({
+      windowHours: 37,
+      finalizedThrough: '2026-12-07T13:00:00.000Z',
+      totalRequests: 3,
+      totalErrors: 1,
+      capacityDroppedRequests: 7,
+      errorRatePct: 33.33,
+      latencyPercentilesApproximate: true,
+    });
+    expect(mockReadApiUsageWindow).toHaveBeenCalledWith(
+      expect.anything(),
+      '2026-12-06T00:00:00.000Z',
+      '2026-12-07T13:00:00.000Z'
+    );
+    expect(usage.byHour).toHaveLength(1);
+    expect(usage.byHour[0]).toMatchObject({ hour: '2026-12-06T06', requests: 3, errors: 1 });
+    expect(usage.byHour[0].p50).not.toBeNull();
+    expect(usage.byHour[0].p95).not.toBeNull();
+    expect(usage.byEndpoint).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ endpoint: '/api/v1/prices', requests: 2, errors: 1, avgMs: 7.5 }),
+        expect.objectContaining({ endpoint: '/api/v1/markets', requests: 1, errors: 0, avgMs: 12 }),
+      ])
+    );
+  });
+
+  it('reports an incomplete result when the bounded ops window overflows', async () => {
+    mockReadApiUsageWindow.mockRejectedValueOnce(new Error('API_USAGE_WINDOW_LIMIT_EXCEEDED'));
+
+    const usage = await getApiUsage(38);
+
+    expect(usage).toMatchObject({
+      finalizedThrough: expect.any(String),
+      totalRequests: 0,
+      totalErrors: 0,
+      errorRatePct: null,
+      byHour: [],
+      byEndpoint: [],
+      errored: true,
+      latencyPercentilesApproximate: true,
+    });
   });
 });

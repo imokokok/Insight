@@ -1,6 +1,12 @@
 import { getIncidentAggregation } from '@/lib/api/services/incidentService';
 import { getAllActiveFeedsByProviderWithStatus } from '@/lib/oracles/utils/dynamicFeedResolver';
 import { createServiceRoleClient } from '@/lib/supabase/server';
+import {
+  API_USAGE_HISTOGRAM_BIN_COUNT,
+  readApiKeyUsageWindowWithDrops,
+  type ApiKeyUsageHourlyRow,
+} from '@/lib/turso/ops/apiKeyUsageRepository';
+import { getTursoOpsClient } from '@/lib/turso/ops/client';
 import { TTLCache } from '@/lib/utils/cache';
 import { get7dAgoUtc, getTodayUtc } from '@/lib/utils/date';
 import { roundTo } from '@/lib/utils/format';
@@ -14,6 +20,25 @@ const logger = createLogger('ops-queries');
 
 function hoursAgoIso(hours: number): string {
   return new Date(Date.now() - hours * 3600 * 1000).toISOString();
+}
+
+function histogramPercentile(histogram: readonly number[], p: number): number | null {
+  const total = histogram.reduce((sum, count) => sum + count, 0);
+  if (total === 0) return null;
+  const target = Math.max(1, Math.ceil((p / 100) * total));
+  let seen = 0;
+  for (let index = 0; index < histogram.length; index++) {
+    seen += histogram[index];
+    if (seen < target) continue;
+    if (index === 0) return 0;
+    if (index === 1) return 1;
+    // Log-spaced buckets: index N covers [2^(N-1), 2^N - 1]. The last
+    // bucket is capped at one hour by the Durable Object writer.
+    const low = Math.min(2 ** (index - 1), 3_600_000);
+    const high = Math.max(low, Math.min(2 ** index - 1, 3_600_000));
+    return Math.round((low + high) / 2);
+  }
+  return null;
 }
 
 function percentile(values: number[], p: number): number | null {
@@ -38,13 +63,6 @@ interface PreTradeCheckRow {
   unresolved_asset: string | null;
   attester: string | null;
   schema_version: number | null;
-}
-
-interface ApiUsageRow {
-  endpoint: string;
-  status_code: number;
-  response_time_ms: number | null;
-  created_at: string;
 }
 
 /**
@@ -447,11 +465,17 @@ export interface UsageByEndpoint {
 
 export interface ApiUsage {
   windowHours: number;
+  /** End of the latest complete UTC hour included in these aggregates. */
+  finalizedThrough: string;
   totalRequests: number;
   totalErrors: number;
+  /** Requests that were served but dropped from telemetry after the DO backlog cap. */
+  capacityDroppedRequests: number;
   errorRatePct: number | null;
   byHour: UsageByHour[];
   byEndpoint: UsageByEndpoint[];
+  /** Percentiles are estimates from a 24-bin log-spaced histogram. */
+  latencyPercentilesApproximate: true;
   /** True when the underlying query failed — totals above are incomplete/unreliable. */
   errored?: boolean;
 }
@@ -462,52 +486,65 @@ export function getApiUsage(windowHours = 24): Promise<ApiUsage> {
 }
 
 async function computeApiUsage(windowHours = 24): Promise<ApiUsage> {
-  const supabase = createServiceRoleClient();
-  const since = hoursAgoIso(windowHours);
-
-  const { data, error } = await pagedSelect<ApiUsageRow>((from, to) =>
-    supabase
-      .from('api_key_usage')
-      .select('endpoint, status_code, response_time_ms, created_at')
-      .gte('created_at', since)
-      .order('created_at', { ascending: false })
-      .range(from, to)
-  );
-
-  if (error || !data) {
+  const finalizedThroughMs = Math.floor(Date.now() / 3_600_000) * 3_600_000;
+  const finalizedThrough = new Date(finalizedThroughMs).toISOString();
+  const since = new Date(finalizedThroughMs - windowHours * 3_600_000).toISOString();
+  let data: ApiKeyUsageHourlyRow[];
+  let capacityDroppedRequests: number;
+  try {
+    const window = await readApiKeyUsageWindowWithDrops(
+      getTursoOpsClient(),
+      since,
+      finalizedThrough
+    );
+    data = window.rows;
+    capacityDroppedRequests = window.droppedCount;
+  } catch (error) {
+    logger.warn('Failed to read bounded Turso API usage window', {
+      error: error instanceof Error ? error.message : String(error),
+      windowHours,
+    });
     return {
       windowHours,
+      finalizedThrough,
       totalRequests: 0,
       totalErrors: 0,
+      capacityDroppedRequests: 0,
       errorRatePct: null,
       byHour: [],
       byEndpoint: [],
       errored: true,
+      latencyPercentilesApproximate: true,
     };
   }
 
-  const hours = new Map<string, { requests: number; errors: number; latencies: number[] }>();
-  const endpoints = new Map<string, { requests: number; errors: number; latencies: number[] }>();
+  const hours = new Map<string, { requests: number; errors: number; histogram: number[] }>();
+  const endpoints = new Map<string, { requests: number; errors: number; latencySumMs: number }>();
   let totalRequests = 0;
   let totalErrors = 0;
 
   for (const row of data) {
-    totalRequests++;
-    const isError = row.status_code >= 500;
-    if (isError) totalErrors++;
-
-    const hour = new Date(row.created_at).toISOString().slice(0, 13);
-    const h = hours.get(hour) ?? { requests: 0, errors: 0, latencies: [] };
-    h.requests++;
-    if (isError) h.errors++;
-    if (typeof row.response_time_ms === 'number') h.latencies.push(row.response_time_ms);
+    const hour = row.hourStart.slice(0, 13);
+    const h = hours.get(hour) ?? {
+      requests: 0,
+      errors: 0,
+      histogram: Array.from({ length: API_USAGE_HISTOGRAM_BIN_COUNT }, () => 0),
+    };
+    for (const [endpoint, aggregate] of Object.entries(row.metrics)) {
+      totalRequests += aggregate.requests;
+      totalErrors += aggregate.errors;
+      h.requests += aggregate.requests;
+      h.errors += aggregate.errors;
+      for (let index = 0; index < h.histogram.length; index++) {
+        h.histogram[index] += aggregate.latencyHistogram[index];
+      }
+      const ep = endpoints.get(endpoint) ?? { requests: 0, errors: 0, latencySumMs: 0 };
+      ep.requests += aggregate.requests;
+      ep.errors += aggregate.errors;
+      ep.latencySumMs += aggregate.latencySumMs;
+      endpoints.set(endpoint, ep);
+    }
     hours.set(hour, h);
-
-    const ep = endpoints.get(row.endpoint) ?? { requests: 0, errors: 0, latencies: [] };
-    ep.requests++;
-    if (isError) ep.errors++;
-    if (typeof row.response_time_ms === 'number') ep.latencies.push(row.response_time_ms);
-    endpoints.set(row.endpoint, ep);
   }
 
   const byHour: UsageByHour[] = Array.from(hours.entries())
@@ -516,9 +553,9 @@ async function computeApiUsage(windowHours = 24): Promise<ApiUsage> {
       hour,
       requests: v.requests,
       errors: v.errors,
-      p50: percentile(v.latencies, 50),
-      p95: percentile(v.latencies, 95),
-      p99: percentile(v.latencies, 99),
+      p50: histogramPercentile(v.histogram, 50),
+      p95: histogramPercentile(v.histogram, 95),
+      p99: histogramPercentile(v.histogram, 99),
     }));
 
   const byEndpoint: UsageByEndpoint[] = Array.from(endpoints.entries())
@@ -526,19 +563,20 @@ async function computeApiUsage(windowHours = 24): Promise<ApiUsage> {
       endpoint,
       requests: v.requests,
       errors: v.errors,
-      avgMs: v.latencies.length
-        ? roundTo(v.latencies.reduce((s, n) => s + n, 0) / v.latencies.length, 1)
-        : null,
+      avgMs: v.requests ? roundTo(v.latencySumMs / v.requests, 1) : null,
     }))
     .sort((a, b) => b.requests - a.requests);
 
   return {
     windowHours,
+    finalizedThrough,
     totalRequests,
     totalErrors,
+    capacityDroppedRequests,
     errorRatePct: totalRequests > 0 ? roundTo((totalErrors / totalRequests) * 100, 2) : null,
     byHour,
     byEndpoint,
+    latencyPercentilesApproximate: true,
   };
 }
 

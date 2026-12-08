@@ -53,7 +53,7 @@ export default async function OpsUsagePage({
         context="Traffic & credits"
         title="API usage"
         subtitle="Follow request volume, server errors, latency, and credit movement in one observation window."
-        updatedAt={new Date().toISOString()}
+        updatedAt={usage.finalizedThrough}
         actions={
           <div className="ops-usage-actions">
             <TimeRangePicker current={range ?? '24h'} />
@@ -63,11 +63,13 @@ export default async function OpsUsagePage({
       />
 
       <OpsScopeNote label="Reading this record">
-        Requests and 5xx errors come from <code>api_key_usage</code>; credit movement comes from a
-        separate ledger. Both use the selected {label} window. Net flow is credited minus spent, not
-        a current wallet balance. View the cumulative <Link href="/ops/billing">key inventory</Link>
-        . Direct x402 and MPP pay-per-call receipts and lifecycle outcomes are on{' '}
-        <Link href="/ops/x402">pay-per-call operations</Link>.
+        Requests and 5xx errors come from hourly Turso aggregates. The current UTC hour is excluded
+        until it closes, and endpoint parameters are omitted to avoid retaining resource IDs. This
+        view starts with aggregates recorded by this release; older Supabase request rows are not
+        backfilled. Credit movement comes from a separate ledger. Both use the selected {label}
+        window. Net flow is credited minus spent, not a current wallet balance. View the cumulative{' '}
+        <Link href="/ops/billing">key inventory</Link>. Direct x402 and MPP pay-per-call receipts
+        and lifecycle outcomes are on <Link href="/ops/x402">pay-per-call operations</Link>.
       </OpsScopeNote>
 
       {usage.errored && <ErrorBanner message="API 用量数据查询失败。请求、错误和延迟暂不可用。" />}
@@ -78,9 +80,9 @@ export default async function OpsUsagePage({
       <OpsSectionHeading
         index="01"
         title="Traffic signal"
-        detail={`Requests and 5xx responses observed in the last ${usage.windowHours} hours.`}
+        detail={`Requests and 5xx responses in the last ${usage.windowHours} completed UTC hours.`}
       />
-      <div className="ops-signal-grid grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="ops-signal-grid grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
         <Stat
           label="Requests"
           value={usage.errored ? '—' : formatCompact(usage.totalRequests)}
@@ -112,6 +114,13 @@ export default async function OpsUsagePage({
           value={usage.errored ? '—' : usage.byEndpoint.length}
           hint="distinct routes"
           index="04"
+        />
+        <Stat
+          label="Usage dropped"
+          value={usage.errored ? '—' : formatCompact(usage.capacityDroppedRequests)}
+          tone={!usage.errored && usage.capacityDroppedRequests > 0 ? 'warn' : 'default'}
+          hint="requests served, telemetry omitted at backlog cap"
+          index="05"
         />
       </div>
 
@@ -202,7 +211,7 @@ export default async function OpsUsagePage({
       <OpsSectionHeading
         index="04"
         title="Usage ledger"
-        detail="Inspect the endpoints behind the totals and latency across recently recorded hours."
+        detail="Inspect API resource-group totals and hourly latency through the most recent closed UTC hour. p50/p95/p99 are histogram estimates."
       />
       <div className="ops-usage-ledger grid gap-4 xl:grid-cols-2">
         <Card title="By endpoint">

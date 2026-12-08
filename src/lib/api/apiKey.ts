@@ -1,3 +1,4 @@
+import { rateLimitStore } from '@/lib/api/middleware/rateLimitStore';
 import { PLANS, normalizePlan, type Plan } from '@/lib/billing/plans';
 import { createServiceRoleClient } from '@/lib/supabase/server';
 import { createLogger, normalizeError } from '@/lib/utils/logger';
@@ -6,6 +7,8 @@ const logger = createLogger('api-key');
 
 const KEY_PREFIX = 'ins_';
 const KEY_BYTES = 32;
+let usageFailureWarningHour = -1;
+const usageFailureWarnedShards = new Set<string>();
 
 interface ApiKeyRecord {
   id: string;
@@ -304,42 +307,41 @@ interface ApiKeyUsageRecord {
 }
 
 export async function logApiKeyUsage(record: ApiKeyUsageRecord): Promise<void> {
-  const client = createServiceRoleClient();
-
-  const payload = {
-    api_key_id: record.apiKeyId,
-    endpoint: record.endpoint,
-    method: record.method,
-    status_code: record.statusCode,
-    response_time_ms: record.responseTimeMs,
-    ip_address: record.ipAddress ?? null,
-    user_agent: record.userAgent ?? null,
-  };
-
-  const MAX_RETRIES = 3;
-  const BASE_DELAY_MS = 50;
-
-  for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
-    const { error } = await client.from('api_key_usage').insert(payload);
-
-    if (!error) {
-      return;
-    }
-
-    if (attempt === MAX_RETRIES) {
-      logger.warn('Failed to log API key usage after retries', {
-        apiKeyId: record.apiKeyId,
-        endpoint: record.endpoint,
-        attempts: MAX_RETRIES,
-        error: error.message,
+  try {
+    // Usage is aggregated in the existing persistent RATE_LIMITER DO. IP and
+    // user-agent inputs remain accepted for caller compatibility but are never
+    // written to DO storage or Turso.
+    const result = await rateLimitStore.recordApiUsage({
+      apiKeyId: record.apiKeyId,
+      endpoint: record.endpoint,
+      statusCode: record.statusCode,
+      responseTimeMs: record.responseTimeMs,
+    });
+    if (result.capacityWarning) {
+      logger.warn('API usage telemetry dropped after the Durable Object pending cap', {
+        shardId: result.capacityWarning.shardId,
+        hourStart: result.capacityWarning.hourStart,
+        droppedCount: result.capacityWarning.droppedCount,
       });
-      return;
     }
-
-    // Exponential backoff with jitter: 50ms, 100ms, 200ms.
-    const delay = BASE_DELAY_MS * 2 ** (attempt - 1);
-    const jitter = Math.floor(Math.random() * delay);
-    await new Promise((resolve) => setTimeout(resolve, delay + jitter));
+  } catch (error) {
+    const currentHour = Math.floor(Date.now() / (60 * 60 * 1000));
+    if (usageFailureWarningHour !== currentHour) {
+      usageFailureWarningHour = currentHour;
+      usageFailureWarnedShards.clear();
+    }
+    const shardId =
+      error instanceof Error &&
+      'shardId' in error &&
+      typeof (error as Error & { shardId?: unknown }).shardId === 'string'
+        ? (error as Error & { shardId: string }).shardId
+        : 'unknown';
+    if (usageFailureWarnedShards.has(shardId)) return;
+    usageFailureWarnedShards.add(shardId);
+    logger.warn('Failed to record API key usage aggregate', {
+      shardId,
+      error: error instanceof Error ? error.message : String(error),
+    });
   }
 }
 
