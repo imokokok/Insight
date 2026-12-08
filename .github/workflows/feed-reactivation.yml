@@ -18,6 +18,11 @@ on:
     # :15 dispatch slot so reactivation never stacks on it; see 2026-11-04 hang).
     - cron: '20 */12 * * *'
   workflow_dispatch:
+    inputs:
+      scheduled_for:
+        description: 'Deterministic UTC ISO 8601 slot from the T2 router'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -35,6 +40,7 @@ jobs:
 
       - name: Run feed reactivation
         env:
+          CRON_SCHEDULED_FOR: ${{ inputs.scheduled_for || '' }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           TURSO_PRICE_DATABASE_URL: libsql://insight-imokokok.aws-ap-southeast-1.turso.io

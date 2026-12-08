@@ -15,6 +15,11 @@ on:
     # free-tier nano instance; see 2026-11-04T20:00Z hang).
     - cron: '3 */4 * * *'
   workflow_dispatch:
+    inputs:
+      scheduled_for:
+        description: 'Deterministic UTC ISO 8601 slot from the T2 router'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -28,6 +33,7 @@ jobs:
 
       - name: Run protocol TVL sync
         env:
+          CRON_SCHEDULED_FOR: ${{ inputs.scheduled_for || '' }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: node .github/cron-dist/protocol-metrics.mjs --mode=tvl
