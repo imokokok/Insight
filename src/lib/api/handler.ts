@@ -19,7 +19,7 @@ import {
 import { createLogger, normalizeError } from '@/lib/utils/logger';
 import { createZodValidationMiddleware } from '@/lib/validation/middleware';
 
-import { logApiKeyUsage } from './apiKey';
+import { logApiKeyUsage } from './apiKeyUsage';
 import {
   applyRestBillingReceipt,
   buildConsumeRejectedResponse,
