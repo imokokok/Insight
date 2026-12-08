@@ -71,6 +71,9 @@ interface SafetyResult {
   mlScore: number | null;
   /** trainedAt of the model that produced mlScore; null when no model active. */
   mlModelVersion: string | null;
+  mlModelFreshness: 'current' | 'stale' | 'unknown' | null;
+  mlModelAgeDays: number | null;
+  mlModelReviewAfterDays: number | null;
   /** Near-term 1h score, calibrated where supported (null when unavailable). */
   mlScore1h: number | null;
   /** Strategic 6h score, calibrated where supported (null when unavailable). */
@@ -146,6 +149,9 @@ const SafetyResultSchema: z.ZodType<SafetyResult> = z.object({
   latencyMs: z.number(),
   mlScore: z.number().nullable(),
   mlModelVersion: z.string().nullable(),
+  mlModelFreshness: z.enum(['current', 'stale', 'unknown']).nullable(),
+  mlModelAgeDays: z.number().nullable(),
+  mlModelReviewAfterDays: z.number().nullable(),
   mlScore1h: z.number().nullable(),
   mlScore6h: z.number().nullable(),
   mlRiskLevel: z.enum(['low', 'medium', 'high']).nullable(),
@@ -516,6 +522,10 @@ function VerdictCard({ result, isLending }: { result: SafetyResult; isLending: b
               Combined ML risk is the maximum of the available 1h and 6h scores, calibrated where
               supported. It is advisory; the verdict and recommended position size remain
               rule-based.
+              {result.mlModelFreshness === 'stale' &&
+                ` Model review is due: trained ${result.mlModelAgeDays ?? 'an unknown number of'} days ago; the review window is ${result.mlModelReviewAfterDays ?? 'unknown'} days.`}
+              {result.mlModelFreshness === 'unknown' &&
+                ' Model training date is unavailable, so freshness cannot be confirmed.'}
             </p>
           )}
           <Metric
@@ -532,7 +542,13 @@ function VerdictCard({ result, isLending }: { result: SafetyResult; isLending: b
         <div className="mt-3 pt-2.5 border-t border-slate-200/70 flex items-center gap-1.5 text-[11px] text-slate-500">
           <Sparkles className="w-3 h-3" />
           {result.mlModelVersion ? (
-            <span>Risk score: ML-assisted · model retrains every 3 days</span>
+            <span>
+              {result.mlModelFreshness === 'stale'
+                ? 'Risk score: ML-assisted · model review due'
+                : result.mlModelFreshness === 'unknown'
+                  ? 'Risk score: ML-assisted · model age unknown'
+                  : 'Risk score: ML-assisted · model within review window'}
+            </span>
           ) : (
             <span>Risk score: rule-based engine</span>
           )}

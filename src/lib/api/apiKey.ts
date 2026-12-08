@@ -293,56 +293,6 @@ export async function revokeApiKey(keyId: string, userId: string): Promise<void>
   invalidateApiKeyCache();
 }
 
-interface ApiKeyUsageRecord {
-  apiKeyId: string;
-  endpoint: string;
-  method: string;
-  statusCode: number;
-  responseTimeMs: number;
-  ipAddress?: string;
-  userAgent?: string;
-}
-
-export async function logApiKeyUsage(record: ApiKeyUsageRecord): Promise<void> {
-  const client = createServiceRoleClient();
-
-  const payload = {
-    api_key_id: record.apiKeyId,
-    endpoint: record.endpoint,
-    method: record.method,
-    status_code: record.statusCode,
-    response_time_ms: record.responseTimeMs,
-    ip_address: record.ipAddress ?? null,
-    user_agent: record.userAgent ?? null,
-  };
-
-  const MAX_RETRIES = 3;
-  const BASE_DELAY_MS = 50;
-
-  for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
-    const { error } = await client.from('api_key_usage').insert(payload);
-
-    if (!error) {
-      return;
-    }
-
-    if (attempt === MAX_RETRIES) {
-      logger.warn('Failed to log API key usage after retries', {
-        apiKeyId: record.apiKeyId,
-        endpoint: record.endpoint,
-        attempts: MAX_RETRIES,
-        error: error.message,
-      });
-      return;
-    }
-
-    // Exponential backoff with jitter: 50ms, 100ms, 200ms.
-    const delay = BASE_DELAY_MS * 2 ** (attempt - 1);
-    const jitter = Math.floor(Math.random() * delay);
-    await new Promise((resolve) => setTimeout(resolve, delay + jitter));
-  }
-}
-
 // ---------------------------------------------------------------------------
 // Plan management functions.
 // Used by: cron/billing (downgradeExpiredSubscriptions, cleanupIncompleteSubscriptions),

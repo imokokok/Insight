@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 
 import { createApiHandler, ok } from '../handler';
 
-jest.mock('../apiKey', () => ({ logApiKeyUsage: jest.fn() }));
+jest.mock('../apiKeyUsage', () => ({ logApiKeyUsage: jest.fn() }));
 jest.mock('../middleware', () => ({
   createAuthMiddleware: jest.fn(),
   createLoggingMiddleware: jest.fn(),

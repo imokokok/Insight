@@ -11,7 +11,7 @@
  * plan-based feature gating; offline verification kinds are free by design.
  */
 
-import { logApiKeyUsage } from '@/lib/api/apiKey';
+import { logApiKeyUsage } from '@/lib/api/apiKeyUsage';
 import { rateLimitStore } from '@/lib/api/middleware/rateLimitStore';
 import { getMcpToolCreditCharge, isCreditsCallableTool } from '@/lib/billing/channelCostPolicy';
 import {

@@ -124,10 +124,12 @@ class FeatureSemanticsTest(unittest.TestCase):
             with patch("ml.train.WATERMARK_PATH", str(path)):
                 write_processed_watermark("a" * 64)
 
-            state = json.loads(path.read_text(encoding="utf-8"))
+            state_text = path.read_text(encoding="utf-8")
+            state = json.loads(state_text)
             self.assertEqual(state["watermark"], "a" * 64)
             self.assertIsInstance(state["processedAt"], str)
             self.assertNotIn("trainedAt", state)
+            self.assertEqual(state_text, json.dumps(state, indent=2) + "\n")
             self.assertFalse(Path(f"{path}.tmp").exists())
 
     def test_processed_watermark_replace_failure_preserves_previous_state(self):

@@ -1,5 +1,11 @@
 const mockSingle = jest.fn();
 const mockFrom = jest.fn();
+const mockRecordApiUsage = jest.fn();
+const mockLoggerWarn = jest.fn();
+
+jest.mock('@/lib/api/middleware/rateLimitStore', () => ({
+  rateLimitStore: { recordApiUsage: mockRecordApiUsage },
+}));
 
 jest.mock('@/lib/supabase/server', () => ({
   createServiceRoleClient: () => ({ from: mockFrom }),
@@ -7,7 +13,12 @@ jest.mock('@/lib/supabase/server', () => ({
 
 jest.mock('@/lib/utils/logger', () => ({
   normalizeError: (error: unknown) => (error instanceof Error ? error : new Error(String(error))),
-  createLogger: () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }),
+  createLogger: () => ({
+    info: jest.fn(),
+    warn: mockLoggerWarn,
+    error: jest.fn(),
+    debug: jest.fn(),
+  }),
 }));
 
 describe('validateApiKey expiration cache boundary', () => {
@@ -17,6 +28,8 @@ describe('validateApiKey expiration cache boundary', () => {
     jest.resetModules();
     mockSingle.mockReset();
     mockFrom.mockReset();
+    mockRecordApiUsage.mockReset();
+    mockLoggerWarn.mockReset();
     mockFrom.mockReturnValue({
       select: jest.fn().mockReturnThis(),
       eq: jest.fn().mockReturnThis(),
@@ -100,6 +113,37 @@ describe('validateApiKey expiration cache boundary', () => {
 
     await expect(validateApiKey('ins_retry-key')).rejects.toBeInstanceOf(
       ApiKeyStoreUnavailableError
+    );
+  });
+
+  it('keeps successful API responses independent from best-effort usage logging failures', async () => {
+    mockRecordApiUsage.mockRejectedValueOnce(
+      new Error('API_USAGE_STORE_UNAVAILABLE: API usage Durable Object pending storage is full')
+    );
+    const { logApiKeyUsage } = await import('../apiKeyUsage');
+
+    await expect(
+      logApiKeyUsage({
+        apiKeyId: 'key-1',
+        endpoint: '/api/v1/prices/BTC',
+        method: 'GET',
+        statusCode: 200,
+        responseTimeMs: 25,
+        ipAddress: '192.0.2.1',
+        userAgent: 'test-agent',
+      })
+    ).resolves.toBeUndefined();
+    expect(mockRecordApiUsage).toHaveBeenCalledWith({
+      apiKeyId: 'key-1',
+      endpoint: '/api/v1/prices/BTC',
+      statusCode: 200,
+      responseTimeMs: 25,
+    });
+    expect(mockLoggerWarn).toHaveBeenCalledWith(
+      'Failed to record API key usage aggregate',
+      expect.objectContaining({
+        error: expect.stringContaining('pending storage is full'),
+      })
     );
   });
 });

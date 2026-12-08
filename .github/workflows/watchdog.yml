@@ -7,7 +7,6 @@ on:
 
 permissions:
   contents: read
-  issues: write
 
 concurrency:
   group: database-watchdog
@@ -16,6 +15,13 @@ concurrency:
 jobs:
   report:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    environment:
+      name: Production
+      deployment: false
+    outputs:
+      status: ${{ steps.report.outputs.status }}
     timeout-minutes: 10
     steps:
       - name: Checkout
@@ -33,7 +39,7 @@ jobs:
         id: report
         env:
           TURSO_OPS_DATABASE_URL: ${{ secrets.TURSO_OPS_DATABASE_URL }}
-          TURSO_OPS_AUTH_TOKEN: ${{ secrets.TURSO_OPS_AUTH_TOKEN }}
+          TURSO_OPS_AUTH_TOKEN: ${{ secrets.TURSO_WATCHDOG_READONLY_AUTH_TOKEN }}
           SNAPSHOT_SLOT_INTERVAL_MS: ${{ vars.SNAPSHOT_SLOT_INTERVAL_MS }}
           WATCHDOG_SLOT_WINDOW_HOURS: '48'
           TURSO_ROWS_READ: ${{ vars.TURSO_ROWS_READ }}
@@ -82,8 +88,32 @@ jobs:
           echo "status=$status" >> "$GITHUB_OUTPUT"
           cat "$report_path"
 
+      - name: Upload watchdog report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: database-watchdog-${{ github.run_id }}
+          path: database-watchdog.json
+          if-no-files-found: warn
+          retention-days: 14
+
+  issue:
+    if: github.event_name == 'schedule' && needs.report.result == 'success'
+    needs: report
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Download watchdog report
+        if: needs.report.outputs.status != 'healthy'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: database-watchdog-${{ github.run_id }}
+          path: ${{ runner.temp }}/database-watchdog-report
+
       - name: File or update the deduplicated watchdog issue
-        if: steps.report.outputs.status != 'healthy'
+        if: needs.report.outputs.status != 'healthy'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -94,7 +124,7 @@ jobs:
             echo "Read-only database watchdog report from run ${GITHUB_RUN_ID}. Unknown metrics remain blockers; no provider settings were changed."
             echo
             echo '```json'
-            cat database-watchdog.json
+            cat "$RUNNER_TEMP/database-watchdog-report/database-watchdog.json"
             echo '```'
           } > "$body_path"
           title="Insight database watchdog"
@@ -107,7 +137,7 @@ jobs:
           fi
 
       - name: Close the watchdog issue after a healthy report
-        if: steps.report.outputs.status == 'healthy'
+        if: needs.report.outputs.status == 'healthy'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -118,12 +148,3 @@ jobs:
           if [ -n "$existing" ]; then
             gh issue close "$existing" --repo "$REPO" --comment "The latest read-only watchdog report is healthy."
           fi
-
-      - name: Upload watchdog report
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: database-watchdog-${{ github.run_id }}
-          path: database-watchdog.json
-          if-no-files-found: warn
-          retention-days: 14
