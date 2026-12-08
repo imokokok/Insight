@@ -11,9 +11,10 @@ name: Snapshot Collect
 #     denser signal than the previous hourly-only cadence
 #
 # Standard GitHub-hosted runner minutes are currently non-billable for this
-# public repository, but Actions schedules and queues are best effort and have
-# platform limits. Production collection remains dispatched by Supabase pg_cron;
-# the separate P1 Staging observation uses a bounded GitHub Actions schedule.
+# public repository, but Actions queues still have platform limits. Production
+# collection remains dispatched by Supabase pg_cron. P1 W2 uses the isolated
+# Staging pg_cron/pg_net clock to call this workflow's workflow_dispatch input;
+# GitHub's native schedule is not the Staging 48-slot clock.
 # 120 days of 15-min data is retained by the price-snapshots-cleanup pg_cron
 # job (migration 0043). This run also keeps Supabase active (free tier pauses
 # after 1 week of inactivity), which is why the former weekly keep-alive ping
@@ -35,11 +36,14 @@ on:
         required: false
         type: boolean
         default: false
+
       staging_validation:
         description: Route this dispatch only to the isolated Staging Turso capture
         required: false
         type: boolean
         default: false
+
+run-name: ${{ inputs.staging_validation && 'Staging W2' || 'Snapshot collect' }} / ${{ inputs.scheduled_for || 'manual' }}
 
 # Prevent overlapping 15-min runs. If a run exceeds 15 min (extremely
 # unlikely — typical runtime is ~50s), queue the new run instead of
