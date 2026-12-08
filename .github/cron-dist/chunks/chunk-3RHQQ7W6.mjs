@@ -1,5 +1,5 @@
 import { createRequire as __createRequire } from 'node:module'; import { fileURLToPath as __fileURLToPath } from 'node:url'; import { dirname as __pathDirname } from 'node:path'; const require = __createRequire(import.meta.url); const __filename = __fileURLToPath(import.meta.url); const __dirname = __pathDirname(__filename);
-import{createClient}from"./chunk-EIHBQX4C.mjs";function readTursoOpsConfig(env=process.env){let url=(env.TURSO_OPS_DATABASE_URL??env.TURSO_PRICE_DATABASE_URL)?.trim(),authToken=(env.TURSO_OPS_AUTH_TOKEN??env.TURSO_PRICE_AUTH_TOKEN)?.trim();if(!url||!/^(libsql|https):\/\//.test(url))throw new Error("Missing or invalid TURSO_OPS_DATABASE_URL (or TURSO_PRICE_DATABASE_URL)");if(!authToken)throw new Error("Missing TURSO_OPS_AUTH_TOKEN (or TURSO_PRICE_AUTH_TOKEN)");return{url,authToken}}function createTursoOpsClient(env=process.env){let{url,authToken}=readTursoOpsConfig(env);return createClient({url,authToken,concurrency:4})}var cachedOpsClient;function getTursoOpsClient(){return cachedOpsClient||(cachedOpsClient=createTursoOpsClient()),cachedOpsClient}var schemaEnsures=new WeakMap,MARKET_REFERENCE_SNAPSHOTS_DDL=[`CREATE TABLE IF NOT EXISTS market_reference_snapshots (
+import{createClient}from"./chunk-EIHBQX4C.mjs";function readTursoOpsConfig(env=process.env){let url=(env.TURSO_OPS_DATABASE_URL??env.TURSO_PRICE_DATABASE_URL)?.trim(),authToken=(env.TURSO_OPS_AUTH_TOKEN??env.TURSO_PRICE_AUTH_TOKEN)?.trim();if(!url||!/^(libsql|https):\/\//.test(url))throw new Error("Missing or invalid TURSO_OPS_DATABASE_URL (or TURSO_PRICE_DATABASE_URL)");if(!authToken)throw new Error("Missing TURSO_OPS_AUTH_TOKEN (or TURSO_PRICE_AUTH_TOKEN)");return{url,authToken}}var cachedOpsClient;function getTursoOpsClient(){if(!cachedOpsClient){let{url,authToken}=readTursoOpsConfig();cachedOpsClient=createClient({url,authToken,concurrency:4})}return cachedOpsClient}var schemaEnsures=new WeakMap,MARKET_REFERENCE_SNAPSHOTS_DDL=[`CREATE TABLE IF NOT EXISTS market_reference_snapshots (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     snapshot_ts TEXT NOT NULL,
     symbol TEXT NOT NULL,
@@ -177,24 +177,7 @@ import{createClient}from"./chunk-EIHBQX4C.mjs";function readTursoOpsConfig(env=p
     created_at TEXT,
     updated_at TEXT,
     CONSTRAINT oracle_reputation_provider_unique UNIQUE (provider)
-  )`],API_KEY_USAGE_HOURLY_DDL=[`CREATE TABLE IF NOT EXISTS api_key_usage_hourly (
-    api_key_hash TEXT NOT NULL CHECK (length(api_key_hash) = 64),
-    hour_start TEXT NOT NULL,
-    metrics_json TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    PRIMARY KEY (api_key_hash, hour_start)
-  )`,`CREATE INDEX IF NOT EXISTS api_key_usage_hourly_hour_idx
-     ON api_key_usage_hourly (hour_start, api_key_hash)`,`CREATE TABLE IF NOT EXISTS api_key_usage_retention_state (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    cleanup_after_ms INTEGER NOT NULL
-  )`,`CREATE TABLE IF NOT EXISTS api_key_usage_capacity_drops (
-    shard_id TEXT NOT NULL CHECK (length(shard_id) = 2),
-    hour_start TEXT NOT NULL,
-    dropped_count INTEGER NOT NULL CHECK (dropped_count > 0),
-    updated_at TEXT NOT NULL,
-    PRIMARY KEY (shard_id, hour_start)
-  )`,`CREATE INDEX IF NOT EXISTS api_key_usage_capacity_drops_hour_idx
-     ON api_key_usage_capacity_drops (hour_start, shard_id)`],ALL_DDL=[...OPS_SCHEMA_META_DDL,...MARKET_REFERENCE_SNAPSHOTS_DDL,...HOURLY_PRICE_SNAPSHOTS_DDL,...PRICE_SLOT_PROJECTION_RUNS_DDL,...MANIP_COST_POOL_SNAPSHOTS_DDL,...COVERAGE_SLO_DDL,...FEED_HEALTH_SNAPSHOTS_DDL,...REPUTATION_HISTORY_DDL,...ORACLE_REPUTATION_DDL,...DAILY_REPORTS_DDL,...API_KEY_USAGE_HOURLY_DDL,"DROP INDEX IF EXISTS market_reference_retention_idx","DROP INDEX IF EXISTS hourly_price_snapshots_retention_idx","DROP INDEX IF EXISTS manip_cost_pool_snapshots_retention_idx"];async function isTursoOpsSchemaCurrent(client){try{let result=await client.execute("SELECT value FROM ops_schema_meta WHERE key = 'schema_version'");return Number(result.rows[0]?.value)===12}catch{return!1}}async function ensureCoverageTargetsEnrolledAt(client){let info=await client.execute("PRAGMA table_info(coverage_slo_targets)");if(info.rows.length===0)return;info.rows.some(row=>String(row.name)==="enrolled_at")||await client.execute(`ALTER TABLE coverage_slo_targets
+  )`],ALL_DDL=[...OPS_SCHEMA_META_DDL,...MARKET_REFERENCE_SNAPSHOTS_DDL,...HOURLY_PRICE_SNAPSHOTS_DDL,...PRICE_SLOT_PROJECTION_RUNS_DDL,...MANIP_COST_POOL_SNAPSHOTS_DDL,...COVERAGE_SLO_DDL,...FEED_HEALTH_SNAPSHOTS_DDL,...REPUTATION_HISTORY_DDL,...ORACLE_REPUTATION_DDL,...DAILY_REPORTS_DDL,"DROP INDEX IF EXISTS market_reference_retention_idx","DROP INDEX IF EXISTS hourly_price_snapshots_retention_idx","DROP INDEX IF EXISTS manip_cost_pool_snapshots_retention_idx"];async function isTursoOpsSchemaCurrent(client){try{let result=await client.execute("SELECT value FROM ops_schema_meta WHERE key = 'schema_version'");return Number(result.rows[0]?.value)===10}catch{return!1}}async function ensureCoverageTargetsEnrolledAt(client){let info=await client.execute("PRAGMA table_info(coverage_slo_targets)");if(info.rows.length===0)return;info.rows.some(row=>String(row.name)==="enrolled_at")||await client.execute(`ALTER TABLE coverage_slo_targets
        ADD COLUMN enrolled_at TEXT NOT NULL DEFAULT ''`)}async function ensureHourlySourceMetadata(client){let info=await client.execute("PRAGMA table_info(hourly_price_snapshots)");if(info.rows.length===0)return;info.rows.some(row=>String(row.name)==="source_metadata")||await client.execute("ALTER TABLE hourly_price_snapshots ADD COLUMN source_metadata TEXT")}async function ensureTursoOpsSchema(client){let existing=schemaEnsures.get(client);if(existing&&existing.expiresAt>Date.now())return existing.promise;let pending=applyTursoOpsSchema(client),entry={promise:pending,expiresAt:Number.POSITIVE_INFINITY};schemaEnsures.set(client,entry);try{await pending,entry.expiresAt=Date.now()+3e5}catch(error){throw schemaEnsures.get(client)===entry&&schemaEnsures.delete(client),error}}async function applyTursoOpsSchema(client){await ensureCoverageTargetsEnrolledAt(client),await ensureHourlySourceMetadata(client);let current=!1;try{current=await isTursoOpsSchemaCurrent(client)}catch{current=!1}if(!current){for(let ddl of ALL_DDL)await client.execute(ddl);await client.execute(`INSERT INTO ops_schema_meta (key, value)
-     VALUES ('schema_version', '12')
+     VALUES ('schema_version', '10')
      ON CONFLICT(key) DO UPDATE SET value = excluded.value`)}}export{getTursoOpsClient,ensureTursoOpsSchema};

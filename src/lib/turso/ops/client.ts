@@ -13,16 +13,7 @@ export interface TursoOpsConfig {
   authToken: string;
 }
 
-export interface TursoOpsEnvironment {
-  TURSO_OPS_DATABASE_URL?: string;
-  TURSO_OPS_AUTH_TOKEN?: string;
-  TURSO_PRICE_DATABASE_URL?: string;
-  TURSO_PRICE_AUTH_TOKEN?: string;
-}
-
-export function readTursoOpsConfig(
-  env: TursoOpsEnvironment = process.env as TursoOpsEnvironment
-): TursoOpsConfig {
+export function readTursoOpsConfig(env: NodeJS.ProcessEnv = process.env): TursoOpsConfig {
   // Ops tables currently live in the same Turso database as the price domain;
   // dedicated vars win when the databases are split later.
   const url = (env.TURSO_OPS_DATABASE_URL ?? env.TURSO_PRICE_DATABASE_URL)?.trim();
@@ -37,19 +28,12 @@ export function readTursoOpsConfig(
   return { url, authToken };
 }
 
-/** Build a client from explicit Worker/DO bindings without reading globals. */
-export function createTursoOpsClient(
-  env: TursoOpsEnvironment = process.env as TursoOpsEnvironment
-): Client {
-  const { url, authToken } = readTursoOpsConfig(env);
-  return createClient({ url, authToken, concurrency: 4 });
-}
-
 let cachedOpsClient: Client | undefined;
 
 export function getTursoOpsClient(): Client {
   if (!cachedOpsClient) {
-    cachedOpsClient = createTursoOpsClient();
+    const { url, authToken } = readTursoOpsConfig();
+    cachedOpsClient = createClient({ url, authToken, concurrency: 4 });
   }
   return cachedOpsClient;
 }

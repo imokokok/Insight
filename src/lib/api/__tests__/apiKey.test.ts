@@ -120,7 +120,7 @@ describe('validateApiKey expiration cache boundary', () => {
     mockRecordApiUsage.mockRejectedValueOnce(
       new Error('API_USAGE_STORE_UNAVAILABLE: API usage Durable Object pending storage is full')
     );
-    const { logApiKeyUsage } = await import('../apiKey');
+    const { logApiKeyUsage } = await import('../apiKeyUsage');
 
     await expect(
       logApiKeyUsage({

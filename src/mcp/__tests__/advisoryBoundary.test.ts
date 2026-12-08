@@ -34,7 +34,7 @@ jest.mock('@/lib/billing/creditWallet', () => ({
   recordWaivedCredit: (...args: unknown[]) => recordWaivedCreditMock(...(args as [])),
 }));
 
-jest.mock('@/lib/api/apiKey', () => ({
+jest.mock('@/lib/api/apiKeyUsage', () => ({
   logApiKeyUsage: () => Promise.resolve(undefined),
 }));
 

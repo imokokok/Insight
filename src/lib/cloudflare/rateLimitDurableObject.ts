@@ -6,6 +6,10 @@ import type {
   RateLimitResult,
 } from '@/lib/api/middleware/rateLimitStore';
 import {
+  createApiKeyUsageTursoClient,
+  type ApiKeyUsageTursoEnvironment,
+} from '@/lib/turso/ops/apiKeyUsageClient';
+import {
   API_USAGE_HISTOGRAM_BIN_COUNT,
   API_USAGE_MAX_SNAPSHOT_BYTES,
   API_USAGE_MAX_ENDPOINTS_PER_KEY_HOUR,
@@ -16,7 +20,6 @@ import {
   type ApiKeyUsageMetrics,
   type ApiKeyUsageCapacityDropSnapshot,
 } from '@/lib/turso/ops/apiKeyUsageRepository';
-import { createTursoOpsClient, type TursoOpsEnvironment } from '@/lib/turso/ops/client';
 
 interface SqlCursor<Row> {
   one(): Row;
@@ -75,7 +78,7 @@ interface NextUsageRow {
   next_hour_start: number | null;
 }
 
-interface RateLimitDurableObjectEnvironment extends TursoOpsEnvironment {
+interface RateLimitDurableObjectEnvironment extends ApiKeyUsageTursoEnvironment {
   RATE_LIMITER?: unknown;
 }
 
@@ -154,7 +157,7 @@ function parseMetrics(value: string): ApiKeyUsageMetrics {
 export class RateLimitDurableObject extends DurableObject implements RateLimitDurableObjectStub {
   private readonly state: DurableObjectStateLike;
   private readonly environment: RateLimitDurableObjectEnvironment;
-  private tursoOpsClient?: ReturnType<typeof createTursoOpsClient>;
+  private tursoOpsClient?: ReturnType<typeof createApiKeyUsageTursoClient>;
 
   constructor(state: DurableObjectStateLike, environment: unknown) {
     super(state, environment);
@@ -621,8 +624,8 @@ export class RateLimitDurableObject extends DurableObject implements RateLimitDu
     return { droppedCount, shouldWarn: existing.warned === 0 };
   }
 
-  private getTursoClient(): ReturnType<typeof createTursoOpsClient> {
-    if (!this.tursoOpsClient) this.tursoOpsClient = createTursoOpsClient(this.environment);
+  private getTursoClient(): ReturnType<typeof createApiKeyUsageTursoClient> {
+    if (!this.tursoOpsClient) this.tursoOpsClient = createApiKeyUsageTursoClient(this.environment);
     return this.tursoOpsClient;
   }
 }

@@ -1,6 +1,7 @@
 import { createServiceRoleClient } from '@/lib/supabase/server';
 
-import { getApiUsage, getCronHealth } from './opsQueries';
+import { getApiUsage } from './apiUsageQueries';
+import { getCronHealth } from './opsQueries';
 
 const mockReadApiUsageWindow = jest.fn();
 

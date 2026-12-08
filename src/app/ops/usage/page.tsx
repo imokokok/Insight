@@ -1,6 +1,7 @@
 import Link from 'next/link';
 
-import { getCreditUsage, getApiUsage } from '@/lib/ops/opsQueries';
+import { getApiUsage } from '@/lib/ops/apiUsageQueries';
+import { getCreditUsage } from '@/lib/ops/opsQueries';
 
 import UsageEndpointsTable from '../components/UsageEndpointsTable';
 import { rangeLabel, rangeToHours } from '../range';

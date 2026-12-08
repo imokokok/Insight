@@ -4,8 +4,8 @@ const mockFlushApiKeyUsage = jest.fn();
 const mockTrimApiKeyUsage = jest.fn();
 const mockTursoClient = {};
 
-jest.mock('@/lib/turso/ops/client', () => ({
-  createTursoOpsClient: () => mockTursoClient,
+jest.mock('@/lib/turso/ops/apiKeyUsageClient', () => ({
+  createApiKeyUsageTursoClient: () => mockTursoClient,
 }));
 
 jest.mock('@/lib/turso/ops/apiKeyUsageRepository', () => ({

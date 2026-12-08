@@ -1,4 +1,4 @@
-import { ensureTursoOpsSchema } from './schema';
+import { ensureApiKeyUsageSchema } from './apiKeyUsageSchema';
 
 import type { Client, InValue } from '@libsql/client';
 
@@ -241,7 +241,7 @@ export async function flushApiKeyUsageHourlySnapshots(
   snapshots: readonly ApiKeyUsageHourlySnapshot[],
   capacityDrops: readonly ApiKeyUsageCapacityDropSnapshot[] = []
 ): Promise<number> {
-  await ensureTursoOpsSchema(client);
+  await ensureApiKeyUsageSchema(client);
   const written = await upsertApiKeyUsageHourlySnapshots(client, snapshots);
   return written + (await upsertApiKeyUsageCapacityDrops(client, capacityDrops));
 }
@@ -350,7 +350,7 @@ export async function readApiKeyUsageForKey(
   if (!validHour(throughHour, throughMs) || throughMs <= sinceMs) {
     throw new Error('Invalid API usage upper bound');
   }
-  await ensureTursoOpsSchema(client);
+  await ensureApiKeyUsageSchema(client);
 
   const rows: ApiKeyUsageHourlyRow[] = [];
   let bytesRead = 0;
@@ -449,7 +449,7 @@ export async function readApiKeyUsageWindow(
   if (!Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > API_USAGE_OPS_PAGE_ROWS) {
     throw new Error(`API usage page size must be between 1 and ${API_USAGE_OPS_PAGE_ROWS}`);
   }
-  await ensureTursoOpsSchema(client);
+  await ensureApiKeyUsageSchema(client);
 
   const rows: ApiKeyUsageHourlyRow[] = [];
   let totalJsonBytes = 0;
@@ -539,7 +539,7 @@ export async function readApiKeyUsageDroppedWindow(
   ) {
     throw new Error('Invalid API usage dropped-window bounds');
   }
-  await ensureTursoOpsSchema(client);
+  await ensureApiKeyUsageSchema(client);
 
   let rowsRead = 0;
   let droppedCount = 0;
@@ -622,7 +622,7 @@ export async function trimApiKeyUsageRetention(
   if (!Number.isSafeInteger(retentionDays) || retentionDays < 1 || retentionDays > 365) {
     throw new Error('Invalid API usage retention window');
   }
-  await ensureTursoOpsSchema(client);
+  await ensureApiKeyUsageSchema(client);
   const cutoff = new Date(nowMs - retentionDays * 86_400_000).toISOString();
   await client.execute(
     `INSERT OR IGNORE INTO api_key_usage_retention_state (id, cleanup_after_ms) VALUES (1, 0)`

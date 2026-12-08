@@ -1,6 +1,10 @@
 import { createClient, type Client } from '@libsql/client';
 
 import {
+  createApiKeyUsageTursoClient,
+  readApiKeyUsageTursoConfig,
+} from '@/lib/turso/ops/apiKeyUsageClient';
+import {
   API_USAGE_OPS_PAGE_ROWS,
   API_USAGE_USER_WINDOW_MAX_BYTES,
   parseApiKeyUsageMetrics,
@@ -15,8 +19,11 @@ import {
   upsertApiKeyUsageHourlySnapshots,
   type ApiKeyUsageHourlySnapshot,
 } from '@/lib/turso/ops/apiKeyUsageRepository';
-import { createTursoOpsClient, readTursoOpsConfig } from '@/lib/turso/ops/client';
-import { ensureTursoOpsSchema, TURSO_OPS_SCHEMA_VERSION } from '@/lib/turso/ops/schema';
+import {
+  API_KEY_USAGE_SCHEMA_VERSION,
+  ensureApiKeyUsageSchema,
+  isApiKeyUsageSchemaCurrent,
+} from '@/lib/turso/ops/apiKeyUsageSchema';
 
 const mockCreateWebClient = jest.fn((options: unknown) => ({ options }));
 
@@ -70,7 +77,7 @@ async function insertInBatches(rows: ApiKeyUsageHourlySnapshot[]): Promise<void>
 
 beforeAll(async () => {
   client = createClient({ url: 'file::memory:' });
-  await ensureTursoOpsSchema(client);
+  await ensureApiKeyUsageSchema(client);
 });
 
 afterAll(() => {
@@ -84,22 +91,12 @@ beforeEach(async () => {
 });
 
 describe('Turso API usage hourly snapshots', () => {
-  it('upgrades a v11 database and creates the new usage tables', async () => {
+  it('creates and versions API usage tables without changing the shared ops schema', async () => {
     const migrationClient = createClient({ url: 'file::memory:' });
-    await migrationClient.execute(
-      `CREATE TABLE ops_schema_meta (
-        key TEXT PRIMARY KEY,
-        value TEXT NOT NULL
-      )`
-    );
-    await migrationClient.execute(
-      `INSERT INTO ops_schema_meta(key, value) VALUES ('schema_version', '11')`
-    );
-
-    await ensureTursoOpsSchema(migrationClient);
-
+    await ensureApiKeyUsageSchema(migrationClient);
+    await ensureApiKeyUsageSchema(migrationClient);
     const version = await migrationClient.execute(
-      `SELECT value FROM ops_schema_meta WHERE key = 'schema_version'`
+      'SELECT version FROM api_key_usage_schema_meta WHERE id = 1'
     );
     const usageTable = await migrationClient.execute(
       `SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'api_key_usage_hourly'`
@@ -107,8 +104,9 @@ describe('Turso API usage hourly snapshots', () => {
     const dropsTable = await migrationClient.execute(
       `SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'api_key_usage_capacity_drops'`
     );
-    expect(TURSO_OPS_SCHEMA_VERSION).toBe(12);
-    expect(version.rows[0]?.value).toBe('12');
+    expect(API_KEY_USAGE_SCHEMA_VERSION).toBe(1);
+    expect(version.rows[0]?.version).toBe(1);
+    await expect(isApiKeyUsageSchemaCurrent(migrationClient)).resolves.toBe(true);
     expect(usageTable.rows).toHaveLength(1);
     expect(dropsTable.rows).toHaveLength(1);
     await migrationClient.close();
@@ -168,12 +166,12 @@ describe('Turso API usage hourly snapshots', () => {
       TURSO_PRICE_DATABASE_URL: 'https://example.turso.invalid',
       TURSO_PRICE_AUTH_TOKEN: 'local-test-token',
     };
-    expect(readTursoOpsConfig(bindings)).toEqual({
+    expect(readApiKeyUsageTursoConfig(bindings)).toEqual({
       url: 'https://example.turso.invalid',
       authToken: 'local-test-token',
     });
 
-    createTursoOpsClient(bindings);
+    createApiKeyUsageTursoClient(bindings);
 
     expect(mockCreateWebClient).toHaveBeenCalledWith({
       url: 'https://example.turso.invalid',
