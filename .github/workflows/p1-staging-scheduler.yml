@@ -1,0 +1,71 @@
+name: P1 Staging W2 Scheduler
+
+on:
+  # Keep these away from the top of the hour, when GitHub documents heavier
+  # schedule load. The resolver maps :07 to :00 and :37 to :30 UTC slots.
+  schedule:
+    - cron: '7 * * * *'
+    - cron: '37 * * * *'
+
+run-name: P1 Staging W2 / ${{ github.event.schedule }}
+
+concurrency:
+  group: p1-staging-w2-scheduler
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  dispatch-staging:
+    # The two window variables are non-secret repository Actions variables.
+    # With neither configured, GitHub records the schedule event but allocates
+    # no runner. The scheduler can be disabled after the W2 reconciliation.
+    if: ${{ github.ref_name == 'main' && (vars.P1_STAGING_W2_START_AT != '' || vars.P1_STAGING_W2_END_AT != '') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22.23.2
+
+      - name: Read this run's creation timestamp
+        id: run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run_metadata="$(gh api "repos/imokokok/Insight/actions/runs/${GITHUB_RUN_ID}" --jq '[.created_at, .run_started_at] | @tsv')"
+          printf 'created_at=%s\n' "${run_metadata%%$'\t'*}" >> "$GITHUB_OUTPUT"
+          printf 'started_at=%s\n' "${run_metadata#*$'\t'}" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve the bounded Staging slot
+        id: slot
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_EVENT_SCHEDULE: ${{ github.event.schedule }}
+          GITHUB_RUN_CREATED_AT: ${{ steps.run.outputs.created_at }}
+          GITHUB_RUN_STARTED_AT: ${{ steps.run.outputs.started_at }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          P1_STAGING_W2_START_AT: ${{ vars.P1_STAGING_W2_START_AT }}
+          P1_STAGING_W2_END_AT: ${{ vars.P1_STAGING_W2_END_AT }}
+        run: node scripts/p1-staging-scheduler.mts >> "$GITHUB_OUTPUT"
+
+      - name: Dispatch the Staging-only collector
+        if: steps.slot.outputs.capture == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          P1_SCHEDULED_FOR: ${{ steps.slot.outputs.scheduled_for }}
+        run: |
+          gh api \
+            --method POST \
+            repos/imokokok/Insight/actions/workflows/snapshot-collect.yml/dispatches \
+            -f ref=main \
+            -f "inputs[scheduled_for]=${P1_SCHEDULED_FOR}" \
+            -F inputs[staging_validation]=true \
+            -F inputs[turso_only_manual_validation]=true
