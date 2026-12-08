@@ -97,6 +97,7 @@ import {
   type MultiHorizonScore,
   type PreTradeFeatures,
 } from '@/lib/ml/inference';
+import { assessMlModelFreshness, type MlModelFreshness } from '@/lib/ml/modelFreshness';
 import { readIssuanceHalt } from '@/lib/ops/issuanceControl';
 import { getBlockchainByChainId } from '@/lib/oracles/constants/chainMapping';
 import { getFeedStalenessBaselineMap, isCadenceStale } from '@/lib/oracles/feedCadence';
@@ -228,6 +229,12 @@ export interface PreTradeSafetyResult {
   mlScore: number | null;
   /** trainedAt of the model that produced mlScore; null when no model active. */
   mlModelVersion: string | null;
+  /** Freshness of the score's model under the existing 30-day review window. */
+  mlModelFreshness: MlModelFreshness | null;
+  /** Whole days since training; null when the training date is unavailable. */
+  mlModelAgeDays: number | null;
+  /** Review window applied to the score's model; null when no model score exists. */
+  mlModelReviewAfterDays: number | null;
   /** Near-term 1h score (calibrated when supported), or null if unavailable. */
   mlScore1h: number | null;
   /** Strategic 6h score (calibrated when supported), or null if unavailable. */
@@ -665,6 +672,9 @@ async function resolveRecommendedPositionCap(
 interface ManipulationRiskResult {
   mlScore: number | null;
   mlModelVersion: string | null;
+  mlModelFreshness: MlModelFreshness | null;
+  mlModelAgeDays: number | null;
+  mlModelReviewAfterDays: number | null;
   mlScore1h: number | null;
   mlScore6h: number | null;
   mlRiskLevel: MlRiskLevel | null;
@@ -692,6 +702,9 @@ function computeManipulationRisk(args: {
 }): ManipulationRiskResult {
   let mlScore: number | null = null;
   let mlModelVersion: string | null = null;
+  let mlModelFreshness: MlModelFreshness | null = null;
+  let mlModelAgeDays: number | null = null;
+  let mlModelReviewAfterDays: number | null = null;
   let mlScore1h: number | null = null;
   let mlScore6h: number | null = null;
   let mlRiskLevel: MlRiskLevel | null = null;
@@ -781,6 +794,10 @@ function computeManipulationRisk(args: {
           multi.riskLevel ?? classifyMlRisk(multi.combined, mlMediumThreshold, mlHighThreshold);
       }
       mlModelVersion = getModelStatus().trainedAt;
+      const freshness = assessMlModelFreshness(mlModelVersion);
+      mlModelFreshness = freshness.freshness;
+      mlModelAgeDays = freshness.ageDays;
+      mlModelReviewAfterDays = freshness.reviewAfterDays;
     }
     const mlFeatureVector = featuresFromPreTrade(mlFeatures);
     const manipulationRiskScore =
@@ -796,6 +813,9 @@ function computeManipulationRisk(args: {
     return {
       mlScore,
       mlModelVersion,
+      mlModelFreshness,
+      mlModelAgeDays,
+      mlModelReviewAfterDays,
       mlScore1h,
       mlScore6h,
       mlRiskLevel,
@@ -820,6 +840,9 @@ function computeManipulationRisk(args: {
   return {
     mlScore,
     mlModelVersion,
+    mlModelFreshness,
+    mlModelAgeDays,
+    mlModelReviewAfterDays,
     mlScore1h,
     mlScore6h,
     mlRiskLevel,
@@ -1197,6 +1220,9 @@ function buildHaltedSafetyResult(
     recommendedActions: [],
     mlScore: null,
     mlModelVersion: null,
+    mlModelFreshness: null,
+    mlModelAgeDays: null,
+    mlModelReviewAfterDays: null,
     mlScore1h: null,
     mlScore6h: null,
     mlRiskLevel: null,
@@ -1237,6 +1263,9 @@ function buildUnavailableSafetyResult(
     recommendedActions: [],
     mlScore: null,
     mlModelVersion: null,
+    mlModelFreshness: null,
+    mlModelAgeDays: null,
+    mlModelReviewAfterDays: null,
     mlScore1h: null,
     mlScore6h: null,
     mlRiskLevel: null,
@@ -2122,6 +2151,9 @@ export async function preTradeSafetyCheck(
     recommendedActions: lendingActions,
     mlScore,
     mlModelVersion,
+    mlModelFreshness: risk.mlModelFreshness,
+    mlModelAgeDays: risk.mlModelAgeDays,
+    mlModelReviewAfterDays: risk.mlModelReviewAfterDays,
     mlScore1h,
     mlScore6h,
     mlRiskLevel,
