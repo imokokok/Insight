@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
 import {
@@ -7,6 +9,19 @@ import {
   renderMaintenancePlan,
 } from '../maintenance/maintenance-plan.mjs';
 import { assessSlotContinuity, buildWatchdogReport } from '../maintenance/watchdog.mjs';
+
+function readWorkflowJob(workflow: string, name: string): string {
+  const jobsHeading = workflow.indexOf('\njobs:\n');
+  assert.notEqual(jobsHeading, -1, 'workflow should define jobs');
+  const jobs = workflow.slice(jobsHeading + '\njobs:\n'.length);
+  const heading = new RegExp(`^  ${name}:\\n`, 'm');
+  const match = heading.exec(jobs);
+  assert.ok(match, `workflow should define the ${name} job`);
+  const bodyStart = match.index + match[0].length;
+  const body = jobs.slice(bodyStart);
+  const nextJob = /^  [a-zA-Z0-9_-]+:\s*$/m.exec(body);
+  return nextJob ? body.slice(0, nextJob.index) : body;
+}
 
 test('maintenance plan cannot report ready without live source and restore evidence', () => {
   const report = buildMaintenancePlanReport({}, new Date('2026-12-06T00:00:00.000Z'));
@@ -111,6 +126,62 @@ test('maintenance workflow maps configured Neon and Cloudflare values to boolean
   );
   assert.match(workflow, /MAINTENANCE_HAS_R2_ACCOUNT_ID:[^\n]*vars\.CLOUDFLARE_ACCOUNT_ID != ''/);
   assert.match(workflow, /MAINTENANCE_HAS_R2_BUCKET:[^\n]*vars\.R2_BUCKET != ''/);
+});
+
+test('P4 report workflows serialize runs, use read-only defaults, and bound every job', () => {
+  const maintenance = readFileSync(
+    new URL('../../.github/workflows/maintenance.yml', import.meta.url),
+    'utf8'
+  );
+  const watchdog = readFileSync(
+    new URL('../../.github/workflows/watchdog.yml', import.meta.url),
+    'utf8'
+  );
+
+  for (const workflow of [maintenance, watchdog]) {
+    assert.match(workflow, /^permissions:\n  contents: read$/m);
+    assert.match(workflow, /^concurrency:\n  group: [^\n]+\n  cancel-in-progress: false$/m);
+  }
+
+  assert.match(readWorkflowJob(maintenance, 'readiness-report'), /^    timeout-minutes: 10$/m);
+  assert.match(readWorkflowJob(watchdog, 'report'), /^    timeout-minutes: 10$/m);
+
+  const issueJob = readWorkflowJob(watchdog, 'issue');
+  assert.match(issueJob, /^    timeout-minutes: 5$/m);
+  assert.match(issueJob, /^    permissions:\n      issues: write$/m);
+});
+
+test('watchdog CLI requires report-only mode and emits a bounded local report', () => {
+  const repositoryRoot = fileURLToPath(new URL('../../', import.meta.url));
+  const watchdogPath = fileURLToPath(new URL('../maintenance/watchdog.mts', import.meta.url));
+  const environment = { PATH: process.env.PATH ?? '', TZ: 'UTC' };
+  const cliArgs = ['--import', 'tsx', watchdogPath];
+
+  const withoutReportMode = spawnSync(process.execPath, cliArgs, {
+    cwd: repositoryRoot,
+    encoding: 'utf8',
+    env: environment,
+    timeout: 10_000,
+  });
+  assert.equal(withoutReportMode.status, 1, withoutReportMode.stderr);
+  assert.match(withoutReportMode.stderr, /Pass --report-only/);
+  assert.equal(withoutReportMode.stdout, '');
+
+  const reportOnly = spawnSync(process.execPath, [...cliArgs, '--report-only'], {
+    cwd: repositoryRoot,
+    encoding: 'utf8',
+    env: environment,
+    timeout: 10_000,
+  });
+  assert.equal(reportOnly.status, 2, reportOnly.stderr);
+  const report = JSON.parse(reportOnly.stdout) as Awaited<ReturnType<typeof buildWatchdogReport>>;
+  assert.equal(report.status, 'blocked');
+  assert.equal(report.slotContinuity.status, 'unknown');
+  assert.ok(
+    report.resourceBounds.some((bound) =>
+      /No full-table counts, pagination scans, writes/i.test(bound)
+    )
+  );
 });
 
 test('slot watchdog reports a complete aligned window as healthy', () => {
