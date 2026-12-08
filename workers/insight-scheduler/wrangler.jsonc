@@ -4,9 +4,6 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-11-30",
   "workers_dev": false,
-  "triggers": {
-    "crons": ["*/30 * * * *"],
-  },
   "vars": {
     "GITHUB_REPOSITORY": "imokokok/Insight",
     "GITHUB_REF": "main",

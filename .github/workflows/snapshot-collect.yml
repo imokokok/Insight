@@ -10,10 +10,14 @@ name: Snapshot Collect
 #   - price_snapshots (append, 15-min grain) — ML / anomaly detection, 4x
 #     denser signal than the previous hourly-only cadence
 #
-# Public repo → unlimited Actions minutes. 120 days of 15-min data is retained
-# by the price-snapshots-cleanup pg_cron job (migration 0043). This run also
-# keeps Supabase active (free tier pauses after 1 week of inactivity), which is
-# why the former weekly keep-alive ping in feed-discovery.yml was removed.
+# Standard GitHub-hosted runner minutes are currently non-billable for this
+# public repository, but Actions schedules and queues are best effort and have
+# platform limits. Production collection remains dispatched by Supabase pg_cron;
+# the separate P1 Staging observation uses a bounded GitHub Actions schedule.
+# 120 days of 15-min data is retained by the price-snapshots-cleanup pg_cron
+# job (migration 0043). This run also keeps Supabase active (free tier pauses
+# after 1 week of inactivity), which is why the former weekly keep-alive ping
+# in feed-discovery.yml was removed.
 
 on:
   workflow_dispatch:
