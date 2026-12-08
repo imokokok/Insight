@@ -1283,6 +1283,7 @@ def write_processed_watermark(watermark: str) -> None:
                     "processedAt": datetime.now(timezone.utc).isoformat(),
                 },
                 state_file,
+                indent=2,
             )
             state_file.write("\n")
             state_file.flush()
