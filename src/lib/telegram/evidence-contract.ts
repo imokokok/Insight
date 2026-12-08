@@ -121,6 +121,67 @@ function finiteAge(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
 }
 
+const MAX_ATTESTATION_SECONDS = 30 * 86_400;
+const MAX_CLOCK_SKEW_SECONDS = 30;
+
+export function normalizeInsightScenarioRequest(value: unknown): JsonRecord | null {
+  if (!isRecord(value) || !isRecord(value.input) || typeof value.scenario !== 'string') return null;
+  const input = { ...value.input };
+  if (typeof input.accountAddress === 'string') {
+    input.accountAddressHash = keccak256(toBytes(input.accountAddress.toLowerCase()));
+    delete input.accountAddress;
+  }
+  return { ...value, input };
+}
+
+/** Validate the bounded read-only evidence contract and bind it to the exact request. */
+export function isValidInsightScenarioEvidenceContract(
+  value: unknown,
+  requestValue: unknown,
+  nowMs = Date.now()
+): boolean {
+  const request = normalizeInsightScenarioRequest(requestValue);
+  const parsed = TelegramAssessmentEvidenceContractSchema.safeParse(value);
+  if (!request || !parsed.success) return false;
+
+  const contract = parsed.data;
+  try {
+    const requestJson = canonical(request);
+    const contractRequestJson = canonical(contract.request);
+    const requestDigest = keccak256(toBytes(contractRequestJson));
+    if (
+      requestJson !== contractRequestJson ||
+      requestDigest.toLowerCase() !== contract.requestHash.toLowerCase() ||
+      contract.transactionAuthority !== 'none'
+    )
+      return false;
+
+    const evaluatedAt = Date.parse(contract.evaluatedAt);
+    if (
+      !Number.isFinite(evaluatedAt) ||
+      evaluatedAt > nowMs + MAX_CLOCK_SKEW_SECONDS * 1_000 ||
+      evaluatedAt < nowMs - MAX_ATTESTATION_SECONDS * 1_000
+    )
+      return false;
+
+    for (const observation of contract.observations) {
+      const retrievedAt = Date.parse(observation.retrievedAt);
+      if (!Number.isFinite(retrievedAt) || retrievedAt > nowMs + MAX_CLOCK_SKEW_SECONDS * 1_000)
+        return false;
+    }
+
+    const accountRows = contract.observations.filter((row) => row.kind === 'account_state');
+    if (contract.accountState === 'not_read') return accountRows.length === 0;
+    return (
+      accountRows.length === 1 &&
+      accountRows[0]?.status ===
+        (contract.accountState === 'public_read' ? 'observed' : 'unavailable')
+    );
+  } catch {
+    return false;
+  }
+}
+
 function observedTime(value: unknown, retrievedAt: string) {
   const observedAt = validDate(value);
   if (!observedAt) return { observedAt: null, freshnessSeconds: null };

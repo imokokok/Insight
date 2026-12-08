@@ -3,7 +3,7 @@ import { z } from 'zod';
 
 import { getAttesterAccount } from '@/lib/attestations/attesterAccount';
 import { buildKeyRegistryConfig, trustedAttesterEntry } from '@/lib/attestations/keyRegistryConfig';
-import { REVIEWED_AERODROME_SLIPSTREAM_PROFILE_IDS } from '@/lib/dex/aerodromeSlipstream';
+import { type REVIEWED_AERODROME_SLIPSTREAM_PROFILE_IDS } from '@/lib/dex/aerodromeSlipstream';
 import { getReviewedAerodromeSlipstreamPreTradeEvidence } from '@/lib/dex/preTradeAerodromeSlipstream';
 import { getReviewedUniswapV3PreTradeEvidence } from '@/lib/dex/preTradeUniswapV3';
 import { SOLANA_USDC, SOLANA_WRAPPED_SOL } from '@/lib/dex/solanaJupiterRoute';
@@ -25,6 +25,7 @@ import { importPosition } from '@/lib/protocols/importer';
 import { getBlockNumber } from '@/lib/protocols/importer/rpcClient';
 import { getProtocolById } from '@/lib/protocols/protocolRegistry';
 import { createTelegramAssessmentEvidenceContract } from '@/lib/telegram/evidence-contract';
+import { TELEGRAM_DEX_PROFILE_IDS } from '@/lib/telegram/scenario-profiles';
 
 const TELEGRAM_LENDING_PROTOCOL_IDS = [
   'aave-v3-base',
@@ -232,16 +233,7 @@ const perps = z
   });
 const dex = z
   .object({
-    profileId: z.enum([
-      ...REVIEWED_AERODROME_SLIPSTREAM_PROFILE_IDS,
-      'base-weth-usdc',
-      'base-uniswap-v3-weth-usdc-500',
-      'base-pancakeswap-v3-usdc-usdt',
-      'bnb-pancakeswap-v3-usdt-usdc',
-      'bnb-pancakeswap-v3-usdt-wbnb',
-      'hyperevm-hyperswap-v3-whype-usdc-500',
-      'solana-jupiter-sol-usdc',
-    ]),
+    profileId: z.enum([...TELEGRAM_DEX_PROFILE_IDS]),
     direction: z.enum(['token0-to-token1', 'token1-to-token0']),
     amountIn: z
       .string()
