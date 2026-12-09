@@ -91,6 +91,23 @@ the caller must still verify each source label against the actual metric/export
 record. The row-write projection assumes one Turso row per encrypted block plus
 one manifest row and must be changed if the later owned schema differs.
 
+## Historical Turso full-export baseline
+
+A previously completed, approved read-only full export recorded an unencrypted
+raw size of **783,155,232 bytes** and a gzip size of **145,727,713 bytes**.
+Elapsed time is retained in the original measurement history; this
+documentation update does not repeat the export. Treat these values only as a
+historical, unencrypted baseline.
+
+The gzip baseline is about **139 MiB**, above this protocol's current **64 MiB
+per-archive gzip-output cap**. It therefore does not demonstrate that the
+current archive protocol can prepare that export. The archive size limit and
+chunking design need evaluation against the current encrypted artifact before
+any full archive or import. This baseline also does not establish final Turso
+capacity reserve, 90-day audit storage, Neon CU-hours or egress, or the
+persisted audit-queue quota. A separate failed measurement attempt was cleaned
+up and was not repeated.
+
 ## Target state and release gates
 
 `TursoEncryptedArchiveAdapter` is the destination boundary for encrypted
@@ -112,8 +129,9 @@ Before any remote implementation, a separate task must own the target schema
 and migration, verify each target's request/row/blob constraints, and measure
 the live database/egress/compute budgets. A later execution must read back all
 chunks, verify their hashes, decrypt/restore in isolation, and only then mark a
-generation committed. No full export/import can run until the real Turso export
-measurement and the missing API audit and Neon resource measurements pass.
+generation committed. No full export/import can run until encrypted-artifact,
+API audit, and Neon resource measurements support the required capacity
+reserve.
 
 Archive ID is the immutable generation id; chunk idempotency is
 `<archiveId>:<sequence>`; API audit idempotency is the deterministic SHA-256
