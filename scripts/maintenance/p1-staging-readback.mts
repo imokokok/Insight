@@ -8,10 +8,18 @@ const HALF_HOUR_MS = 30 * 60 * 1000;
 const WINDOW_MS = 24 * 60 * 60 * 1000;
 const READBACK_GRACE_MS = 30 * 60 * 1000;
 const EXPECTED_SLOTS = 48;
-const PREFLIGHT_LIMIT = 5;
+const W1_PREFLIGHT_SLOTS = 4;
+const W1_PREFLIGHT_WINDOW_MS = 2 * 60 * 60 * 1000;
+const PREFLIGHT_OVERFLOW_LIMIT = W1_PREFLIGHT_SLOTS + 1;
 const EXPECTED_READONLY_TOKEN_EVIDENCE = 'verified:insight-staging:read-only';
 
 type ReadbackMode = 'preflight' | 'reconcile';
+
+export type W1PreflightSlot = {
+  n: number;
+  slot_ms: number;
+  result: string;
+};
 
 export function requiredBoundary(value: string, name: string): number {
   const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(00|30):00(?:\.000)?Z$/.exec(value);
@@ -46,6 +54,18 @@ export function validateW2Window(
   return { startMs, endMs, hardDeadlineMs };
 }
 
+export function validateW1PreflightWindow(
+  rawStart: string,
+  rawEnd: string
+): { startMs: number; endMs: number } {
+  const startMs = requiredBoundary(rawStart, 'start_at');
+  const endMs = requiredBoundary(rawEnd, 'end_at');
+  if (endMs - startMs !== W1_PREFLIGHT_WINDOW_MS) {
+    throw new Error('The W1 preflight interval must be exactly two hours (four half-hour slots).');
+  }
+  return { startMs, endMs };
+}
+
 export function validateReadOnlyTokenGate(token: string, evidence: string): void {
   if (!token) throw new Error('A separate read-only Staging Turso token is required.');
   if (evidence !== EXPECTED_READONLY_TOKEN_EVIDENCE) {
@@ -59,11 +79,60 @@ export function assertBeforeHardDeadline(hardDeadlineMs: number, nowMs = Date.no
   }
 }
 
-export function buildPreflightQuery(): string {
-  return `SELECT slot_ms, received_count, candidate_count, persisted_count
-          FROM snapshot_slots
-          ORDER BY slot_ms DESC
-          LIMIT ${PREFLIGHT_LIMIT}`;
+export function buildPreflightQuery(startMs: number, endMs: number) {
+  return {
+    sql: `WITH RECURSIVE expected(slot_ms, n) AS (
+            SELECT CAST(? AS INTEGER), 0
+            UNION ALL
+            SELECT slot_ms + ${HALF_HOUR_MS}, n + 1 FROM expected WHERE n < ${W1_PREFLIGHT_SLOTS - 1}
+          ),
+          window_count AS (
+            SELECT count(*) AS slots_in_window
+            FROM (
+              SELECT slot_ms FROM snapshot_slots
+              WHERE slot_ms >= ? AND slot_ms < ?
+              LIMIT ${PREFLIGHT_OVERFLOW_LIMIT}
+            )
+          )
+          SELECT expected.n,
+                 expected.slot_ms,
+                 CASE WHEN snapshot_slots.slot_ms IS NULL THEN 'MISSING' ELSE 'present' END AS result,
+                 window_count.slots_in_window
+          FROM expected
+          LEFT JOIN snapshot_slots ON snapshot_slots.slot_ms = expected.slot_ms
+          CROSS JOIN window_count
+          ORDER BY expected.n`,
+    args: [startMs, startMs, endMs],
+  };
+}
+
+export function normalizeW1PreflightRows(
+  rawRows: readonly { [key: string]: unknown }[]
+): W1PreflightSlot[] {
+  return rawRows.map((row) => ({
+    n: asNumber(row.n, 'n'),
+    slot_ms: asNumber(row.slot_ms, 'slot_ms'),
+    result: String(row.result),
+  }));
+}
+
+export function isCompleteW1Preflight(
+  rows: readonly W1PreflightSlot[],
+  slotsInWindowCappedAtFive: number,
+  startMs: number,
+  endMs: number
+): boolean {
+  return (
+    endMs - startMs === W1_PREFLIGHT_WINDOW_MS &&
+    rows.length === W1_PREFLIGHT_SLOTS &&
+    slotsInWindowCappedAtFive === W1_PREFLIGHT_SLOTS &&
+    rows.every(
+      (row, index) =>
+        row.n === index &&
+        row.slot_ms === startMs + index * HALF_HOUR_MS &&
+        row.result === 'present'
+    )
+  );
 }
 
 export function buildReconcileQuery(startMs: number, endMs: number) {
@@ -180,6 +249,19 @@ async function main(): Promise<void> {
     throw new Error('Both W2 window repository variables must be set together.');
   }
 
+  let preflightWindow: { startMs: number; endMs: number } | null = null;
+  if (mode === 'preflight') {
+    if (activeStart || activeEnd) {
+      throw new Error(
+        'Run the W1 Staging verification before setting the W2 window variables.'
+      );
+    }
+    preflightWindow = validateW1PreflightWindow(
+      process.env.P1_STAGING_W2_START_AT ?? '',
+      process.env.P1_STAGING_W2_END_AT ?? ''
+    );
+  }
+
   let reconcileWindow: { startMs: number; endMs: number } | null = null;
   if (mode === 'reconcile') {
     const rawStart = process.env.P1_STAGING_W2_START_AT ?? '';
@@ -193,28 +275,34 @@ async function main(): Promise<void> {
   const client = createClient({ url, authToken });
   try {
     if (mode === 'preflight') {
-      if (activeStart || activeEnd) {
-        throw new Error(
-          'Run the Staging baseline preflight before setting the W2 window variables.'
-        );
-      }
-      const result = await client.execute(buildPreflightQuery());
-      const rows = result.rows.map((row) => ({
-        slot_ms: asNumber(row.slot_ms, 'slot_ms'),
-        received_count: asNumber(row.received_count, 'received_count'),
-        candidate_count: asNumber(row.candidate_count, 'candidate_count'),
-        persisted_count: asNumber(row.persisted_count, 'persisted_count'),
-      }));
+      const { startMs, endMs } = preflightWindow!;
+      const result = await client.execute(buildPreflightQuery(startMs, endMs));
+      const rows = normalizeW1PreflightRows(result.rows);
+      const slotsInWindow = asNumber(
+        result.rows[0]?.slots_in_window,
+        'slots_in_window'
+      );
+      const complete = isCompleteW1Preflight(rows, slotsInWindow, startMs, endMs);
       console.log(
         JSON.stringify({
           mode,
           target: 'Staging Turso',
+          start_at: new Date(startMs).toISOString(),
+          end_at: new Date(endMs).toISOString(),
           read_at: new Date().toISOString(),
-          max_rows: PREFLIGHT_LIMIT,
+          expected_rows: W1_PREFLIGHT_SLOTS,
           returned_rows: rows.length,
+          slots_in_window_capped_at: PREFLIGHT_OVERFLOW_LIMIT,
+          slots_in_window: slotsInWindow,
+          complete,
           rows,
         })
       );
+      if (!complete) {
+        throw new Error(
+          'The W1 preflight requires exactly four present half-hour keys and no extra rows in the interval.'
+        );
+      }
       return;
     }
 
