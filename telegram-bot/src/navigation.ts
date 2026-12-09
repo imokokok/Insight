@@ -39,8 +39,7 @@ export function homeText(locale: TelegramLocale): string {
 
 export function homeKeyboard(locale: TelegramLocale): Record<string, unknown> {
   return keyboard([
-    [button(locale === 'zh' ? '场景评估' : 'Scenario assessments', 'product:insight')],
-    [button(locale === 'zh' ? '预测市场' : 'Prediction markets', 'scenario:prediction')],
+    [button(locale === 'zh' ? '开始分析' : 'Start analysis', 'product:insight')],
     [button(locale === 'zh' ? '账户与设置' : 'Account & settings', 'product:account')],
     [
       button(
@@ -52,9 +51,7 @@ export function homeKeyboard(locale: TelegramLocale): Record<string, unknown> {
 }
 
 function insightText(locale: TelegramLocale): string {
-  return locale === 'zh'
-    ? '场景评估\n选择要评估的场景：'
-    : 'Scenario assessments\nChoose a scenario to assess:';
+  return locale === 'zh' ? '开始分析\n选择分析类型：' : 'Analysis\nChoose what you want to assess:';
 }
 
 function insightKeyboard(
