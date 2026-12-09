@@ -435,6 +435,7 @@ export function createApiUsageAuditEvent(input: NewApiUsageAuditEvent): ApiUsage
   const apiKeyHash = createApiKeyPseudonym(input.pseudonymizationKey, input.rawApiKey);
   const eventId = createHash('sha256')
     .update(
+      // codeql[js/insufficient-password-hash] This hashes an already-keyed pseudonym with request metadata for idempotency, not a password.
       JSON.stringify([
         'insight-api-usage-v1',
         apiKeyHash,
@@ -943,7 +944,7 @@ function createApiKeyPseudonym(secretKey: Uint8Array, apiKey: string): string {
   // API keys are machine credentials; this keyed HMAC is a stable pseudonym,
   // not a password verifier. The independent secret key is absent from events.
 
-  // lgtm[js/insufficient-password-hash]
+  // codeql[js/insufficient-password-hash] API keys are machine credentials; this is keyed pseudonymization, not password storage.
   return createHmac('sha256', secretKey).update(apiKey, 'utf8').digest('hex');
 }
 
