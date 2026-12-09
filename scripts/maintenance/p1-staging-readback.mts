@@ -252,9 +252,7 @@ async function main(): Promise<void> {
   let preflightWindow: { startMs: number; endMs: number } | null = null;
   if (mode === 'preflight') {
     if (activeStart || activeEnd) {
-      throw new Error(
-        'Run the W1 Staging verification before setting the W2 window variables.'
-      );
+      throw new Error('Run the W1 Staging verification before setting the W2 window variables.');
     }
     preflightWindow = validateW1PreflightWindow(
       process.env.P1_STAGING_W2_START_AT ?? '',
@@ -278,10 +276,7 @@ async function main(): Promise<void> {
       const { startMs, endMs } = preflightWindow!;
       const result = await client.execute(buildPreflightQuery(startMs, endMs));
       const rows = normalizeW1PreflightRows(result.rows);
-      const slotsInWindow = asNumber(
-        result.rows[0]?.slots_in_window,
-        'slots_in_window'
-      );
+      const slotsInWindow = asNumber(result.rows[0]?.slots_in_window, 'slots_in_window');
       const complete = isCompleteW1Preflight(rows, slotsInWindow, startMs, endMs);
       console.log(
         JSON.stringify({
