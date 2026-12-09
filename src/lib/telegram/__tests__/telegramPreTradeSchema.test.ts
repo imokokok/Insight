@@ -93,12 +93,142 @@ describe('Telegram pre-trade caller policy', () => {
     });
   });
 
+  it('evaluates DEX limits against signed quote metrics and keeps unbound checks cautious', () => {
+    const policy = {
+      scenario: 'dex_swap',
+      owner: 'user',
+      maxPriceImpactBps: 100,
+      maxTwapDeviationBps: 200,
+      maxReferenceDeviationBps: 150,
+      maxQuoteAgeSeconds: 60,
+      maxRouteSteps: 3,
+    } as const;
+    const baseAssessment = {
+      verdict: 'ALLOW',
+      request: { scenario: 'dex_swap', input: { maxSlippageBps: 50 } },
+      policyMetrics: {
+        slippageBps: 25,
+        priceImpactBps: 40,
+        twapDeviationBps: 100,
+        referenceDeviationBps: 50,
+        quoteAgeSeconds: 8,
+        routeSteps: 2,
+        enforced: {
+          slippageBps: true,
+          priceImpactBps: true,
+          twapDeviationBps: true,
+          referenceDeviationBps: true,
+          quoteAgeSeconds: true,
+          routeSteps: true,
+        },
+      },
+    };
+    const within = evaluateTelegramPreTradeCallerPolicy(policy, 'dex_swap', baseAssessment);
+    expect(within).toMatchObject({
+      status: 'WITHIN_LIMIT',
+      policyVerdict: 'ALLOW',
+      combinedVerdict: 'ALLOW',
+    });
+    expect(within.checks.find(({ name }) => name === 'price_impact_bps')).toMatchObject({
+      observed: 40,
+      status: 'within_limit',
+    });
+    expect(within.checks.find(({ name }) => name === 'route_steps')).toMatchObject({
+      observed: 2,
+      status: 'within_limit',
+    });
+    expect(
+      evaluateTelegramPreTradeCallerPolicy(policy, 'dex_swap', {
+        ...baseAssessment,
+        policyMetrics: {
+          ...baseAssessment.policyMetrics,
+          slippageBps: null,
+          referenceDeviationBps: null,
+          enforced: {
+            ...baseAssessment.policyMetrics.enforced,
+            slippageBps: false,
+            referenceDeviationBps: false,
+          },
+        },
+      })
+    ).toMatchObject({
+      status: 'NOT_ENFORCED',
+      policyVerdict: 'CAUTION',
+      combinedVerdict: 'CAUTION',
+    });
+  });
+
+  it('blocks exceeded DEX thresholds and reports missing enforced metrics as incomplete', () => {
+    const policy = {
+      scenario: 'dex_swap',
+      owner: 'user',
+      maxPriceImpactBps: 100,
+      maxTwapDeviationBps: 200,
+      maxReferenceDeviationBps: 150,
+      maxQuoteAgeSeconds: 60,
+      maxRouteSteps: 3,
+    } as const;
+    const assessment = {
+      verdict: 'ALLOW',
+      request: { input: { maxSlippageBps: 50 } },
+      policyMetrics: {
+        slippageBps: 25,
+        priceImpactBps: 101,
+        twapDeviationBps: 100,
+        referenceDeviationBps: 50,
+        quoteAgeSeconds: 8,
+        routeSteps: 2,
+        enforced: {
+          slippageBps: true,
+          priceImpactBps: true,
+          twapDeviationBps: true,
+          referenceDeviationBps: true,
+          quoteAgeSeconds: true,
+          routeSteps: true,
+        },
+      },
+    };
+    expect(evaluateTelegramPreTradeCallerPolicy(policy, 'dex_swap', assessment)).toMatchObject({
+      status: 'LIMIT_EXCEEDED',
+      policyVerdict: 'BLOCK',
+      combinedVerdict: 'BLOCK',
+    });
+    expect(
+      evaluateTelegramPreTradeCallerPolicy(policy, 'dex_swap', {
+        ...assessment,
+        policyMetrics: { ...assessment.policyMetrics, priceImpactBps: null },
+      })
+    ).toMatchObject({ status: 'PARTIALLY_EVALUATED', policyVerdict: 'CAUTION' });
+  });
+
   it('rejects thresholds outside reviewed UI ranges and mismatched scenarios', () => {
     expect(
       TelegramPreTradeCallerPolicySchema.safeParse({
         scenario: 'base_lending',
         owner: 'user',
         maxProjectedLtvPct: 96,
+      }).success
+    ).toBe(false);
+    expect(
+      TelegramPreTradeCallerPolicySchema.safeParse({
+        scenario: 'dex_swap',
+        owner: 'user',
+        maxPriceImpactBps: 100,
+        maxTwapDeviationBps: 200,
+        maxReferenceDeviationBps: 150,
+        maxQuoteAgeSeconds: 0,
+        maxRouteSteps: 3,
+      }).success
+    ).toBe(false);
+    expect(
+      TelegramPreTradeCallerPolicySchema.safeParse({
+        scenario: 'dex_swap',
+        owner: 'user',
+        maxPriceImpactBps: 100,
+        maxTwapDeviationBps: 200,
+        maxReferenceDeviationBps: 150,
+        maxQuoteAgeSeconds: 61,
+        maxRouteSteps: 3,
       }).success
     ).toBe(false);
     expect(() =>

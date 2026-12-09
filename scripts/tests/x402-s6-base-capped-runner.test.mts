@@ -8,7 +8,7 @@ import test from 'node:test';
 import {
   initializeS6BaseChecks,
   readS6ApiKey,
-  runS6BaseChecks,
+  runS6BaseChecksForTesting,
   S6_ITEM_CAP_ATOMIC_USDC,
   S6_PARTICIPANTS,
   S6_PAY_TO,
@@ -21,11 +21,9 @@ import {
   type S6AttemptLedgerSnapshot,
   type S6ExternalAttemptLedger,
   type S6LedgerAttempt,
-  type S6LookupBaseReceipt,
-  type S6Participant,
   type S6PaymentReply,
   type S6QuoteReply,
-} from '../x402/s6-base-capped-runner.mts';
+} from '../x402/s6-base-capped-runner.internal.mts';
 
 const TEST_KEY = 'mock-key-must-not-be-persisted';
 const NOW = () => new Date('2026-12-09T00:00:00.000Z');
@@ -100,7 +98,7 @@ function createMockAttemptLedger(): S6ExternalAttemptLedger {
       : null;
 
   return {
-    durability: 'external-atomic-nonresettable',
+    contract: 's6-append-only-attempt-ledger-v1',
     providerId: 'mock-external-ledger-test-only',
     async initializePlan(input) {
       if (input.planId !== S6_PLAN_ID) throw new Error('unexpected plan');
@@ -176,8 +174,8 @@ function baseReceipt(transactionHash: string, overrides: Record<string, unknown>
 
 function runnerOptions(
   journalPath: string,
-  overrides: Partial<Parameters<typeof runS6BaseChecks>[0]> = {}
-): Parameters<typeof runS6BaseChecks>[0] {
+  overrides: Partial<Parameters<typeof runS6BaseChecksForTesting>[0]> = {}
+): Parameters<typeof runS6BaseChecksForTesting>[0] {
   return {
     env: { INSIGHT_S6_API_KEY: TEST_KEY },
     journalPath,
@@ -215,7 +213,7 @@ test('runs the six fixed participant cases sequentially and never exceeds the fi
     }> = [];
     let paidAtomic = 0n;
 
-    const summary = await runS6BaseChecks(
+    const summary = await runS6BaseChecksForTesting(
       runnerOptions(journalPath, {
         requestQuote: async (request, apiKey) => {
           assert.equal(apiKey, TEST_KEY);
@@ -265,7 +263,7 @@ test('runs the six fixed participant cases sequentially and never exceeds the fi
     assert.ok(!journal.includes('X402_E2E_PRIVATE_KEY'));
 
     let replayCalls = 0;
-    const replaySummary = await runS6BaseChecks(
+    const replaySummary = await runS6BaseChecksForTesting(
       runnerOptions(journalPath, {
         requestQuote: async () => {
           replayCalls += 1;
@@ -289,7 +287,7 @@ test('payment mode never initializes a missing journal; explicit initialization 
   try {
     let externalCalls = 0;
     await expectRunnerError(
-      runS6BaseChecks(
+      runS6BaseChecksForTesting(
         runnerOptions(journalPath, {
           requestQuote: async () => {
             externalCalls += 1;
@@ -320,7 +318,7 @@ test('payment mode never initializes a missing journal; explicit initialization 
 test('a missing journal with a ready marker blocks payment and cannot be reinitialized', async () => {
   await withJournal(async (journalPath) => {
     let initialPaymentCalls = 0;
-    await runS6BaseChecks(
+    await runS6BaseChecksForTesting(
       runnerOptions(journalPath, {
         submitSinglePaymentAttempt: async () => {
           initialPaymentCalls += 1;
@@ -333,7 +331,7 @@ test('a missing journal with a ready marker blocks payment and cannot be reiniti
     let externalCalls = 0;
 
     await expectRunnerError(
-      runS6BaseChecks(
+      runS6BaseChecksForTesting(
         runnerOptions(journalPath, {
           requestQuote: async () => {
             externalCalls += 1;
@@ -359,7 +357,7 @@ test('a valid but shortened journal fails its persisted integrity digest after r
   await withJournal(async (journalPath) => {
     let quoteCalls = 0;
     let paymentCalls = 0;
-    await runS6BaseChecks(
+    await runS6BaseChecksForTesting(
       runnerOptions(journalPath, {
         requestQuote: async () => {
           quoteCalls += 1;
@@ -384,7 +382,7 @@ test('a valid but shortened journal fails its persisted integrity digest after r
     quoteCalls = 0;
     paymentCalls = 0;
     await expectRunnerError(
-      runS6BaseChecks(
+      runS6BaseChecksForTesting(
         runnerOptions(journalPath, {
           requestQuote: async () => {
             quoteCalls += 1;
@@ -410,7 +408,7 @@ test('losing both local state files still blocks payment mode', async () => {
     await unlink(journalPath + '.init.json');
     let externalCalls = 0;
     await expectRunnerError(
-      runS6BaseChecks(
+      runS6BaseChecksForTesting(
         runnerOptions(journalPath, {
           requestQuote: async () => {
             externalCalls += 1;
@@ -430,7 +428,7 @@ test('losing both local state files still blocks payment mode', async () => {
 
 test('deleting both local files after a completed run cannot reset the external plan', async () => {
   await withJournal(async (journalPath) => {
-    await runS6BaseChecks(runnerOptions(journalPath));
+    await runS6BaseChecksForTesting(runnerOptions(journalPath));
     await unlink(journalPath);
     await unlink(journalPath + '.init.json');
 
@@ -438,7 +436,7 @@ test('deleting both local files after a completed run cannot reset the external 
 
     let externalCalls = 0;
     await expectRunnerError(
-      runS6BaseChecks(
+      runS6BaseChecksForTesting(
         runnerOptions(journalPath, {
           requestQuote: async () => {
             externalCalls += 1;
@@ -460,7 +458,7 @@ test('external attempt ledger and Base receipt verifier are mandatory before cal
   await withJournal(async (journalPath) => {
     let externalCalls = 0;
     await expectRunnerError(
-      runS6BaseChecks(
+      runS6BaseChecksForTesting(
         runnerOptions(journalPath, {
           attemptLedger: undefined as never,
           requestQuote: async () => {
@@ -476,7 +474,7 @@ test('external attempt ledger and Base receipt verifier are mandatory before cal
       'external_attempt_ledger_required'
     );
     await expectRunnerError(
-      runS6BaseChecks(
+      runS6BaseChecksForTesting(
         runnerOptions(journalPath, {
           lookupBaseReceipt: undefined as never,
           requestQuote: async () => {
@@ -505,7 +503,7 @@ test('an external reservation from another process blocks an unrecorded local ru
     });
     let externalCalls = 0;
     await expectRunnerError(
-      runS6BaseChecks(
+      runS6BaseChecksForTesting(
         runnerOptions(journalPath, {
           requestQuote: async () => {
             externalCalls += 1;
@@ -556,7 +554,7 @@ test('payment confirmation requires matching Base success receipt and exact USDC
       let paymentCalls = 0;
       let receiptCalls = 0;
       await expectRunnerError(
-        runS6BaseChecks(
+        runS6BaseChecksForTesting(
           runnerOptions(journalPath, {
             requestQuote: async () => {
               quoteCalls += 1;
@@ -616,7 +614,7 @@ test('requires the runtime API key before quote or payment callbacks', async () 
       }
     );
     await expectRunnerError(
-      runS6BaseChecks(
+      runS6BaseChecksForTesting(
         runnerOptions(journalPath, {
           env: {},
           requestQuote: async () => {
@@ -645,7 +643,7 @@ test('rejects a quote on the wrong network or recipient after consuming the fixe
       let quoteCalls = 0;
       let paymentCalls = 0;
       await expectRunnerError(
-        runS6BaseChecks(
+        runS6BaseChecksForTesting(
           runnerOptions(journalPath, {
             requestQuote: async () => {
               quoteCalls += 1;
@@ -671,7 +669,7 @@ test('rejects a quote on the wrong network or recipient after consuming the fixe
 
       let replayQuotes = 0;
       await expectRunnerError(
-        runS6BaseChecks(
+        runS6BaseChecksForTesting(
           runnerOptions(journalPath, {
             requestQuote: async () => {
               replayQuotes += 1;
@@ -692,7 +690,7 @@ test('a payment HTTP 500 consumes the reserved item budget and cannot be retried
     let paymentCalls = 0;
 
     await expectRunnerError(
-      runS6BaseChecks(
+      runS6BaseChecksForTesting(
         runnerOptions(journalPath, {
           requestQuote: async () => {
             quoteCalls += 1;
@@ -735,7 +733,7 @@ test('a payment HTTP 500 consumes the reserved item budget and cannot be retried
     );
 
     await expectRunnerError(
-      runS6BaseChecks(
+      runS6BaseChecksForTesting(
         runnerOptions(journalPath, {
           requestQuote: async () => {
             quoteCalls += 1;
@@ -760,7 +758,7 @@ test('a payment timeout aborts once, reserves the full amount, and blocks replay
     let observedAbort = false;
 
     await expectRunnerError(
-      runS6BaseChecks(
+      runS6BaseChecksForTesting(
         runnerOptions(journalPath, {
           timeoutMs: 10,
           submitSinglePaymentAttempt: async (_request, _apiKey, signal) => {
@@ -790,7 +788,7 @@ test('a payment timeout aborts once, reserves the full amount, and blocks replay
     assert.equal(journal.entries[0]?.status, 'unknown');
 
     await expectRunnerError(
-      runS6BaseChecks(
+      runS6BaseChecksForTesting(
         runnerOptions(journalPath, {
           timeoutMs: 10,
           submitSinglePaymentAttempt: async () => {
@@ -809,7 +807,7 @@ test('unknown settlement and participants_after mismatch both stop before the ne
   await withJournal(async (journalPath) => {
     let paymentCalls = 0;
     await expectRunnerError(
-      runS6BaseChecks(
+      runS6BaseChecksForTesting(
         runnerOptions(journalPath, {
           submitSinglePaymentAttempt: async () => {
             paymentCalls += 1;
@@ -825,7 +823,7 @@ test('unknown settlement and participants_after mismatch both stop before the ne
   await withJournal(async (journalPath) => {
     let paymentCalls = 0;
     await expectRunnerError(
-      runS6BaseChecks(
+      runS6BaseChecksForTesting(
         runnerOptions(journalPath, {
           submitSinglePaymentAttempt: async (request) => {
             paymentCalls += 1;
@@ -855,7 +853,7 @@ test('a quote timeout stops before payment and is not repeated after restart', a
     let quoteCalls = 0;
     let paymentCalls = 0;
     await expectRunnerError(
-      runS6BaseChecks(
+      runS6BaseChecksForTesting(
         runnerOptions(journalPath, {
           timeoutMs: 10,
           requestQuote: async (_request, _apiKey, signal) => {
@@ -878,7 +876,7 @@ test('a quote timeout stops before payment and is not repeated after restart', a
     assert.equal(paymentCalls, 0);
 
     await expectRunnerError(
-      runS6BaseChecks(
+      runS6BaseChecksForTesting(
         runnerOptions(journalPath, {
           requestQuote: async () => {
             quoteCalls += 1;
@@ -902,7 +900,7 @@ test('a quote HTTP 500 stops before payment and is not repeated after restart', 
     let quoteCalls = 0;
     let paymentCalls = 0;
     await expectRunnerError(
-      runS6BaseChecks(
+      runS6BaseChecksForTesting(
         runnerOptions(journalPath, {
           requestQuote: async () => {
             quoteCalls += 1;
@@ -920,7 +918,7 @@ test('a quote HTTP 500 stops before payment and is not repeated after restart', 
     assert.equal(paymentCalls, 0);
 
     await expectRunnerError(
-      runS6BaseChecks(
+      runS6BaseChecksForTesting(
         runnerOptions(journalPath, {
           requestQuote: async () => {
             quoteCalls += 1;
@@ -944,7 +942,7 @@ test('a pre-existing lock blocks concurrent or stale replay without invoking ada
     await writeFile(journalPath + '.lock', 'other process\n', { mode: 0o600 });
     let externalCalls = 0;
     await expectRunnerError(
-      runS6BaseChecks(
+      runS6BaseChecksForTesting(
         runnerOptions(journalPath, {
           requestQuote: async () => {
             externalCalls += 1;
@@ -1004,7 +1002,7 @@ test('a persisted reservation from a process crash blocks payment replay', async
 
     let externalCalls = 0;
     await expectRunnerError(
-      runS6BaseChecks(
+      runS6BaseChecksForTesting(
         runnerOptions(journalPath, {
           requestQuote: async () => {
             externalCalls += 1;
