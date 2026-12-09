@@ -39,8 +39,8 @@ function backButton(
 
 export function homeText(locale: TelegramLocale): string {
   return locale === 'zh'
-    ? 'Insight 市场助手\n评估借贷、永续和 DEX 场景，也可查看 Polymarket、Kalshi 和 HIP-4 多元市场。在“账户与设置”中绑定 Insight 账户、查看积分和近期用量。\n所有评估均为只读；Bot 不连接钱包、不签署交易，也不下单。'
-    : 'Insight Market Assistant\nAssess lending, perpetuals, and DEX scenarios, or review Polymarket, Kalshi, and HIP-4 multi-outcome markets. Use Account & settings to link your Insight account, check credits, and view recent usage.\nAssessments are read-only. The bot never connects to a wallet, signs transactions, or places trades.';
+    ? 'Insight 市场助手\n评估借贷、永续和 DEX 场景，也可评估 Polymarket、Kalshi 和 Hyperliquid HIP-4 预测市场。在“账户与设置”中绑定 Insight 账户、查看积分和近期用量。\n所有评估均为只读；Bot 不连接钱包、不签署交易，也不下单。'
+    : 'Insight Market Assistant\nAssess lending, perpetuals, and DEX scenarios, or assess prediction markets on Polymarket, Kalshi, and Hyperliquid HIP-4. Use Account & settings to link your Insight account, check credits, and view recent usage.\nAssessments are read-only. The bot never connects to a wallet, signs transactions, or places trades.';
 }
 
 export function homeKeyboard(locale: TelegramLocale): Record<string, unknown> {
@@ -77,19 +77,14 @@ function insightKeyboard(
 
 function predictionText(locale: TelegramLocale): string {
   return locale === 'zh'
-    ? '预测市场\n选择市场平台：'
-    : 'Prediction markets\nChoose a market venue:';
+    ? '预测市场评估\n先选择平台，然后发送市场或事件链接，也可以搜索互斥结果组。Bot 会根据平台数据识别评估对象；只有平台明确声明结果互斥时才提供整组评估。'
+    : 'Prediction market assessment\nChoose a venue, then send a market or event link, or search for an explicitly exclusive outcome group. The bot identifies the review path from venue data and offers group assessment only when exclusivity is declared by the platform.';
 }
 
 function predictionKeyboard(locale: TelegramLocale): Record<string, unknown> {
   return keyboard([
-    [button('Polymarket', 'venue:polymarket'), button('Kalshi', 'venue:kalshi')],
-    [
-      button(
-        locale === 'zh' ? '多元市场（含 HIP-4）' : 'Multi-outcome (incl. HIP-4)',
-        'venue:multi'
-      ),
-    ],
+    [button('Polymarket', 'market-venue:polymarket'), button('Kalshi', 'market-venue:kalshi')],
+    [button('Hyperliquid HIP-4', 'market-venue:hyperliquid_hip4')],
     [
       {
         text: locale === 'zh' ? '浏览市场' : 'Browse markets',
@@ -209,8 +204,9 @@ export function commandMenu(
         { command: 'perp', description: '评估永续场景' },
         { command: 'swap', description: '评估 DEX 兑换场景' },
         { command: 'check', description: '评估 Polymarket 市场' },
+        { command: 'market', description: '搜索或评估预测市场' },
         { command: 'kalshi', description: '评估 Kalshi 市场' },
-        { command: 'multi', description: '搜索多元市场并评估' },
+        { command: 'multi', description: '兼容旧版多结果市场搜索' },
         { command: 'evidence', description: '获取已审核的 BLS 市场来源证据' },
         { command: 'account', description: '查看账户与积分' },
         { command: 'link', description: '绑定 Insight 账户' },
@@ -230,8 +226,9 @@ export function commandMenu(
         { command: 'perp', description: 'Assess a perpetuals scenario' },
         { command: 'swap', description: 'Assess a DEX swap scenario' },
         { command: 'check', description: 'Assess a Polymarket event or market' },
+        { command: 'market', description: 'Search or assess prediction markets' },
         { command: 'kalshi', description: 'Assess a Kalshi market' },
-        { command: 'multi', description: 'Search and assess multi-outcome markets' },
+        { command: 'multi', description: 'Legacy multi-outcome market search' },
         { command: 'evidence', description: 'Request reviewed BLS market evidence' },
         { command: 'account', description: 'View your account and credits' },
         { command: 'link', description: 'Link your Insight account' },
