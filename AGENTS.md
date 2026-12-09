@@ -37,6 +37,18 @@
 - Keep required checks and strict branch protection enabled. If a PR becomes `BEHIND`, rerun `ship` for that task from its own worktree; the tool syncs the latest base into only that branch, checks for collisions again, and refreshes CI without rewriting the remote branch.
 - Resolve a real conflict or overlapping hunk in the worktree that owns the change. Shared serial resources such as dependency manifests, migrations, and generated cron bundles remain serialized; unrelated tasks continue in parallel.
 
+## Efficient, resource-conscious implementation
+
+- Follow the current request, product requirements, supported architecture, and repository conventions. Deliver the required capabilities while preserving correctness, security, reliability, and data freshness.
+- Before coding, inspect the relevant code paths, existing components, and available usage evidence. Understand the workload and constraints, and distinguish measured facts from estimates.
+- Prefer the simplest clear design that meets the requirements. Reuse suitable services, integrations, data models, and dependencies. Add infrastructure, dependencies, abstractions, or parallel data paths only when the requirements justify their ongoing resource and maintenance costs.
+- Assess resource use across the full path: database work, external API calls and rate limits, CPU and memory, network and egress, storage, logs and telemetry, caches, background jobs, scheduled tasks, and build or deployment work. Include peak load and fallback behavior.
+- Bound recurring and per-run work where appropriate, including queries, rows and pages processed, API requests, payload sizes, batch sizes, concurrency and fanout, timeouts, retries and backoff, job duration, and schedule frequency. Avoid unnecessary polling, N+1 access, repeated full-payload transfers, redundant writes, and unbounded retries.
+- Choose databases, providers, and data-access patterns supported by the project architecture and suited to the task’s workload, consistency, durability, and reliability requirements. Assess the resource cost of fallback, replication, and dual-write paths.
+- Use batching, pagination, caching, and other optimizations where they fit the workload. Define cache freshness and invalidation behavior. Prefer measured or clearly justified improvements over speculative complexity.
+- Keep code readable and cohesive. Follow established patterns and types, validate untrusted inputs at system boundaries, and make errors, retries, and resource limits explicit.
+- When describing performance or resource impact, identify available evidence and its measurement window. Label estimates and assumptions; treat unmeasured values as unknown and do not claim savings without comparable usage data.
+
 ## Database migrations
 
 - Migration numbers are one global four-digit sequence; do not reuse numbers. `0076` is the only documented historical gap.

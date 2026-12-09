@@ -9,6 +9,87 @@ import {
 const envelope = (scenario: string, input: Record<string, unknown>) =>
   JSON.stringify({ type: 'insight_telegram_scenario_v1', scenario, input });
 
+test('Telegram Mini App validates and preserves caller-owned lending and perp policies', () => {
+  const lendingInput = {
+    chainId: 8453,
+    protocolId: 'aave-v3-base',
+    action: 'borrow',
+    collateralSymbol: 'WETH',
+    loanSymbol: 'USDC',
+    collateralValueUsd: 5_000,
+    debtValueUsd: 1_200,
+  };
+  const lendingPolicy = {
+    scenario: 'base_lending',
+    owner: 'user',
+    maxProjectedLtvPct: 70,
+  };
+  const lending = parseScenarioMiniAppData(
+    JSON.stringify({
+      type: 'insight_telegram_scenario_v1',
+      scenario: 'base_lending',
+      input: lendingInput,
+      callerPolicy: lendingPolicy,
+    })
+  );
+  assert.deepEqual(lending?.request, {
+    scenario: 'base_lending',
+    input: lendingInput,
+    callerPolicy: lendingPolicy,
+  });
+
+  const perpInput = {
+    protocolId: 'hyperliquid-perps-mainnet',
+    action: 'open_long',
+    assetSymbol: 'BTC',
+    marginAssetSymbol: 'USDC',
+    sizeUsd: 600,
+    marginValueUsd: 300,
+  };
+  const perpPolicy = {
+    scenario: 'hyperliquid_perps',
+    owner: 'user',
+    maxEffectiveLeverage: 5,
+    maxOrderNotionalUsd: 10_000,
+  };
+  const perps = parseScenarioMiniAppData(
+    JSON.stringify({
+      type: 'insight_telegram_scenario_v1',
+      scenario: 'hyperliquid_perps',
+      input: perpInput,
+      callerPolicy: perpPolicy,
+    })
+  );
+  assert.deepEqual(perps?.request, {
+    scenario: 'hyperliquid_perps',
+    input: perpInput,
+    callerPolicy: perpPolicy,
+  });
+
+  assert.equal(
+    parseScenarioMiniAppData(
+      JSON.stringify({
+        type: 'insight_telegram_scenario_v1',
+        scenario: 'base_lending',
+        input: lendingInput,
+        callerPolicy: { ...lendingPolicy, maxProjectedLtvPct: 96 },
+      })
+    ),
+    null
+  );
+  assert.equal(
+    parseScenarioMiniAppData(
+      JSON.stringify({
+        type: 'insight_telegram_scenario_v1',
+        scenario: 'base_lending',
+        input: lendingInput,
+        callerPolicy: perpPolicy,
+      })
+    ),
+    null
+  );
+});
+
 test('Telegram Mini App accepts reviewed lending, perp, and DEX inputs', () => {
   assert.equal(
     parseScenarioMiniAppData(

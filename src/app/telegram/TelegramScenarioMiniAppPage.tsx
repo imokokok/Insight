@@ -145,6 +145,13 @@ const copy = {
     loan: 'Borrow asset',
     collateralValue: 'Estimated collateral value after the action (USD)',
     debtValue: 'Estimated total debt after the action (USD)',
+    policyHeading: 'Your risk limits',
+    policyHint:
+      'The prefilled values are editable examples, not Insight recommendations. These limits belong to you and are checked separately from Insight’s oracle and protocol rules.',
+    maxLtv: 'Maximum projected LTV (%)',
+    maxLeverage: 'Maximum effective leverage (×)',
+    maxNotional: 'Maximum order notional (USD)',
+    policyInvalid: 'Enter a valid caller limit within the supported range.',
     size: 'Position notional (USD)',
     margin: 'Margin amount (USD)',
     accountAddress: 'Public account address',
@@ -215,6 +222,13 @@ const copy = {
     loan: '借款资产',
     collateralValue: '操作后的抵押品估值（美元）',
     debtValue: '操作后的债务总额估值（美元）',
+    policyHeading: '你的风险上限',
+    policyHint:
+      '预填值只是可编辑示例，不是 Insight 的建议。这些上限由你设定，并与 Insight 的预言机和协议规则分开检查。',
+    maxLtv: '最高预测 LTV（%）',
+    maxLeverage: '最高有效杠杆（倍）',
+    maxNotional: '单笔最高名义金额（美元）',
+    policyInvalid: '请输入支持范围内的有效用户风险上限。',
     size: '仓位名义价值（美元）',
     margin: '保证金（美元）',
     accountAddress: '公开账户地址',
@@ -267,6 +281,12 @@ function positive(value: string): number | null {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
 }
 
+function boundedNumber(value: string, minimum: number, maximum: number): number | null {
+  if (!/^(?:0|[1-9]\d*)(?:\.\d{1,4})?$/.test(value)) return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed >= minimum && parsed <= maximum ? parsed : null;
+}
+
 // eslint-disable-next-line max-lines-per-function -- The Mini App is one controlled form whose scenario-specific fields share validation and submission state.
 export function TelegramScenarioMiniAppPage() {
   const [language, setLanguage] = useState<'en' | 'zh'>('en');
@@ -279,6 +299,7 @@ export function TelegramScenarioMiniAppPage() {
   const [loanSymbol, setLoanSymbol] = useState('USDC');
   const [collateralValueUsd, setCollateralValueUsd] = useState('5000');
   const [debtValueUsd, setDebtValueUsd] = useState('1200');
+  const [maxProjectedLtvPct, setMaxProjectedLtvPct] = useState('70');
   const [includeAccountRead, setIncludeAccountRead] = useState(false);
   const [accountAddress, setAccountAddress] = useState('');
   const [marketId, setMarketId] = useState('');
@@ -294,6 +315,8 @@ export function TelegramScenarioMiniAppPage() {
   const [perpAction, setPerpAction] = useState<'open_long' | 'open_short'>('open_long');
   const [sizeUsd, setSizeUsd] = useState('600');
   const [marginValueUsd, setMarginValueUsd] = useState('300');
+  const [maxEffectiveLeverage, setMaxEffectiveLeverage] = useState('5');
+  const [maxOrderNotionalUsd, setMaxOrderNotionalUsd] = useState('10000');
   const [dexNetwork, setDexNetwork] = useState<DexNetwork>('base');
   const [profileId, setProfileId] = useState<(typeof DEX_ROUTES)[number][0]>(DEX_ROUTES[0][0]);
   const [direction, setDirection] = useState<'token0-to-token1' | 'token1-to-token0'>(
@@ -362,6 +385,11 @@ export function TelegramScenarioMiniAppPage() {
         setNotice(t.amountHint);
         return;
       }
+      const ltvPolicy = boundedNumber(maxProjectedLtvPct, 0, 95);
+      if (ltvPolicy === null) {
+        setNotice(t.policyInvalid);
+        return;
+      }
       if (
         (selectedProtocol.ref === 'marketId' && !/^0x[a-fA-F0-9]{64}$/.test(marketId.trim())) ||
         (selectedProtocol.ref === 'marketAddress' &&
@@ -400,12 +428,26 @@ export function TelegramScenarioMiniAppPage() {
           loanMarketId: loanMarketId.trim(),
           accountNumber: accountNumber.trim(),
         });
-      payload = { scenario, input };
+      payload = {
+        scenario,
+        input,
+        callerPolicy: {
+          scenario: 'base_lending',
+          owner: 'user',
+          maxProjectedLtvPct: ltvPolicy,
+        },
+      };
     } else if (scenario === 'hyperliquid_perps') {
       const size = positive(sizeUsd);
       const margin = positive(marginValueUsd);
       if (size === null || margin === null) {
         setNotice(t.amountHint);
+        return;
+      }
+      const leveragePolicy = boundedNumber(maxEffectiveLeverage, 1, 40);
+      const notionalPolicy = boundedNumber(maxOrderNotionalUsd, 0.01, 1_000_000_000_000);
+      if (leveragePolicy === null || notionalPolicy === null) {
+        setNotice(t.policyInvalid);
         return;
       }
       payload = {
@@ -417,6 +459,12 @@ export function TelegramScenarioMiniAppPage() {
           marginAssetSymbol: selectedPerpVenue.margin,
           sizeUsd: size,
           marginValueUsd: margin,
+        },
+        callerPolicy: {
+          scenario: 'hyperliquid_perps',
+          owner: 'user',
+          maxEffectiveLeverage: leveragePolicy,
+          maxOrderNotionalUsd: notionalPolicy,
         },
       };
     } else {
@@ -711,6 +759,18 @@ export function TelegramScenarioMiniAppPage() {
                         onChange={(event) => setDebtValueUsd(event.target.value)}
                       />
                     </label>
+                    <h3>{t.policyHeading}</h3>
+                    <p className="telegram-field-help">{t.policyHint}</p>
+                    <label>
+                      {t.maxLtv}
+                      <input
+                        inputMode="decimal"
+                        min="0"
+                        max="95"
+                        value={maxProjectedLtvPct}
+                        onChange={(event) => setMaxProjectedLtvPct(event.target.value)}
+                      />
+                    </label>
                   </div>
                 </>
               )}
@@ -778,6 +838,27 @@ export function TelegramScenarioMiniAppPage() {
                         inputMode="decimal"
                         value={marginValueUsd}
                         onChange={(event) => setMarginValueUsd(event.target.value)}
+                      />
+                    </label>
+                    <h3>{t.policyHeading}</h3>
+                    <p className="telegram-field-help">{t.policyHint}</p>
+                    <label>
+                      {t.maxLeverage}
+                      <input
+                        inputMode="decimal"
+                        min="1"
+                        max="40"
+                        value={maxEffectiveLeverage}
+                        onChange={(event) => setMaxEffectiveLeverage(event.target.value)}
+                      />
+                    </label>
+                    <label>
+                      {t.maxNotional}
+                      <input
+                        inputMode="decimal"
+                        min="0.01"
+                        value={maxOrderNotionalUsd}
+                        onChange={(event) => setMaxOrderNotionalUsd(event.target.value)}
                       />
                     </label>
                     {['hyperliquid-perps-mainnet', 'aster-perps-bnb-mainnet'].includes(
