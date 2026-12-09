@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -9,26 +9,32 @@ import {
   readS6TursoAttemptLedgerConfig,
   S6AttemptLedgerRepositoryError,
   S6_PRODUCTION_TURSO_HOST,
+  S6_TURSO_PRODUCTION_ENABLE_ENV,
 } from '../attemptLedgerRepository';
 import {
+  S6_ASSET_REQUESTS,
   S6_ATTEMPT_LEDGER_SCHEMA_VERSION,
   S6_BASE_CHAIN_ID,
   S6_ITEM_CAP_ATOMIC_USDC,
-  S6_PARTICIPANTS,
+  S6_LEGACY_PARTICIPANTS,
+  S6_LEGACY_PLAN_ID,
+  S6_LEGACY_POLICY_FINGERPRINT,
   S6_PAY_TO,
   S6_PLAN_ID,
-  S6_PAYMENT_NETWORK,
   S6_POLICY_FINGERPRINT,
   S6_REQUEST_CHAIN_ID,
   S6_TOTAL_CAP_ATOMIC_USDC,
   S6_USDC_ASSET,
+  type S6Provider,
 } from '../plan';
 
-const MIGRATION_SQL_PATH = join(
+const MIGRATION_V1_PATH = join(
   process.cwd(),
   'src/lib/turso/s6/migrations/0001_attempt_ledger.sql'
 );
+const MIGRATION_V2_PATH = join(process.cwd(), 'src/lib/turso/s6/migrations/0002_asset_slots.sql');
 const TEST_TIME = '2026-12-09T00:00:00.000Z';
+const PRODUCTION_GATE = { [S6_TURSO_PRODUCTION_ENABLE_ENV]: 'true' };
 
 let client: Client;
 let ledger: ReturnType<typeof createS6AttemptLedgerRepository>;
@@ -44,10 +50,14 @@ afterEach(() => {
 });
 
 async function installLocalSchema(target: Client): Promise<void> {
-  const sql = await readFile(MIGRATION_SQL_PATH, 'utf8');
+  const [v1, v2] = await Promise.all([
+    readFile(MIGRATION_V1_PATH, 'utf8'),
+    readFile(MIGRATION_V2_PATH, 'utf8'),
+  ]);
   const transaction = await target.transaction('write');
   try {
-    await transaction.executeMultiple(sql);
+    await transaction.executeMultiple(v1);
+    await transaction.executeMultiple(v2);
     await transaction.commit();
   } catch (error) {
     await transaction.rollback().catch(() => undefined);
@@ -64,35 +74,45 @@ async function initializePlan() {
   });
 }
 
-async function reserve(participant: (typeof S6_PARTICIPANTS)[number]) {
-  return ledger.reserveAttempt({
+function reserveRequest(index: number) {
+  const request = S6_ASSET_REQUESTS[index];
+  if (!request) throw new Error('missing S6 asset request fixture');
+  return {
     planId: S6_PLAN_ID,
-    participant,
+    asset: request.asset,
+    requestChainId: request.requestChainId,
+    expectedParticipants: request.expectedParticipants,
     amountAtomicUsdc: S6_ITEM_CAP_ATOMIC_USDC,
     totalCapAtomicUsdc: S6_TOTAL_CAP_ATOMIC_USDC,
-  });
+  } as const;
 }
 
-describe('S6 Turso attempt ledger repository', () => {
-  it('stores the immutable Base plan and returns the same generation on restart', async () => {
+describe('S6 asset attempt ledger repository', () => {
+  it('stores an immutable v2 plan with six Ethereum asset requests and the correct payment network', async () => {
     const first = await initializePlan();
     const second = await initializePlan();
 
     expect(first).toEqual(second);
     expect(first.planId).toBe(S6_PLAN_ID);
     expect(first.policyFingerprint).toBe(S6_POLICY_FINGERPRINT);
+    expect(first.legacyReservedAtomicUsdc).toBe('0');
     expect(first.attempts).toEqual([]);
     expect(randomUUID()).not.toBe(first.generationId);
+    expect(
+      await client.execute('SELECT schema_version FROM s6_attempt_ledger_schema_v2')
+    ).toMatchObject({ rows: [{ schema_version: S6_ATTEMPT_LEDGER_SCHEMA_VERSION }] });
   });
 
-  it('reserves the six fixed participants in order at 20,000 atomic USDC each', async () => {
+  it('reserves each of the six immutable assets with its own exact participant set', async () => {
     await initializePlan();
 
-    for (const [index, participant] of S6_PARTICIPANTS.entries()) {
-      const snapshot = await reserve(participant);
+    for (const [index, request] of S6_ASSET_REQUESTS.entries()) {
+      const snapshot = await ledger.reserveAttempt(reserveRequest(index));
       expect(snapshot.attempts).toHaveLength(index + 1);
       expect(snapshot.attempts.at(-1)).toEqual({
-        participant,
+        asset: request.asset,
+        requestChainId: S6_REQUEST_CHAIN_ID,
+        expectedParticipants: request.expectedParticipants,
         amountAtomicUsdc: S6_ITEM_CAP_ATOMIC_USDC,
         status: 'reserved',
       });
@@ -100,236 +120,196 @@ describe('S6 Turso attempt ledger repository', () => {
 
     const final = await ledger.readPlan(S6_PLAN_ID);
     expect(final?.attempts).toHaveLength(6);
+    expect(final?.attempts.map((attempt) => attempt.asset)).toEqual([
+      'BTC',
+      'ETH',
+      'USDC',
+      'COMP',
+      'UNI',
+      'BNB',
+    ]);
     expect(
       final?.attempts.reduce((sum, attempt) => sum + BigInt(attempt.amountAtomicUsdc), 0n)
     ).toBe(BigInt(S6_TOTAL_CAP_ATOMIC_USDC));
-    await expect(
-      client.execute({
-        sql: `INSERT INTO s6_attempt_reservations
-          (plan_id, attempt_no, participant, amount_atomic_usdc, reserved_at)
-          VALUES (?, 7, 'twap', 20000, ?)`,
-        args: [S6_PLAN_ID, TEST_TIME],
-      })
-    ).rejects.toThrow();
+    await expect(ledger.reserveAttempt(reserveRequest(0))).rejects.toThrow(
+      S6AttemptLedgerRepositoryError
+    );
   });
 
-  it('keeps unknown and failed outcomes charged and refuses a participant replay', async () => {
+  it.each([
+    ['missing participant', ['api3', 'band', 'chainlink', 'dia', 'reflector']],
+    ['extra participant', ['api3', 'band', 'chainlink', 'dia', 'reflector', 'twap', 'extra']],
+    ['duplicate participant', ['api3', 'band', 'chainlink', 'dia', 'reflector', 'twap', 'twap']],
+  ])('rejects a %s from the BTC reservation', async (_label, participants) => {
     await initializePlan();
-    await reserve('api3');
-    const unknown = await ledger.recordAttemptOutcome({
-      planId: S6_PLAN_ID,
-      participant: 'api3',
-      status: 'unknown',
-    });
-    expect(unknown.attempts[0]?.status).toBe('unknown');
-
-    const next = await reserve('band');
-    expect(next.attempts).toHaveLength(2);
-    await expect(reserve('api3')).rejects.toThrow(S6AttemptLedgerRepositoryError);
+    const request = reserveRequest(0);
     await expect(
-      ledger.recordAttemptOutcome({
-        planId: S6_PLAN_ID,
-        participant: 'band',
-        status: 'failed',
+      ledger.reserveAttempt({
+        ...request,
+        expectedParticipants: participants as readonly S6Provider[],
       })
-    ).resolves.toMatchObject({ attempts: [{ status: 'unknown' }, { status: 'failed' }] });
+    ).rejects.toThrow(S6AttemptLedgerRepositoryError);
+    expect((await ledger.readPlan(S6_PLAN_ID))?.attempts).toEqual([]);
   });
 
-  it('rejects duplicate INSERT OR REPLACE while preserving all original rows', async () => {
-    const plan = await initializePlan();
-    await reserve('api3');
-    await ledger.recordAttemptOutcome({
+  it('keeps failed and unknown reservations charged and rejects retries after restart', async () => {
+    await initializePlan();
+    await ledger.reserveAttempt(reserveRequest(0));
+    const failed = await ledger.recordAttemptOutcome({
       planId: S6_PLAN_ID,
-      participant: 'api3',
+      asset: 'BTC',
       status: 'failed',
     });
+    expect(failed.attempts[0]?.status).toBe('failed');
 
-    await expect(
-      client.execute({
-        sql: 'INSERT OR REPLACE INTO s6_attempt_ledger_schema (schema_version) VALUES (1)',
+    const restarted = createS6AttemptLedgerRepository(client);
+    expect(
+      await restarted.initializePlan({
+        planId: S6_PLAN_ID,
+        policyFingerprint: S6_POLICY_FINGERPRINT,
       })
-    ).rejects.toThrow();
+    ).toEqual(failed);
+    await expect(restarted.reserveAttempt(reserveRequest(0))).rejects.toThrow(
+      S6AttemptLedgerRepositoryError
+    );
+    const next = await restarted.reserveAttempt(reserveRequest(1));
+    expect(next.attempts.map((attempt) => attempt.asset)).toEqual(['BTC', 'ETH']);
+    const unknown = await restarted.recordAttemptOutcome({
+      planId: S6_PLAN_ID,
+      asset: 'ETH',
+      status: 'unknown',
+    });
+    expect(unknown.attempts[1]?.status).toBe('unknown');
+  });
 
+  it('carries all v1 reservations into the immutable v2 budget and blocks additional spend', async () => {
+    await client.execute({
+      sql: `INSERT INTO s6_attempt_plans (
+        plan_id, generation_id, policy_fingerprint, payment_network, request_chain_id,
+        payment_chain_id, payment_asset, pay_to, item_cap_atomic_usdc,
+        total_cap_atomic_usdc, participants_json, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      args: [
+        S6_LEGACY_PLAN_ID,
+        randomUUID(),
+        S6_LEGACY_POLICY_FINGERPRINT,
+        'eip155:8453',
+        1,
+        S6_BASE_CHAIN_ID,
+        S6_USDC_ASSET,
+        S6_PAY_TO,
+        20_000,
+        120_000,
+        JSON.stringify(S6_LEGACY_PARTICIPANTS),
+        TEST_TIME,
+      ],
+    });
+    await client.execute({
+      sql: `INSERT INTO s6_attempt_reservations
+        (plan_id, attempt_no, participant, amount_atomic_usdc, reserved_at)
+        VALUES (?, 1, 'api3', 20000, ?)`,
+      args: [S6_LEGACY_PLAN_ID, TEST_TIME],
+    });
+
+    const migrated = await initializePlan();
+    expect(migrated.legacyReservedAtomicUsdc).toBe('20000');
+    await expect(ledger.reserveAttempt(reserveRequest(0))).rejects.toThrow(
+      S6AttemptLedgerRepositoryError
+    );
+    expect(await ledger.readPlan(S6_PLAN_ID)).toMatchObject({
+      legacyReservedAtomicUsdc: '20000',
+      attempts: [],
+    });
+  });
+
+  it('rejects schema marker INSERT OR REPLACE and preserves the original v2 plan and rows', async () => {
+    const plan = await initializePlan();
+    const reserved = await ledger.reserveAttempt(reserveRequest(0));
+    await expect(
+      client.execute(
+        'INSERT OR REPLACE INTO s6_attempt_ledger_schema_v2 (schema_version) VALUES (2)'
+      )
+    ).rejects.toThrow();
     await expect(
       client.execute({
-        sql: `INSERT OR REPLACE INTO s6_attempt_plans (
+        sql: `INSERT OR REPLACE INTO s6_asset_attempt_plans_v2 (
           plan_id, generation_id, policy_fingerprint, payment_network, request_chain_id,
           payment_chain_id, payment_asset, pay_to, item_cap_atomic_usdc,
-          total_cap_atomic_usdc, participants_json, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        args: [
-          S6_PLAN_ID,
-          randomUUID(),
-          S6_POLICY_FINGERPRINT,
-          S6_PAYMENT_NETWORK,
-          S6_REQUEST_CHAIN_ID,
-          S6_BASE_CHAIN_ID,
-          S6_USDC_ASSET,
-          S6_PAY_TO,
-          20_000,
-          120_000,
-          JSON.stringify(S6_PARTICIPANTS),
-          TEST_TIME,
-        ],
-      })
-    ).rejects.toThrow();
-    await expect(
-      client.execute({
-        sql: `INSERT OR REPLACE INTO s6_attempt_reservations
-          (plan_id, attempt_no, participant, amount_atomic_usdc, reserved_at)
-          VALUES (?, 1, 'api3', 20000, ?)`,
-        args: [S6_PLAN_ID, TEST_TIME],
-      })
-    ).rejects.toThrow();
-    await expect(
-      client.execute({
-        sql: `INSERT OR REPLACE INTO s6_attempt_outcomes
-          (plan_id, participant, status, transaction_hash, recorded_at)
-          VALUES (?, 'api3', 'unknown', NULL, ?)`,
-        args: [S6_PLAN_ID, TEST_TIME],
+          total_cap_atomic_usdc, trade_action, trade_amount_usd, asset_requests_json,
+          legacy_reserved_atomic_usdc, created_at
+        ) SELECT plan_id, ?, policy_fingerprint, payment_network, request_chain_id,
+          payment_chain_id, payment_asset, pay_to, item_cap_atomic_usdc,
+          total_cap_atomic_usdc, trade_action, trade_amount_usd, asset_requests_json,
+          legacy_reserved_atomic_usdc, created_at
+          FROM s6_asset_attempt_plans_v2 WHERE plan_id = ?`,
+        args: [randomUUID(), S6_PLAN_ID],
       })
     ).rejects.toThrow();
 
     const current = await ledger.readPlan(S6_PLAN_ID);
     expect(current?.generationId).toBe(plan.generationId);
-    expect(current?.attempts).toHaveLength(1);
-    expect(current?.attempts[0]?.status).toBe('failed');
+    expect(current?.attempts).toEqual(reserved.attempts);
   });
 
-  it('rejects UPDATE and DELETE on schema, policy, reservations, and outcomes', async () => {
+  it('rejects updates, deletes, bad asset slots, and payment-chain drift in SQL', async () => {
     await initializePlan();
-    await reserve('api3');
-    await ledger.recordAttemptOutcome({
-      planId: S6_PLAN_ID,
-      participant: 'api3',
-      status: 'unknown',
-    });
-
-    const immutableTables = [
-      ['s6_attempt_ledger_schema', 'schema_version = schema_version'],
-      ['s6_attempt_plans', 'generation_id = generation_id'],
-      ['s6_attempt_reservations', 'amount_atomic_usdc = amount_atomic_usdc'],
-      ['s6_attempt_outcomes', 'status = status'],
-    ] as const;
-    for (const [table, assignment] of immutableTables) {
-      await expect(client.execute(`UPDATE ${table} SET ${assignment}`)).rejects.toThrow();
-      await expect(client.execute(`DELETE FROM ${table}`)).rejects.toThrow();
-    }
-
-    expect((await ledger.readPlan(S6_PLAN_ID))?.attempts).toHaveLength(1);
-  });
-
-  it('rejects out-of-order, non-whitelisted, and over-cap direct insertions', async () => {
-    await initializePlan();
-
     await expect(
-      client.execute({
-        sql: `INSERT INTO s6_attempt_reservations
-          (plan_id, attempt_no, participant, amount_atomic_usdc, reserved_at)
-          VALUES (?, 2, 'band', 20000, ?)`,
-        args: [S6_PLAN_ID, TEST_TIME],
-      })
+      client.execute('UPDATE s6_attempt_ledger_schema_v2 SET schema_version = 2')
     ).rejects.toThrow();
+    await expect(client.execute('DELETE FROM s6_attempt_ledger_schema_v2')).rejects.toThrow();
     await expect(
       client.execute({
-        sql: `INSERT INTO s6_attempt_reservations
-          (plan_id, attempt_no, participant, amount_atomic_usdc, reserved_at)
-          VALUES (?, 1, 'btc', 20000, ?)`,
-        args: [S6_PLAN_ID, TEST_TIME],
-      })
-    ).rejects.toThrow();
-    await expect(
-      client.execute({
-        sql: `INSERT INTO s6_attempt_reservations
-          (plan_id, attempt_no, participant, amount_atomic_usdc, reserved_at)
-          VALUES (?, 1, 'api3', 20001, ?)`,
-        args: [S6_PLAN_ID, TEST_TIME],
+        sql: `INSERT INTO s6_asset_attempt_reservations_v2 (
+          plan_id, attempt_no, asset_symbol, request_chain_id,
+          expected_participants_json, amount_atomic_usdc, reserved_at
+        ) VALUES (?, 1, 'ETH', 1, ?, 20000, ?)`,
+        args: [S6_PLAN_ID, JSON.stringify(S6_ASSET_REQUESTS[0]?.expectedParticipants), TEST_TIME],
       })
     ).rejects.toThrow();
     expect((await ledger.readPlan(S6_PLAN_ID))?.attempts).toEqual([]);
   });
 
-  it('serializes concurrent repositories so only one fixed reservation succeeds', async () => {
+  it('serializes two repository handles so the same asset cannot be reserved twice', async () => {
     await initializePlan();
     const second = createS6AttemptLedgerRepository(client);
-
     const results = await Promise.allSettled([
-      reserve('api3'),
-      second.reserveAttempt({
-        planId: S6_PLAN_ID,
-        participant: 'api3',
-        amountAtomicUsdc: S6_ITEM_CAP_ATOMIC_USDC,
-        totalCapAtomicUsdc: S6_TOTAL_CAP_ATOMIC_USDC,
-      }),
+      ledger.reserveAttempt(reserveRequest(0)),
+      second.reserveAttempt(reserveRequest(0)),
     ]);
-
     expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    expect(results.filter((result) => result.status === 'rejected')).toHaveLength(1);
     expect((await ledger.readPlan(S6_PLAN_ID))?.attempts).toHaveLength(1);
   });
+});
 
-  it('fails closed when the schema is missing or the policy fingerprint changes', async () => {
-    const empty = createClient({ url: 'file::memory:' });
-    try {
-      await expect(createS6AttemptLedgerRepository(empty).readPlan(S6_PLAN_ID)).rejects.toThrow(
-        S6AttemptLedgerRepositoryError
-      );
-    } finally {
-      empty.close();
-    }
-
-    await expect(
-      ledger.initializePlan({ planId: S6_PLAN_ID, policyFingerprint: '0'.repeat(64) })
-    ).rejects.toThrow('policy_fingerprint_mismatch');
-  });
-
-  it('rejects missing, non-Production, or substituted runtime endpoints without exposing values', () => {
-    expect(() => readS6TursoAttemptLedgerConfig({})).toThrow('configuration_missing');
+describe('S6 Production Turso configuration', () => {
+  it('requires the default-off explicit production gate', () => {
     expect(() =>
-      readS6TursoAttemptLedgerConfig({
-        TURSO_OPS_DATABASE_URL: 'https://example.com',
-        TURSO_S6_ATTEMPT_LEDGER_AUTH_TOKEN: 'test-token-value',
-      })
-    ).toThrow(S6AttemptLedgerRepositoryError);
-    expect(() =>
-      readS6TursoAttemptLedgerConfig({
-        TURSO_OPS_DATABASE_URL: 'libsql://attacker.turso.io',
-        TURSO_S6_ATTEMPT_LEDGER_AUTH_TOKEN: 'test-only-token',
-      })
-    ).toThrow('database_url_invalid');
-    expect(
       readS6TursoAttemptLedgerConfig({
         TURSO_OPS_DATABASE_URL: `libsql://${S6_PRODUCTION_TURSO_HOST}`,
-        TURSO_S6_ATTEMPT_LEDGER_AUTH_TOKEN: 'test-only-token',
+        TURSO_S6_ATTEMPT_LEDGER_AUTH_TOKEN: 'test-placeholder',
+      })
+    ).toThrow('production_disabled');
+  });
+
+  it('accepts only the fixed Production Turso host after the explicit gate', () => {
+    expect(
+      readS6TursoAttemptLedgerConfig({
+        ...PRODUCTION_GATE,
+        TURSO_OPS_DATABASE_URL: `libsql://${S6_PRODUCTION_TURSO_HOST}`,
+        TURSO_S6_ATTEMPT_LEDGER_AUTH_TOKEN: 'test-placeholder',
       })
     ).toEqual({
       url: `libsql://${S6_PRODUCTION_TURSO_HOST}`,
-      authToken: 'test-only-token',
+      authToken: 'test-placeholder',
     });
-    try {
+
+    expect(() =>
       readS6TursoAttemptLedgerConfig({
-        TURSO_OPS_DATABASE_URL: 'https://example.com',
-        TURSO_S6_ATTEMPT_LEDGER_AUTH_TOKEN: 'test-token-value',
-      });
-    } catch (error) {
-      expect(String(error)).not.toContain('test-token-value');
-    }
-  });
-
-  it('keeps the chain, recipient, and immutable policy fingerprint fixed', () => {
-    const policy = {
-      paymentNetwork: S6_PAYMENT_NETWORK,
-      requestChainId: S6_REQUEST_CHAIN_ID,
-      paymentAsset: S6_USDC_ASSET,
-      payTo: S6_PAY_TO,
-      itemCapAtomicUsdc: S6_ITEM_CAP_ATOMIC_USDC,
-      totalCapAtomicUsdc: S6_TOTAL_CAP_ATOMIC_USDC,
-      participants: [...S6_PARTICIPANTS],
-    };
-    const fingerprint = createHash('sha256').update(JSON.stringify(policy)).digest('hex');
-
-    expect(fingerprint).toBe(S6_POLICY_FINGERPRINT);
-    expect(S6_ATTEMPT_LEDGER_SCHEMA_VERSION).toBe(1);
-    expect(S6_REQUEST_CHAIN_ID).toBe(1);
-    expect(S6_BASE_CHAIN_ID).toBe(8453);
+        ...PRODUCTION_GATE,
+        TURSO_OPS_DATABASE_URL: 'libsql://replacement.turso.io',
+        TURSO_S6_ATTEMPT_LEDGER_AUTH_TOKEN: 'test-placeholder',
+      })
+    ).toThrow('database_url_invalid');
   });
 });

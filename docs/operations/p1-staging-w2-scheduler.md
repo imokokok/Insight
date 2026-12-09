@@ -20,17 +20,37 @@ Before starting the 24-hour window, confirm:
 2. The GitHub `Staging` environment permits deployment from `main` and remains restricted to the isolated Staging configuration. The current required endpoints are checked inside `collect-staging`:
    - Supabase project URL: `https://xrcgknyremzuaibvmkoz.supabase.co`
    - Turso database URL: `libsql://insight-staging-imokokok.aws-ap-southeast-1.turso.io`
-3. Staging environment variables `SUPABASE_URL` and `TURSO_PRICE_DATABASE_URL` match those exact endpoints, and the Staging environment secret `STAGING_TURSO_PRICE_AUTH_TOKEN` exists. Do not copy or read its value in chat, SQL, shell history, logs, or a local file. The collector blanks the Supabase service key and all provider RPC credentials, uses Turso `primary` mode, and skips Production evidence jobs.
-4. No competing `snapshot-collect` workflow runs are expected to share the Staging concurrency group. The Staging job is serialized with `cancel-in-progress: false`.
+3. Staging environment variables `SUPABASE_URL` and `TURSO_PRICE_DATABASE_URL` match those exact endpoints, and the collector's Staging environment secret `STAGING_TURSO_PRICE_AUTH_TOKEN` exists. Do not copy or read its value in chat, SQL, shell history, logs, or a local file. The collector blanks the Supabase service key and all provider RPC credentials, uses Turso `primary` mode, and skips Production evidence jobs.
+4. Prepare a separate read-only database credential for readback. Turso documents `turso db tokens create insight-staging --read-only --expiration 2d` for issuing a single-database read-only token. Capture its output without printing it, then pipe the value directly to `gh secret set STAGING_TURSO_PRICE_READONLY_AUTH_TOKEN --env Staging`; never place the token in an argument, file, log, or chat. Before setting the Staging environment variable `STAGING_TURSO_READONLY_TOKEN_EVIDENCE` to `verified:insight-staging:read-only`, verify Turso's issuer-side issuance record/evidence binds this exact credential to database `insight-staging`, scope `read-only`, and the recorded expiration. Record the CLI version, command, issuer result, issue time, database name, scope, and expiration as nonsecret evidence. The evidence marker is a hard preflight gate: do not set it from the secret name or command text alone, and do not run readback or start W2 if issuer-side scope evidence cannot be verified. Do not reuse the collector token for readback. The readback workflow refuses to connect if either the dedicated secret or exact evidence marker is absent.
+5. No competing `snapshot-collect` workflow runs are expected to share the Staging concurrency group. The Staging job is serialized with `cancel-in-progress: false`.
+6. While both W2 repository variables are empty, run `P1 Staging W2 Readback` with `mode=preflight` using the dedicated read-only credential. It returns at most five recent `snapshot_slots` rows and their received, candidate, and persisted counts. Reconcile the output with the four verified W1 slots and stop if it shows an unexpected write.
+7. Confirm `P1 Staging W2 Readback` is present on `main` before relying on it for the final gate.
 
 ## Start one W2 window
 
 1. Choose a UTC half-hour boundary at least 15 minutes in the future. Use it as `start_at`; set `end_at` exactly 24 hours later. Since the schedule ticks at `:07` and `:37`, the first eligible capture follows the selected boundary by seven minutes.
-2. In GitHub repository **Settings → Secrets and variables → Actions → Variables**, set these non-secret values:
+2. Before setting either W2 variable, complete the read-only Staging preflight above. In GitHub repository **Settings → Secrets and variables → Actions → Variables**, set these non-secret values:
    - `P1_STAGING_W2_START_AT` = selected UTC boundary, for example `2030-01-02T12:30:00.000Z`.
    - `P1_STAGING_W2_END_AT` = exactly 24 hours later, for example `2030-01-03T12:30:00.000Z`.
-3. Confirm the dedicated `P1 Staging W2 Scheduler` workflow is enabled. Do not manually dispatch either workflow during the continuity window.
+3. Enable the dedicated `P1 Staging W2 Scheduler` at or just after `start_at`, before the first `:07`/`:37` tick. Do not manually dispatch the scheduler or collector during the continuity window.
 4. Save the chosen values and record the activation time. No Staging write happens until a scheduled slot is inside the active interval.
+
+## Final bounded Staging readback
+
+After `end_at`, use the separate `P1 Staging W2 Readback` workflow on `main` with `mode=reconcile` and the exact `start_at` and `end_at` values used for the window. It enters the `Staging` environment, checks the exact Staging Turso URL, and reads only the dedicated Staging read-only token whose provenance gate passed. It has no schedule, no Production credentials, and `contents: read` permission only.
+
+```sh
+gh workflow run p1-staging-readback.yml --ref main -f mode=reconcile \
+  -f start_at='2030-01-02T12:30:00.000Z' \
+  -f end_at='2030-01-03T12:30:00.000Z'
+```
+
+For the preflight, run `gh workflow run p1-staging-readback.yml --ref main -f mode=preflight` while both W2 repository variables are absent.
+
+1. The workflow returns exactly 48 expected half-hour keys, per-slot counters, and the count of rows in the half-open interval. The readback uses indexed `slot_ms` equality/range predicates and does not read payloads.
+2. Require `returned_rows=48`, `slots_in_window=48`, `complete=true`, `deadline_met=true`, and `result=present` for every row before marking W2 passed. The helper refuses to start before `end_at` or at/after `end_at + 30 minutes`, rechecks the hard deadline immediately before reconciliation SQL starts, and checks SQL completion time against the same deadline. Finish the run before `end_at + 30 minutes`; an absent, late, failed, or incomplete readback fails the whole attempt.
+
+The readback is a manual read-only verification. It does not dispatch collection, count as one of the 48 scheduler or collector runs, or create a second dispatcher clock. Preserve its Actions run URL and JSON result with the rest of the W2 evidence.
 
 ## Monitor and reconcile
 
