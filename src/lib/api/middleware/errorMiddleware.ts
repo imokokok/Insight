@@ -59,11 +59,7 @@ export function createErrorMiddleware(options: ErrorMiddlewareOptions = {}) {
         }
       }
 
-      return new NextResponse(response.body, {
-        status: response.status,
-        statusText: response.statusText,
-        headers: response.headers,
-      });
+      return response;
     }
 
     if (

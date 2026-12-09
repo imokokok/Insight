@@ -66,21 +66,13 @@ function createHistoryResponse(data: PriceData[], requestId?: string): NextRespo
   });
 }
 
-function asNextResponse(response: Response): NextResponse {
-  return new NextResponse(response.body, {
-    status: response.status,
-    statusText: response.statusText,
-    headers: response.headers,
-  });
-}
-
 function handleOracleError(error: unknown): NextResponse {
   if (isAppError(error)) {
-    return asNextResponse(errorToResponse(error));
+    return errorToResponse(error);
   }
 
   const message = error instanceof Error ? error.message : 'Unknown error occurred';
-  return asNextResponse(errorToResponse(new InternalError(`Oracle operation failed: ${message}`)));
+  return errorToResponse(new InternalError(`Oracle operation failed: ${message}`));
 }
 
 export async function handleGetPrice(params: OracleQueryParams, requestId?: string) {
