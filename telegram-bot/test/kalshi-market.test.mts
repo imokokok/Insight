@@ -11,7 +11,11 @@ import {
   kalshiGuardCanonicalHash,
   verifyInsightKalshiGuardDecision,
 } from '../src/kalshi-assessment.ts';
-import { fetchKalshiMarketReference, kalshiTickerFromReference } from '../src/market-data.ts';
+import {
+  fetchKalshiEventChoice,
+  fetchKalshiMarketReference,
+  kalshiTickerFromReference,
+} from '../src/market-data.ts';
 
 const privateKey = '0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 const account = privateKeyToAccount(privateKey);
@@ -86,6 +90,68 @@ test('Kalshi quote lookup returns only an open binary market and the selected-si
       })
     ),
     /KALSHI_MARKET_NOT_ASSESSABLE/
+  );
+});
+
+test('Kalshi event choice loads bounded active binary contracts and preserves exclusivity metadata', async () => {
+  const calls: string[] = [];
+  const event = await fetchKalshiEventChoice('KX-ELECTION-26', async (input) => {
+    calls.push(String(input));
+    return Response.json({
+      event: {
+        event_ticker: 'KX-ELECTION-26',
+        title: 'Election winner',
+        mutually_exclusive: false,
+        markets: [
+          {
+            ticker: 'KX-ELECTION-26-A',
+            market_type: 'binary',
+            status: 'active',
+            title: 'Candidate A?',
+          },
+          {
+            ticker: 'KX-ELECTION-26-B',
+            market_type: 'BINARY',
+            status: 'ACTIVE',
+            yes_sub_title: 'Candidate B?',
+          },
+          {
+            ticker: 'KX-ELECTION-26-C',
+            market_type: 'scalar',
+            status: 'active',
+            title: 'Unsupported scalar',
+          },
+          {
+            ticker: 'KX-ELECTION-26-D',
+            market_type: 'binary',
+            status: 'closed',
+            title: 'Closed outcome',
+          },
+        ],
+      },
+    });
+  });
+
+  assert.equal(
+    calls[0],
+    'https://external-api.kalshi.com/trade-api/v2/events/KX-ELECTION-26?with_nested_markets=true'
+  );
+  assert.equal(event.mutuallyExclusive, false);
+  assert.deepEqual(event.markets, [
+    { ticker: 'KX-ELECTION-26-A', title: 'Candidate A?' },
+    { ticker: 'KX-ELECTION-26-B', title: 'Candidate B?' },
+  ]);
+  await assert.rejects(
+    fetchKalshiEventChoice('KX-ELECTION-26', async () =>
+      Response.json({
+        event: {
+          event_ticker: 'KX-ELECTION-26',
+          title: 'Election winner',
+          markets: [],
+        },
+      })
+    ),
+    /KALSHI_EVENT_NO_OPEN_MARKETS/
   );
 });
 

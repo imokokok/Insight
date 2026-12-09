@@ -4,55 +4,72 @@ import { open, lstat, mkdir, readFile, rename, unlink } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { privateKeyToAccount } from 'viem/accounts';
+
 import { createS6TursoAttemptLedger } from '../../src/lib/turso/s6/attemptLedgerRepository.ts';
 import {
+  S6_ASSETS,
+  S6_ASSET_REQUESTS,
+  S6_TRADE_ACTION,
+  S6_TRADE_AMOUNT_USD,
   S6_BASE_CHAIN_ID,
   S6_ITEM_CAP_ATOMIC_USDC,
-  S6_PARTICIPANTS,
   S6_PAY_TO,
   S6_PLAN_ID,
   S6_PAYMENT_NETWORK,
+  S6_POLICY_FINGERPRINT,
   S6_REQUEST_CHAIN_ID,
   S6_TIMEOUT_MS,
   S6_TOTAL_CAP_ATOMIC_USDC,
   S6_USDC_ASSET,
   type S6AttemptLedgerSnapshot,
+  type S6Asset,
+  type S6AssetRequest,
   type S6ExternalAttemptLedger,
   type S6LedgerAttemptStatus,
-  type S6Participant,
+  type S6Provider,
 } from '../../src/lib/turso/s6/plan.ts';
 
 export {
+  S6_ASSETS,
+  S6_ASSET_REQUESTS,
   S6_ITEM_CAP_ATOMIC_USDC,
-  S6_PARTICIPANTS,
   S6_PAY_TO,
   S6_PLAN_ID,
   S6_PAYMENT_NETWORK,
   S6_REQUEST_CHAIN_ID,
+  S6_TRADE_ACTION,
+  S6_TRADE_AMOUNT_USD,
   S6_TIMEOUT_MS,
   S6_TOTAL_CAP_ATOMIC_USDC,
   S6_USDC_ASSET,
 } from '../../src/lib/turso/s6/plan.ts';
 export type {
+  S6AssetRequest,
   S6AttemptLedgerSnapshot,
+  S6Asset,
   S6ExternalAttemptLedger,
   S6LedgerAttempt,
   S6LedgerAttemptStatus,
-  S6Participant,
+  S6Provider,
 } from '../../src/lib/turso/s6/plan.ts';
 
 const ERC20_TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 
-// These six fixed participant checks are the complete S6 plan. The historical
-// BTC HTTP 500 is not a case here and must never be replayed by this runner.
+// S6 is six fixed Ethereum asset requests. Provider names are evidence checked
+// after each response; they are not reservations, requests, or payees.
 
 export interface S6QuoteRequest {
-  readonly participant: S6Participant;
+  readonly asset: S6Asset;
   readonly requestChainId: typeof S6_REQUEST_CHAIN_ID;
+  readonly action: typeof S6_TRADE_ACTION;
+  readonly tradeAmountUsd: typeof S6_TRADE_AMOUNT_USD;
   readonly paymentNetwork: typeof S6_PAYMENT_NETWORK;
 }
 
 export interface S6Quote {
+  /** Original x402 v2 PaymentRequired challenge used to create the payment. */
+  readonly paymentRequired: unknown;
   readonly network: string;
   readonly scheme: string;
   readonly asset: string;
@@ -66,20 +83,26 @@ export interface S6QuoteReply {
 }
 
 export interface S6PaymentRequest {
-  readonly participant: S6Participant;
+  readonly asset: S6Asset;
+  readonly requestChainId: typeof S6_REQUEST_CHAIN_ID;
+  readonly action: typeof S6_TRADE_ACTION;
+  readonly tradeAmountUsd: typeof S6_TRADE_AMOUNT_USD;
   readonly paymentNetwork: typeof S6_PAYMENT_NETWORK;
   readonly amountAtomicUsdc: typeof S6_ITEM_CAP_ATOMIC_USDC;
+  readonly expectedPayerAddress: string;
   readonly quote: S6Quote;
-  readonly expectedParticipants: readonly string[];
+  readonly expectedParticipants: readonly S6Provider[];
 }
 
 export interface S6PaymentReply {
   readonly httpStatus: number;
   readonly settlementStatus: 'confirmed' | 'not_settled' | 'unknown';
   readonly paymentNetwork: string;
-  readonly amountAtomicUsdc: string;
+  readonly payer: string;
   readonly transaction: string;
-  readonly participants_after: unknown;
+  readonly amountAtomicUsdc: string;
+  /** Derived from the production `data.providerPrices` response contract. */
+  readonly participantsAfter: unknown;
 }
 
 export interface S6BaseReceiptEvidence {
@@ -97,20 +120,22 @@ export type S6LookupBaseReceipt = (
 
 export type S6RequestQuote = (
   request: S6QuoteRequest,
-  apiKey: string,
   signal: AbortSignal
 ) => Promise<S6QuoteReply>;
 
 export type S6SubmitSinglePaymentAttempt = (
   request: S6PaymentRequest,
-  apiKey: string,
   signal: AbortSignal
 ) => Promise<S6PaymentReply>;
 
 type S6JournalStatus = 'reserved' | 'confirmed' | 'failed' | 'unknown' | 'preflight_failed';
 
 interface S6JournalEntry {
-  participant: S6Participant;
+  asset: S6Asset;
+  requestChainId: typeof S6_REQUEST_CHAIN_ID;
+  action: typeof S6_TRADE_ACTION;
+  tradeAmountUsd: typeof S6_TRADE_AMOUNT_USD;
+  expectedParticipants: S6Provider[];
   amountAtomicUsdc: string;
   status: S6JournalStatus;
   startedAt: string;
@@ -120,23 +145,27 @@ interface S6JournalEntry {
 }
 
 interface S6Journal {
-  schemaVersion: 1;
+  schemaVersion: 2;
   generationId: string;
+  legacyReservedAtomicUsdc: string;
   policy: {
     paymentNetwork: typeof S6_PAYMENT_NETWORK;
     requestChainId: typeof S6_REQUEST_CHAIN_ID;
+    paymentChainId: typeof S6_BASE_CHAIN_ID;
     paymentAsset: typeof S6_USDC_ASSET;
     payTo: typeof S6_PAY_TO;
     itemCapAtomicUsdc: typeof S6_ITEM_CAP_ATOMIC_USDC;
     totalCapAtomicUsdc: typeof S6_TOTAL_CAP_ATOMIC_USDC;
-    participants: string[];
+    action: typeof S6_TRADE_ACTION;
+    tradeAmountUsd: typeof S6_TRADE_AMOUNT_USD;
+    assets: S6AssetRequest[];
   };
   entries: S6JournalEntry[];
 }
 
 interface S6InitializationMarker {
   // This local digest detects drift; it is never the authoritative budget ledger.
-  schemaVersion: 1;
+  schemaVersion: 2;
   status: 'initializing' | 'ready';
   generationId: string;
   policyFingerprint: string;
@@ -155,9 +184,9 @@ export class S6RunnerError extends Error {
 }
 
 export interface RunS6BaseChecksOptions {
-  readonly env?: Readonly<Record<string, string | undefined>>;
   readonly journalPath: string;
   readonly attemptLedger: S6ExternalAttemptLedger;
+  readonly expectedPayerAddress: string;
   readonly lookupBaseReceipt: S6LookupBaseReceipt;
   readonly requestQuote: S6RequestQuote;
   readonly submitSinglePaymentAttempt: S6SubmitSinglePaymentAttempt;
@@ -167,6 +196,7 @@ export interface RunS6BaseChecksOptions {
 
 export const S6_PRODUCTION_ENABLE_ENV = 'INSIGHT_S6_BASE_CAPPED_PRODUCTION_ENABLED';
 export const S6_PRODUCTION_DISPATCH_ENV = 'INSIGHT_S6_BASE_CAPPED_DISPATCH_ENABLED';
+export const S6_PRODUCTION_PAYER_KEY_ENV = 'INSIGHT_S6_BASE_PAYER_PRIVATE_KEY';
 
 /** Require explicit command-line and environment gates before production access. */
 export function assertS6ProductionDispatchEnabled(
@@ -235,34 +265,34 @@ export interface S6JournalInitializationSummary {
 }
 
 const DEFAULT_JOURNAL_PATH = fileURLToPath(
-  new URL('../../.local/s6-base-capped-runner.journal.json', import.meta.url)
+  new URL('../../.local/s6-base-assets-capped-v2.journal.json', import.meta.url)
 );
 
-export function readS6ApiKey(
-  env: Readonly<Record<string, string | undefined>> = process.env
-): string {
-  const value = env.INSIGHT_S6_API_KEY;
-  if (typeof value !== 'string' || value.trim().length === 0) {
-    throw new S6RunnerError('missing_runtime_api_key');
-  }
-  return value;
-}
-
-/**
- * Production environment entrypoint. It requires the runtime API key, the
- * independent Base RPC URL, and the dedicated table-scoped Turso ledger token
- * before any quote or payment callback can run.
- */
-export type S6EnvironmentRunOptions = Omit<
+/** Dependency-injected options exist only for offline runtime-gate tests. */
+export type S6EnvironmentRunOptions = Pick<
   RunS6BaseChecksOptions,
-  'journalPath' | 'attemptLedger' | 'lookupBaseReceipt' | 'env'
+  'expectedPayerAddress' | 'requestQuote' | 'submitSinglePaymentAttempt' | 'timeoutMs' | 'now'
 >;
 
-/** Production entrypoint. It cannot receive caller-supplied environment or argv. */
-export async function runS6BaseChecksFromEnvironment(
-  options: S6EnvironmentRunOptions
-): Promise<S6RunSummary> {
-  return runS6BaseChecksFromRuntime(options, process.argv.slice(2), process.env);
+/** Production entrypoint. It cannot receive caller-supplied environment or callbacks. */
+export async function runS6BaseChecksFromEnvironment(): Promise<S6RunSummary> {
+  const argv = process.argv.slice(2);
+  const env = process.env;
+  assertS6ProductionDispatchEnabled(argv, env);
+  const signer = getS6ProductionSigner(env);
+  const rpcUrl = env.INSIGHT_S6_BASE_RPC_URL?.trim();
+  if (!rpcUrl) throw new S6RunnerError('missing_base_rpc_url');
+  const { createS6BaseX402Transport } = await import('./s6-base-x402-transport.mts');
+  const transport = createS6BaseX402Transport({ signer });
+  return runS6BaseChecksWithProductionLedger(
+    {
+      expectedPayerAddress: signer.address,
+      requestQuote: transport.requestQuote,
+      submitSinglePaymentAttempt: transport.submitSinglePaymentAttempt,
+    },
+    rpcUrl,
+    env
+  );
 }
 
 /** Dependency-injected environment seam used only by offline tests. */
@@ -282,17 +312,23 @@ async function runS6BaseChecksFromRuntime(
   env: Readonly<Record<string, string | undefined>>
 ): Promise<S6RunSummary> {
   assertS6ProductionDispatchEnabled(argv, env);
-  readS6ApiKey(env);
   const rpcUrl = env.INSIGHT_S6_BASE_RPC_URL?.trim();
   if (!rpcUrl) throw new S6RunnerError('missing_base_rpc_url');
 
+  return runS6BaseChecksWithProductionLedger(options, rpcUrl, env);
+}
+
+async function runS6BaseChecksWithProductionLedger(
+  options: S6EnvironmentRunOptions,
+  rpcUrl: string,
+  env: Readonly<Record<string, string | undefined>>
+): Promise<S6RunSummary> {
   const ledgerHandle = createS6TursoAttemptLedger(env);
   try {
     const { createS6BaseReceiptLookup } = await import('./s6-base-receipt-verifier.mts');
     const lookupBaseReceipt = createS6BaseReceiptLookup({ rpcUrl });
     return await runS6BaseChecksCore({
       ...options,
-      env,
       journalPath: DEFAULT_JOURNAL_PATH,
       attemptLedger: ledgerHandle.attemptLedger,
       lookupBaseReceipt,
@@ -302,23 +338,27 @@ async function runS6BaseChecksFromRuntime(
   }
 }
 
-export async function initializeS6BaseChecksFromEnvironment(
-  options: {
-    readonly argv?: readonly string[];
-    readonly env?: Readonly<Record<string, string | undefined>>;
-    readonly journalPath?: string;
-    readonly now?: () => Date;
-  } = {}
-): Promise<S6JournalInitializationSummary> {
-  const env = options.env ?? process.env;
-  const argv = options.argv ?? process.argv.slice(2);
+function getS6ProductionSigner(env: Readonly<Record<string, string | undefined>>) {
+  const privateKey = env[S6_PRODUCTION_PAYER_KEY_ENV]?.trim();
+  if (!privateKey || !/^0x[0-9a-fA-F]{64}$/.test(privateKey)) {
+    throw new S6RunnerError('payer_signer_required');
+  }
+  try {
+    return privateKeyToAccount(privateKey as `0x${string}`);
+  } catch {
+    throw new S6RunnerError('payer_signer_invalid');
+  }
+}
+
+export async function initializeS6BaseChecksFromEnvironment(): Promise<S6JournalInitializationSummary> {
+  const env = process.env;
+  const argv = process.argv.slice(2);
   assertS6ProductionDispatchEnabled(argv, env, 'initialize');
   const ledgerHandle = createS6TursoAttemptLedger(env);
   try {
     return await initializeS6BaseChecks({
-      journalPath: options.journalPath ?? DEFAULT_JOURNAL_PATH,
+      journalPath: DEFAULT_JOURNAL_PATH,
       attemptLedger: ledgerHandle.attemptLedger,
-      now: options.now,
     });
   } finally {
     ledgerHandle.close();
@@ -342,11 +382,11 @@ export async function initializeS6BaseChecks(
     const ledger = await initializeExternalPlan(options.attemptLedger);
 
     if (marker === null && journal === null) {
-      if (ledger.attempts.length > 0) {
+      if (ledger.legacyReservedAtomicUsdc !== '0' || ledger.attempts.length > 0) {
         throw new S6RunnerError('external_ledger_history_present');
       }
       marker = {
-        schemaVersion: 1,
+        schemaVersion: 2,
         status: 'initializing',
         generationId: ledger.generationId,
         policyFingerprint: currentPolicyFingerprint(),
@@ -354,7 +394,7 @@ export async function initializeS6BaseChecks(
         initializedAt: timestamp(options.now),
       };
       await writeInitializationMarker(markerPath, marker);
-      journal = createJournal(marker.generationId);
+      journal = createJournal(marker.generationId, ledger.legacyReservedAtomicUsdc);
       await writeJournal(journalPath, journal);
       assertLedgerMatchesJournal(journal, ledger);
       marker = {
@@ -367,7 +407,7 @@ export async function initializeS6BaseChecks(
     }
 
     if (marker === null || (journal === null && marker.status !== 'initializing')) {
-      if (ledger.attempts.length > 0) {
+      if (ledger.legacyReservedAtomicUsdc !== '0' || ledger.attempts.length > 0) {
         throw new S6RunnerError('external_ledger_local_state_missing');
       }
       throw new S6RunnerError('journal_state_incomplete');
@@ -375,13 +415,14 @@ export async function initializeS6BaseChecks(
 
     if (marker?.status === 'initializing') {
       if (
+        ledger.legacyReservedAtomicUsdc !== '0' ||
         ledger.attempts.length > 0 ||
         (journal && (journal.generationId !== marker.generationId || journal.entries.length !== 0))
       ) {
         throw new S6RunnerError('journal_initialization_recovery_unsafe');
       }
       if (!journal) {
-        journal = createJournal(marker.generationId);
+        journal = createJournal(marker.generationId, ledger.legacyReservedAtomicUsdc);
         await writeJournal(journalPath, journal);
       }
       validateJournal(journal);
@@ -429,7 +470,9 @@ export async function runS6BaseChecksForTesting(
 async function runS6BaseChecksCore(options: RunS6BaseChecksOptions): Promise<S6RunSummary> {
   assertExternalAttemptLedger(options.attemptLedger);
   assertBaseReceiptVerifier(options.lookupBaseReceipt);
-  const apiKey = readS6ApiKey(options.env);
+  if (!isEvmAddress(options.expectedPayerAddress)) {
+    throw new S6RunnerError('payer_address_invalid');
+  }
   const timeoutMs = options.timeoutMs ?? S6_TIMEOUT_MS;
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 60_000) {
     throw new S6RunnerError('invalid_timeout');
@@ -466,15 +509,19 @@ async function runS6BaseChecksCore(options: RunS6BaseChecksOptions): Promise<S6R
     const unresolved = journal.entries.find((entry) => entry.status !== 'confirmed');
     if (unresolved) throw new S6RunnerError('journal_has_unresolved_attempt');
 
-    if (journal.entries.length === S6_PARTICIPANTS.length) {
+    if (ledger.legacyReservedAtomicUsdc !== '0') {
+      throw new S6RunnerError('legacy_reservations_present');
+    }
+
+    if (journal.entries.length === S6_ASSETS.length) {
       return summarize(journal);
     }
 
-    for (let index = journal.entries.length; index < S6_PARTICIPANTS.length; index += 1) {
-      const participant = S6_PARTICIPANTS[index];
-      if (!participant) throw new S6RunnerError('invalid_plan');
+    for (let index = journal.entries.length; index < S6_ASSETS.length; index += 1) {
+      const assetRequest = S6_ASSET_REQUESTS[index];
+      if (!assetRequest) throw new S6RunnerError('invalid_plan');
 
-      assertBudgetAvailable(journal);
+      assertBudgetAvailable(journal, ledger);
       // The external ledger reserves the full item cap before even requesting
       // a quote; preflight failures remain charged and cannot be replayed.
       let reservedLedger: S6AttemptLedgerSnapshot;
@@ -483,7 +530,9 @@ async function runS6BaseChecksCore(options: RunS6BaseChecksOptions): Promise<S6R
           () =>
             options.attemptLedger.reserveAttempt({
               planId: S6_PLAN_ID,
-              participant,
+              asset: assetRequest.asset,
+              requestChainId: assetRequest.requestChainId,
+              expectedParticipants: assetRequest.expectedParticipants,
               amountAtomicUsdc: S6_ITEM_CAP_ATOMIC_USDC,
               totalCapAtomicUsdc: S6_TOTAL_CAP_ATOMIC_USDC,
             }),
@@ -493,11 +542,15 @@ async function runS6BaseChecksCore(options: RunS6BaseChecksOptions): Promise<S6R
         throw new S6RunnerError('external_ledger_reservation_unknown');
       }
       validateAttemptLedgerSnapshot(reservedLedger);
-      assertLedgerReservationAdded(ledger, reservedLedger, participant);
+      assertLedgerReservationAdded(ledger, reservedLedger, assetRequest);
       ledger = reservedLedger;
 
       const entry: S6JournalEntry = {
-        participant,
+        asset: assetRequest.asset,
+        requestChainId: assetRequest.requestChainId,
+        action: assetRequest.action,
+        tradeAmountUsd: assetRequest.tradeAmountUsd,
+        expectedParticipants: [...assetRequest.expectedParticipants],
         amountAtomicUsdc: S6_ITEM_CAP_ATOMIC_USDC,
         status: 'reserved',
         startedAt: timestamp(options.now),
@@ -517,11 +570,12 @@ async function runS6BaseChecksCore(options: RunS6BaseChecksOptions): Promise<S6R
           (signal) =>
             options.requestQuote(
               {
-                participant,
-                requestChainId: S6_REQUEST_CHAIN_ID,
+                asset: assetRequest.asset,
+                requestChainId: assetRequest.requestChainId,
+                action: assetRequest.action,
+                tradeAmountUsd: assetRequest.tradeAmountUsd,
                 paymentNetwork: S6_PAYMENT_NETWORK,
               },
-              apiKey,
               signal
             ),
           timeoutMs
@@ -568,7 +622,14 @@ async function runS6BaseChecksCore(options: RunS6BaseChecksOptions): Promise<S6R
         throw new S6RunnerError('quote_http_status');
       }
 
-      const quote = normalizeAndValidateQuote(quoteReply.quote);
+      const quoteRequest = {
+        asset: assetRequest.asset,
+        requestChainId: assetRequest.requestChainId,
+        action: assetRequest.action,
+        tradeAmountUsd: assetRequest.tradeAmountUsd,
+        paymentNetwork: S6_PAYMENT_NETWORK,
+      } as const;
+      const quote = normalizeAndValidateQuote(quoteReply.quote, quoteRequest);
       if (!quote) {
         const finished = await finishEntry(
           journalPath,
@@ -594,13 +655,16 @@ async function runS6BaseChecksCore(options: RunS6BaseChecksOptions): Promise<S6R
           (signal) =>
             options.submitSinglePaymentAttempt(
               Object.freeze({
-                participant,
+                asset: assetRequest.asset,
+                requestChainId: assetRequest.requestChainId,
+                action: assetRequest.action,
+                tradeAmountUsd: assetRequest.tradeAmountUsd,
                 paymentNetwork: S6_PAYMENT_NETWORK,
                 amountAtomicUsdc: S6_ITEM_CAP_ATOMIC_USDC,
+                expectedPayerAddress: options.expectedPayerAddress,
                 quote,
-                expectedParticipants: S6_PARTICIPANTS,
+                expectedParticipants: assetRequest.expectedParticipants,
               }),
-              apiKey,
               signal
             ),
           timeoutMs
@@ -624,7 +688,11 @@ async function runS6BaseChecksCore(options: RunS6BaseChecksOptions): Promise<S6R
         throw new S6RunnerError('payment_result_unknown');
       }
 
-      const paymentFailure = validatePaymentReply(reply);
+      const paymentFailure = validatePaymentReply(
+        reply,
+        options.expectedPayerAddress,
+        S6_ITEM_CAP_ATOMIC_USDC
+      );
       if (paymentFailure) {
         const status =
           isRecord(reply) && reply.settlementStatus === 'not_settled' ? 'failed' : 'unknown';
@@ -648,7 +716,7 @@ async function runS6BaseChecksCore(options: RunS6BaseChecksOptions): Promise<S6R
         throw new S6RunnerError(paymentFailure);
       }
 
-      if (!participantsMatch(reply.participants_after)) {
+      if (!quorumParticipantsMatch(reply.participantsAfter, assetRequest.expectedParticipants)) {
         const finished = await finishEntry(
           journalPath,
           initializationMarkerPath(journalPath),
@@ -657,14 +725,14 @@ async function runS6BaseChecksCore(options: RunS6BaseChecksOptions): Promise<S6R
           entry,
           options.attemptLedger,
           'failed',
-          'participants_after_mismatch',
+          'quorum_participants_mismatch',
           reply.transaction,
           options.now,
           timeoutMs
         );
         marker = finished.marker;
         ledger = finished.ledger;
-        throw new S6RunnerError('participants_after_mismatch');
+        throw new S6RunnerError('quorum_participants_mismatch');
       }
 
       let receipt: S6BaseReceiptEvidence;
@@ -692,7 +760,7 @@ async function runS6BaseChecksCore(options: RunS6BaseChecksOptions): Promise<S6R
         throw new S6RunnerError('base_receipt_unknown');
       }
 
-      if (!validateBaseReceiptEvidence(receipt, reply.transaction)) {
+      if (!validateBaseReceiptEvidence(receipt, reply.transaction, options.expectedPayerAddress)) {
         const finished = await finishEntry(
           journalPath,
           initializationMarkerPath(journalPath),
@@ -734,10 +802,11 @@ async function runS6BaseChecksCore(options: RunS6BaseChecksOptions): Promise<S6R
   }
 }
 
-function createJournal(generationId: string): S6Journal {
+function createJournal(generationId: string, legacyReservedAtomicUsdc: string): S6Journal {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     generationId,
+    legacyReservedAtomicUsdc,
     policy: currentPolicy(),
     entries: [],
   };
@@ -747,22 +816,29 @@ function currentPolicy(): S6Journal['policy'] {
   return {
     paymentNetwork: S6_PAYMENT_NETWORK,
     requestChainId: S6_REQUEST_CHAIN_ID,
+    paymentChainId: S6_BASE_CHAIN_ID,
     paymentAsset: S6_USDC_ASSET,
     payTo: S6_PAY_TO,
     itemCapAtomicUsdc: S6_ITEM_CAP_ATOMIC_USDC,
     totalCapAtomicUsdc: S6_TOTAL_CAP_ATOMIC_USDC,
-    participants: [...S6_PARTICIPANTS],
+    action: S6_TRADE_ACTION,
+    tradeAmountUsd: S6_TRADE_AMOUNT_USD,
+    assets: [...S6_ASSET_REQUESTS],
   };
 }
 
 function currentPolicyFingerprint(): string {
-  return createHash('sha256').update(JSON.stringify(currentPolicy())).digest('hex');
+  const fingerprint = createHash('sha256').update(JSON.stringify(currentPolicy())).digest('hex');
+  if (fingerprint !== S6_POLICY_FINGERPRINT) {
+    throw new S6RunnerError('policy_fingerprint_invalid');
+  }
+  return fingerprint;
 }
 
 function assertExternalAttemptLedger(value: unknown): asserts value is S6ExternalAttemptLedger {
   if (
     !isRecord(value) ||
-    value.contract !== 's6-append-only-attempt-ledger-v1' ||
+    value.contract !== 's6-append-only-asset-attempt-ledger-v2' ||
     typeof value.providerId !== 'string' ||
     value.providerId.trim().length === 0 ||
     typeof value.initializePlan !== 'function' ||
@@ -822,19 +898,27 @@ function validateAttemptLedgerSnapshot(value: unknown): asserts value is S6Attem
     typeof value.generationId !== 'string' ||
     !isUuid(value.generationId) ||
     value.policyFingerprint !== currentPolicyFingerprint() ||
+    !isValidAtomicUsdc(value.legacyReservedAtomicUsdc) ||
     !Array.isArray(value.attempts) ||
-    value.attempts.length > S6_PARTICIPANTS.length
+    value.attempts.length > S6_ASSETS.length
   ) {
     throw new S6RunnerError('external_attempt_ledger_invalid');
   }
 
-  let reserved = 0n;
+  const legacyReserved = BigInt(value.legacyReservedAtomicUsdc);
+  if (legacyReserved > 0n && value.attempts.length > 0) {
+    throw new S6RunnerError('external_attempt_ledger_invalid');
+  }
+
+  let reserved = legacyReserved;
   for (const [index, rawAttempt] of value.attempts.entries()) {
-    const participant = S6_PARTICIPANTS[index];
+    const assetRequest = S6_ASSET_REQUESTS[index];
     if (
-      !participant ||
+      !assetRequest ||
       !isRecord(rawAttempt) ||
-      rawAttempt.participant !== participant ||
+      rawAttempt.asset !== assetRequest.asset ||
+      rawAttempt.requestChainId !== S6_REQUEST_CHAIN_ID ||
+      !sameExactStrings(rawAttempt.expectedParticipants, assetRequest.expectedParticipants) ||
       rawAttempt.amountAtomicUsdc !== S6_ITEM_CAP_ATOMIC_USDC ||
       !['reserved', 'confirmed', 'failed', 'unknown'].includes(String(rawAttempt.status))
     ) {
@@ -862,6 +946,7 @@ function validateAttemptLedgerSnapshot(value: unknown): asserts value is S6Attem
 function assertLedgerMatchesJournal(journal: S6Journal, ledger: S6AttemptLedgerSnapshot): void {
   if (
     journal.generationId !== ledger.generationId ||
+    journal.legacyReservedAtomicUsdc !== ledger.legacyReservedAtomicUsdc ||
     journal.entries.length !== ledger.attempts.length
   ) {
     throw new S6RunnerError('external_ledger_journal_mismatch');
@@ -873,7 +958,9 @@ function assertLedgerMatchesJournal(journal: S6Journal, ledger: S6AttemptLedgerS
       entry.status === 'preflight_failed' || entry.status === 'failed' ? 'failed' : entry.status;
     if (
       !attempt ||
-      entry.participant !== attempt.participant ||
+      entry.asset !== attempt.asset ||
+      entry.requestChainId !== attempt.requestChainId ||
+      !sameExactStrings(entry.expectedParticipants, attempt.expectedParticipants) ||
       entry.amountAtomicUsdc !== attempt.amountAtomicUsdc ||
       expectedStatus !== attempt.status ||
       entry.transaction !== attempt.transaction
@@ -886,13 +973,14 @@ function assertLedgerMatchesJournal(journal: S6Journal, ledger: S6AttemptLedgerS
 function assertLedgerReservationAdded(
   previous: S6AttemptLedgerSnapshot,
   next: S6AttemptLedgerSnapshot,
-  participant: S6Participant
+  expected: S6AssetRequest
 ): void {
   validateAttemptLedgerSnapshot(next);
   if (
     previous.planId !== next.planId ||
     previous.generationId !== next.generationId ||
     previous.policyFingerprint !== next.policyFingerprint ||
+    previous.legacyReservedAtomicUsdc !== next.legacyReservedAtomicUsdc ||
     next.attempts.length !== previous.attempts.length + 1
   ) {
     throw new S6RunnerError('external_ledger_reservation_invalid');
@@ -901,7 +989,9 @@ function assertLedgerReservationAdded(
     const nextAttempt = next.attempts[index];
     if (
       !nextAttempt ||
-      attempt.participant !== nextAttempt.participant ||
+      attempt.asset !== nextAttempt.asset ||
+      attempt.requestChainId !== nextAttempt.requestChainId ||
+      !sameExactStrings(attempt.expectedParticipants, nextAttempt.expectedParticipants) ||
       attempt.amountAtomicUsdc !== nextAttempt.amountAtomicUsdc ||
       attempt.status !== nextAttempt.status ||
       attempt.transaction !== nextAttempt.transaction
@@ -912,7 +1002,9 @@ function assertLedgerReservationAdded(
   const added = next.attempts.at(-1);
   if (
     !added ||
-    added.participant !== participant ||
+    added.asset !== expected.asset ||
+    added.requestChainId !== expected.requestChainId ||
+    !sameExactStrings(added.expectedParticipants, expected.expectedParticipants) ||
     added.amountAtomicUsdc !== S6_ITEM_CAP_ATOMIC_USDC ||
     added.status !== 'reserved'
   ) {
@@ -922,7 +1014,7 @@ function assertLedgerReservationAdded(
 
 async function recordExternalAttemptOutcome(
   ledger: S6ExternalAttemptLedger,
-  participant: S6Participant,
+  asset: S6Asset,
   status: Exclude<S6LedgerAttemptStatus, 'reserved'>,
   transaction: string | undefined,
   timeoutMs: number
@@ -933,7 +1025,7 @@ async function recordExternalAttemptOutcome(
       () =>
         ledger.recordAttemptOutcome({
           planId: S6_PLAN_ID,
-          participant,
+          asset,
           status,
           ...(transaction ? { transaction } : {}),
         }),
@@ -943,7 +1035,7 @@ async function recordExternalAttemptOutcome(
     throw new S6RunnerError('external_ledger_outcome_unknown');
   }
   validateAttemptLedgerSnapshot(snapshot);
-  const attempt = snapshot.attempts.find((item) => item.participant === participant);
+  const attempt = snapshot.attempts.find((item) => item.asset === asset);
   if (!attempt || attempt.status !== status) {
     throw new S6RunnerError('external_ledger_outcome_invalid');
   }
@@ -963,7 +1055,7 @@ function initializationMarkerPath(journalPath: string): string {
 function validateInitializationMarker(value: unknown): asserts value is S6InitializationMarker {
   if (
     !isRecord(value) ||
-    value.schemaVersion !== 1 ||
+    value.schemaVersion !== 2 ||
     (value.status !== 'initializing' && value.status !== 'ready') ||
     typeof value.generationId !== 'string' ||
     !isUuid(value.generationId) ||
@@ -981,10 +1073,11 @@ function validateInitializationMarker(value: unknown): asserts value is S6Initia
 function validateJournal(value: unknown): asserts value is S6Journal {
   if (
     !isRecord(value) ||
-    value.schemaVersion !== 1 ||
+    value.schemaVersion !== 2 ||
     typeof value.generationId !== 'string' ||
     !isUuid(value.generationId) ||
-    !isRecord(value.policy)
+    !isRecord(value.policy) ||
+    !isValidAtomicUsdc(value.legacyReservedAtomicUsdc)
   ) {
     throw new S6RunnerError('journal_invalid');
   }
@@ -993,24 +1086,31 @@ function validateJournal(value: unknown): asserts value is S6Journal {
   if (
     policy.paymentNetwork !== S6_PAYMENT_NETWORK ||
     policy.requestChainId !== S6_REQUEST_CHAIN_ID ||
+    policy.paymentChainId !== S6_BASE_CHAIN_ID ||
     policy.paymentAsset !== S6_USDC_ASSET ||
     policy.payTo !== S6_PAY_TO ||
     policy.itemCapAtomicUsdc !== S6_ITEM_CAP_ATOMIC_USDC ||
     policy.totalCapAtomicUsdc !== S6_TOTAL_CAP_ATOMIC_USDC ||
-    !sameStrings(policy.participants, S6_PARTICIPANTS) ||
+    policy.action !== S6_TRADE_ACTION ||
+    policy.tradeAmountUsd !== S6_TRADE_AMOUNT_USD ||
+    !sameAssetRequests(policy.assets) ||
     !Array.isArray(value.entries) ||
-    value.entries.length > S6_PARTICIPANTS.length
+    value.entries.length > S6_ASSETS.length
   ) {
     throw new S6RunnerError('journal_policy_mismatch');
   }
 
   let reserved = 0n;
   for (const [index, rawEntry] of value.entries.entries()) {
-    const participant = S6_PARTICIPANTS[index];
+    const assetRequest = S6_ASSET_REQUESTS[index];
     if (
-      !participant ||
+      !assetRequest ||
       !isRecord(rawEntry) ||
-      rawEntry.participant !== participant ||
+      rawEntry.asset !== assetRequest.asset ||
+      rawEntry.requestChainId !== assetRequest.requestChainId ||
+      rawEntry.action !== assetRequest.action ||
+      rawEntry.tradeAmountUsd !== assetRequest.tradeAmountUsd ||
+      !sameExactStrings(rawEntry.expectedParticipants, assetRequest.expectedParticipants) ||
       !['reserved', 'confirmed', 'failed', 'unknown', 'preflight_failed'].includes(
         String(rawEntry.status)
       ) ||
@@ -1043,6 +1143,7 @@ function validateJournal(value: unknown): asserts value is S6Journal {
     }
   }
 
+  reserved += BigInt(value.legacyReservedAtomicUsdc);
   if (reserved > BigInt(S6_TOTAL_CAP_ATOMIC_USDC)) {
     throw new S6RunnerError('journal_budget_exceeded');
   }
@@ -1169,7 +1270,7 @@ async function finishEntry(
   const ledgerStatus = status === 'preflight_failed' ? 'failed' : status;
   const updatedLedger = await recordExternalAttemptOutcome(
     ledger,
-    entry.participant,
+    entry.asset,
     ledgerStatus,
     transaction && isTransactionHash(transaction) ? transaction : undefined,
     timeoutMs
@@ -1194,21 +1295,41 @@ async function persistJournalAndMarker(
   return updatedMarker;
 }
 
-function normalizeAndValidateQuote(value: unknown): S6Quote | null {
-  if (!isRecord(value)) return null;
-  const { network, scheme, asset, amountAtomic, payTo } = value;
+function normalizeAndValidateQuote(value: unknown, request: S6QuoteRequest): S6Quote | null {
+  if (!isRecord(value) || !isRecord(value.paymentRequired)) return null;
+  const paymentRequired = value.paymentRequired;
   if (
-    network !== S6_PAYMENT_NETWORK ||
-    scheme !== 'exact' ||
-    typeof asset !== 'string' ||
-    asset.toLowerCase() !== S6_USDC_ASSET.toLowerCase() ||
-    amountAtomic !== S6_ITEM_CAP_ATOMIC_USDC ||
-    typeof payTo !== 'string' ||
-    payTo.toLowerCase() !== S6_PAY_TO.toLowerCase()
+    paymentRequired.x402Version !== 2 ||
+    !isRecord(paymentRequired.resource) ||
+    paymentRequired.resource.url !== preTradeResourceUrl(request) ||
+    !Array.isArray(paymentRequired.accepts) ||
+    paymentRequired.accepts.length !== 1
+  ) {
+    return null;
+  }
+  const requirement = paymentRequired.accepts[0];
+  if (
+    !isRecord(requirement) ||
+    requirement.scheme !== 'exact' ||
+    requirement.network !== S6_PAYMENT_NETWORK ||
+    typeof requirement.asset !== 'string' ||
+    requirement.asset.toLowerCase() !== S6_USDC_ASSET.toLowerCase() ||
+    requirement.amount !== S6_ITEM_CAP_ATOMIC_USDC ||
+    typeof requirement.payTo !== 'string' ||
+    requirement.payTo.toLowerCase() !== S6_PAY_TO.toLowerCase() ||
+    !Number.isSafeInteger(requirement.maxTimeoutSeconds) ||
+    Number(requirement.maxTimeoutSeconds) < 1 ||
+    Number(requirement.maxTimeoutSeconds) > 60 ||
+    !isRecord(requirement.extra) ||
+    typeof requirement.extra.name !== 'string' ||
+    requirement.extra.name.length === 0 ||
+    typeof requirement.extra.version !== 'string' ||
+    requirement.extra.version.length === 0
   ) {
     return null;
   }
   return Object.freeze({
+    paymentRequired,
     network: S6_PAYMENT_NETWORK,
     scheme: 'exact',
     asset: S6_USDC_ASSET,
@@ -1217,8 +1338,34 @@ function normalizeAndValidateQuote(value: unknown): S6Quote | null {
   });
 }
 
-function validatePaymentReply(value: S6PaymentReply): string | null {
-  if (!isRecord(value) || !Number.isSafeInteger(value.httpStatus)) return 'payment_reply_invalid';
+function preTradeResourceUrl(request: S6QuoteRequest): string {
+  const url = new URL('https://www.oracleinsight.xyz/api/v1/safety/pre-trade');
+  url.searchParams.set('asset', request.asset);
+  url.searchParams.set('chainId', String(request.requestChainId));
+  url.searchParams.set('action', request.action);
+  url.searchParams.set('tradeAmountUsd', String(request.tradeAmountUsd));
+  return url.toString();
+}
+
+function validatePaymentReply(
+  value: S6PaymentReply,
+  expectedPayerAddress: string,
+  expectedAmount: string
+): string | null {
+  if (
+    !isRecord(value) ||
+    !Number.isSafeInteger(value.httpStatus) ||
+    (value.settlementStatus !== 'confirmed' &&
+      value.settlementStatus !== 'not_settled' &&
+      value.settlementStatus !== 'unknown') ||
+    typeof value.paymentNetwork !== 'string' ||
+    typeof value.payer !== 'string' ||
+    typeof value.transaction !== 'string' ||
+    typeof value.amountAtomicUsdc !== 'string' ||
+    !Array.isArray(value.participantsAfter)
+  ) {
+    return 'payment_reply_invalid';
+  }
   if (value.httpStatus !== 200) {
     return value.httpStatus === 500 ? 'http_500' : 'payment_http_status';
   }
@@ -1226,14 +1373,24 @@ function validatePaymentReply(value: S6PaymentReply): string | null {
     return value.settlementStatus === 'unknown' ? 'settlement_unknown' : 'settlement_not_confirmed';
   }
   if (value.paymentNetwork !== S6_PAYMENT_NETWORK) return 'settlement_network_mismatch';
-  if (value.amountAtomicUsdc !== S6_ITEM_CAP_ATOMIC_USDC) return 'settlement_amount_mismatch';
+  if (value.amountAtomicUsdc !== expectedAmount) return 'settlement_amount_mismatch';
+  if (
+    typeof value.payer !== 'string' ||
+    value.payer.toLowerCase() !== expectedPayerAddress.toLowerCase()
+  ) {
+    return 'settlement_payer_mismatch';
+  }
   if (typeof value.transaction !== 'string' || !isTransactionHash(value.transaction)) {
     return 'settlement_receipt_invalid';
   }
   return null;
 }
 
-function validateBaseReceiptEvidence(value: unknown, transactionHash: string): boolean {
+function validateBaseReceiptEvidence(
+  value: unknown,
+  transactionHash: string,
+  expectedPayerAddress: string
+): boolean {
   if (
     !isRecord(value) ||
     value.chainId !== S6_BASE_CHAIN_ID ||
@@ -1246,6 +1403,7 @@ function validateBaseReceiptEvidence(value: unknown, transactionHash: string): b
   }
 
   const recipientTopic = '0x' + S6_PAY_TO.slice(2).toLowerCase().padStart(64, '0');
+  const payerTopic = '0x' + expectedPayerAddress.slice(2).toLowerCase().padStart(64, '0');
   const transfersToRecipient = value.logs.filter((rawLog) => {
     if (!isRecord(rawLog) || typeof rawLog.address !== 'string' || !Array.isArray(rawLog.topics)) {
       return false;
@@ -1256,6 +1414,8 @@ function validateBaseReceiptEvidence(value: unknown, transactionHash: string): b
       topics.length === 3 &&
       typeof topics[0] === 'string' &&
       topics[0].toLowerCase() === ERC20_TRANSFER_TOPIC &&
+      typeof topics[1] === 'string' &&
+      topics[1].toLowerCase() === payerTopic &&
       typeof topics[2] === 'string' &&
       topics[2].toLowerCase() === recipientTopic
     );
@@ -1273,25 +1433,27 @@ function validateBaseReceiptEvidence(value: unknown, transactionHash: string): b
   return BigInt(transfer.data) === BigInt(S6_ITEM_CAP_ATOMIC_USDC);
 }
 
-function assertBudgetAvailable(journal: S6Journal): void {
+function assertBudgetAvailable(journal: S6Journal, ledger: S6AttemptLedgerSnapshot): void {
   const attempted = journal.entries.reduce(
     (total, entry) => total + BigInt(entry.amountAtomicUsdc),
     0n
   );
   if (
-    journal.entries.length >= S6_PARTICIPANTS.length ||
-    attempted + BigInt(S6_ITEM_CAP_ATOMIC_USDC) > BigInt(S6_TOTAL_CAP_ATOMIC_USDC)
+    journal.entries.length >= S6_ASSETS.length ||
+    BigInt(journal.legacyReservedAtomicUsdc) !== BigInt(ledger.legacyReservedAtomicUsdc) ||
+    BigInt(journal.legacyReservedAtomicUsdc) + attempted + BigInt(S6_ITEM_CAP_ATOMIC_USDC) >
+      BigInt(S6_TOTAL_CAP_ATOMIC_USDC)
   ) {
     throw new S6RunnerError('budget_exhausted');
   }
 }
 
-function participantsMatch(value: unknown): boolean {
+function quorumParticipantsMatch(value: unknown, expected: readonly string[]): boolean {
   if (!Array.isArray(value) || !value.every((item) => typeof item === 'string')) return false;
-  return sameStrings(value, S6_PARTICIPANTS);
+  return sameStringSet(value, expected);
 }
 
-function sameStrings(left: unknown, right: readonly string[]): boolean {
+function sameStringSet(left: unknown, right: readonly string[]): boolean {
   if (!Array.isArray(left) || !left.every((item) => typeof item === 'string')) return false;
   if (left.length !== right.length || new Set(left).size !== left.length) return false;
   const actual = [...left].sort();
@@ -1299,10 +1461,42 @@ function sameStrings(left: unknown, right: readonly string[]): boolean {
   return actual.every((item, index) => item === expected[index]);
 }
 
+function sameExactStrings(left: unknown, right: readonly string[]): boolean {
+  return (
+    Array.isArray(left) &&
+    left.length === right.length &&
+    left.every((item, index) => item === right[index])
+  );
+}
+
+function sameAssetRequests(value: unknown): boolean {
+  if (!Array.isArray(value) || value.length !== S6_ASSET_REQUESTS.length) return false;
+  return value.every((request, index) => {
+    const expected = S6_ASSET_REQUESTS[index];
+    return (
+      isRecord(request) &&
+      expected !== undefined &&
+      request.asset === expected.asset &&
+      request.requestChainId === expected.requestChainId &&
+      request.action === expected.action &&
+      request.tradeAmountUsd === expected.tradeAmountUsd &&
+      sameExactStrings(request.expectedParticipants, expected.expectedParticipants)
+    );
+  });
+}
+
+function isValidAtomicUsdc(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^(0|[1-9][0-9]*)$/.test(value)) return false;
+  const amount = BigInt(value);
+  return (
+    amount <= BigInt(S6_TOTAL_CAP_ATOMIC_USDC) && amount % BigInt(S6_ITEM_CAP_ATOMIC_USDC) === 0n
+  );
+}
+
 function summarize(journal: S6Journal): S6RunSummary {
   const reservedAtomicUsdc = journal.entries.reduce(
     (total, entry) => total + BigInt(entry.amountAtomicUsdc),
-    0n
+    BigInt(journal.legacyReservedAtomicUsdc)
   );
   return {
     completed: true,
@@ -1343,6 +1537,10 @@ async function callWithTimeout<T>(
 
 function isTransactionHash(value: string): boolean {
   return /^0x[0-9a-fA-F]{64}$/.test(value);
+}
+
+function isEvmAddress(value: unknown): value is string {
+  return typeof value === 'string' && /^0x[0-9a-fA-F]{40}$/.test(value);
 }
 
 function isUuid(value: string): boolean {
