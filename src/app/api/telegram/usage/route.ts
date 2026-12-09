@@ -75,6 +75,8 @@ export async function POST(request: Request) {
         ? (row.meta as Record<string, unknown>)
         : null;
     const verdict = meta?.verdict;
+    const marketVenue = meta?.marketVenue;
+    const marketGroupId = meta?.marketGroupId;
     if (
       !createdAt ||
       !Number.isFinite(Date.parse(createdAt)) ||
@@ -88,6 +90,16 @@ export async function POST(request: Request) {
         assessedAt: createdAt,
         chargedCredits,
         ...(verdict === 'ALLOW' || verdict === 'CAUTION' || verdict === 'BLOCK' ? { verdict } : {}),
+        ...(meta?.assessmentKind === 'multi_outcome_market' &&
+        (marketVenue === 'polymarket' ||
+          marketVenue === 'kalshi' ||
+          marketVenue === 'hyperliquid_hip4')
+          ? {
+              assessmentKind: 'multi_outcome_market',
+              marketVenue,
+              ...(typeof marketGroupId === 'string' ? { marketGroupId } : {}),
+            }
+          : {}),
       },
     ];
   });
