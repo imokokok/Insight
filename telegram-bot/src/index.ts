@@ -48,6 +48,11 @@ import {
 import { collectMarketEvidence, readStoredMarketEvidence } from './source-evidence.js';
 import { privateBetaStartMessage } from './start-access.ts';
 import {
+  callerPolicyResultSummary,
+  callerPolicySummary,
+  verifyTelegramCallerPolicy,
+} from './telegram-pretrade-verification.ts';
+import {
   MAX_SCENARIO_REQUESTS_PER_DAY,
   MAX_SCENARIO_REQUESTS_PER_HOUR,
   SPONSORED_TRIAL_MONTHLY_CREDIT_CAP,
@@ -1461,6 +1466,7 @@ async function assessLinkedScenario(
   request: Record<string, unknown>,
   locale: 'en' | 'zh'
 ): Promise<{ text: string; evidence: Record<string, unknown> }> {
+  const { callerPolicy, accountReadRequested, ...serviceRequest } = request;
   const base = insightBase(env);
   const registryUrl = new URL(env.INSIGHT_KEY_REGISTRY_URL ?? '', base);
   if (
@@ -1472,7 +1478,11 @@ async function assessLinkedScenario(
     signedInsightJson(env, new URL('/api/telegram/scenario-assessment', base).toString(), {
       method: 'POST',
       headers: { 'content-type': 'application/json', accept: 'application/json' },
-      body: JSON.stringify({ telegramUserId: String(telegramUserId), updateId, request }),
+      body: JSON.stringify({
+        telegramUserId: String(telegramUserId),
+        updateId,
+        request: serviceRequest,
+      }),
     }),
     fetchJson(env, registryUrl.toString(), { headers: { accept: 'application/json' } }),
   ]);
@@ -1491,7 +1501,7 @@ async function assessLinkedScenario(
   )
     throw new Error('SCENARIO_RESPONSE_INVALID');
   const verified = await verifyInsightTelegramScenarioAssessment({
-    request,
+    request: serviceRequest,
     decision: response.data,
     keyRegistry: registry,
   });
@@ -1508,6 +1518,10 @@ async function assessLinkedScenario(
   const data = attestation.data as Record<string, unknown>;
   const committed = verified.assessmentHash;
   const riskVerdict = assessment.verdict;
+  const callerPolicyResult = callerPolicy
+    ? verifyTelegramCallerPolicy(callerPolicy, scenario, assessment)
+    : null;
+  const combinedVerdict = callerPolicyResult?.result.combinedVerdict ?? riskVerdict;
   const scenarioLabel =
     scenario === 'base_lending'
       ? locale === 'zh'
@@ -1594,9 +1608,9 @@ async function assessLinkedScenario(
   const sourceSummary = scenarioEvidenceSummary(evidenceContract, locale);
   const inputSummary = scenarioInputSummary(
     scenario,
-    request,
+    serviceRequest,
     locale,
-    request.accountReadRequested === true
+    accountReadRequested === true
   );
   const reasonLines = notes.length
     ? notes.map((note) => `• ${note}`)
@@ -1612,7 +1626,17 @@ async function assessLinkedScenario(
       ? `${market.sourceAsset} → ${market.destinationAsset}`
       : null;
   const summary = [
-    assessmentConclusion(riskVerdict, locale),
+    assessmentConclusion(combinedVerdict, locale),
+    ...(callerPolicyResult
+      ? [
+          `${locale === 'zh' ? 'Insight 原始判断' : 'Insight verdict'}: ${String(riskVerdict)} · ${locale === 'zh' ? '你的策略' : 'your policy'}: ${String(callerPolicyResult.result.policyVerdict)} · ${locale === 'zh' ? '合并判断' : 'combined'}: ${String(combinedVerdict)}`,
+          ...callerPolicyResultSummary(
+            callerPolicyResult.policy,
+            callerPolicyResult.result,
+            locale
+          ),
+        ]
+      : []),
     `${locale === 'zh' ? '主要原因' : 'Main reasons'}:\n${reasonLines.join('\n')}`,
     `${locale === 'zh' ? '本次检查' : 'This check'}: ${scenarioLabel}`,
     `${locale === 'zh' ? '输入摘要' : 'Input summary'}: ${inputSummary}`,
@@ -1715,7 +1739,23 @@ async function assessLinkedScenario(
       ? '这是只读风险评估，不是交易指令或结果保证；机器人不代签、不广播。'
       : 'This is a read-only risk assessment, not a trade instruction or guarantee. The bot does not sign or broadcast.',
   ].join('\n');
-  return { text: summary, evidence: decision };
+  return {
+    text: summary,
+    evidence: {
+      ...decision,
+      ...(callerPolicyResult
+        ? {
+            telegramCallerPolicy: {
+              schema: 'insight.telegram-caller-policy-result.v1',
+              policy: callerPolicyResult.policy,
+              result: callerPolicyResult.result,
+              signatureScope:
+                'The nested Insight assessment is signed. This user-owned policy and its bot calculation are separate unsigned report fields.',
+            },
+          }
+        : {}),
+    },
+  };
 }
 
 async function telegramUsage(
@@ -3920,10 +3960,15 @@ export default {
               locale,
               accountReadRequested
             );
+            const callerLimits = callerPolicySummary(
+              scenarioCommand.request.callerPolicy,
+              scenarioCommand.scenario,
+              locale
+            );
             reply =
               locale === 'zh'
-                ? `请核对你的参数：\n${inputSummary}\n\n确认进行 ${scenarioName} 只读评估？费用 ${cost} 积分；当前可用余额 ${account.balance! - account.frozen!}。仅在成功生成可信结果后扣费。点击确认后才读取最新数据；${accountReadRequested ? '确认后会在 Mini App 中再次请你输入公开地址，确认报价不保存地址；' : ''}${scenarioCommand.scenario === 'dex_swap' ? 'DEX 参数截止时间为确认后 10 分钟；这不是评估数据持续新鲜的承诺；' : accountReadRequested ? '本次确认 10 分钟后过期；' : '确认按钮 7 天后过期；'}机器人不会连接钱包、签名、创建授权或提交交易。`
-                : `Review your inputs:\n${inputSummary}\n\nConfirm the ${scenarioName} read-only assessment? Cost: ${cost} credits; available: ${account.balance! - account.frozen!}. Credits are charged only after a trusted result is produced. Current data is fetched after confirmation; ${accountReadRequested ? 'after confirming, the Mini App asks you to enter the public address again; it is not saved in the quote. ' : ''}${scenarioCommand.scenario === 'dex_swap' ? 'DEX parameter deadline is 10 minutes after confirmation; this does not promise that assessment data stay fresh. ' : accountReadRequested ? 'This confirmation expires in 10 minutes. ' : 'This button expires in 7 days. '}The bot will not connect to a wallet, sign, authorize, or submit transactions.`;
+                ? `请核对你的参数：\n${inputSummary}\n${callerLimits}\n\n确认进行 ${scenarioName} 只读评估？费用 ${cost} 积分；当前可用余额 ${account.balance! - account.frozen!}。仅在成功生成可信结果后扣费。点击确认后才读取最新数据；${accountReadRequested ? '确认后会在 Mini App 中再次请你输入公开地址，确认报价不保存地址；' : ''}${scenarioCommand.scenario === 'dex_swap' ? 'DEX 参数截止时间为确认后 10 分钟；这不是评估数据持续新鲜的承诺；' : accountReadRequested ? '本次确认 10 分钟后过期；' : '确认按钮 7 天后过期；'}机器人不会连接钱包、签名、创建授权或提交交易。`
+                : `Review your inputs:\n${inputSummary}\n${callerLimits}\n\nConfirm the ${scenarioName} read-only assessment? Cost: ${cost} credits; available: ${account.balance! - account.frozen!}. Credits are charged only after a trusted result is produced. Current data is fetched after confirmation; ${accountReadRequested ? 'after confirming, the Mini App asks you to enter the public address again; it is not saved in the quote. ' : ''}${scenarioCommand.scenario === 'dex_swap' ? 'DEX parameter deadline is 10 minutes after confirmation; this does not promise that assessment data stay fresh. ' : accountReadRequested ? 'This confirmation expires in 10 minutes. ' : 'This button expires in 7 days. '}The bot will not connect to a wallet, sign, authorize, or submit transactions.`;
             replyMarkup = {
               inline_keyboard: [
                 [
