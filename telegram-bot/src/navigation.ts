@@ -33,8 +33,8 @@ function backButton(
 
 export function homeText(locale: TelegramLocale): string {
   return locale === 'zh'
-    ? 'Insight Telegram 助手\n运行只读场景与预测市场评估；在账户菜单中管理 Insight 绑定、积分和近期用量。机器人不会连接钱包、签名或下单。'
-    : 'Insight Telegram assistant\nRun read-only scenario and prediction-market assessments. Manage your Insight account link, credits, and recent usage from Account. The bot never connects to a wallet, signs, or places orders.';
+    ? 'Insight 市场助手\n评估借贷、永续和 DEX 场景，也可查看 Polymarket 与 Kalshi 市场。在“账户与设置”中绑定 Insight 账户、查看积分和近期用量。\n所有评估均为只读；Bot 不连接钱包、不签署交易，也不下单。'
+    : 'Insight Market Assistant\nAssess lending, perpetuals, and DEX scenarios, or review Polymarket and Kalshi markets. Use Account & settings to link your Insight account, check credits, and view recent usage.\nAssessments are read-only. The bot never connects to a wallet, signs transactions, or places trades.';
 }
 
 export function homeKeyboard(locale: TelegramLocale): Record<string, unknown> {
@@ -53,8 +53,8 @@ export function homeKeyboard(locale: TelegramLocale): Record<string, unknown> {
 
 function insightText(locale: TelegramLocale): string {
   return locale === 'zh'
-    ? 'Insight 场景评估\n选择一个只读评估场景：'
-    : 'Insight scenario assessments\nChoose a read-only assessment:';
+    ? '场景评估\n选择要评估的场景：'
+    : 'Scenario assessments\nChoose a scenario to assess:';
 }
 
 function insightKeyboard(
@@ -73,7 +73,9 @@ function insightKeyboard(
 }
 
 function predictionText(locale: TelegramLocale): string {
-  return locale === 'zh' ? '预测市场\n选择一个平台：' : 'Prediction markets\nChoose a venue:';
+  return locale === 'zh'
+    ? '预测市场\n选择市场平台：'
+    : 'Prediction markets\nChoose a market venue:';
 }
 
 function predictionKeyboard(locale: TelegramLocale): Record<string, unknown> {
@@ -100,11 +102,11 @@ function predictionVenuePage(
   const text =
     venue === 'polymarket'
       ? locale === 'zh'
-        ? 'Polymarket\n发送开放的 event 或 market 链接，也可用 /check <链接|slug|ID>。先查看报价与费用，确认后才会重新获取评估数据。'
-        : 'Polymarket\nSend an open event or market link, or use /check <link|slug|ID>. Review the quote and cost; fresh assessment data is fetched only after you confirm.'
+        ? 'Polymarket\n发送 event 或 market 链接，也可使用 /check <链接|slug|ID>。选择开放市场和结果后，先核对报价与积分费用，再确认评估。'
+        : 'Polymarket\nSend an event or market link, or use /check <link|slug|ID>. Choose an open market and outcome, review the quote and credit cost, then confirm the assessment.'
       : locale === 'zh'
-        ? 'Kalshi\n发送市场链接或用 /kalshi <ticker>。选择 YES/NO，查看报价与费用，确认后才会运行评估。'
-        : 'Kalshi\nSend a market link or use /kalshi <ticker>. Choose YES/NO and review the quote and cost; assessment runs only after you confirm.';
+        ? 'Kalshi\n发送市场链接或使用 /kalshi <ticker>。选择 YES 或 NO，核对报价与积分费用，再确认评估。'
+        : 'Kalshi\nSend a market link or use /kalshi <ticker>. Choose YES or NO, review the quote and credit cost, then confirm the assessment.';
   return {
     text,
     replyMarkup: keyboard([[backButton(locale, 'prediction')], [backButton(locale)]]),
@@ -113,15 +115,15 @@ function predictionVenuePage(
 
 function accountText(locale: TelegramLocale): string {
   return locale === 'zh'
-    ? '账户与设置\n管理 Insight 账户绑定、积分、近期用量和 Bot 偏好。'
-    : 'Account & settings\nManage your Insight account link, credits, recent usage, and bot preferences.';
+    ? '账户与设置\n绑定或解除 Insight 账户，查看积分和近期用量，设置界面语言或查看隐私说明。'
+    : 'Account & settings\nLink or unlink your Insight account, check credits and recent usage, change the language, or read the privacy notice.';
 }
 
 function accountKeyboard(locale: TelegramLocale): Record<string, unknown> {
   return keyboard([
     [button(locale === 'zh' ? '绑定 Insight 账户' : 'Link Insight account', 'account:link')],
     [
-      button(locale === 'zh' ? '积分与账户' : 'Credits & account', 'account:status'),
+      button(locale === 'zh' ? '账户与积分' : 'Account & credits', 'account:status'),
       button(locale === 'zh' ? '近期用量' : 'Recent usage', 'account:usage'),
     ],
     [
@@ -176,22 +178,38 @@ export function commandMenu(
   return locale === 'zh'
     ? [
         { command: 'start', description: '打开 Insight 菜单' },
-        { command: 'menu', description: '打开主菜单' },
+        { command: 'menu', description: '显示主菜单' },
         { command: 'help', description: '查看使用说明' },
+        { command: 'lending', description: '评估借贷场景' },
+        { command: 'perp', description: '评估永续场景' },
+        { command: 'swap', description: '评估 DEX 兑换场景' },
+        { command: 'check', description: '评估 Polymarket 市场' },
+        { command: 'kalshi', description: '评估 Kalshi 市场' },
+        { command: 'evidence', description: '获取已审核的 BLS 市场来源证据' },
+        { command: 'account', description: '查看账户与积分' },
+        { command: 'link', description: '绑定 Insight 账户' },
+        { command: 'unlink', description: '解除 Insight 账户绑定' },
+        { command: 'usage', description: '查看近期已计费评估' },
         { command: 'language', description: '切换界面语言' },
-        { command: 'account', description: '查看积分与账户' },
-        { command: 'usage', description: '查看近期用量' },
-        { command: 'privacy', description: '查看隐私说明' },
-        { command: 'cancel', description: '取消待确认步骤' },
+        { command: 'privacy', description: '查看隐私与数据说明' },
+        { command: 'cancel', description: '取消待确认的评估' },
       ]
     : [
         { command: 'start', description: 'Open Insight menu' },
-        { command: 'menu', description: 'Open the main menu' },
-        { command: 'help', description: 'How to use this bot' },
-        { command: 'language', description: 'Change display language' },
-        { command: 'account', description: 'View credits and account' },
-        { command: 'usage', description: 'View recent usage' },
-        { command: 'privacy', description: 'Read the privacy notice' },
-        { command: 'cancel', description: 'Cancel pending steps' },
+        { command: 'menu', description: 'Show the main menu' },
+        { command: 'help', description: 'Read the Insight Bot usage guide' },
+        { command: 'lending', description: 'Assess a lending scenario' },
+        { command: 'perp', description: 'Assess a perpetuals scenario' },
+        { command: 'swap', description: 'Assess a DEX swap scenario' },
+        { command: 'check', description: 'Assess a Polymarket event or market' },
+        { command: 'kalshi', description: 'Assess a Kalshi market' },
+        { command: 'evidence', description: 'Request reviewed BLS market evidence' },
+        { command: 'account', description: 'View your account and credits' },
+        { command: 'link', description: 'Link your Insight account' },
+        { command: 'unlink', description: 'Unlink your Insight account' },
+        { command: 'usage', description: 'View recent billed assessments' },
+        { command: 'language', description: 'Change the display language' },
+        { command: 'privacy', description: 'Read the privacy and data notice' },
+        { command: 'cancel', description: 'Cancel a pending assessment' },
       ];
 }

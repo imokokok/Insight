@@ -692,8 +692,8 @@ function marketSideKeyboard(): Record<string, unknown> {
   return {
     inline_keyboard: [
       [
-        { text: 'Assess Up', callback_data: 'market:btc:up' },
-        { text: 'Assess Down', callback_data: 'market:btc:down' },
+        { text: 'Assess Up outcome', callback_data: 'market:btc:up' },
+        { text: 'Assess Down outcome', callback_data: 'market:btc:down' },
       ],
       [{ text: 'Cancel', callback_data: 'menu:cancel' }],
     ],
@@ -705,8 +705,8 @@ function localizedMarketSideKeyboard(locale: 'en' | 'zh'): Record<string, unknow
   return {
     inline_keyboard: [
       [
-        { text: '查看上涨风险', callback_data: 'market:btc:up' },
-        { text: '查看下跌风险', callback_data: 'market:btc:down' },
+        { text: '评估上涨结果', callback_data: 'market:btc:up' },
+        { text: '评估下跌结果', callback_data: 'market:btc:down' },
       ],
       [{ text: '取消', callback_data: 'menu:cancel' }],
     ],
@@ -885,7 +885,7 @@ function confirmationKeyboard(token: string, locale: 'en' | 'zh'): Record<string
     inline_keyboard: [
       [
         {
-          text: locale === 'zh' ? '确认并评估' : 'Confirm and assess',
+          text: locale === 'zh' ? '确认并评估' : 'Confirm assessment',
           callback_data: `confirm:${token}`,
         },
         { text: locale === 'zh' ? '取消' : 'Cancel', callback_data: 'menu:cancel' },
@@ -984,11 +984,11 @@ async function issueAssessmentQuote(
       : `Quote preview retrieved (UTC): ${retrievedAt}; reference midpoint ${price}, tick size ${reference.tickSize}. Review by (UTC): ${new Date(expiresAt * 1_000).toISOString()}. The quote and assessment data are fetched again after confirmation.`;
   const quoteText = linked
     ? locale === 'zh'
-      ? `评估报价\n市场 ID / slug：${safeField(slug, 200)}\n结果：${safeField(side, 100)}\n费用：${cost} Insight 积分\n当前可用余额：${available}\n${expiryCopy}\n\n确认后才会运行只读市场评估并扣费。确认时会复核市场报价、账户余额和费用。`
-      : `Assessment quote\nMarket ID / slug: ${safeField(slug, 200)}\nOutcome: ${safeField(side, 100)}\nPrice: ${cost} Insight credits\nAvailable balance: ${available}\n${expiryCopy}\n\nConfirm to run the read-only market assessment and charge credits. The bot rechecks the quote, balance, and fee first.`
+      ? `市场评估报价\n市场 ID / slug：${safeField(slug, 200)}\n结果：${safeField(side, 100)}\n积分费用：${cost}\n可用积分：${available}\n${expiryCopy}\n\n确认后运行只读评估并扣除积分。确认时会再次核对报价、余额和费用。`
+      : `Market assessment quote\nMarket ID / slug: ${safeField(slug, 200)}\nOutcome: ${safeField(side, 100)}\nCredit cost: ${cost}\nAvailable credits: ${available}\n${expiryCopy}\n\nConfirm to run the read-only assessment. The bot rechecks the quote, balance, and cost before charging credits.`
     : locale === 'zh'
-      ? `免费试用报价\n市场 ID / slug：${safeField(slug, 200)}\n结果：${safeField(side, 100)}\n用户费用：0 积分（由试点额度赞助）\n${expiryCopy}\n\n每个 Telegram 账户限一次，试点每月总额上限 ${SPONSORED_TRIAL_MONTHLY_CREDIT_CAP} 积分。确认后才会启动。`
-      : `Sponsored trial quote\nMarket ID / slug: ${safeField(slug, 200)}\nOutcome: ${safeField(side, 100)}\nYour cost: 0 credits (covered by the pilot)\n${expiryCopy}\n\nOne per Telegram account; the pilot has a global monthly ceiling of ${SPONSORED_TRIAL_MONTHLY_CREDIT_CAP} credits. Confirm to start.`;
+      ? `赞助试用报价\n市场 ID / slug：${safeField(slug, 200)}\n结果：${safeField(side, 100)}\n你的费用：0 积分（由试用额度承担）\n${expiryCopy}\n\n每个 Telegram 账户限用一次；月度试用总额度上限为 ${SPONSORED_TRIAL_MONTHLY_CREDIT_CAP} 积分。确认后开始评估。`
+      : `Sponsored trial quote\nMarket ID / slug: ${safeField(slug, 200)}\nOutcome: ${safeField(side, 100)}\nYour cost: 0 credits (covered by the trial budget)\n${expiryCopy}\n\nOne trial per Telegram account; the monthly trial budget is capped at ${SPONSORED_TRIAL_MONTHLY_CREDIT_CAP} credits. Confirm to start.`;
   return { text: quoteText, keyboard: confirmationKeyboard(token, locale) };
 }
 
@@ -1031,48 +1031,48 @@ async function issueKalshiQuote(
   const text = linked
     ? locale === 'zh'
       ? [
-          'Kalshi 评估报价',
+          'Kalshi 市场评估报价',
           safeField(reference.title, 220),
-          `Ticker：${reference.ticker} · 选项：${side.toUpperCase()} · 场所参考价：${quote}`,
-          `YES 买/卖：${yesBid} / ${yesAsk} · NO 买/卖：${noBid} / ${noAsk}`,
+          `代码：${reference.ticker} · 结果：${side.toUpperCase()} · 参考价：${quote}`,
+          `YES 买价/卖价：${yesBid} / ${yesAsk} · NO 买价/卖价：${noBid} / ${noAsk}`,
           `市场收盘时间（UTC）：${close}`,
-          `报价预览读取时间（UTC）：${retrievedAt}`,
-          `费用：${cost} Insight 积分 · 可用余额：${available}`,
-          `预览复核截止（UTC）：${reviewBy}`,
-          '确认后会重新读取报价和评估数据；若报价变化超过 1¢，需要再次确认。',
+          `报价更新时间（UTC）：${retrievedAt}`,
+          `积分费用：${cost} · 可用积分：${available}`,
+          `请在此时间前确认（UTC）：${reviewBy}`,
+          '确认后会重新读取报价和评估数据。若报价变动超过 1¢，需要重新确认。',
         ].join('\n')
       : [
-          'Kalshi assessment quote',
+          'Kalshi market assessment quote',
           safeField(reference.title, 220),
-          `Ticker: ${reference.ticker} · side: ${side.toUpperCase()} · venue reference: ${quote}`,
+          `Ticker: ${reference.ticker} · outcome: ${side.toUpperCase()} · reference price: ${quote}`,
           `YES bid/ask: ${yesBid} / ${yesAsk} · NO bid/ask: ${noBid} / ${noAsk}`,
           `Market close (UTC): ${close}`,
-          `Quote preview retrieved (UTC): ${retrievedAt}`,
-          `Cost: ${cost} Insight credits · available: ${available}`,
-          `Review by (UTC): ${reviewBy}`,
-          'The quote and assessment data are fetched again after confirmation. A move greater than 1¢ requires fresh confirmation.',
+          `Quote updated (UTC): ${retrievedAt}`,
+          `Credit cost: ${cost} · available credits: ${available}`,
+          `Confirm by (UTC): ${reviewBy}`,
+          'The quote and assessment data are fetched again after you confirm. A move greater than 1¢ requires a new confirmation.',
         ].join('\n')
     : locale === 'zh'
       ? [
-          'Kalshi 赞助试点评估报价',
+          'Kalshi 赞助试用报价',
           safeField(reference.title, 220),
-          `Ticker：${reference.ticker} · 选项：${side.toUpperCase()} · 场所参考价：${quote}`,
-          `YES 买/卖：${yesBid} / ${yesAsk} · NO 买/卖：${noBid} / ${noAsk}`,
+          `代码：${reference.ticker} · 结果：${side.toUpperCase()} · 参考价：${quote}`,
+          `YES 买价/卖价：${yesBid} / ${yesAsk} · NO 买价/卖价：${noBid} / ${noAsk}`,
           `市场收盘时间（UTC）：${close}`,
-          `报价预览读取时间（UTC）：${retrievedAt}`,
-          '个人费用：0（试点赞助）',
-          `预览复核截止（UTC）：${reviewBy}`,
+          `报价更新时间（UTC）：${retrievedAt}`,
+          '你的费用：0 积分（由试用额度承担）',
+          `请在此时间前确认（UTC）：${reviewBy}`,
           '每个 Telegram 账户仅一次；确认后会重新读取报价和评估数据。',
         ].join('\n')
       : [
-          'Kalshi sponsored pilot assessment quote',
+          'Kalshi sponsored trial quote',
           safeField(reference.title, 220),
-          `Ticker: ${reference.ticker} · side: ${side.toUpperCase()} · venue reference: ${quote}`,
+          `Ticker: ${reference.ticker} · outcome: ${side.toUpperCase()} · reference price: ${quote}`,
           `YES bid/ask: ${yesBid} / ${yesAsk} · NO bid/ask: ${noBid} / ${noAsk}`,
           `Market close (UTC): ${close}`,
-          `Quote preview retrieved (UTC): ${retrievedAt}`,
-          'Your cost: 0 (sponsored pilot)',
-          `Review by (UTC): ${reviewBy}`,
+          `Quote updated (UTC): ${retrievedAt}`,
+          'Your cost: 0 credits (covered by the trial budget)',
+          `Confirm by (UTC): ${reviewBy}`,
           'One per Telegram account; the quote and assessment data are fetched again after confirmation.',
         ].join('\n');
   return { text, keyboard: kalshiConfirmationKeyboard(token, locale) };
@@ -3261,7 +3261,9 @@ export default {
       await sendTelegramMessage(
         env,
         message.chat.id,
-        'Open a private chat with this bot to view your account and request assessments.'
+        locale === 'zh'
+          ? '请在与 Bot 的私聊中查看账户并发起评估。'
+          : 'Open a private chat with the bot to view your account and request assessments.'
       );
       return new Response('ok');
     }
@@ -3278,7 +3280,9 @@ export default {
       await sendTelegramMessage(
         env,
         message.chat.id,
-        'Account linking, credits, and scenario assessments are available in a private chat with the bot.'
+        locale === 'zh'
+          ? '账户绑定、积分和场景评估仅支持在 Bot 私聊中使用。'
+          : 'Account linking, credits, and scenario assessments are available only in a private chat.'
       );
       return new Response('ok');
     }
@@ -3292,7 +3296,9 @@ export default {
       await sendTelegramMessage(
         env,
         message.chat.id,
-        'Prediction-market assessments and evidence are available in a private chat with the bot.'
+        locale === 'zh'
+          ? '预测市场评估和来源证据仅支持在 Bot 私聊中使用。'
+          : 'Prediction-market assessments and source evidence are available only in a private chat.'
       );
       return new Response('ok');
     }
@@ -3399,7 +3405,10 @@ export default {
       product?: 'source_evidence';
     } | null = null;
     if (reservation === 'rate_limited') {
-      reply = `Request limit reached: up to ${MAX_SCENARIO_REQUESTS_PER_HOUR} scenario/source assessment requests per rolling hour and ${MAX_SCENARIO_REQUESTS_PER_DAY} per rolling day per chat.`;
+      reply =
+        locale === 'zh'
+          ? `已达到请求上限：每个聊天滚动 1 小时内最多 ${MAX_SCENARIO_REQUESTS_PER_HOUR} 次场景或来源证据评估请求，滚动 1 天内最多 ${MAX_SCENARIO_REQUESTS_PER_DAY} 次。请稍后再试。`
+          : `Request limit reached: each chat can make up to ${MAX_SCENARIO_REQUESTS_PER_HOUR} scenario or source-evidence requests in any rolling hour and ${MAX_SCENARIO_REQUESTS_PER_DAY} in any rolling day. Please try again later.`;
     } else if (command.command === 'scenario-run' && confirmedScenario) {
       try {
         const account = await telegramAccountStatus(env, message.chat.id);
@@ -4020,8 +4029,8 @@ export default {
       if (command.command === 'help') {
         reply =
           locale === 'zh'
-            ? '使用 /menu 选择 Insight 场景或预测市场。只读评估会先显示费用，并在你确认后运行。账户、用量和隐私设置都在主菜单中。Bot 不连接钱包、签名或下单。'
-            : 'Use /menu to choose an Insight scenario or prediction market. Read-only assessments show the cost and run only after you confirm. Account, usage, and privacy controls are in the main menu. The bot never connects to wallets, signs, or places trades.';
+            ? '使用 /menu 选择场景评估或预测市场。确认前会显示积分费用；只有你确认后才会运行评估。账户、绑定、用量和隐私选项都在“账户与设置”中。Bot 不连接钱包、不签署交易，也不下单。'
+            : 'Use /menu to choose a scenario assessment or prediction market. You will see the credit cost before confirming; the assessment runs only after you confirm. Find account, linking, usage, and privacy options under Account & settings. The bot never connects to a wallet, signs transactions, or places trades.';
         replyMarkup = homeKeyboard(locale);
       } else if (command.command === 'cancel') {
         await env.STATE.getByName(String(message.chat.id)).clearPendingAssessmentState(
@@ -4029,8 +4038,8 @@ export default {
         );
         reply =
           locale === 'zh'
-            ? '待确认的评估已取消。准备好后使用 /menu。'
-            : 'Pending assessments were cancelled. Use /menu whenever you are ready.';
+            ? '待确认的评估已取消。准备好后发送 /menu。'
+            : 'Pending assessments were cancelled. Send /menu when you are ready.';
         replyMarkup = homeKeyboard(locale);
       } else {
         reply = homeText(locale);
@@ -4039,13 +4048,13 @@ export default {
     } else if (command.command === 'privacy') {
       reply =
         locale === 'zh'
-          ? '隐私说明：https://www.oracleinsight.xyz/privacy\nBot 不连接钱包，也不收集私钥、助记词或交易所密钥。公开账户地址只有在你明确选择读取并确认后才会再次输入，用于本次公开读取，不写入报价或报告。待确认场景、语言偏好和短期去重状态存放在 Cloudflare Durable Object；Insight 账户绑定、额度与扣费记录继续由 Insight API 和账本管理。市场来源证据按 Bot 的有限留存期清理。/cancel 会清除待确认的场景报价；/unlink 会同时清除待确认报价。完整处理方和留存说明见隐私政策。'
-          : 'Privacy: https://www.oracleinsight.xyz/privacy\nThe bot never connects to a wallet or collects private keys, seed phrases, or exchange credentials. A public account address is requested again only after you opt into and confirm a read; it is used for that read and is not saved in a quote or report. Pending scenarios, language preference, and short-lived deduplication state live in Cloudflare Durable Objects. Insight APIs and its ledger continue to manage account links, credits, and charges. Market-source evidence follows the bot’s bounded retention policy. /cancel clears pending scenario quotes; /unlink also clears pending quotes. The privacy policy describes processors and retention.';
+          ? '隐私与数据说明\nBot 不连接钱包，也不收集私钥、助记词或交易所密钥。公开地址仅在你确认读取后用于本次查询，不会写入评估报价或报告。待确认的评估和来源证据按隐私政策所述期限清理。使用 /cancel 可取消待确认评估；使用 /unlink 可解除账户绑定。\n完整的数据使用、保留和删除说明：https://www.oracleinsight.xyz/privacy'
+          : 'Privacy and data use\nThe bot never connects to a wallet or collects private keys, seed phrases, or exchange credentials. A public address is used for a one-time read only after you confirm; it is not added to the assessment quote or report. Pending assessments and source evidence are cleared according to the retention periods in our privacy policy. Use /cancel to clear pending assessments or /unlink to disconnect your account.\nFull details on data use, retention, and deletion: https://www.oracleinsight.xyz/privacy';
     } else if (command.command === 'usage') {
       try {
         const usage = await telegramUsage(env, message.chat.id);
         reply = usage.length
-          ? `${locale === 'zh' ? '最近的评估：' : 'Recent assessments:'}\n${usage.map((item) => `${new Date(item.assessedAt).toISOString()} · ${item.verdict ?? (locale === 'zh' ? '未知' : 'unknown')} · ${item.chargedCredits} ${locale === 'zh' ? '积分' : 'credits'}`).join('\n')}`
+          ? `${locale === 'zh' ? '近期已计费评估（时间为 UTC）：' : 'Recent billed assessments (UTC):'}\n${usage.map((item) => `${new Date(item.assessedAt).toISOString()} · ${item.verdict ?? (locale === 'zh' ? '未知' : 'unknown')} · ${item.chargedCredits} ${locale === 'zh' ? '积分' : 'credits'}`).join('\n')}`
           : locale === 'zh'
             ? '暂无已计费的评估记录。'
             : 'No billed assessments yet.';
@@ -4062,13 +4071,13 @@ export default {
         const link = await telegramAccountLink(env, message.chat.id);
         reply =
           locale === 'zh'
-            ? `请登录 Insight 官方网站并确认账户绑定。链接仅可使用一次，15 分钟后过期：\n${link}\n\n绑定仅关联账户，不会授权或提交交易。`
-            : `Open this secure Insight page and confirm the link while signed in. It expires in 15 minutes and can be used once:\n${link}\n\nLinking only connects your accounts; it does not authorize or submit transactions.`;
+            ? `打开下方 Insight 官方链接，登录后确认绑定。链接仅可使用一次，并将在 15 分钟后过期：\n${link}\n\n绑定只关联 Insight 与 Telegram 账户，不会授权或提交交易。`
+            : `Open the official Insight link below, sign in, and confirm the connection. The link works once and expires in 15 minutes:\n${link}\n\nThis only links your Insight and Telegram accounts; it does not authorize or submit transactions.`;
       } catch {
         reply =
           locale === 'zh'
-            ? 'Insight 账户绑定暂时不可用。没有完成绑定，请稍后重试 /link。'
-            : 'Insight account linking is temporarily unavailable. No account was linked; please retry /link later.';
+            ? '暂时无法创建账户绑定链接，账户尚未绑定。请稍后重试 /link。'
+            : 'I couldn’t create an account link, so your account is not linked. Please try /link again later.';
       }
     } else if (command.command === 'account') {
       try {
@@ -4076,8 +4085,8 @@ export default {
         if (!account.linked) {
           reply =
             locale === 'zh'
-              ? '尚未绑定 Insight 账户。使用 /link 后登录 Insight 官方网站并确认一次性绑定。'
-              : 'No Insight account is linked yet. Use /link, sign in on the official Insight website, and confirm the one-time link.';
+              ? '此 Telegram 聊天尚未绑定 Insight 账户。发送 /link 或点击“绑定 Insight 账户”，登录 Insight 后确认绑定。'
+              : 'This Telegram chat is not linked to an Insight account. Send /link or tap Link Insight account, then sign in to Insight and confirm.';
         } else {
           const balance = account.balance ?? 0;
           const available = Math.max(0, balance - (account.frozen ?? 0));
@@ -4086,17 +4095,17 @@ export default {
           reply =
             typeof cost === 'number' && Number.isSafeInteger(cost) && cost > 0
               ? locale === 'zh'
-                ? `已绑定 Insight 账户。总积分：${balance}；冻结：${account.frozen ?? 0}；可用：${available}。Polymarket 和 Kalshi 市场评估每次 ${cost} 积分${typeof scenarioCost === 'number' ? `；借贷、永续和 DEX 场景每次 ${scenarioCost} 积分` : ''}。只有成功生成可信评估后才扣费。`
-                : `Insight account linked. Credits: ${balance}; frozen: ${account.frozen ?? 0}; available: ${available}. Polymarket and Kalshi market assessments cost ${cost} credits${typeof scenarioCost === 'number' ? `; other scene assessments cost ${scenarioCost}` : ''}. Credits are charged only after a trusted assessment is produced.`
+                ? `Insight 账户已绑定。积分：总额 ${balance}，冻结 ${account.frozen ?? 0}，可用 ${available}。市场评估每次 ${cost} 积分${typeof scenarioCost === 'number' ? `；借贷、永续和 DEX 场景评估每次 ${scenarioCost} 积分` : ''}。仅在生成并验证有效评估后扣费。`
+                : `Insight account linked. Credits: ${balance} total, ${account.frozen ?? 0} on hold, ${available} available. Market assessments cost ${cost} credits${typeof scenarioCost === 'number' ? `; lending, perpetuals, and DEX assessments cost ${scenarioCost} credits` : ''}. Credits are charged only for a verified assessment.`
               : locale === 'zh'
-                ? '已绑定 Insight 账户，但暂时无法确认当前价格；评估暂不可用。'
-                : 'Insight account linked, but current pricing is unavailable; assessments are temporarily disabled.';
+                ? 'Insight 账户已绑定，但暂时无法读取评估费用，因此当前无法发起评估。请稍后重试。'
+                : 'Insight account linked, but assessment pricing is unavailable right now. Please try again later.';
         }
       } catch {
         reply =
           locale === 'zh'
-            ? '暂时无法读取 Insight 账户。没有发起评估或更改账户，请稍后重试。'
-            : 'Could not read the linked Insight account right now. No assessment or account change was made; please retry.';
+            ? '暂时无法读取 Insight 账户。没有发起评估，也没有更改账户。请稍后重试。'
+            : 'I couldn’t load your Insight account. No assessment was started and no account changes were made. Please try again later.';
       }
       replyMarkup = localizedMenu(locale, env);
     } else if (command.command === 'unlink') {
@@ -4125,13 +4134,13 @@ export default {
         } else if (unlinked) {
           reply =
             locale === 'zh'
-              ? 'Telegram 与 Insight 账户已解绑，所有待处理的市场、场景和来源证据确认均已清除。已完成的用量/账单和已保存证据不会由解绑删除；请使用 /privacy 查看保留与删除说明。'
-              : 'Telegram is unlinked from Insight, and all pending market, scenario, and source-evidence confirmations were cleared. Unlinking does not delete completed usage/billing records or saved evidence; use /privacy for retention and deletion details.';
+              ? 'Telegram 已与 Insight 账户解绑，所有待处理的市场、场景和来源证据确认均已清除。解绑不会删除已完成的用量记录或已保存证据；请发送 /privacy 查看保留与删除说明。'
+              : 'Telegram is unlinked from Insight, and all pending market, scenario, and source-evidence confirmations were cleared. Completed usage records and saved evidence remain; send /privacy for retention and deletion details.';
         } else {
           reply =
             locale === 'zh'
-              ? '此 Telegram 聊天没有绑定 Insight 账户；所有待处理的评估确认已清除。'
-              : 'No Insight account was linked to this Telegram chat; all pending assessment confirmations were cleared.';
+              ? '此 Telegram 聊天原本没有绑定 Insight 账户；所有待处理的评估确认均已清除。'
+              : 'This Telegram chat was not linked to an Insight account. All pending assessment confirmations were cleared.';
         }
       } catch {
         reply =
@@ -4165,17 +4174,25 @@ export default {
             ? '用法：/evidence <Polymarket market ID>。仅支持已审核绑定的 BLS 宏观市场。'
             : 'Usage: /evidence <Polymarket market ID>. Only reviewed BLS macro-market bindings are supported.';
       } else if (command.command === 'evidence-record' && !validEvidenceRecord) {
-        reply = 'Usage: /evidence-record <record-id>';
+        reply =
+          locale === 'zh'
+            ? '用法：/evidence-record <record-id>（来源证据记录编号）'
+            : 'Usage: /evidence-record <record-id> (source-evidence record number)';
       } else if (command.command === 'evidence-record' && requestedEvidenceRecordId) {
         try {
           const recordId = Number(requestedEvidenceRecordId);
           const stored = await object.getSourceEvidence(recordId, Math.floor(Date.now() / 1000));
           if (!stored) {
             reply =
-              'That evidence record is unavailable in this chat or its 30-day retention period has ended.';
+              locale === 'zh'
+                ? '找不到此聊天中的来源证据记录，或该记录已超过 30 天保留期限。'
+                : 'This source-evidence record is unavailable in this chat or has passed its 30-day retention period.';
           } else {
             const payload = readStoredMarketEvidence(stored);
-            reply = `Original signed source evidence record ${recordId}. Collected ${stored.collectedAt}. The signature is archived as issued and may have expired; this is not a fresh assessment.`;
+            reply =
+              locale === 'zh'
+                ? `原始签名来源证据记录 ${recordId}。采集时间：${stored.collectedAt}。此处保存的是签发时的签名，可能已过期；这不是新的评估。`
+                : `Original signed source-evidence record ${recordId}. Collected ${stored.collectedAt}. The signature is archived as issued and may have expired; this is not a new assessment.`;
             evidenceDocument = { recordId, value: payload };
           }
         } catch (error) {
@@ -4183,7 +4200,10 @@ export default {
           console.error(
             JSON.stringify({ event: 'polymarket_evidence_record_read_failed', code: reason })
           );
-          reply = 'Could not read that stored evidence record safely.';
+          reply =
+            locale === 'zh'
+              ? '无法安全读取该来源证据记录。'
+              : 'Could not read that source-evidence record safely.';
         }
       } else if (command.command === 'evidence' && requestedMarketId) {
         try {
