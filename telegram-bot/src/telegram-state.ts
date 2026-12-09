@@ -311,7 +311,7 @@ export class TelegramBotState extends DurableObject<Env> {
         .exec<{
           expires_at: number;
         }>(
-          'SELECT MIN(expires_at) AS expires_at FROM (SELECT expires_at FROM source_evidence UNION ALL SELECT expires_at FROM scenario_quotes UNION ALL SELECT expires_at FROM multi_outcome_selections UNION ALL SELECT expires_at FROM prediction_market_search_context UNION ALL SELECT expires_at FROM prediction_market_event_selections UNION ALL SELECT expires_at FROM event_market_selections UNION ALL SELECT link_expires_at AS expires_at FROM action_handoffs WHERE token IS NOT NULL UNION ALL SELECT retention_expires_at AS expires_at FROM action_handoffs UNION ALL SELECT retention_expires_at AS expires_at FROM scenario_assessments)'
+          'SELECT MIN(expires_at) AS expires_at FROM (SELECT expires_at FROM source_evidence UNION ALL SELECT expires_at FROM scenario_quotes UNION ALL SELECT expires_at FROM assessment_quotes UNION ALL SELECT expires_at FROM multi_outcome_selections UNION ALL SELECT expires_at FROM prediction_market_search_context UNION ALL SELECT expires_at FROM prediction_market_event_selections UNION ALL SELECT expires_at FROM event_market_selections UNION ALL SELECT link_expires_at AS expires_at FROM action_handoffs WHERE token IS NOT NULL UNION ALL SELECT retention_expires_at AS expires_at FROM action_handoffs UNION ALL SELECT retention_expires_at AS expires_at FROM scenario_assessments)'
         )
         .toArray()[0]?.expires_at;
       if (typeof nextExpiry === 'number') await ctx.storage.setAlarm(nextExpiry * 1000);
@@ -684,6 +684,7 @@ export class TelegramBotState extends DurableObject<Env> {
     const now = Math.floor(Date.now() / 1000);
     this.ctx.storage.sql.exec('DELETE FROM source_evidence WHERE expires_at <= ?', now);
     this.ctx.storage.sql.exec('DELETE FROM scenario_quotes WHERE expires_at <= ?', now);
+    this.ctx.storage.sql.exec('DELETE FROM assessment_quotes WHERE expires_at <= ?', now);
     this.ctx.storage.sql.exec('DELETE FROM multi_outcome_selections WHERE expires_at <= ?', now);
     this.ctx.storage.sql.exec('DELETE FROM event_market_selections WHERE expires_at <= ?', now);
     this.ctx.storage.sql.exec(
@@ -717,7 +718,7 @@ export class TelegramBotState extends DurableObject<Env> {
       .exec<{
         expires_at: number;
       }>(
-        'SELECT MIN(expires_at) AS expires_at FROM (SELECT expires_at FROM source_evidence UNION ALL SELECT expires_at FROM scenario_quotes UNION ALL SELECT expires_at FROM multi_outcome_selections UNION ALL SELECT expires_at FROM prediction_market_search_context UNION ALL SELECT expires_at FROM prediction_market_event_selections UNION ALL SELECT expires_at FROM event_market_selections UNION ALL SELECT link_expires_at AS expires_at FROM action_handoffs WHERE token IS NOT NULL UNION ALL SELECT retention_expires_at AS expires_at FROM action_handoffs UNION ALL SELECT retention_expires_at AS expires_at FROM scenario_assessments)'
+        'SELECT MIN(expires_at) AS expires_at FROM (SELECT expires_at FROM source_evidence UNION ALL SELECT expires_at FROM scenario_quotes UNION ALL SELECT expires_at FROM assessment_quotes UNION ALL SELECT expires_at FROM multi_outcome_selections UNION ALL SELECT expires_at FROM prediction_market_search_context UNION ALL SELECT expires_at FROM prediction_market_event_selections UNION ALL SELECT expires_at FROM event_market_selections UNION ALL SELECT link_expires_at AS expires_at FROM action_handoffs WHERE token IS NOT NULL UNION ALL SELECT retention_expires_at AS expires_at FROM action_handoffs UNION ALL SELECT retention_expires_at AS expires_at FROM scenario_assessments)'
       )
       .toArray()[0]?.expires_at;
     if (typeof nextExpiry === 'number') await this.ctx.storage.setAlarm(nextExpiry * 1000);
@@ -818,7 +819,7 @@ export class TelegramBotState extends DurableObject<Env> {
     );
   }
 
-  createAssessmentQuote(
+  async createAssessmentQuote(
     token: string,
     telegramUserId: number,
     slug: string,
@@ -828,7 +829,7 @@ export class TelegramBotState extends DurableObject<Env> {
     tickSize: number,
     expiresAt: number,
     now: number
-  ): void {
+  ): Promise<void> {
     if (
       !/^[a-f0-9]{24}$/.test(token) ||
       !Number.isSafeInteger(telegramUserId) ||
@@ -865,6 +866,7 @@ export class TelegramBotState extends DurableObject<Env> {
       tickSize,
       expiresAt
     );
+    await this.scheduleExpiryAlarm();
   }
 
   consumeAssessmentQuote(

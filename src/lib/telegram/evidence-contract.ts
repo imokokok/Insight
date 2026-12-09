@@ -92,6 +92,7 @@ type Scenario =
   | 'polymarket_market'
   | 'polymarket_binary'
   | 'kalshi'
+  | 'hyperliquid_outcome'
   | 'multi_outcome_market';
 type JsonRecord = Record<string, unknown>;
 
@@ -253,6 +254,13 @@ function inputSources(
     return [
       { path: '/input/protocolId', kind: 'reviewed_configuration' },
       { path: '/input/marketTicker', kind: 'user_selected' },
+      { path: '/input/action', kind: 'user_declared' },
+    ];
+  }
+  if (scenario === 'hyperliquid_outcome') {
+    return [
+      { path: '/input/protocolId', kind: 'reviewed_configuration' },
+      { path: '/input/outcomeId', kind: 'user_selected' },
       { path: '/input/action', kind: 'user_declared' },
     ];
   }
@@ -475,6 +483,22 @@ function sourceObservations(
       return polymarketBinaryObservations(assessment, retrievedAt);
     case 'kalshi':
       return kalshiObservations(assessment, retrievedAt);
+    case 'hyperliquid_outcome': {
+      const quotes = isRecord(assessment.quotes) ? assessment.quotes : {};
+      const evaluatedAt = validDate(assessment.evaluatedAt) ?? retrievedAt;
+      const observed = validDate(quotes.observedAt);
+      return [
+        sourceRow('venue_market', 'hyperliquid-info-l2Book', evaluatedAt, {
+          status:
+            quotes.source === 'hyperliquid-info-l2Book' && observed ? 'observed' : 'unavailable',
+          observedAt: observed,
+          freshnessSeconds:
+            observed && Date.parse(evaluatedAt) >= Date.parse(observed)
+              ? (Date.parse(evaluatedAt) - Date.parse(observed)) / 1_000
+              : null,
+        }),
+      ];
+    }
     case 'base_lending':
       return lendingObservations(assessment, retrievedAt);
     case 'hyperliquid_perps':

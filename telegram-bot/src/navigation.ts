@@ -77,8 +77,8 @@ function insightKeyboard(
 
 function predictionText(locale: TelegramLocale): string {
   return locale === 'zh'
-    ? '预测市场评估\n先选择平台，然后发送市场或事件链接，也可以搜索互斥结果组。Bot 会根据平台数据识别评估对象；只有平台明确声明结果互斥时才提供整组评估。'
-    : 'Prediction market assessment\nChoose a venue, then send a market or event link, or search for an explicitly exclusive outcome group. The bot identifies the review path from venue data and offers group assessment only when exclusivity is declared by the platform.';
+    ? '预测市场评估\n选择 Polymarket、Kalshi 或 Hyperliquid HIP-4。可搜索市场；HIP-4 支持按关键词查找问题组和单个 outcome，也可用 /hip4 <outcomeId> 直接选择。只有平台明确定义的互斥组可整组评估；单个合约按平台实际 side 逐项评估。'
+    : 'Prediction market assessment\nChoose Polymarket, Kalshi, or Hyperliquid HIP-4 and search for markets. HIP-4 supports question groups and individual outcomes, or use /hip4 <outcomeId> directly. Only explicitly venue-defined exclusive groups can be assessed together; individual contracts use the actual sides defined by the venue.';
 }
 
 function predictionKeyboard(locale: TelegramLocale): Record<string, unknown> {
@@ -205,6 +205,7 @@ export function commandMenu(
         { command: 'swap', description: '评估 DEX 兑换场景' },
         { command: 'check', description: '评估 Polymarket 市场' },
         { command: 'market', description: '搜索或评估预测市场' },
+        { command: 'hip4', description: '评估 HIP-4 单个 outcome' },
         { command: 'kalshi', description: '评估 Kalshi 市场' },
         { command: 'multi', description: '兼容旧版多结果市场搜索' },
         { command: 'evidence', description: '获取已审核的 BLS 市场来源证据' },
@@ -227,6 +228,7 @@ export function commandMenu(
         { command: 'swap', description: 'Assess a DEX swap scenario' },
         { command: 'check', description: 'Assess a Polymarket event or market' },
         { command: 'market', description: 'Search or assess prediction markets' },
+        { command: 'hip4', description: 'Assess a HIP-4 outcome' },
         { command: 'kalshi', description: 'Assess a Kalshi market' },
         { command: 'multi', description: 'Legacy multi-outcome market search' },
         { command: 'evidence', description: 'Request reviewed BLS market evidence' },
