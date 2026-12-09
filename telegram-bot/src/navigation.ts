@@ -39,8 +39,8 @@ function backButton(
 
 export function homeText(locale: TelegramLocale): string {
   return locale === 'zh'
-    ? 'Insight 市场助手\n评估借贷、永续和 DEX 场景，也可查看 Polymarket 与 Kalshi 市场。在“账户与设置”中绑定 Insight 账户、查看积分和近期用量。\n所有评估均为只读；Bot 不连接钱包、不签署交易，也不下单。'
-    : 'Insight Market Assistant\nAssess lending, perpetuals, and DEX scenarios, or review Polymarket and Kalshi markets. Use Account & settings to link your Insight account, check credits, and view recent usage.\nAssessments are read-only. The bot never connects to a wallet, signs transactions, or places trades.';
+    ? 'Insight 市场助手\n评估借贷、永续和 DEX 场景，也可查看 Polymarket、Kalshi 和 HIP-4 多元市场。在“账户与设置”中绑定 Insight 账户、查看积分和近期用量。\n所有评估均为只读；Bot 不连接钱包、不签署交易，也不下单。'
+    : 'Insight Market Assistant\nAssess lending, perpetuals, and DEX scenarios, or review Polymarket, Kalshi, and HIP-4 multi-outcome markets. Use Account & settings to link your Insight account, check credits, and view recent usage.\nAssessments are read-only. The bot never connects to a wallet, signs transactions, or places trades.';
 }
 
 export function homeKeyboard(locale: TelegramLocale): Record<string, unknown> {
@@ -84,6 +84,12 @@ function predictionText(locale: TelegramLocale): string {
 function predictionKeyboard(locale: TelegramLocale): Record<string, unknown> {
   return keyboard([
     [button('Polymarket', 'venue:polymarket'), button('Kalshi', 'venue:kalshi')],
+    [
+      button(
+        locale === 'zh' ? '多元市场（含 HIP-4）' : 'Multi-outcome (incl. HIP-4)',
+        'venue:multi'
+      ),
+    ],
     [
       {
         text: locale === 'zh' ? '浏览市场' : 'Browse markets',
@@ -204,6 +210,7 @@ export function commandMenu(
         { command: 'swap', description: '评估 DEX 兑换场景' },
         { command: 'check', description: '评估 Polymarket 市场' },
         { command: 'kalshi', description: '评估 Kalshi 市场' },
+        { command: 'multi', description: '搜索多元市场并评估' },
         { command: 'evidence', description: '获取已审核的 BLS 市场来源证据' },
         { command: 'account', description: '查看账户与积分' },
         { command: 'link', description: '绑定 Insight 账户' },
@@ -224,6 +231,7 @@ export function commandMenu(
         { command: 'swap', description: 'Assess a DEX swap scenario' },
         { command: 'check', description: 'Assess a Polymarket event or market' },
         { command: 'kalshi', description: 'Assess a Kalshi market' },
+        { command: 'multi', description: 'Search and assess multi-outcome markets' },
         { command: 'evidence', description: 'Request reviewed BLS market evidence' },
         { command: 'account', description: 'View your account and credits' },
         { command: 'link', description: 'Link your Insight account' },

@@ -60,6 +60,7 @@ test('analysis menu groups DeFi scenarios and prediction venues under one Insigh
   assert.deepEqual(callbackDataRows(prediction.replyMarkup), [
     'venue:polymarket',
     'venue:kalshi',
+    'venue:multi',
     'product:insight',
   ]);
   const kalshi = navigationPage('venue:kalshi', 'en')!;
@@ -87,6 +88,7 @@ test('localized BotFather menus do not register action authorization commands', 
         'swap',
         'check',
         'kalshi',
+        'multi',
         'evidence',
         'account',
         'link',
