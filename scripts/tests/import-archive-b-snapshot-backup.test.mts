@@ -1,18 +1,22 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { gzipSync } from 'node:zlib';
 
 import {
-  ArchiveBackupValidationError,
+  ARCHIVE_B_TURSO_REQUEST_TIMEOUT_MS,
   DEFAULT_LIMITS,
+  createArchiveBStagingFetch,
+  assertImportCliMode,
   assertStagingImportGate,
-  idempotencyKeyFor,
+  runArchiveBackupCli,
   validateArchiveBBackup,
 } from '../import-archive-b-snapshot-backup.mts';
+
+import type { Client } from '@libsql/client/web';
 
 // Every payload in this suite is generated from tiny synthetic fixture values.
 type FixtureTestContext = { after(callback: () => void): void };
@@ -25,11 +29,12 @@ test('validates a synthetic JSONL gzip export and reports bounded dry-run batche
 
   assert.equal(report.mode, 'dry-run');
   assert.equal(report.databaseWrites, 'disabled');
+  assert.equal(report.compressedSha256, fixture.digest);
   assert.equal(report.rowCount, 3);
   assert.equal(report.firstArchiveId, 41);
   assert.equal(report.lastArchiveId, 43);
   assert.equal(report.concurrency, 1);
-  assert.equal(report.idempotencyKeyStrategy, 'archive-b:<archive_id>');
+  assert.equal(report.idempotencyKeyStrategy, 'artifact_sha256:chunk_index');
   assert.deepEqual(report.batches, [
     { batch: 1, rowCount: 2, firstArchiveId: 41, lastArchiveId: 42 },
     { batch: 2, rowCount: 1, firstArchiveId: 43, lastArchiveId: 43 },
@@ -158,23 +163,238 @@ test('accepts exact configured byte and row boundaries and rejects one-under lim
   );
 });
 
-test('is deterministic across reruns and keeps the same archive idempotency key', async (t) => {
+test('is deterministic across reruns and keeps the same package idempotency strategy', async (t) => {
   const fixture = await writeFixture(t, [syntheticRow(70), syntheticRow(71)]);
 
   const first = await validateArchiveBBackup(fixture.archive, fixture.manifest);
   const second = await validateArchiveBBackup(fixture.archive, fixture.manifest);
 
   assert.deepEqual(second, first);
-  assert.equal(idempotencyKeyFor(70), 'archive-b:70');
-  assert.equal(idempotencyKeyFor(first.firstArchiveId!), idempotencyKeyFor(second.firstArchiveId!));
-  assert.throws(() => idempotencyKeyFor(0), ArchiveBackupValidationError);
+  assert.equal(second.idempotencyKeyStrategy, 'artifact_sha256:chunk_index');
 });
 
-test('future import authorization requires explicit Staging and manual enablement', () => {
+test('import authorization requires explicit Staging and manual enablement', () => {
   assert.throws(() => assertStagingImportGate(undefined, true), /explicit Staging target/);
   assert.throws(() => assertStagingImportGate('production', true), /explicit Staging target/);
   assert.throws(() => assertStagingImportGate('staging', false), /manual enablement/);
   assert.doesNotThrow(() => assertStagingImportGate('staging', true));
+});
+
+test('CLI defaults to dry-run and rejects write flags without explicit apply', () => {
+  assert.equal(
+    assertImportCliMode({ apply: false, target: undefined, manuallyEnabled: false }),
+    'dry-run'
+  );
+  assert.throws(
+    () => assertImportCliMode({ apply: false, target: 'staging', manuallyEnabled: true }),
+    /require explicit --apply/
+  );
+});
+
+test('CLI rejects Production and requires Staging plus manual enablement', () => {
+  assert.throws(
+    () => assertImportCliMode({ apply: true, target: 'production', manuallyEnabled: true }),
+    /explicit Staging target/
+  );
+  assert.throws(
+    () => assertImportCliMode({ apply: true, target: 'staging', manuallyEnabled: false }),
+    /manual enablement/
+  );
+  assert.equal(
+    assertImportCliMode({ apply: true, target: 'staging', manuallyEnabled: true }),
+    'staging-import'
+  );
+});
+
+test('CLI default dry-run never constructs a client or reads Staging credentials', async (t) => {
+  const fixture = await writeFixture(t, [syntheticRow(111)]);
+  let clientConstructed = false;
+  let output = '';
+
+  await runArchiveBackupCli(['--archive', fixture.archive, '--manifest', fixture.manifest], {
+    env: {},
+    createStagingClient: () => {
+      clientConstructed = true;
+      throw new Error('dry-run must not create a Turso client');
+    },
+    writeStdout: (text) => (output += text),
+  });
+
+  assert.equal(clientConstructed, false);
+  assert.equal(JSON.parse(output).databaseWrites, 'disabled');
+});
+
+test('CLI Staging writer uses only the approved identity and explicit manual gate', async (t) => {
+  const fixture = await writeFixture(t, [syntheticRow(112)]);
+  const key = Buffer.alloc(32, 0x42);
+  const env = {
+    ARCHIVE_B_STAGING_TURSO_DATABASE_URL:
+      'libsql://insight-staging-imokokok.aws-ap-southeast-1.turso.io',
+    ARCHIVE_B_STAGING_TURSO_AUTH_TOKEN: 'synthetic-staging-token',
+    ARCHIVE_B_STAGING_ENCRYPTION_KEY_BASE64: key.toString('base64'),
+    ARCHIVE_B_STAGING_ENCRYPTION_KEY_ID: 'synthetic-key-v1',
+    TURSO_PRICE_DATABASE_URL: 'libsql://insight-production-acme.turso.io',
+    TURSO_PRICE_AUTH_TOKEN: 'synthetic-production-token',
+  };
+  let clientClosed = false;
+  let output = '';
+  let storeCalls = 0;
+  const client = { close: () => (clientClosed = true) } as unknown as Client;
+
+  await runArchiveBackupCli(
+    [
+      '--archive',
+      fixture.archive,
+      '--manifest',
+      fixture.manifest,
+      '--apply',
+      '--target',
+      'staging',
+      '--enable-staging-import',
+    ],
+    {
+      env,
+      createStagingClient: (config) => {
+        assert.equal(config.url, env.ARCHIVE_B_STAGING_TURSO_DATABASE_URL);
+        assert.equal(config.authToken, env.ARCHIVE_B_STAGING_TURSO_AUTH_TOKEN);
+        return client;
+      },
+      store: async (_client, descriptor, source, encryptionKey, authorization) => {
+        storeCalls++;
+        assert.equal(descriptor.sourceRunId, '12345');
+        assert.equal(descriptor.archiveRowCount, 1);
+        assert.deepEqual(encryptionKey, key);
+        assert.deepEqual(authorization, { target: 'staging', manuallyEnabled: true });
+        const parts: Buffer[] = [];
+        for await (const part of source) parts.push(Buffer.from(part));
+        assert.deepEqual(Buffer.concat(parts), await readFile(fixture.archive));
+        return {
+          artifactSha256: descriptor.artifactSha256,
+          status: 'complete',
+          compressedBytes: descriptor.compressedBytes,
+          chunkCount: 1,
+          manifestInserted: 1,
+          insertedChunks: 1,
+          existingChunksVerified: 0,
+          completionUpdated: 1,
+          concurrency: 1,
+          chunksPerTransaction: 4,
+        };
+      },
+      writeStdout: (text) => (output += text),
+    }
+  );
+
+  assert.equal(storeCalls, 1);
+  assert.equal(clientClosed, true);
+  const result = JSON.parse(output);
+  assert.equal(result.mode, 'staging-import');
+  assert.equal(result.databaseWrites, 'staging-only');
+  assert.equal('payload' in result, false);
+  assert.equal(output.includes('synthetic-staging-token'), false);
+  assert.equal(output.includes(key.toString('base64')), false);
+});
+
+test('Turso fetch aborts a stalled request at the per-request timeout', async () => {
+  const overall = new AbortController();
+  const requestTimeoutMs = 15;
+  const stalledFetch: typeof fetch = (_input, init) =>
+    new Promise((_resolve, reject) => {
+      const signal = init?.signal;
+      assert.ok(signal);
+      if (signal.aborted) {
+        reject(signal.reason);
+        return;
+      }
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
+  const boundedFetch = createArchiveBStagingFetch(overall.signal, requestTimeoutMs, stalledFetch);
+  // AbortSignal.timeout() may use an unref'd timer. Keep this test's event loop
+  // alive until the bounded request has exercised that timer.
+  const keepAlive = setTimeout(() => undefined, 2_000);
+
+  try {
+    await assert.rejects(
+      boundedFetch(new Request('https://synthetic-staging.invalid/rpc')),
+      (error: unknown) => error instanceof Error && error.name === 'TimeoutError'
+    );
+    assert.equal(ARCHIVE_B_TURSO_REQUEST_TIMEOUT_MS, 30_000);
+  } finally {
+    clearTimeout(keepAlive);
+  }
+});
+
+test('Turso fetch aborts in-flight and subsequent requests at the overall deadline', async () => {
+  const overall = new AbortController();
+  let requestsStarted = 0;
+  const stalledFetch: typeof fetch = (_input, init) =>
+    new Promise((_resolve, reject) => {
+      requestsStarted++;
+      const signal = init?.signal;
+      assert.ok(signal);
+      if (signal.aborted) {
+        reject(signal.reason);
+        return;
+      }
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
+  const boundedFetch = createArchiveBStagingFetch(overall.signal, 60_000, stalledFetch);
+  const request = boundedFetch(new Request('https://synthetic-staging.invalid/rpc'));
+  overall.abort(new DOMException('synthetic overall deadline', 'TimeoutError'));
+
+  await assert.rejects(request, /synthetic overall deadline/);
+  await assert.rejects(
+    boundedFetch(new Request('https://synthetic-staging.invalid/rpc')),
+    /synthetic overall deadline/
+  );
+  assert.equal(requestsStarted, 1);
+});
+
+test('CLI refuses unknown Staging endpoint and bad encryption key before client creation', async (t) => {
+  const fixture = await writeFixture(t, [syntheticRow(113)]);
+  const args = [
+    '--archive',
+    fixture.archive,
+    '--manifest',
+    fixture.manifest,
+    '--apply',
+    '--target',
+    'staging',
+    '--enable-staging-import',
+  ];
+  const completeEnv = {
+    ARCHIVE_B_STAGING_TURSO_DATABASE_URL: 'libsql://insight-staging-unknown.turso.io',
+    ARCHIVE_B_STAGING_TURSO_AUTH_TOKEN: 'synthetic-staging-token',
+    ARCHIVE_B_STAGING_ENCRYPTION_KEY_BASE64: Buffer.alloc(32).toString('base64'),
+    ARCHIVE_B_STAGING_ENCRYPTION_KEY_ID: 'synthetic-key-v1',
+  };
+  let clientConstructed = false;
+  const dependencies = {
+    createStagingClient: () => {
+      clientConstructed = true;
+      throw new Error('unapproved target must not construct a client');
+    },
+    writeStdout: () => undefined,
+  };
+  await assert.rejects(
+    runArchiveBackupCli(args, { ...dependencies, env: completeEnv }),
+    /not the approved insight-staging database/
+  );
+  assert.equal(clientConstructed, false);
+
+  await assert.rejects(
+    runArchiveBackupCli(args, {
+      ...dependencies,
+      env: {
+        ...completeEnv,
+        ARCHIVE_B_STAGING_TURSO_DATABASE_URL:
+          'libsql://insight-staging-imokokok.aws-ap-southeast-1.turso.io',
+        ARCHIVE_B_STAGING_ENCRYPTION_KEY_BASE64: 'not-a-key',
+      },
+    }),
+    /canonical base64 for 32 bytes/
+  );
+  assert.equal(clientConstructed, false);
 });
 
 function syntheticRow(archiveId: number, payload?: string) {
@@ -206,5 +426,5 @@ async function writeFixtureBytes(t: FixtureTestContext, archiveBytes: Buffer) {
   await writeFile(archive, archiveBytes);
   const digest = createHash('sha256').update(archiveBytes).digest('hex');
   await writeFile(manifest, `${digest} *${fileName}\n`);
-  return { archive, manifest };
+  return { archive, manifest, digest };
 }

@@ -76,6 +76,23 @@ const RawSeriesSchema = z
   })
   .passthrough();
 const RawSeriesResponseSchema = z.object({ series: RawSeriesSchema });
+const RawEventSchema = z
+  .object({
+    event_ticker: z.string().trim().min(1).max(256),
+    title: z.string().trim().min(1).max(2048),
+    sub_title: z.string().max(2048).nullable().optional(),
+    category: z.string().max(256).nullable().optional(),
+    mutually_exclusive: z.boolean().nullable().optional(),
+    settlement_sources: z.array(RawSettlementSourceSchema).max(100).nullable().optional(),
+    markets: z.array(RawMarketSchema).max(1000).optional(),
+  })
+  .passthrough();
+const RawEventResponseSchema = z
+  .object({ event: RawEventSchema, markets: z.array(RawMarketSchema).max(1000).optional() })
+  .passthrough();
+const RawEventsPageSchema = z
+  .object({ events: z.array(RawEventSchema).max(200), cursor: z.string().max(4096).optional() })
+  .passthrough();
 
 export type KalshiOrderbookLevel = { price: number; quantity: number };
 export type KalshiOrderbook = {
@@ -84,6 +101,15 @@ export type KalshiOrderbook = {
   depth: number | null;
 };
 export type KalshiSettlementSource = { name: string | null; url: string | null };
+export type KalshiEvent = {
+  eventTicker: string;
+  title: string;
+  subtitle: string | null;
+  category: string | null;
+  mutuallyExclusive: boolean | null;
+  settlementSources: KalshiSettlementSource[];
+  markets: KalshiMarket[];
+};
 
 export type KalshiMarket = {
   ticker: string;
@@ -237,6 +263,84 @@ export function normalizeKalshiMarket(raw: unknown): KalshiMarket {
     settlementSources: [],
     orderbook: null,
     metadataWarnings: [],
+  };
+}
+
+/** Fetch one event and its complete, explicitly declared mutually-exclusive market group. */
+export async function fetchKalshiEvent(
+  eventTicker: string,
+  options: PublicFetchOptions = {}
+): Promise<KalshiEvent | null> {
+  const normalizedTicker = normalizeTicker(eventTicker);
+  const body = await getPublicJson(
+    `/events/${encodeURIComponent(normalizedTicker)}?with_nested_markets=true`,
+    options,
+    true
+  );
+  if (body === null) return null;
+  const parsed = RawEventResponseSchema.parse(body);
+  if (parsed.event.event_ticker !== normalizedTicker) {
+    throw new Error('Kalshi event response ticker does not match the requested ticker');
+  }
+  const rawMarkets = parsed.event.markets ?? parsed.markets ?? [];
+  const markets = rawMarkets.map(normalizeKalshiMarket);
+  if (
+    markets.some((market) => market.eventTicker !== null && market.eventTicker !== normalizedTicker)
+  ) {
+    throw new Error('Kalshi event contains a market from a different event');
+  }
+  return {
+    eventTicker: parsed.event.event_ticker,
+    title: parsed.event.title,
+    subtitle: parsed.event.sub_title ?? null,
+    category: parsed.event.category ?? null,
+    mutuallyExclusive: parsed.event.mutually_exclusive ?? null,
+    settlementSources: normalizeSettlementSources(parsed.event.settlement_sources ?? []),
+    markets,
+  };
+}
+
+/** Search one bounded page of currently open events for reviewed exclusive groups. */
+export async function discoverKalshiMutuallyExclusiveEvents(input: {
+  query: string;
+  limit?: number;
+  cursor?: string;
+  options?: PublicFetchOptions;
+}): Promise<{
+  events: Array<Pick<KalshiEvent, 'eventTicker' | 'title' | 'subtitle' | 'category'>>;
+  nextCursor: string | null;
+  scanned: number;
+}> {
+  const query = input.query.trim().toLocaleLowerCase('en-US');
+  const limit = input.limit ?? 10;
+  if (!query || query.length > 120 || !Number.isInteger(limit) || limit < 1 || limit > 20) {
+    throw new TypeError('Kalshi event search is outside the supported bounds');
+  }
+  if (input.cursor !== undefined && (input.cursor.length < 1 || input.cursor.length > 4096)) {
+    throw new TypeError('Kalshi event cursor is outside the supported bounds');
+  }
+  const params = new URLSearchParams({ status: 'open', limit: '100' });
+  if (input.cursor) params.set('cursor', input.cursor);
+  const body = await getPublicJson(`/events?${params}`, input.options ?? {});
+  const page = RawEventsPageSchema.parse(body);
+  const matches = page.events
+    .filter((event) => {
+      if (event.mutually_exclusive !== true) return false;
+      return `${event.event_ticker} ${event.title} ${event.sub_title ?? ''} ${event.category ?? ''}`
+        .toLocaleLowerCase('en-US')
+        .includes(query);
+    })
+    .slice(0, limit)
+    .map((event) => ({
+      eventTicker: event.event_ticker,
+      title: event.title,
+      subtitle: event.sub_title ?? null,
+      category: event.category ?? null,
+    }));
+  return {
+    events: matches,
+    nextCursor: page.cursor?.trim() || null,
+    scanned: page.events.length,
   };
 }
 
