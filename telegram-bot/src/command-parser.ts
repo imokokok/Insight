@@ -3,6 +3,8 @@ export type BotCommand =
   | 'help'
   | 'menu'
   | 'usage'
+  | 'status'
+  | 'support'
   | 'privacy'
   | 'language'
   | 'cancel'
@@ -19,7 +21,7 @@ export type BotCommand =
   | 'scenario-run';
 
 const COMMAND_PATTERN =
-  /^\/(start|help|menu|usage|privacy|language|cancel|check|kalshi|evidence-record|evidence|link|unlink|account|lending|perp|swap)(?:@[a-z0-9_]+)?(?:\s+([\s\S]*))?$/i;
+  /^\/(start|help|menu|usage|status|support|privacy|language|cancel|check|kalshi|evidence-record|evidence|link|unlink|account|lending|perp|swap)(?:@[a-z0-9_]+)?(?:\s+([\s\S]*))?$/i;
 
 export function commandOf(text: string): { command: BotCommand; args: string } | null {
   const match = COMMAND_PATTERN.exec(text.trim());
@@ -30,6 +32,8 @@ export function commandOf(text: string): { command: BotCommand; args: string } |
     command !== 'help' &&
     command !== 'menu' &&
     command !== 'usage' &&
+    command !== 'status' &&
+    command !== 'support' &&
     command !== 'privacy' &&
     command !== 'language' &&
     command !== 'cancel' &&

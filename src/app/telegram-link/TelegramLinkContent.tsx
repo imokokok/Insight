@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 
 import Link from 'next/link';
 
+import { insightTelegramStartUrl } from '@/lib/telegram/botLink';
 import { useSession } from '@/stores/authStore';
 
 const COPY = {
@@ -21,6 +22,7 @@ const COPY = {
     confirmPrompt:
       'You’re signed in. Confirm that you want to link this Telegram chat to your Insight account.',
     confirmButton: 'Confirm account link',
+    returnToBot: 'Return to Insight Bot',
     linking: 'Linking…',
     scope:
       'This lets the bot check your Insight credits and usage. It does not connect a wallet or authorize transactions.',
@@ -39,6 +41,7 @@ const COPY = {
     expires: '此一次性链接将在 15 分钟后过期。绑定不会授权或提交交易。',
     confirmPrompt: '你已登录。请确认是否将此 Telegram 聊天绑定到你的 Insight 账户。',
     confirmButton: '确认绑定账户',
+    returnToBot: '返回 Insight Bot',
     linking: '正在绑定…',
     scope: '绑定后，Bot 可读取你的 Insight 积分和用量；不会连接钱包或获得交易授权。',
     expired:
@@ -55,6 +58,7 @@ export default function TelegramLinkContent({ challenge }: { challenge: string }
   const [linked, setLinked] = useState(false);
   const [error, setError] = useState('');
   const copy = COPY[locale];
+  const botLink = insightTelegramStartUrl('account_linked');
   const loginUrl = `/login?redirect=${encodeURIComponent(`/telegram-link?challenge=${challenge}`)}`;
 
   useEffect(() => {
@@ -107,8 +111,16 @@ export default function TelegramLinkContent({ challenge }: { challenge: string }
         </p>
         <h1 className="mb-4 text-3xl font-semibold text-slate-950">{copy.title}</h1>
         {linked ? (
-          <div role="status" className="rounded-xl bg-emerald-50 p-4 text-emerald-900">
-            {copy.linked}
+          <div role="status" className="space-y-4 rounded-xl bg-emerald-50 p-4 text-emerald-900">
+            <p>{copy.linked}</p>
+            <a
+              href={botLink}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex rounded-lg bg-slate-950 px-5 py-3 font-medium text-white transition-colors hover:bg-blue-700"
+            >
+              {copy.returnToBot}
+            </a>
           </div>
         ) : !challenge ? (
           <div role="alert" className="rounded-xl bg-amber-50 p-4 text-amber-900">

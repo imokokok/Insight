@@ -54,7 +54,7 @@ export async function POST(request: Request) {
 
   const { data: rows, error } = await client
     .from('credit_ledger')
-    .select('created_at, delta, meta')
+    .select('created_at, delta, meta, request_id')
     .eq('user_id', link.user_id)
     .eq('kind', 'usage')
     .in('reason', ASSESSMENT_REASONS)
@@ -87,6 +87,9 @@ export async function POST(request: Request) {
       {
         assessedAt: createdAt,
         chargedCredits,
+        ...(typeof row.request_id === 'string' && /^[A-Za-z0-9:_-]{1,100}$/.test(row.request_id)
+          ? { requestId: row.request_id }
+          : {}),
         ...(verdict === 'ALLOW' || verdict === 'CAUTION' || verdict === 'BLOCK' ? { verdict } : {}),
       },
     ];

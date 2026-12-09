@@ -15,6 +15,7 @@ import { useEffect, useState } from 'react';
 import { CheckCircle2, Coins, Loader2, Zap } from 'lucide-react';
 import { z } from 'zod';
 
+import { CreditLedgerHistory } from '@/components/settings/CreditLedgerHistory';
 import { Button } from '@/components/ui/Button';
 import {
   apiErrorMessage,
@@ -318,6 +319,8 @@ export function CreditWalletCard({ accessToken, onError }: CreditWalletCardProps
           </ul>
         </div>
       )}
+
+      <CreditLedgerHistory accessToken={accessToken} />
     </section>
   );
 }
