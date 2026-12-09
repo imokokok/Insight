@@ -208,7 +208,8 @@ export async function GET(request: NextRequest) {
     public_keys: [
       ...registry.keys,
       // Trail signer — dedicated key for insight-pulse-trail's 15-minute
-      // oracle-quality pulse commits. Role "trail-signer" so verifiers can
+      // commits. Snapshot freshness follows the separate 30-minute collector
+      // cadence. Role "trail-signer" so verifiers can
       // distinguish trail attestations from both production receipts and
       // synthetic sample demos purely by signer role + address. Trail
       // attestations are historical verification records, not production trust.
@@ -220,7 +221,7 @@ export async function GET(request: NextRequest) {
         validUntil: null,
         revoked: false,
         role: 'trail-signer' as const,
-        note: 'Oracle Pulse trail signer — signs 15-minute EIP-712 Pulse attestations for the insight-pulse-trail GitHub repo (oracle health snapshot, weekly OTS BTC anchoring). Trail attestations carry role "trail-signer" and must never be treated as production trust evidence.',
+        note: 'Oracle Pulse trail signer — signs EIP-712 Pulse attestations for oracle-health snapshots whose freshness follows the 30-minute collector cadence (weekly OpenTimestamps BTC anchoring). Trail commit timing is managed separately by the insight-pulse-trail GitHub repo. Role "trail-signer" is historical evidence and must never be treated as production trust evidence.',
       },
     ],
     revoked_keys: registry.revoked,
@@ -289,9 +290,10 @@ export async function GET(request: NextRequest) {
       /**
        * Oracle Pulse — the always-on cross-oracle health snapshot for the
        * insight-pulse-trail GitHub repo. A minimal 10-field EIP-712 envelope
-       * (smaller than Watch's 22 fields) designed for compact 15-minute trail
-       * commits + weekly OpenTimestamps BTC anchoring. Its signer is a
-       * dedicated trail-only sample key (see public_keys below).
+       * (smaller than Watch's 22 fields) designed for compact trail commits
+       * + weekly OpenTimestamps BTC anchoring. The trail's 15-minute commit
+       * schedule is separate from the 30-minute collector freshness cadence.
+       * Its signer is a dedicated trail-only sample key (see public_keys).
        */
       OraclePulse: {
         schemaVersion: PULSE_SCHEMA_VERSION,

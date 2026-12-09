@@ -42,10 +42,16 @@ export const COVERAGE_TARGETS = [
   { asset: 'HYPE', chainId: 999 },
 ] as const;
 
-export async function collectCoverageSlo(options: { signal?: AbortSignal } = {}) {
+export async function collectCoverageSlo(
+  options: { signal?: AbortSignal; scheduledFor?: string; cadenceSeconds?: 900 | 1800 } = {}
+) {
+  const cadenceSeconds = options.cadenceSeconds ?? 1800;
+  if (cadenceSeconds !== 900 && cadenceSeconds !== 1800) {
+    throw new Error('COVERAGE_SLOT_CADENCE_INVALID');
+  }
   // Egress retirement (2026-11): under TURSO_COVERAGE_SLO_MODE=turso the
   // enrollment/dedupe/persist calls land in the Turso ops data plane, so the
-  // 15-minute cadence no longer touches Supabase. Read-side summaries
+  // 30-minute cadence no longer touches Supabase. Read-side summaries
   // (coverage_slo_summary) remain on Supabase until the read cutover.
   const tursoMode = readTursoCoverageSloMode() === 'turso';
   const tursoDb = tursoMode ? getTursoOpsClient() : null;
@@ -88,7 +94,9 @@ export async function collectCoverageSlo(options: { signal?: AbortSignal } = {})
         .abortSignal(databaseSignal);
       if (enrollment.error) throw new Error('COVERAGE_SLO_ENROLLMENT_FAILED');
     }
-    const slot = Math.floor(Date.now() / 900000) * 900;
+    const scheduledMs = options.scheduledFor ? Date.parse(options.scheduledFor) : Date.now();
+    if (!Number.isFinite(scheduledMs)) throw new Error('COVERAGE_SCHEDULED_FOR_INVALID');
+    const slot = Math.floor(scheduledMs / (cadenceSeconds * 1000)) * cadenceSeconds;
     if (tursoDb) {
       if (await hasTursoCoverageSample(tursoDb, id, slot)) {
         results.push({ ...target, slot, status: 'ALREADY_RECORDED' });
@@ -124,7 +132,7 @@ export async function collectCoverageSlo(options: { signal?: AbortSignal } = {})
       /* Persist failure, including registry/provider/signer outages. */
     }
     // Never label a slow previous-slot observation as a new current-slot success.
-    if (Math.floor(Date.now() / 900000) * 900 !== slot)
+    if (Math.floor(Date.now() / (cadenceSeconds * 1000)) * cadenceSeconds !== slot)
       throw new Error('COVERAGE_SAMPLE_SLOT_ELAPSED');
     const signedReady =
       status === 'PASS' &&
@@ -171,19 +179,23 @@ interface SummaryRow extends CoverageSloCounts {
 }
 export async function getCoverageSlo(
   hours: 24 | 168 | 672 = 24,
-  options: { signal?: AbortSignal } = {}
+  options: { signal?: AbortSignal; cadenceSeconds?: 900 | 1800 } = {}
 ) {
+  const cadenceSeconds = options.cadenceSeconds ?? 1800;
+  if (cadenceSeconds !== 900 && cadenceSeconds !== 1800) {
+    throw new Error('COVERAGE_SLOT_CADENCE_INVALID');
+  }
   throwIfAborted(options.signal);
   if (readTursoCoverageSloMode() === 'turso') {
     // Egress-retired read path: the summary aggregation (JS port of the
     // coverage_slo_summary RPC) runs against the Turso ops data plane, so the
-    // 15-minute alert cadence never touches Supabase.
+    // 30-minute alert cadence never touches Supabase.
     const tursoDb = getTursoOpsClient();
     await ensureTursoOpsSchema(tursoDb);
-    const rows = await readTursoCoverageSummary(tursoDb, hours);
+    const rows = await readTursoCoverageSummary(tursoDb, hours, new Date(), cadenceSeconds);
     return {
       windowHours: hours,
-      cadenceSeconds: 900,
+      cadenceSeconds,
       measuredAt: new Date().toISOString(),
       limitation: 'Fixed-slot sampled readiness, not continuous uptime, trade safety or an SLA.',
       // Old policy targets and immutable samples remain available for audit, but
@@ -201,7 +213,7 @@ export async function getCoverageSlo(
   if (error || !Array.isArray(data)) throw new Error('COVERAGE_SLO_STORAGE_UNAVAILABLE');
   return {
     windowHours: hours,
-    cadenceSeconds: 900,
+    cadenceSeconds,
     measuredAt: new Date().toISOString(),
     limitation: 'Fixed-slot sampled readiness, not continuous uptime, trade safety or an SLA.',
     // Old policy targets and immutable samples remain available for audit, but
@@ -219,8 +231,12 @@ type CoverageSamples = Awaited<ReturnType<typeof collectCoverageSlo>>;
 export async function getCoverageAlertChanges(
   samples: CoverageSamples,
   summary: CoverageSummary,
-  options: { signal?: AbortSignal } = {}
+  options: { signal?: AbortSignal; cadenceSeconds?: 900 | 1800 } = {}
 ) {
+  const cadenceSeconds = options.cadenceSeconds ?? 1800;
+  if (cadenceSeconds !== 900 && cadenceSeconds !== 1800) {
+    throw new Error('COVERAGE_SLOT_CADENCE_INVALID');
+  }
   throwIfAborted(options.signal);
   const fresh = samples.filter((sample) => sample.status !== 'ALREADY_RECORDED');
   if (fresh.length === 0) return { newFailures: [], recoveries: [] };
@@ -230,14 +246,19 @@ export async function getCoverageAlertChanges(
   const ids = fresh.map((sample) => `${sample.asset}:${sample.chainId}:${COVERAGE_POLICY_ID}`);
   let data: { target_id: string; slot: number; status: string; signed_ready: number }[];
   if (readTursoCoverageSloMode() === 'turso') {
-    data = await readTursoCoverageAlertHistory(getTursoOpsClient(), ids, slot - 2700, slot);
+    data = await readTursoCoverageAlertHistory(
+      getTursoOpsClient(),
+      ids,
+      slot - 3 * cadenceSeconds,
+      slot
+    );
   } else {
     const db = createServiceRoleClient();
     const result = await db
       .from('coverage_slo_samples')
       .select('target_id,slot,status,signed_ready')
       .in('target_id', ids)
-      .gte('slot', slot - 2700)
+      .gte('slot', slot - 3 * cadenceSeconds)
       .lt('slot', slot)
       .abortSignal(databaseDeadline(options.signal));
     throwIfAborted(options.signal);
@@ -263,14 +284,19 @@ export async function getCoverageAlertChanges(
     const isBad = latest.status !== 'PASS' || !latest.signedReady;
     // A single bad sample remains visible in the SLO and logs. Two consecutive
     // bad samples open one incident. A one-slot good blip cannot close it.
-    if (isBad && wasBad(slot - 900) && !wasBad(slot - 1800) && !wasBad(slot - 2700))
+    if (
+      isBad &&
+      wasBad(slot - cadenceSeconds) &&
+      !wasBad(slot - 2 * cadenceSeconds) &&
+      !wasBad(slot - 3 * cadenceSeconds)
+    )
       newFailures.push({
         asset: sample.asset,
         chainId: sample.chainId,
         status: latest.status,
         reasons: latest.reasons,
       });
-    if (!isBad && !wasBad(slot - 900) && wasBad(slot - 1800))
+    if (!isBad && !wasBad(slot - cadenceSeconds) && wasBad(slot - 2 * cadenceSeconds))
       recoveries.push({ asset: sample.asset, chainId: sample.chainId });
   }
   return { newFailures, recoveries };

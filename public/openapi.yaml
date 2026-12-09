@@ -9,7 +9,7 @@ info:
     signed verdict a third party can re-verify offline. The first assessment
     domain is oracle risk: prices with source metadata, cross-oracle consensus,
     deviation, freshness, source independence, feed health, protocol liquidation
-    analysis, and unified Peg Risk. Price snapshots are collected every 15
+    analysis, and unified Peg Risk. Price snapshots are collected every 30
     minutes. Pre-trade assessments and signed assessment/
     execution-price evidence expose these capabilities to applications and
     agents. Insight does not authorize or submit transactions; PriorSeal is an
@@ -4627,7 +4627,7 @@ paths:
       operationId: getCoverageSlo
       tags: [Data]
       summary: Sampled data and signed-report readiness by asset, chain and policy
-      description: Complete 15-minute slots from enrollment onward. Missing and failed samples remain in the denominator. Current partial slots are excluded. Empty history is WARMING_UP, never 100 percent. Internal objective, not a continuous-uptime SLA or execution verdict. Uses coverage C2 metering.
+      description: Complete 30-minute slots from enrollment onward. Missing and failed samples remain in the denominator. Current partial slots are excluded. Empty history is WARMING_UP, never 100 percent. Internal objective, not a continuous-uptime SLA or execution verdict. Uses coverage C2 metering.
       security:
         - apiKey: []
       parameters:
@@ -4686,10 +4686,10 @@ paths:
     get:
       operationId: getPriceSnapshots
       tags: [Data]
-      summary: 15-minute price snapshots 🔒
+      summary: 30-minute price snapshots 🔒
       description: |
-        Fine-grained (15-minute) price snapshots for deep analysis, backtesting,
-        and anomaly research. 4x denser than the hourly snapshots, populated by
+        Fine-grained (30-minute) price snapshots for deep analysis, backtesting,
+        and anomaly research. 2x denser than the hourly snapshots, populated by
         the GitHub Actions snapshot-collect workflow. 6-month rolling archive.
 
         **Credit-metered** — any API key with sufficient credit balance.
@@ -4726,7 +4726,7 @@ paths:
             default: 0
       responses:
         '200':
-          description: 15-minute price snapshots
+          description: 30-minute price snapshots
           content:
             application/json:
               schema:
@@ -4839,7 +4839,7 @@ paths:
       operationId: getHealthReadiness
       tags: [System]
       summary: Dependency readiness
-      description: Checks database availability and freshness of the latest 15-minute price snapshot.
+      description: Checks database availability and freshness of the latest 30-minute price snapshot.
       security: []
       responses:
         '200':
@@ -8388,13 +8388,13 @@ components:
         meta:
           $ref: '#/components/schemas/ApiMeta'
 
-    # ── 15-min Price Snapshots ───────────────────────
+    # ── 30-min Price Snapshots ───────────────────────
     PriceSnapshot:
       type: object
       properties:
         snapshot_ts:
           type: string
-          description: Precise 15-minute grain timestamp.
+          description: Precise 30-minute grain timestamp.
         snapshot_hour:
           type: string
           description: snapshot_ts truncated to the hour (aligns with hourly snapshots).
@@ -8429,7 +8429,7 @@ components:
           properties:
             grain:
               type: string
-              example: '15min'
+              example: '30min'
             from:
               type: string
             to:

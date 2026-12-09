@@ -39,7 +39,8 @@ export interface KeyEntry {
    *    beside the signature (which strips away) but a property of which key
    *    made it (which cannot strip away without breaking the signature).
    *  - 'trail-signer'       — Oracle Pulse trail signers. Keys that sign the
-   *    15-minute EIP-712 Pulse attestations for community oracle health trails
+   *    EIP-712 Pulse attestations on the community trail schedule; snapshot
+   *    freshness follows the separate 30-minute collector cadence
    *    (see insight-pulse-trail). Trail attestations are historical
    *    verification records anchored weekly to Bitcoin via OpenTimestamps;
    *    they carry no production trust weight and cannot issue attestations

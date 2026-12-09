@@ -131,7 +131,7 @@ const MANIP_COST_POOL_SNAPSHOTS_DDL = [
 
 // Coverage-SLO domain (egress retirement v4). Mirrors Supabase
 // public.coverage_slo_targets (enrollment baseline) and
-// public.coverage_slo_samples (one row per (target_id, slot), slot = 15-min
+// public.coverage_slo_samples (one row per (target_id, slot), slot = 30-min
 // grid). reasons/proof are JSON payloads stored as TEXT.
 const COVERAGE_SLO_DDL = [
   `CREATE TABLE IF NOT EXISTS coverage_slo_targets (

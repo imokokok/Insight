@@ -89,7 +89,7 @@ function fineSnap(minutes: number, price: number | null, deviation = 0.5) {
 }
 
 function completeFineWindow(hours: number, price = 1860) {
-  return Array.from({ length: hours * 4 + 2 }, (_, i) => fineSnap((i - 1) * 15, price));
+  return Array.from({ length: hours * 2 + 2 }, (_, i) => fineSnap((i - 1) * 30, price));
 }
 
 const CHECK_AT = '2026-01-01T00:00:00Z';
@@ -239,7 +239,7 @@ describe('safetyOutcomeService — computeOutcome', () => {
         makeChain({
           data:
             table === 'price_snapshot_history'
-              ? [fineSnap(-15, 1860), fineSnap(15, 1860), fineSnap(30, 1860)]
+              ? [fineSnap(-30, 1860), fineSnap(0, 1860), fineSnap(30, 1860)]
               : table === 'hourly_snapshot_history'
                 ? [snap(-1, 1860), snap(1, 1860)]
                 : [],
@@ -250,7 +250,7 @@ describe('safetyOutcomeService — computeOutcome', () => {
     expect(await computeOutcome('ETH', CHECK_AT, 6)).toBeNull();
   });
 
-  it('does not label a benign window with a missing 15-minute slot as negative', async () => {
+  it('does not label a benign window with a missing 30-minute slot as negative', async () => {
     const fine = completeFineWindow(1).filter(
       (row) =>
         row.snapshot_ts !== new Date(new Date(CHECK_AT).getTime() + 30 * 60_000).toISOString()
@@ -313,7 +313,7 @@ describe('safetyOutcomeService — computeOutcome', () => {
 
   it('uses a between-hour incident for the 6h outcome', async () => {
     const fine = completeFineWindow(6);
-    fine[3] = fineSnap(30, 1860, 9);
+    fine[2] = fineSnap(30, 1860, 9);
     mockedCreateServiceRoleClient.mockReturnValue({
       from: (table: string) =>
         makeChain({
@@ -332,7 +332,7 @@ describe('safetyOutcomeService — computeOutcome', () => {
 
   it('reads a fine-snapshot incident on the second database page', async () => {
     const firstPage = Array.from({ length: 1_000 }, (_, index) => ({
-      ...fineSnap(15, 100),
+      ...fineSnap(0, 100),
       provider: `oracle-${index % 2}`,
     }));
     const secondPage = ['oracle-a', 'oracle-b'].map((provider) => ({
@@ -353,7 +353,7 @@ describe('safetyOutcomeService — computeOutcome', () => {
 
   it('does not label from a truncated snapshot read', async () => {
     const firstPage = Array.from({ length: 1_000 }, (_, index) => ({
-      ...fineSnap(15, 100),
+      ...fineSnap(0, 100),
       provider: `oracle-${index % 2}`,
     }));
     mockedCreateServiceRoleClient.mockReturnValue({
@@ -423,12 +423,12 @@ describe('safetyOutcomeService — computeOutcome', () => {
     expect(outcome!.methodVersion).toBe(OUTCOME_THRESHOLDS.methodVersion);
   });
 
-  it('uses the 15-minute spine for the 1h outcome', async () => {
+  it('uses the 30-minute spine for the 1h outcome', async () => {
     mockedCreateServiceRoleClient.mockReturnValue({
       from: (table: string) =>
         table === 'price_snapshot_history'
           ? makeChain({
-              data: [fineSnap(-15, 100), fineSnap(30, 100, 9), fineSnap(60, 100)],
+              data: [fineSnap(-30, 100), fineSnap(30, 100, 9), fineSnap(60, 100)],
               error: null,
             })
           : makeChain({ data: [], error: null }),
@@ -472,7 +472,7 @@ describe('safetyOutcomeService — backfillOutcomes', () => {
       from: (table: string) => {
         if (table === 'price_snapshot_history') {
           return makeChain({
-            data: [fineSnap(-15, 1860), fineSnap(30, 1960), fineSnap(60, 1960)],
+            data: [fineSnap(-30, 1860), fineSnap(30, 1960), fineSnap(60, 1960)],
             error: null,
           });
         }

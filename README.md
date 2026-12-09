@@ -45,7 +45,7 @@ Insight currently integrates 13 oracle providers and oracle data across 40+ netw
 
 Payment availability is a separate dimension. Do not infer payment support from oracle or Guard coverage. For a particular route, the live `PAYMENT-REQUIRED` response and its `accepts[]` options are authoritative; see the [x402 guide](https://www.oracleinsight.xyz/docs/x402) and [current pricing](https://www.oracleinsight.xyz/pricing).
 
-> Feed-health snapshots are collected every 15 minutes, reputation scores are recalculated hourly, and data is aggregated into daily reports. Insight is not a continuously updating oracle feed. Check the assessment's own timestamps, coverage, and validity before relying on it.
+> Feed-health snapshots are collected every 30 minutes, reputation scores are recalculated hourly, and data is aggregated into daily reports. Insight is not a continuously updating oracle feed. Check the assessment's own timestamps, coverage, and validity before relying on it.
 
 <details>
 <summary>Reviewed Guard coverage snapshot</summary>
