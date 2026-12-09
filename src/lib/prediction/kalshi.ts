@@ -300,20 +300,25 @@ export async function fetchKalshiEvent(
   };
 }
 
-/** Search one bounded page of currently open events for reviewed exclusive groups. */
-export async function discoverKalshiMutuallyExclusiveEvents(input: {
+/** Search one bounded page of currently open events and retain platform exclusivity metadata. */
+export async function discoverKalshiEvents(input: {
   query: string;
   limit?: number;
   cursor?: string;
+  exclusiveOnly?: boolean;
   options?: PublicFetchOptions;
 }): Promise<{
-  events: Array<Pick<KalshiEvent, 'eventTicker' | 'title' | 'subtitle' | 'category'>>;
+  events: Array<
+    Pick<KalshiEvent, 'eventTicker' | 'title' | 'subtitle' | 'category' | 'mutuallyExclusive'> & {
+      marketCount: number | null;
+    }
+  >;
   nextCursor: string | null;
   scanned: number;
 }> {
   const query = input.query.trim().toLocaleLowerCase('en-US');
   const limit = input.limit ?? 10;
-  if (!query || query.length > 120 || !Number.isInteger(limit) || limit < 1 || limit > 20) {
+  if (!query || query.length > 120 || !Number.isInteger(limit) || limit < 1 || limit > 12) {
     throw new TypeError('Kalshi event search is outside the supported bounds');
   }
   if (input.cursor !== undefined && (input.cursor.length < 1 || input.cursor.length > 4096)) {
@@ -325,22 +330,56 @@ export async function discoverKalshiMutuallyExclusiveEvents(input: {
   const page = RawEventsPageSchema.parse(body);
   const matches = page.events
     .filter((event) => {
-      if (event.mutually_exclusive !== true) return false;
+      if (input.exclusiveOnly !== false && event.mutually_exclusive !== true) return false;
       return `${event.event_ticker} ${event.title} ${event.sub_title ?? ''} ${event.category ?? ''}`
         .toLocaleLowerCase('en-US')
         .includes(query);
     })
-    .slice(0, limit)
-    .map((event) => ({
-      eventTicker: event.event_ticker,
-      title: event.title,
-      subtitle: event.sub_title ?? null,
-      category: event.category ?? null,
-    }));
+    .slice(0, limit);
+  // The list endpoint does not include nested markets by default. Resolve only the
+  // bounded search results so single contracts and related events are classified
+  // from the venue's actual event structure instead of guessing from event titles.
+  const events = await Promise.all(
+    matches.map(async (event) => {
+      const detail = await fetchKalshiEvent(event.event_ticker, input.options ?? {});
+      if (!detail) return null;
+      return {
+        eventTicker: detail.eventTicker,
+        title: detail.title,
+        subtitle: detail.subtitle,
+        category: detail.category,
+        mutuallyExclusive: detail.mutuallyExclusive,
+        marketCount: detail.markets.length,
+      };
+    })
+  );
   return {
-    events: matches,
+    events: events.filter((event): event is NonNullable<typeof event> => event !== null),
     nextCursor: page.cursor?.trim() || null,
     scanned: page.events.length,
+  };
+}
+
+/** Compatibility wrapper for the existing multi-outcome-only discovery API. */
+export async function discoverKalshiMutuallyExclusiveEvents(input: {
+  query: string;
+  limit?: number;
+  cursor?: string;
+  options?: PublicFetchOptions;
+}): Promise<{
+  events: Array<Pick<KalshiEvent, 'eventTicker' | 'title' | 'subtitle' | 'category'>>;
+  nextCursor: string | null;
+  scanned: number;
+}> {
+  const result = await discoverKalshiEvents({ ...input, exclusiveOnly: true });
+  return {
+    ...result,
+    events: result.events.map(({ eventTicker, title, subtitle, category }) => ({
+      eventTicker,
+      title,
+      subtitle,
+      category,
+    })),
   };
 }
 

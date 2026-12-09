@@ -52,6 +52,27 @@ export type MultiOutcomeDiscoveryPage = {
   nextCursor: string | null;
 };
 
+export type PredictionMarketRelationship =
+  | 'single_market'
+  | 'mutually_exclusive'
+  | 'related_markets'
+  | 'unknown';
+
+export type PredictionMarketDiscoveryEvent = MultiOutcomeDiscoveryGroup & {
+  relationship: PredictionMarketRelationship;
+  groupDefinition:
+    | 'neg_risk'
+    | 'kalshi_mutually_exclusive'
+    | 'hip4_question_including_fallback'
+    | null;
+};
+
+export type PredictionMarketDiscoveryPage = {
+  events: PredictionMarketDiscoveryEvent[];
+  hasMore: boolean;
+  nextCursor: string | null;
+};
+
 type Assessment = Record<string, unknown>;
 type Verification = {
   valid: boolean;
@@ -145,6 +166,107 @@ export function parseMultiOutcomeDiscoveryResponse(
   }
   return {
     groups,
+    hasMore: response.hasMore,
+    nextCursor: typeof cursor === 'string' ? cursor : null,
+  };
+}
+
+function parsePredictionMarketDiscoveryEvent(
+  value: unknown,
+  venue: MultiOutcomeAssessmentInput['venue'],
+  network: string
+): PredictionMarketDiscoveryEvent | null {
+  if (!isRecord(value) || value.venue !== venue || value.network !== network) return null;
+  const groupId = typeof value.groupId === 'string' ? value.groupId : '';
+  const validGroupId =
+    venue === 'polymarket'
+      ? /^[a-z0-9][a-z0-9_-]{1,199}$/i.test(groupId)
+      : venue === 'kalshi'
+        ? /^[A-Za-z0-9._:-]{1,256}$/.test(groupId)
+        : /^(0|[1-9][0-9]{0,11})$/.test(groupId);
+  const count = value.candidateCount;
+  const relationship = value.relationship;
+  const groupDefinition = value.groupDefinition;
+  if (
+    !validGroupId ||
+    typeof value.title !== 'string' ||
+    !value.title.trim() ||
+    value.title.length > 2_000 ||
+    !Number.isSafeInteger(count) ||
+    (count as number) < 1 ||
+    (count as number) > 100_000
+  )
+    return null;
+
+  const exclusiveDefinition =
+    venue === 'polymarket'
+      ? 'neg_risk'
+      : venue === 'kalshi'
+        ? 'kalshi_mutually_exclusive'
+        : 'hip4_question_including_fallback';
+  let validRelationship = false;
+  switch (relationship) {
+    case 'single_market':
+      validRelationship = count === 1 && groupDefinition === null;
+      break;
+    case 'related_markets':
+      validRelationship = (count as number) >= 2 && groupDefinition === null;
+      break;
+    case 'unknown':
+      validRelationship =
+        venue !== 'hyperliquid_hip4' && (count as number) >= 2 && groupDefinition === null;
+      break;
+    case 'mutually_exclusive':
+      validRelationship = (count as number) >= 2 && groupDefinition === exclusiveDefinition;
+      break;
+  }
+  if (!validRelationship || (venue === 'hyperliquid_hip4' && relationship !== 'mutually_exclusive'))
+    return null;
+  return {
+    venue,
+    groupId,
+    title: value.title,
+    candidateCount: count as number,
+    relationship: relationship as PredictionMarketRelationship,
+    groupDefinition: groupDefinition as PredictionMarketDiscoveryEvent['groupDefinition'],
+  };
+}
+
+/** Validate venue relationship metadata before it drives Telegram assessment buttons. */
+export function parsePredictionMarketDiscoveryResponse(
+  value: unknown,
+  expected: Pick<MultiOutcomeAssessmentInput, 'venue' | 'network'> & { query: string }
+): PredictionMarketDiscoveryPage | null {
+  const response =
+    isRecord(value) && value.success === true && isRecord(value.data) ? value.data : null;
+  if (
+    !response ||
+    response.venue !== expected.venue ||
+    response.query !== expected.query ||
+    !Array.isArray(response.events) ||
+    response.events.length > 12 ||
+    typeof response.hasMore !== 'boolean'
+  )
+    return null;
+  const network = expectedNetwork({
+    kind: 'multi_outcome',
+    venue: expected.venue,
+    groupId: '',
+    network: expected.network,
+  });
+  const events = response.events.map((event) =>
+    parsePredictionMarketDiscoveryEvent(event, expected.venue, network)
+  );
+  if (events.some((event) => event === null)) return null;
+  const cursor = response.nextCursor;
+  if (
+    (cursor !== undefined &&
+      (typeof cursor !== 'string' || cursor.length < 1 || cursor.length > 4_096)) ||
+    (response.hasMore && typeof cursor !== 'string')
+  )
+    return null;
+  return {
+    events: events as PredictionMarketDiscoveryEvent[],
     hasMore: response.hasMore,
     nextCursor: typeof cursor === 'string' ? cursor : null,
   };

@@ -31,6 +31,7 @@ export async function POST(request: Request) {
     limit: body.limit,
     ...(body.cursor !== undefined ? { cursor: body.cursor } : {}),
     ...(body.network !== undefined ? { network: body.network } : {}),
+    ...(body.includeRelated !== undefined ? { includeRelated: body.includeRelated } : {}),
   });
   if (!input.success) {
     return NextResponse.json(

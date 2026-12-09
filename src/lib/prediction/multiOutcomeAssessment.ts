@@ -8,6 +8,7 @@ import {
 } from './hyperliquidOutcomeGuard';
 import {
   DEFAULT_KALSHI_BASE_URL,
+  discoverKalshiEvents,
   discoverKalshiMutuallyExclusiveEvents,
   fetchKalshiEvent,
   type KalshiMarket,
@@ -64,6 +65,7 @@ export const MultiOutcomeDiscoveryInputSchema = z
     limit: z.coerce.number().int().min(1).max(12).default(8),
     cursor: z.string().min(1).max(4096).optional(),
     network: z.enum(['mainnet', 'testnet']).default('mainnet'),
+    includeRelated: z.boolean().default(false),
   })
   .superRefine((value, context) => {
     if (value.venue !== 'hyperliquid_hip4' && value.network !== 'mainnet') {
@@ -82,6 +84,25 @@ export const MultiOutcomeDiscoveryInputSchema = z
     }
   });
 export type MultiOutcomeDiscoveryInput = z.infer<typeof MultiOutcomeDiscoveryInputSchema>;
+
+export type PredictionMarketRelationship =
+  | 'single_market'
+  | 'mutually_exclusive'
+  | 'related_markets'
+  | 'unknown';
+
+export function classifyPredictionMarketRelationship(input: {
+  venue: 'polymarket' | 'kalshi' | 'hyperliquid_hip4';
+  marketCount: number | null;
+  explicitlyExclusive: boolean | null;
+}): PredictionMarketRelationship {
+  if (input.venue === 'hyperliquid_hip4') return 'mutually_exclusive';
+  if (input.marketCount === 1) return 'single_market';
+  if (input.explicitlyExclusive === true) return 'mutually_exclusive';
+  if (input.marketCount !== null && input.marketCount > 1 && input.explicitlyExclusive === false)
+    return 'related_markets';
+  return 'unknown';
+}
 
 const MAX_GROUP_CANDIDATES = 101;
 const MAX_HYPERLIQUID_OUTCOMES = 100_000;
@@ -919,17 +940,27 @@ export async function discoverMultiOutcomeMarketGroups(rawInput: MultiOutcomeDis
       limit: Math.min(input.limit, 12),
     });
     const events = result.events
-      .filter((event) => event.negativeRisk === true)
-      .slice(0, input.limit)
-      .map((event) => ({
-        venue: 'polymarket' as const,
-        network: 'polygon-mainnet',
-        groupId: event.slug,
-        title: event.title,
-        category: event.category,
-        candidateCount: event.markets.length,
-        groupDefinition: 'neg_risk',
-      }));
+      .filter((event) => event.active === true && event.closed === false)
+      .map((event) => {
+        const marketCount = event.markets.length;
+        const relationship = classifyPredictionMarketRelationship({
+          venue: 'polymarket',
+          marketCount,
+          explicitlyExclusive: event.negativeRisk,
+        });
+        return {
+          venue: 'polymarket' as const,
+          network: 'polygon-mainnet',
+          groupId: event.slug,
+          title: event.title,
+          category: event.category,
+          candidateCount: marketCount,
+          relationship,
+          groupDefinition: relationship === 'mutually_exclusive' ? 'neg_risk' : null,
+        };
+      })
+      .filter((event) => input.includeRelated || event.relationship === 'mutually_exclusive')
+      .slice(0, input.limit);
     return {
       venue: input.venue,
       query: input.query,
@@ -939,20 +970,45 @@ export async function discoverMultiOutcomeMarketGroups(rawInput: MultiOutcomeDis
     };
   }
   if (input.venue === 'kalshi') {
-    const result = await discoverKalshiMutuallyExclusiveEvents({
-      query: input.query,
-      limit: input.limit,
-      cursor: input.cursor,
+    const result = input.includeRelated
+      ? await discoverKalshiEvents({
+          query: input.query,
+          limit: input.limit,
+          cursor: input.cursor,
+          exclusiveOnly: false,
+        })
+      : await discoverKalshiMutuallyExclusiveEvents({
+          query: input.query,
+          limit: input.limit,
+          cursor: input.cursor,
+        });
+    const events = result.events.map((event) => {
+      const marketCount: number | null =
+        'marketCount' in event &&
+        (event.marketCount === null || typeof event.marketCount === 'number')
+          ? event.marketCount
+          : null;
+      const mutuallyExclusive: boolean | null =
+        'mutuallyExclusive' in event &&
+        (event.mutuallyExclusive === null || typeof event.mutuallyExclusive === 'boolean')
+          ? event.mutuallyExclusive
+          : true;
+      const relationship = classifyPredictionMarketRelationship({
+        venue: 'kalshi',
+        marketCount,
+        explicitlyExclusive: mutuallyExclusive,
+      });
+      return {
+        venue: 'kalshi' as const,
+        network: 'kalshi-mainnet',
+        groupId: event.eventTicker,
+        title: event.title,
+        category: event.category,
+        candidateCount: marketCount,
+        relationship,
+        groupDefinition: relationship === 'mutually_exclusive' ? 'kalshi_mutually_exclusive' : null,
+      };
     });
-    const events = result.events.map((event) => ({
-      venue: 'kalshi' as const,
-      network: 'kalshi-mainnet',
-      groupId: event.eventTicker,
-      title: event.title,
-      category: event.category,
-      candidateCount: null,
-      groupDefinition: 'kalshi_mutually_exclusive',
-    }));
     return {
       venue: input.venue,
       query: input.query,
@@ -1016,6 +1072,11 @@ export async function discoverMultiOutcomeMarketGroups(rawInput: MultiOutcomeDis
       title: question.name,
       category: null,
       candidateCount: question.namedOutcomes.length + 1,
+      relationship: classifyPredictionMarketRelationship({
+        venue: 'hyperliquid_hip4',
+        marketCount: question.namedOutcomes.length + 1,
+        explicitlyExclusive: true,
+      }),
       candidates: [
         ...labels.slice(0, -1),
         ...(question.fallbackOutcome && outcomeMap.has(question.fallbackOutcome)
