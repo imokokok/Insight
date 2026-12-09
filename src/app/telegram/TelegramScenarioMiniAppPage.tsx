@@ -1,4 +1,12 @@
 import { useEffect, useState } from 'react';
+
+import {
+  TELEGRAM_DEX_NETWORKS,
+  TELEGRAM_DEX_PROFILES,
+  TELEGRAM_DEX_PROFILE_IDS,
+  type TelegramDexNetwork,
+  type TelegramDexProfileId,
+} from '@/lib/telegram/scenario-profiles';
 import './base-lending-telegram.css';
 import './telegram-defi-mini-app.css';
 
@@ -72,24 +80,11 @@ declare global {
   }
 }
 
-const DEX_ROUTES = [
-  ['base-aerodrome-slipstream-weth-usdc-cl100', 'Aerodrome · WETH / USDC', 'base'],
-  ['base-aerodrome-slipstream-usdc-usdt-cl1', 'Aerodrome · USDC / USDT', 'base'],
-  ['base-weth-usdc', 'Uniswap · WETH / USDC', 'base'],
-  ['base-uniswap-v3-weth-usdc-500', 'Uniswap · WETH / USDC · 0.05% pool', 'base'],
-  ['base-pancakeswap-v3-usdc-usdt', 'PancakeSwap · USDC / USDT', 'base'],
-  ['bnb-pancakeswap-v3-usdt-usdc', 'PancakeSwap · USDT / USDC', 'bnb'],
-  ['bnb-pancakeswap-v3-usdt-wbnb', 'PancakeSwap · USDT / WBNB', 'bnb'],
-  ['hyperevm-hyperswap-v3-whype-usdc-500', 'HyperSwap · WHYPE / USDC · 0.05%', 'hyperevm'],
-  ['solana-jupiter-sol-usdc', 'Jupiter · SOL / USDC', 'solana'],
-] as const;
-const DEX_NETWORKS = [
-  ['base', 'Base'],
-  ['bnb', 'BNB Chain'],
-  ['hyperevm', 'HyperEVM'],
-  ['solana', 'Solana'],
-] as const;
-type DexNetwork = (typeof DEX_NETWORKS)[number][0];
+const DEX_ROUTES = TELEGRAM_DEX_PROFILE_IDS.map(
+  (id) => [id, TELEGRAM_DEX_PROFILES[id].label, TELEGRAM_DEX_PROFILES[id].network] as const
+);
+const DEX_NETWORKS = TELEGRAM_DEX_NETWORKS;
+type DexNetwork = TelegramDexNetwork;
 const PERP_VENUES = [
   {
     id: 'hyperliquid-perps-mainnet',
@@ -110,18 +105,6 @@ const PERP_VENUES = [
     assets: ['BTC', 'ETH'],
   },
 ] as const;
-const DEX_ASSETS: Record<(typeof DEX_ROUTES)[number][0], [string, string]> = {
-  'base-aerodrome-slipstream-weth-usdc-cl100': ['WETH', 'USDC'],
-  'base-aerodrome-slipstream-usdc-usdt-cl1': ['USDC', 'USDT'],
-  'base-weth-usdc': ['WETH', 'USDC'],
-  'base-uniswap-v3-weth-usdc-500': ['WETH', 'USDC'],
-  'base-pancakeswap-v3-usdc-usdt': ['USDC', 'USDT'],
-  'bnb-pancakeswap-v3-usdt-usdc': ['USDT', 'USDC'],
-  'bnb-pancakeswap-v3-usdt-wbnb': ['USDT', 'WBNB'],
-  'hyperevm-hyperswap-v3-whype-usdc-500': ['WHYPE', 'USDC'],
-  'solana-jupiter-sol-usdc': ['SOL', 'USDC'],
-};
-
 const copy = {
   en: {
     eyebrow: 'INSIGHT TELEGRAM',
@@ -195,10 +178,26 @@ const copy = {
     perpHint:
       'Position size and margin are checked against venue rules and oracle data. You may opt in to a public account read for Hyperliquid or Aster; other venues use your estimates. No order is placed.',
     swapHint:
-      'The assessment reviews the route, input amount, maximum slippage, and quote expiry. It does not connect to a wallet or create or submit a transaction.',
+      'Quote-only reads the reviewed pool and TWAP. Guarded mode is available on selected Base and BNB routes and checks the exact recipient-bound calls against two oracle legs.',
     solanaQuoteLimit:
-      'Jupiter provides a live aggregator quote, not a single-pool simulation. Quote access may be rate-limited.',
+      'Jupiter also checks route coverage, quote slippage, price impact, freshness, and two oracle legs. It does not build a wallet transaction.',
     slippage: 'Maximum slippage (bps)',
+    dexExecutionMode: 'Execution review',
+    quoteOnly: 'Quote only',
+    guardedMode: 'Guarded direct calls',
+    dexPolicyHeading: 'DEX limits you set',
+    maxImpact: 'Maximum price impact (bps)',
+    maxTwapDeviation: 'Maximum TWAP deviation (bps)',
+    maxReferenceDeviation: 'Maximum reference deviation (bps)',
+    maxQuoteAge: 'Maximum quote age (seconds)',
+    maxRouteSteps: 'Maximum Jupiter route steps',
+    recipient: 'Recipient address',
+    sourceDecisionPrice: 'Your source asset price (USD)',
+    destinationDecisionPrice: 'Your destination asset price (USD)',
+    guardedHint:
+      'The two prices are your declared inputs and are checked against independent oracle evidence. Returned calls stay unsigned and require your own wallet review and confirmation.',
+    guardInputInvalid:
+      'Enter a valid EVM recipient and positive source and destination asset prices to use Guarded mode.',
     disclaimer:
       'Read-only assessment for information only. Not a prediction, financial advice, or approval to trade.',
   },
@@ -267,10 +266,26 @@ const copy = {
     assetHint: '输入资产代码或选择常见示例。系统会根据所选协议检查该资产是否可用。',
     perpHint:
       '评估会结合平台规则和预言机数据检查仓位与保证金。Hyperliquid 和 Aster 可选读取公开账户；其他平台使用你填写的估值。不会提交订单。',
-    swapHint: '评估会检查兑换路线、输入数量、最大滑点和报价有效期；不会连接钱包、生成或提交交易。',
+    swapHint:
+      '只读报价模式读取经过审查的池和 TWAP。部分 Base、BNB 路线可选 Guard 模式，按收款地址绑定调用并核验两侧预言机。',
     solanaQuoteLimit:
-      '报价由 Jupiter 聚合器提供，不是对单一流动性池的模拟；报价访问可能受到频率限制。',
+      'Jupiter 还会检查路线覆盖、报价滑点、价格影响、时效和两侧预言机；不会构造钱包交易。',
     slippage: '最大滑点（bps）',
+    dexExecutionMode: '评估模式',
+    quoteOnly: '仅查看报价',
+    guardedMode: 'Guard 直接调用',
+    dexPolicyHeading: '你设定的 DEX 上限',
+    maxImpact: '最大价格影响（bps）',
+    maxTwapDeviation: '最大 TWAP 偏差（bps）',
+    maxReferenceDeviation: '最大参考价格偏差（bps）',
+    maxQuoteAge: '最大报价年龄（秒）',
+    maxRouteSteps: 'Jupiter 路线最大跳数',
+    recipient: '收款地址',
+    sourceDecisionPrice: '你填写的输入资产价格（美元）',
+    destinationDecisionPrice: '你填写的目标资产价格（美元）',
+    guardedHint:
+      '这两个价格由你填写，并会与独立预言机证据核验。返回的调用未签名；请自行在钱包中检查并确认。',
+    guardInputInvalid: '使用 Guard 模式时，请输入有效 EVM 收款地址以及正数的输入、目标资产价格。',
     disclaimer: '只读评估仅供参考，不构成预测、投资建议或交易许可。',
   },
 } as const;
@@ -285,6 +300,10 @@ function boundedNumber(value: string, minimum: number, maximum: number): number 
   if (!/^(?:0|[1-9]\d*)(?:\.\d{1,4})?$/.test(value)) return null;
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed >= minimum && parsed <= maximum ? parsed : null;
+}
+
+function tenMinuteSwapDeadlineUnixSeconds(): number {
+  return Math.floor(Date.now() / 1000) + 10 * 60;
 }
 
 // eslint-disable-next-line max-lines-per-function -- The Mini App is one controlled form whose scenario-specific fields share validation and submission state.
@@ -318,15 +337,25 @@ export function TelegramScenarioMiniAppPage() {
   const [maxEffectiveLeverage, setMaxEffectiveLeverage] = useState('5');
   const [maxOrderNotionalUsd, setMaxOrderNotionalUsd] = useState('10000');
   const [dexNetwork, setDexNetwork] = useState<DexNetwork>('base');
-  const [profileId, setProfileId] = useState<(typeof DEX_ROUTES)[number][0]>(DEX_ROUTES[0][0]);
+  const [profileId, setProfileId] = useState<TelegramDexProfileId>(DEX_ROUTES[0][0]);
   const [direction, setDirection] = useState<'token0-to-token1' | 'token1-to-token0'>(
     'token0-to-token1'
   );
   const [amountIn, setAmountIn] = useState('0.01');
   const [maxSlippageBps, setMaxSlippageBps] = useState('50');
+  const [dexExecutionMode, setDexExecutionMode] = useState<'quote_only' | 'guarded'>('quote_only');
+  const [dexRecipient, setDexRecipient] = useState('');
+  const [sourceDecisionPriceUsd, setSourceDecisionPriceUsd] = useState('');
+  const [destinationDecisionPriceUsd, setDestinationDecisionPriceUsd] = useState('');
+  const [maxPriceImpactBps, setMaxPriceImpactBps] = useState('100');
+  const [maxTwapDeviationBps, setMaxTwapDeviationBps] = useState('200');
+  const [maxReferenceDeviationBps, setMaxReferenceDeviationBps] = useState('150');
+  const [maxQuoteAgeSeconds, setMaxQuoteAgeSeconds] = useState('60');
+  const [maxRouteSteps, setMaxRouteSteps] = useState('3');
   const [notice, setNotice] = useState('');
   const t = copy[language];
-  const [token0, token1] = DEX_ASSETS[profileId];
+  const selectedDexProfile = TELEGRAM_DEX_PROFILES[profileId];
+  const { token0, token1 } = selectedDexProfile;
   const selectedProtocol =
     LENDING_PROTOCOLS.find((protocol) => protocol.id === protocolId) ?? LENDING_PROTOCOLS[0];
   const selectedPerpVenue = PERP_VENUES.find((venue) => venue.id === perpVenueId) ?? PERP_VENUES[0];
@@ -357,6 +386,78 @@ export function TelegramScenarioMiniAppPage() {
     window.Telegram?.WebApp?.expand?.();
   }, []);
 
+  function buildDexSwapPayload(): Record<string, unknown> | null {
+    const slippage = Number(maxSlippageBps);
+    if (
+      positive(amountIn) === null ||
+      !Number.isInteger(slippage) ||
+      slippage < (profileId === 'solana-jupiter-sol-usdc' ? 1 : 0) ||
+      slippage > 1000
+    ) {
+      setNotice(t.amountHint);
+      return null;
+    }
+    const impactLimit = boundedNumber(maxPriceImpactBps, 0, 1000);
+    const twapLimit = boundedNumber(maxTwapDeviationBps, 0, 1000);
+    const referenceLimit = boundedNumber(maxReferenceDeviationBps, 0, 1000);
+    const quoteAgeLimit = Number(maxQuoteAgeSeconds);
+    const routeStepsLimit = Number(maxRouteSteps);
+    if (
+      impactLimit === null ||
+      twapLimit === null ||
+      referenceLimit === null ||
+      !Number.isInteger(quoteAgeLimit) ||
+      quoteAgeLimit < 1 ||
+      quoteAgeLimit > 60 ||
+      !Number.isInteger(routeStepsLimit) ||
+      routeStepsLimit < 1 ||
+      routeStepsLimit > 16
+    ) {
+      setNotice(t.policyInvalid);
+      return null;
+    }
+    const recipient = dexRecipient.trim();
+    const sourcePrice = positive(sourceDecisionPriceUsd);
+    const destinationPrice = positive(destinationDecisionPriceUsd);
+    if (
+      dexExecutionMode === 'guarded' &&
+      (!selectedDexProfile.guardProfileId ||
+        !/^0x[a-fA-F0-9]{40}$/.test(recipient) ||
+        sourcePrice === null ||
+        destinationPrice === null)
+    ) {
+      setNotice(t.guardInputInvalid);
+      return null;
+    }
+    return {
+      scenario: 'dex_swap',
+      input: {
+        profileId,
+        direction,
+        amountIn,
+        maxSlippageBps: slippage,
+        deadlineUnixSeconds: tenMinuteSwapDeadlineUnixSeconds(),
+        executionMode: dexExecutionMode,
+        ...(dexExecutionMode === 'guarded'
+          ? {
+              recipient,
+              sourceDecisionPriceUsd: sourcePrice,
+              destinationDecisionPriceUsd: destinationPrice,
+            }
+          : {}),
+      },
+      callerPolicy: {
+        scenario: 'dex_swap',
+        owner: 'user',
+        maxPriceImpactBps: impactLimit,
+        maxTwapDeviationBps: twapLimit,
+        maxReferenceDeviationBps: referenceLimit,
+        maxQuoteAgeSeconds: quoteAgeLimit,
+        maxRouteSteps: routeStepsLimit,
+      },
+    };
+  }
+
   function submit() {
     if (!miniApp?.sendData) {
       setNotice(t.notInTelegram);
@@ -378,7 +479,11 @@ export function TelegramScenarioMiniAppPage() {
       return;
     }
     let payload: Record<string, unknown>;
-    if (scenario === 'base_lending') {
+    if (scenario === 'dex_swap') {
+      const dexPayload = buildDexSwapPayload();
+      if (!dexPayload) return;
+      payload = dexPayload;
+    } else if (scenario === 'base_lending') {
       const collateral = positive(collateralValueUsd);
       const debt = debtValueUsd === '0' ? 0 : positive(debtValueUsd);
       if (collateral === null || debt === null) {
@@ -437,7 +542,7 @@ export function TelegramScenarioMiniAppPage() {
           maxProjectedLtvPct: ltvPolicy,
         },
       };
-    } else if (scenario === 'hyperliquid_perps') {
+    } else {
       const size = positive(sizeUsd);
       const margin = positive(marginValueUsd);
       if (size === null || margin === null) {
@@ -465,27 +570,6 @@ export function TelegramScenarioMiniAppPage() {
           owner: 'user',
           maxEffectiveLeverage: leveragePolicy,
           maxOrderNotionalUsd: notionalPolicy,
-        },
-      };
-    } else {
-      const slippage = Number(maxSlippageBps);
-      if (
-        positive(amountIn) === null ||
-        !Number.isInteger(slippage) ||
-        slippage < (profileId === 'solana-jupiter-sol-usdc' ? 1 : 0) ||
-        slippage > 1000
-      ) {
-        setNotice(t.amountHint);
-        return;
-      }
-      payload = {
-        scenario,
-        input: {
-          profileId,
-          direction,
-          amountIn,
-          maxSlippageBps: slippage,
-          deadlineUnixSeconds: Math.floor(Date.now() / 1000) + 10 * 60,
         },
       };
     }
@@ -901,6 +985,10 @@ export function TelegramScenarioMiniAppPage() {
                           setDirection('token0-to-token1');
                           setAmountIn('');
                           setMaxSlippageBps('50');
+                          setDexExecutionMode('quote_only');
+                          setDexRecipient('');
+                          setSourceDecisionPriceUsd('');
+                          setDestinationDecisionPriceUsd('');
                           setNotice('');
                         }}
                       >
@@ -916,10 +1004,14 @@ export function TelegramScenarioMiniAppPage() {
                       <select
                         value={profileId}
                         onChange={(event) => {
-                          setProfileId(event.target.value as (typeof DEX_ROUTES)[number][0]);
+                          setProfileId(event.target.value as TelegramDexProfileId);
                           setDirection('token0-to-token1');
                           setAmountIn('');
                           setMaxSlippageBps('50');
+                          setDexExecutionMode('quote_only');
+                          setDexRecipient('');
+                          setSourceDecisionPriceUsd('');
+                          setDestinationDecisionPriceUsd('');
                           setNotice('');
                         }}
                       >
@@ -966,6 +1058,109 @@ export function TelegramScenarioMiniAppPage() {
                         onChange={(event) => setMaxSlippageBps(event.target.value)}
                       />
                     </label>
+                    <label>
+                      {t.dexExecutionMode}
+                      <select
+                        value={dexExecutionMode}
+                        onChange={(event) =>
+                          setDexExecutionMode(event.target.value as 'quote_only' | 'guarded')
+                        }
+                      >
+                        <option value="quote_only">{t.quoteOnly}</option>
+                        {selectedDexProfile.guardProfileId && (
+                          <option value="guarded">{t.guardedMode}</option>
+                        )}
+                      </select>
+                    </label>
+                    <label>
+                      {t.maxImpact}
+                      <input
+                        inputMode="decimal"
+                        min="0"
+                        max="1000"
+                        value={maxPriceImpactBps}
+                        onChange={(event) => setMaxPriceImpactBps(event.target.value)}
+                      />
+                    </label>
+                    <label>
+                      {t.maxQuoteAge}
+                      <input
+                        inputMode="numeric"
+                        min="1"
+                        max="60"
+                        value={maxQuoteAgeSeconds}
+                        onChange={(event) => setMaxQuoteAgeSeconds(event.target.value)}
+                      />
+                    </label>
+                    {profileId !== 'solana-jupiter-sol-usdc' && (
+                      <>
+                        <label>
+                          {t.maxTwapDeviation}
+                          <input
+                            inputMode="decimal"
+                            min="0"
+                            max="1000"
+                            value={maxTwapDeviationBps}
+                            onChange={(event) => setMaxTwapDeviationBps(event.target.value)}
+                          />
+                        </label>
+                        <label>
+                          {t.maxReferenceDeviation}
+                          <input
+                            inputMode="numeric"
+                            min="0"
+                            max="1000"
+                            value={maxReferenceDeviationBps}
+                            onChange={(event) => setMaxReferenceDeviationBps(event.target.value)}
+                          />
+                        </label>
+                      </>
+                    )}
+                    {profileId === 'solana-jupiter-sol-usdc' && (
+                      <label>
+                        {t.maxRouteSteps}
+                        <input
+                          inputMode="numeric"
+                          min="1"
+                          max="16"
+                          value={maxRouteSteps}
+                          onChange={(event) => setMaxRouteSteps(event.target.value)}
+                        />
+                      </label>
+                    )}
+                    {dexExecutionMode === 'guarded' && (
+                      <>
+                        <label>
+                          {t.recipient}
+                          <input
+                            value={dexRecipient}
+                            onChange={(event) => setDexRecipient(event.target.value.trim())}
+                            placeholder="0x…"
+                            autoComplete="off"
+                            maxLength={42}
+                          />
+                        </label>
+                        <label>
+                          {t.sourceDecisionPrice} (
+                          {direction === 'token0-to-token1' ? token0 : token1})
+                          <input
+                            inputMode="decimal"
+                            value={sourceDecisionPriceUsd}
+                            onChange={(event) => setSourceDecisionPriceUsd(event.target.value)}
+                          />
+                        </label>
+                        <label>
+                          {t.destinationDecisionPrice} (
+                          {direction === 'token0-to-token1' ? token1 : token0})
+                          <input
+                            inputMode="decimal"
+                            value={destinationDecisionPriceUsd}
+                            onChange={(event) => setDestinationDecisionPriceUsd(event.target.value)}
+                          />
+                        </label>
+                        <p className="telegram-field-help">{t.guardedHint}</p>
+                      </>
+                    )}
                   </div>
                 </>
               )}

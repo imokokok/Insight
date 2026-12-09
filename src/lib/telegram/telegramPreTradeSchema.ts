@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { evaluateSwapQuotePolicy } from '@/lib/dex/swapQuotePolicy';
+
 /** User-owned limits stay separate from oracle evidence and Insight's guard verdict. */
 export const TelegramPreTradeCallerPolicySchema = z.discriminatedUnion('scenario', [
   z
@@ -17,6 +19,17 @@ export const TelegramPreTradeCallerPolicySchema = z.discriminatedUnion('scenario
       maxOrderNotionalUsd: z.number().finite().positive().max(1_000_000_000_000),
     })
     .strict(),
+  z
+    .object({
+      scenario: z.literal('dex_swap'),
+      owner: z.literal('user'),
+      maxPriceImpactBps: z.number().finite().min(0).max(1_000),
+      maxTwapDeviationBps: z.number().finite().min(0).max(1_000),
+      maxReferenceDeviationBps: z.number().int().min(0).max(1_000),
+      maxQuoteAgeSeconds: z.number().int().min(1).max(60),
+      maxRouteSteps: z.number().int().min(1).max(16),
+    })
+    .strict(),
 ]);
 
 export type TelegramPreTradeCallerPolicy = z.infer<typeof TelegramPreTradeCallerPolicySchema>;
@@ -25,16 +38,30 @@ export interface TelegramPreTradePolicyResult {
   schema: 'insight.telegram-caller-policy-result.v1';
   owner: 'user';
   scenario: TelegramPreTradeCallerPolicy['scenario'];
-  status: 'WITHIN_LIMIT' | 'LIMIT_EXCEEDED' | 'NOT_EVALUABLE';
-  policyVerdict: 'ALLOW' | 'BLOCK';
+  status:
+    | 'WITHIN_LIMIT'
+    | 'LIMIT_EXCEEDED'
+    | 'NOT_EVALUABLE'
+    | 'PARTIALLY_EVALUATED'
+    | 'NOT_ENFORCED';
+  policyVerdict: 'ALLOW' | 'CAUTION' | 'BLOCK';
   combinedVerdict: 'ALLOW' | 'CAUTION' | 'BLOCK';
   insightVerdict: 'ALLOW' | 'CAUTION' | 'BLOCK';
   checks: Array<{
-    name: 'projected_ltv' | 'effective_leverage' | 'order_notional';
+    name:
+      | 'projected_ltv'
+      | 'effective_leverage'
+      | 'order_notional'
+      | 'slippage_bps'
+      | 'price_impact_bps'
+      | 'twap_deviation_bps'
+      | 'reference_deviation_bps'
+      | 'quote_age_seconds'
+      | 'route_steps';
     observed: number | null;
     limit: number;
-    unit: 'percent' | 'x' | 'usd';
-    status: 'within_limit' | 'limit_exceeded' | 'not_evaluable';
+    unit: 'percent' | 'x' | 'usd' | 'bps' | 'seconds' | 'steps';
+    status: 'within_limit' | 'limit_exceeded' | 'not_evaluable' | 'not_enforced';
   }>;
 }
 
@@ -79,7 +106,7 @@ export function evaluateTelegramPreTradeCallerPolicy(
             ? 'limit_exceeded'
             : 'within_limit',
     });
-  } else {
+  } else if (policy.scenario === 'hyperliquid_perps') {
     const leverage = finite(projected.effectiveLeverage);
     const notional = finite(projected.sizeUsd);
     checks.push(
@@ -108,6 +135,55 @@ export function evaluateTelegramPreTradeCallerPolicy(
               : 'within_limit',
       }
     );
+  } else {
+    const request = isRecord(source.request) ? source.request : {};
+    const input = isRecord(request.input) ? request.input : {};
+    const metrics = isRecord(source.policyMetrics) ? source.policyMetrics : {};
+    const enforced = isRecord(metrics.enforced) ? metrics.enforced : {};
+    const slippageLimit = finite(input.maxSlippageBps);
+    if (slippageLimit === null || slippageLimit < 0 || slippageLimit > 1_000)
+      throw new Error('CALLER_POLICY_ASSESSMENT_INVALID');
+    const quotePolicy = evaluateSwapQuotePolicy({
+      policy: {
+        maxSlippageBps: slippageLimit,
+        maxPriceImpactBps: policy.maxPriceImpactBps,
+        maxTwapDeviationBps: policy.maxTwapDeviationBps,
+        maxReferenceDeviationBps: policy.maxReferenceDeviationBps,
+        maxQuoteAgeSeconds: policy.maxQuoteAgeSeconds,
+        maxRouteSteps: policy.maxRouteSteps,
+      },
+      metrics: {
+        slippageBps: finite(metrics.slippageBps),
+        priceImpactBps: finite(metrics.priceImpactBps),
+        twapDeviationBps: finite(metrics.twapDeviationBps),
+        referenceDeviationBps: finite(metrics.referenceDeviationBps),
+        quoteAgeSeconds: finite(metrics.quoteAgeSeconds),
+        routeSteps: finite(metrics.routeSteps),
+      },
+      enforced: {
+        slippage_bps: enforced.slippageBps === true,
+        price_impact_bps: enforced.priceImpactBps === true,
+        twap_deviation_bps: enforced.twapDeviationBps === true,
+        reference_deviation_bps: enforced.referenceDeviationBps === true,
+        quote_age_seconds: enforced.quoteAgeSeconds === true,
+        route_steps: enforced.routeSteps === true,
+      },
+    });
+    return {
+      schema: 'insight.telegram-caller-policy-result.v1',
+      owner: 'user',
+      scenario,
+      status: quotePolicy.status,
+      policyVerdict: quotePolicy.policyVerdict,
+      combinedVerdict:
+        insightVerdict === 'BLOCK' || quotePolicy.policyVerdict === 'BLOCK'
+          ? 'BLOCK'
+          : insightVerdict === 'CAUTION' || quotePolicy.policyVerdict === 'CAUTION'
+            ? 'CAUTION'
+            : 'ALLOW',
+      insightVerdict,
+      checks: quotePolicy.checks,
+    };
   }
 
   const status = checks.some((check) => check.status === 'limit_exceeded')
