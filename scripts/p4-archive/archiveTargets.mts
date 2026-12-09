@@ -416,7 +416,7 @@ export function declareApiUsageAuditRouteTemplate(template: string): ApiUsageAud
 
 /**
  * Create the seven-field individual-request evidence record. Neither the raw
- * API key nor request ID is returned or persisted; only a stable HMAC key hash
+ * API key nor request ID is returned or persisted; only a stable API-key pseudonym
  * and a one-way request event ID leave this function.
  */
 export function createApiUsageAuditEvent(input: NewApiUsageAuditEvent): ApiUsageAuditEvent {
@@ -432,7 +432,7 @@ export function createApiUsageAuditEvent(input: NewApiUsageAuditEvent): ApiUsage
   ) {
     throw new ArchiveTargetError('API audit identity input is malformed');
   }
-  const apiKeyHash = createHmacSha256(input.pseudonymizationKey, input.rawApiKey);
+  const apiKeyHash = createApiKeyPseudonym(input.pseudonymizationKey, input.rawApiKey);
   const eventId = createHash('sha256')
     .update(
       JSON.stringify([
@@ -939,12 +939,12 @@ function timeoutError(): Error {
   return error;
 }
 
-function createHmacSha256(key: Uint8Array, value: string): string {
-  // This is keyed pseudonymization for machine API keys, not password storage.
-  // The separate 32-byte secret is absent from the event and its database row.
+function createApiKeyPseudonym(secretKey: Uint8Array, apiKey: string): string {
+  // API keys are machine credentials; this keyed HMAC is a stable pseudonym,
+  // not a password verifier. The independent secret key is absent from events.
 
-  // codeql[js/insufficient-password-hash]
-  return createHmac('sha256', key).update(value, 'utf8').digest('hex');
+  // lgtm[js/insufficient-password-hash]
+  return createHmac('sha256', secretKey).update(apiKey, 'utf8').digest('hex');
 }
 
 function isEndpointTemplate(value: string): boolean {

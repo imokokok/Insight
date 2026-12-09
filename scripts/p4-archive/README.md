@@ -50,6 +50,7 @@ schema/migration task is owned.
 | Archive retry ceiling            |                                               4 attempts total (initial + 3 retries) |
 | Archive run duration             |                                                                               15 min |
 | Audit event                      |                                           Exactly 7 fields; 1 KiB serialized maximum |
+| API-key pseudonym                |                           32-byte secret key; one synchronous HMAC-SHA-256 per event |
 | Audit enqueue plus health report |                                                                    1 s total maximum |
 | Audit health report              |                                                                       200 ms maximum |
 | Audit Neon batch                 |                                                         25 events and 32 KiB maximum |
@@ -64,10 +65,11 @@ schema/migration task is owned.
 
 The 90-day retention matches the currently recorded raw evidence window. Hourly
 aggregates remain a separate quota/dashboard view and are not an audit-event
-substitute. Event records contain only exact UTC time, stable HMAC API-key
-hash, validated route template, method, status, latency, and deterministic
-event ID. IP, User-Agent, raw query/path values, request/response bodies, raw
-API keys, and request IDs are not accepted by the stored-event schema.
+substitute. Event records contain only exact UTC time, a stable HMAC API-key
+pseudonym keyed by an independent 32-byte secret, validated route template,
+method, status, latency, and deterministic event ID. IP, User-Agent, raw
+query/path values, request/response bodies, raw API keys, and request IDs are
+not accepted by the stored-event schema.
 
 The queue adapter must enforce a persisted per-shard event/byte cap and return
 `full` plus backlog/drop metrics visibly. Its production capacity cannot be
