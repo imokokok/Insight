@@ -123,7 +123,19 @@ jobs:
       # before the expensive verifier and replay work, so contributors get a
       # fast, actionable failure instead of waiting through unrelated gates.
       - name: Reject stale generated cron bundles
+        id: validate-generated
         run: npm run validate:generated
+      - name: Capture Ubuntu cron bundle output for stale check diagnostics
+        if: always() && steps.validate-generated.outcome == 'failure'
+        run: npm run build:cron
+      - name: Upload Ubuntu cron bundle diagnostic artifact
+        if: always() && steps.validate-generated.outcome == 'failure'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: cron-bundle-diagnostics-${{ github.run_id }}
+          path: .github/cron-dist
+          if-no-files-found: error
+          retention-days: 1
       - name: Check the documented offline verifier example
         run: |
           npm run build --prefix verifier
