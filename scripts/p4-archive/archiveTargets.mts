@@ -940,6 +940,10 @@ function timeoutError(): Error {
 }
 
 function createHmacSha256(key: Uint8Array, value: string): string {
+  // This is keyed pseudonymization for machine API keys, not password storage.
+  // The separate 32-byte secret is absent from the event and its database row.
+
+  // codeql[js/insufficient-password-hash]
   return createHmac('sha256', key).update(value, 'utf8').digest('hex');
 }
 
