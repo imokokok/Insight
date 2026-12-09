@@ -764,7 +764,8 @@ function eventMarketSelectionKeyboard(
   page: number,
   pageCount: number,
   markets: PolymarketEventMarketChoice[],
-  locale: 'en' | 'zh'
+  locale: 'en' | 'zh',
+  groupToken: string | null = null
 ): Record<string, unknown> {
   const rows = markets.map((market, index) => [
     {
@@ -792,6 +793,16 @@ function eventMarketSelectionKeyboard(
   ];
   return {
     inline_keyboard: [
+      ...(groupToken
+        ? [
+            [
+              {
+                text: locale === 'zh' ? '评估整个互斥结果组' : 'Assess the full exclusive group',
+                callback_data: `multi-select:${groupToken}`,
+              },
+            ],
+          ]
+        : []),
       ...rows,
       ...(navigation.length ? [navigation] : []),
       [{ text: locale === 'zh' ? '取消' : 'Cancel', callback_data: 'menu:cancel' }],
@@ -2910,6 +2921,58 @@ export default {
         );
         return new Response('ok');
       }
+      const marketVenueMatch = /^market-venue:(polymarket|kalshi|hyperliquid_hip4)$/.exec(
+        callbackData
+      );
+      if (marketVenueMatch) {
+        const venue = marketVenueMatch[1] as 'polymarket' | 'kalshi' | 'hyperliquid_hip4';
+        const now = Math.floor(Date.now() / 1_000);
+        await env.STATE.getByName(String(message.chat.id)).setPredictionMarketSearchContext(
+          message.chat.id,
+          venue,
+          'mainnet',
+          now + 600,
+          now
+        );
+        await answerTelegramCallback(env, callback.id);
+        const venueName =
+          venue === 'polymarket'
+            ? 'Polymarket'
+            : venue === 'kalshi'
+              ? 'Kalshi'
+              : 'Hyperliquid HIP-4';
+        const directInput =
+          venue === 'polymarket'
+            ? locale === 'zh'
+              ? '直接发送事件或市场链接'
+              : 'Send an event or market link directly'
+            : venue === 'kalshi'
+              ? locale === 'zh'
+                ? '发送市场链接或 /kalshi <ticker>'
+                : 'Send a market link or use /kalshi <ticker>'
+              : locale === 'zh'
+                ? '发送问题关键词，或用 /market hip4 [--testnet] <关键词>'
+                : 'Send question terms, or use /market hip4 [--testnet] <terms>';
+        await sendTelegramMessage(
+          env,
+          message.chat.id,
+          locale === 'zh'
+            ? `${venueName}\n${directInput}，Bot 会按平台数据进入对应的评估流程。也可以发送关键词搜索平台明确标记为互斥的结果组；系统不会把普通相关市场自动合并成一个结果组。\n\n搜索示例：${venue === 'hyperliquid_hip4' ? '/market hip4 [--testnet] 比特币价格' : `/market ${venue} 比特币价格`}`
+            : `${venueName}\n${directInput} to enter the venue-specific assessment flow. You can also send terms to find outcome groups the venue explicitly marks as mutually exclusive; related markets are never merged automatically.\n\nSearch example: ${venue === 'hyperliquid_hip4' ? '/market hip4 [--testnet] bitcoin price' : `/market ${venue} bitcoin price`}`,
+          {
+            inline_keyboard: [
+              [
+                {
+                  text: locale === 'zh' ? '返回平台选择' : 'Choose another venue',
+                  callback_data: 'scenario:prediction',
+                },
+              ],
+              [{ text: locale === 'zh' ? '取消' : 'Cancel', callback_data: 'menu:cancel' }],
+            ],
+          }
+        );
+        return new Response('ok');
+      }
       const page = navigationPage(callbackData, locale, {
         scenarioAvailability: {
           base_lending: scenarioMiniAppUrl(env, 'base_lending') !== null,
@@ -2918,6 +2981,10 @@ export default {
         },
       });
       if (page) {
+        await env.STATE.getByName(String(message.chat.id)).consumePredictionMarketSearchContext(
+          message.chat.id,
+          Math.floor(Date.now() / 1_000)
+        );
         await answerTelegramCallback(env, callback.id);
         await renderNavigationMessage(env, message, page.text, page.replyMarkup);
         return new Response('ok');
@@ -2972,8 +3039,8 @@ export default {
           env,
           message.chat.id,
           locale === 'zh'
-            ? '发送 Kalshi 市场链接或 /kalshi <ticker> 评估二元市场；使用 /multi kalshi <关键词> 搜索互斥结果组。审核费用并确认后才会运行评估。'
-            : 'Send a Kalshi market link or use /kalshi <ticker> for binary markets; use /multi kalshi <terms> to search mutually exclusive outcome groups. Review the cost and confirm before assessment.'
+            ? '发送 Kalshi 市场链接或 /kalshi <ticker> 评估单个合约；使用 /market kalshi <关键词> 搜索平台明确标记为互斥的事件组。审核费用并确认后才会运行评估。'
+            : 'Send a Kalshi market link or use /kalshi <ticker> to assess one contract; use /market kalshi <terms> to search events explicitly marked as mutually exclusive by Kalshi. Review the cost and confirm before assessment.'
         );
         return new Response('ok');
       }
@@ -2983,8 +3050,8 @@ export default {
           env,
           message.chat.id,
           locale === 'zh'
-            ? '多元市场只读评估支持 Polymarket、Kalshi 和 Hyperliquid HIP-4。用 /multi polymarket <关键词>、/multi kalshi <关键词>，或 /multi hip4 [--testnet] <关键词> 搜索；先选市场，再审核积分费用并确认。评估不会预测结果、判断最终结算或执行交易。'
-            : 'Read-only multi-outcome assessment supports Polymarket, Kalshi, and Hyperliquid HIP-4. Search with /multi polymarket <terms>, /multi kalshi <terms>, or /multi hip4 [--testnet] <terms>; choose a market, review the credit cost, and confirm. Assessments do not forecast outcomes, determine final settlement, or execute trades.'
+            ? '预测市场评估支持 Polymarket、Kalshi 和 Hyperliquid HIP-4。用 /market <平台> <关键词> 搜索平台明确声明互斥的结果组；也可直接发送市场或 event 链接评估单个合约。费用会先展示，确认后才运行。评估不会预测结果、判断最终结算或执行交易。'
+            : 'Prediction-market assessment supports Polymarket, Kalshi, and Hyperliquid HIP-4. Use /market <venue> <terms> to search outcome groups the venue explicitly declares mutually exclusive, or send a market or event link to assess an individual contract. Review the cost before confirming. Assessments do not forecast outcomes, determine final settlement, or execute trades.'
         );
         return new Response('ok');
       }
@@ -3677,6 +3744,39 @@ export default {
       if (
         message.chat.id > 0 &&
         allowedChat(message.chat.id, env.ALLOWED_CHAT_IDS) &&
+        candidate.length > 0 &&
+        candidate.length <= 120 &&
+        !candidate.startsWith('/') &&
+        !/^https?:\/\//i.test(candidate)
+      ) {
+        const context = await env.STATE.getByName(
+          String(message.chat.id)
+        ).consumePredictionMarketSearchContext(message.chat.id, Math.floor(Date.now() / 1_000));
+        if (context) {
+          const venue = context.venue === 'hyperliquid_hip4' ? 'hip4' : context.venue;
+          command = {
+            command: 'multi',
+            args: `${venue}${context.network === 'testnet' ? ' --testnet' : ''} ${candidate}`,
+          };
+        }
+      }
+    }
+    if (
+      command &&
+      !callback &&
+      message.chat.id > 0 &&
+      allowedChat(message.chat.id, env.ALLOWED_CHAT_IDS)
+    ) {
+      await env.STATE.getByName(String(message.chat.id)).consumePredictionMarketSearchContext(
+        message.chat.id,
+        Math.floor(Date.now() / 1_000)
+      );
+    }
+    if (!command) {
+      const candidate = messageText.trim();
+      if (
+        message.chat.id > 0 &&
+        allowedChat(message.chat.id, env.ALLOWED_CHAT_IDS) &&
         candidate.length <= 2_000 &&
         /^https?:\/\//i.test(candidate)
       ) {
@@ -3701,7 +3801,7 @@ export default {
               : 'This link path is outside the reviewed routes. Send a Polymarket event/market or Kalshi markets link, or use /menu. The link was not fetched.'
             : locale === 'zh'
               ? '为保护账户，Bot 只解析已审核的 Polymarket 和 Kalshi 市场链接。请使用 /menu 选择其他场景；此链接未被访问。'
-              : 'For account safety, the bot only parses reviewed Polymarket and Kalshi market links. Use /multi for multi-outcome market search. This link was not visited.',
+              : 'For account safety, the bot only parses reviewed Polymarket and Kalshi market links. Use /menu to choose a venue or /market to search verified outcome groups. This link was not visited.',
           localizedMenu(locale, env)
         );
       }
@@ -3718,6 +3818,7 @@ export default {
       }
       return new Response('ok');
     }
+    if (command.command === 'market') command = { command: 'multi', args: command.args };
     if (
       (command.command === 'start' ||
         command.command === 'help' ||
@@ -4052,11 +4153,11 @@ export default {
                 : 'Hyperliquid HIP-4';
           reply = page.groups.length
             ? locale === 'zh'
-              ? `${venueLabel} 多元市场搜索\n关键词：${safeField(request.query, 100)}\n找到 ${page.groups.length} 个候选组。选择一个市场后，Bot 会核对账户和费用；你确认前不会读取评估数据或扣费。候选概率不会跨结果相加或预测最终结果。`
-              : `${venueLabel} multi-outcome search\nQuery: ${safeField(request.query, 100)}\nFound ${page.groups.length} candidate groups. Choose a market; the bot checks account access and price next. Assessment data are not read and credits are not charged until you confirm. Candidate probabilities are not combined into an outcome forecast.`
+              ? `${venueLabel} 事件搜索\n关键词：${safeField(request.query, 100)}\n找到 ${page.groups.length} 个由平台明确标记为互斥的结果组。选择整组后，Bot 会核对账户和费用；确认前不会读取评估数据或扣费。其他事件请直接发送具体市场链接或 ticker，按单个 Yes/No 合约评估。`
+              : `${venueLabel} event search\nQuery: ${safeField(request.query, 100)}\nFound ${page.groups.length} outcome groups explicitly marked as mutually exclusive by the venue. Choose a group; the bot checks account access and price next. Assessment data are not read and credits are not charged until you confirm. For other events, send a specific market link or ticker to assess an individual Yes/No contract.`
             : locale === 'zh'
-              ? `${venueLabel} 暂无匹配的多元市场。请调整关键词后重试。`
-              : `No matching ${venueLabel} multi-outcome markets were found. Try different search terms.`;
+              ? `${venueLabel} 没有找到由平台明确标记为互斥的结果组。请调整关键词，或直接发送具体市场链接 / ticker 评估单个 Yes/No 合约；没有将相关事件自动合并。`
+              : `No ${venueLabel} outcome groups explicitly marked as mutually exclusive were found. Try different terms, or send a market link or ticker to assess an individual Yes/No contract. Related events were not combined.`;
           if (selections.length)
             replyMarkup = multiOutcomeSelectionKeyboard(
               selections.map(({ token, title, candidateCount }) => ({
@@ -4078,8 +4179,8 @@ export default {
       } else {
         reply =
           locale === 'zh'
-            ? '多元市场用法：/multi polymarket <关键词>、/multi kalshi <关键词>、/multi hip4 [--testnet] <关键词>。先搜索和选择市场，再核对费用并确认评估。'
-            : 'Usage: /multi polymarket <terms>, /multi kalshi <terms>, or /multi hip4 [--testnet] <terms>. Search and choose a market, then review the price and confirm.';
+            ? '用法：/market polymarket <关键词>、/market kalshi <关键词>、/market hip4 [--testnet] <关键词>。搜索结果只包含平台明确声明互斥的结果组；评估单个合约可直接发送市场链接或 ticker。/multi 仍可用于兼容旧版调用。'
+            : 'Usage: /market polymarket <terms>, /market kalshi <terms>, or /market hip4 [--testnet] <terms>. Search returns only outcome groups the venue explicitly declares mutually exclusive. Send a market link or ticker to assess one contract. /multi remains available for compatibility.';
       }
     } else if (command.command === 'scenario-run' && confirmedScenario) {
       try {
@@ -4561,16 +4662,36 @@ export default {
             now + 600,
             now
           );
+          let groupToken: string | null = null;
+          if (eventChoice.negativeRisk) {
+            groupToken = randomStateToken();
+            await object.createMultiOutcomeSelections(
+              message.chat.id,
+              [
+                {
+                  token: groupToken,
+                  venue: 'polymarket',
+                  network: 'mainnet',
+                  groupId: eventChoice.slug,
+                  title: eventChoice.title,
+                  candidateCount: null,
+                  expiresAt: now + 300,
+                },
+              ],
+              now
+            );
+          }
           reply =
             locale === 'zh'
-              ? `Polymarket event 只读预览\n${safeField(eventChoice.title, 220)}\n${eventChoice.markets.length} 个开放子市场。预览读取时间（UTC）：${previewRetrievedAt ?? '未提供'}。请选择具体市场，再选 Yes 或 No；确认前会展示报价和费用，确认后重新读取最新评估数据。不会合并各子市场概率。`
-              : `Polymarket event read-only preview\n${safeField(eventChoice.title, 220)}\n${eventChoice.markets.length} open markets. Preview retrieved (UTC): ${previewRetrievedAt ?? 'not provided'}. Choose a specific market, then Yes or No. The quote and cost appear before confirmation; fresh assessment data are fetched after confirmation. Probabilities across markets are not combined.`;
+              ? `Polymarket event 只读预览\n${safeField(eventChoice.title, 220)}\n${eventChoice.markets.length} 个开放子市场。预览读取时间（UTC）：${previewRetrievedAt ?? '未提供'}。${eventChoice.negativeRisk ? '平台将此事件标记为 NegRisk 互斥结果组；可评估整组，也可选择单个市场。' : '请选择具体市场，再选 Yes 或 No；未确认互斥关系的子市场不会合并。'}确认前会展示报价和费用，确认后重新读取最新评估数据。`
+              : `Polymarket event read-only preview\n${safeField(eventChoice.title, 220)}\n${eventChoice.markets.length} open markets. Preview retrieved (UTC): ${previewRetrievedAt ?? 'not provided'}.${eventChoice.negativeRisk ? ' Polymarket marks this event as a NegRisk exclusive group; assess the full group or choose one market.' : ' Choose a specific market, then Yes or No; markets with unconfirmed relationships are not combined.'} The quote and cost appear before confirmation; fresh assessment data are fetched after confirmation.`;
           replyMarkup = eventMarketSelectionKeyboard(
             token,
             0,
             Math.ceil(eventChoice.markets.length / 8),
             eventChoice.markets.slice(0, 8),
-            locale
+            locale,
+            groupToken
           );
         } else if (choice) {
           const token = Array.from(crypto.getRandomValues(new Uint8Array(12)), (byte) =>
@@ -4706,8 +4827,8 @@ export default {
       if (command.command === 'help') {
         reply =
           locale === 'zh'
-            ? '使用 /menu 选择场景评估或预测市场。多元市场可用 /multi polymarket <关键词>、/multi kalshi <关键词> 或 /multi hip4 [--testnet] <关键词> 搜索。确认前会显示积分费用；只有你确认后才会运行评估。Bot 与 Insight API 共用账户积分；API Key 月度预算是额外限制。使用 /account 查看积分，/status 检查账户服务，/support 联系支持。Bot 不连接钱包、不签署交易，也不下单。'
-            : 'Use /menu to choose a scenario assessment or prediction market. Use /multi polymarket <terms>, /multi kalshi <terms>, or /multi hip4 [--testnet] <terms> for multi-outcome markets. Review the credit cost before confirming; assessment runs only after confirmation. The bot and Insight API share account credits; API key monthly budgets are additional limits. Use /account for credits, /status for account-service status, and /support for help. The bot never connects to a wallet, signs transactions, or places trades.';
+            ? '使用 /menu 选择场景评估或预测市场。预测市场可以直接发送 Polymarket、Kalshi 或 HIP-4 的市场链接；用 /market <平台> <关键词> 搜索平台明确标记的互斥结果组。确认前会显示积分费用；只有确认后才会运行评估。Bot 与 Insight API 共用账户积分；API Key 月度预算是额外限制。使用 /account 查看积分，/status 检查账户服务，/support 联系支持。Bot 不连接钱包、不签署交易，也不下单。'
+            : 'Use /menu to choose a scenario assessment or prediction market. Send a Polymarket, Kalshi, or HIP-4 market link directly, or use /market <venue> <terms> to search outcome groups explicitly marked as mutually exclusive. Review the credit cost before confirming; assessment runs only after confirmation. The bot and Insight API share account credits; API key monthly budgets are additional limits. Use /account for credits, /status for account-service status, and /support for help. The bot never connects to a wallet, signs transactions, or places trades.';
         replyMarkup = homeKeyboard(locale);
       } else if (command.command === 'cancel') {
         await env.STATE.getByName(String(message.chat.id)).clearPendingAssessmentState(

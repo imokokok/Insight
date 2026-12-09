@@ -1,0 +1,149 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+
+import {
+  assertBeforeHardDeadline,
+  buildPreflightQuery,
+  buildReconcileQuery,
+  isCompleteReconcile,
+  isCompleteW2Readback,
+  normalizeReconcileRows,
+  requiredBoundary,
+  validateReadOnlyTokenGate,
+  validateW2Window,
+} from '../maintenance/p1-staging-readback.mts';
+
+const START_AT = '2026-12-09T08:30:00.000Z';
+const END_AT = '2026-12-10T08:30:00.000Z';
+const START_MS = Date.parse(START_AT);
+const HALF_HOUR_MS = 30 * 60 * 1000;
+const READBACK_WORKFLOW = readFileSync(
+  new URL('../../.github/workflows/p1-staging-readback.yml', import.meta.url),
+  'utf8'
+);
+
+test('requires canonical UTC half-hour boundaries', () => {
+  assert.equal(requiredBoundary(START_AT, 'start_at'), START_MS);
+  assert.throws(() => requiredBoundary('2026-12-09T08:15:00.000Z', 'start_at'), /:00 or :30/);
+  assert.throws(() => requiredBoundary('2026-12-09T08:30:00+08:00', 'start_at'), /:00 or :30/);
+  assert.throws(() => requiredBoundary('not-a-date', 'start_at'), /:00 or :30/);
+});
+
+test('rechecks the hard deadline immediately before SQL if client setup crossed it', () => {
+  const hardDeadlineMs = Date.parse(END_AT) + HALF_HOUR_MS;
+  const window = validateW2Window(START_AT, END_AT, hardDeadlineMs - 1);
+  assert.equal(window.hardDeadlineMs, hardDeadlineMs);
+  assert.doesNotThrow(() => assertBeforeHardDeadline(hardDeadlineMs, hardDeadlineMs - 1));
+  assert.throws(
+    () => assertBeforeHardDeadline(hardDeadlineMs, hardDeadlineMs),
+    /cannot start SQL at or after its hard deadline/
+  );
+  assert.throws(
+    () => assertBeforeHardDeadline(hardDeadlineMs, hardDeadlineMs + 1),
+    /cannot start SQL at or after its hard deadline/
+  );
+});
+
+test('requires a completed 24-hour interval before reconciliation', () => {
+  assert.deepEqual(validateW2Window(START_AT, END_AT, Date.parse(END_AT)), {
+    startMs: START_MS,
+    endMs: Date.parse(END_AT),
+    hardDeadlineMs: Date.parse(END_AT) + HALF_HOUR_MS,
+  });
+  assert.throws(
+    () => validateW2Window(START_AT, '2026-12-10T09:00:00.000Z', Date.parse(END_AT)),
+    /exactly 24 hours/
+  );
+  assert.throws(
+    () => validateW2Window(START_AT, END_AT, Date.parse(END_AT) - 1),
+    /cannot run before the window has ended/
+  );
+  assert.doesNotThrow(() =>
+    validateW2Window(START_AT, END_AT, Date.parse(END_AT) + HALF_HOUR_MS - 1)
+  );
+  assert.throws(
+    () => validateW2Window(START_AT, END_AT, Date.parse(END_AT) + HALF_HOUR_MS),
+    /at or after its hard deadline/
+  );
+});
+
+test('requires a separate Staging database token with read-only provenance evidence', () => {
+  assert.throws(
+    () => validateReadOnlyTokenGate('', 'verified:insight-staging:read-only'),
+    /token is required/
+  );
+  assert.throws(
+    () => validateReadOnlyTokenGate('test-token', ''),
+    /verified single-database read-only/
+  );
+  assert.throws(
+    () => validateReadOnlyTokenGate('test-token', 'verified:insight-staging:full-access'),
+    /verified single-database read-only/
+  );
+  assert.doesNotThrow(() =>
+    validateReadOnlyTokenGate('test-token', 'verified:insight-staging:read-only')
+  );
+});
+
+test('workflow passes only the dedicated read-only Staging credential and evidence gate', () => {
+  assert.match(READBACK_WORKFLOW, /secrets\.STAGING_TURSO_PRICE_READONLY_AUTH_TOKEN/);
+  assert.match(READBACK_WORKFLOW, /vars\.STAGING_TURSO_READONLY_TOKEN_EVIDENCE/);
+  assert.doesNotMatch(READBACK_WORKFLOW, /secrets\.STAGING_TURSO_PRICE_AUTH_TOKEN/);
+  assert.match(READBACK_WORKFLOW, /^permissions:\n  contents: read$/m);
+});
+
+test('preflight reads only a five-row bounded slot summary', () => {
+  const sql = buildPreflightQuery();
+  assert.match(sql, /^\s*SELECT\b/i);
+  assert.match(sql, /ORDER BY slot_ms DESC\s+LIMIT 5/i);
+  assert.doesNotMatch(sql, /\b(INSERT|UPDATE|DELETE|REPLACE)\b/i);
+});
+
+test('reconcile query generates exactly 48 keys and bounds the database range', () => {
+  const statement = buildReconcileQuery(START_MS, Date.parse(END_AT));
+  assert.deepEqual(statement.args, [START_MS, START_MS, Date.parse(END_AT)]);
+  assert.match(statement.sql, /slot_ms \+ 1800000, n \+ 1 FROM expected WHERE n < 47/);
+  assert.match(statement.sql, /slot_ms >= \? AND slot_ms < \?/);
+  assert.match(
+    statement.sql,
+    /LEFT JOIN snapshot_slots ON snapshot_slots\.slot_ms = expected\.slot_ms/
+  );
+  assert.doesNotMatch(statement.sql, /\b(INSERT|UPDATE|DELETE|REPLACE)\b/i);
+});
+
+test('accepts exactly 48 present half-hour rows and rejects any gap or count mismatch', () => {
+  const rawRows = Array.from({ length: 48 }, (_, n) => ({
+    n,
+    slot_ms: START_MS + n * HALF_HOUR_MS,
+    result: 'present',
+    received_count: 144,
+    candidate_count: 144,
+    persisted_count: 100,
+  }));
+  const rows = normalizeReconcileRows(rawRows);
+  assert.equal(isCompleteReconcile(rows, 48, START_MS), true);
+  assert.equal(isCompleteReconcile(rows, 47, START_MS), false);
+  assert.equal(
+    isCompleteW2Readback(
+      rows,
+      48,
+      START_MS,
+      Date.parse(END_AT),
+      Date.parse(END_AT) + HALF_HOUR_MS - 1
+    ),
+    true
+  );
+  assert.equal(
+    isCompleteW2Readback(rows, 48, START_MS, Date.parse(END_AT), Date.parse(END_AT) + HALF_HOUR_MS),
+    false
+  );
+
+  const withGap = [...rawRows];
+  withGap[17] = { ...withGap[17], result: 'MISSING' };
+  assert.equal(isCompleteReconcile(normalizeReconcileRows(withGap), 48, START_MS), false);
+
+  const withWrongSlot = [...rawRows];
+  withWrongSlot[17] = { ...withWrongSlot[17], slot_ms: withWrongSlot[17].slot_ms + 1 };
+  assert.equal(isCompleteReconcile(normalizeReconcileRows(withWrongSlot), 48, START_MS), false);
+});
