@@ -1,11 +1,12 @@
 import { TelegramScenarioInputSchema } from './scenario-assessment';
-import { TELEGRAM_DEX_PROFILE_IDS } from './scenario-profiles';
+import { TELEGRAM_DEX_PROFILES, TELEGRAM_DEX_PROFILE_IDS } from './scenario-profiles';
 
 describe('Telegram DEX profile registry', () => {
   it('is the single profile allowlist accepted by the Insight scenario API', () => {
     const registered = new Set(TELEGRAM_DEX_PROFILE_IDS);
     expect(registered.size).toBe(TELEGRAM_DEX_PROFILE_IDS.length);
     for (const profileId of TELEGRAM_DEX_PROFILE_IDS) {
+      expect(TELEGRAM_DEX_PROFILES[profileId]).toBeDefined();
       expect(
         TelegramScenarioInputSchema.safeParse({
           scenario: 'dex_swap',
@@ -18,6 +19,36 @@ describe('Telegram DEX profile registry', () => {
           },
         }).success
       ).toBe(true);
+    }
+  });
+
+  it('advertises guarded execution only for an existing exact-call Guard profile', () => {
+    for (const profileId of TELEGRAM_DEX_PROFILE_IDS) {
+      const profile = TELEGRAM_DEX_PROFILES[profileId];
+      const guarded = TelegramScenarioInputSchema.safeParse({
+        scenario: 'dex_swap',
+        input: {
+          profileId,
+          direction: 'token0-to-token1',
+          amountIn: '0.01',
+          maxSlippageBps: 50,
+          deadlineUnixSeconds: Math.floor(Date.now() / 1_000) + 600,
+          executionMode: 'guarded',
+          recipient: `0x${'1'.repeat(40)}`,
+          sourceDecisionPriceUsd: 1,
+          destinationDecisionPriceUsd: 1,
+        },
+        callerPolicy: {
+          scenario: 'dex_swap',
+          owner: 'user',
+          maxPriceImpactBps: 100,
+          maxTwapDeviationBps: 200,
+          maxReferenceDeviationBps: 150,
+          maxQuoteAgeSeconds: 60,
+          maxRouteSteps: 3,
+        },
+      });
+      expect(guarded.success).toBe(Boolean(profile.guardProfileId));
     }
   });
 });

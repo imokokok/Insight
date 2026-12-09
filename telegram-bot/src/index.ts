@@ -1,6 +1,7 @@
 /* eslint-disable max-lines -- Preserve the migrated Worker protocol and billing flow intact; route extraction should be a separate behavior-preserving change. */
 import { keccak256, toBytes } from 'viem';
 
+import { verifyBaseAgentSwapGuardDecision } from '../../src/lib/dex/baseAgentSwapGuardAttestation.ts';
 import { verifyInsightTelegramScenarioAssessment } from '../../src/lib/telegram/bot-verification.ts';
 import {
   INSIGHT_TELEGRAM_SUPPORT_EMAIL,
@@ -9,6 +10,10 @@ import {
 import { isValidInsightScenarioEvidenceContract } from '../../src/lib/telegram/evidence-contract.ts';
 import { verifyInsightPolymarketGuardDecision } from '../../src/lib/telegram/polymarket-guard-verification.ts';
 import { verifyInsightPolymarketMarketAssessmentAttestation } from '../../src/lib/telegram/polymarket-market-verification.ts';
+import {
+  TELEGRAM_DEX_PROFILES,
+  type TelegramDexProfileId,
+} from '../../src/lib/telegram/scenario-profiles.ts';
 
 import {
   COLD_START_MARKET_RESERVE_MS,
@@ -47,6 +52,7 @@ import {
 } from './scenario-mini-app-api.js';
 import { collectMarketEvidence, readStoredMarketEvidence } from './source-evidence.js';
 import { privateBetaStartMessage } from './start-access.ts';
+import { assertTelegramDexGuardBinding } from './telegram-dex-binding.js';
 import {
   callerPolicyResultSummary,
   callerPolicySummary,
@@ -604,6 +610,9 @@ function parseScenarioCommand(
           direction:
             direction!.toLowerCase() === 'forward' ? 'token0-to-token1' : 'token1-to-token0',
           amountIn,
+          maxSlippageBps: 50,
+          executionMode: 'quote_only',
+          deadlineUnixSeconds: Math.floor(Date.now() / 1_000) + 10 * 60,
         },
       },
     };
@@ -683,24 +692,24 @@ function scenarioInputSummary(
       ? `交易场所：${String(input.protocolId)}；市场：${String(input.assetSymbol)} 永续；方向：${input.action === 'open_short' ? '做空' : '做多'}；名义仓位（由你填写）：$${String(input.sizeUsd)}；保证金（由你填写）：$${String(input.marginValueUsd)}；估算杠杆：${leverage}×${accountReadRequested ? '；确认后读取该场所公开账户状态' : ''}`
       : `Venue: ${String(input.protocolId)}; market: ${String(input.assetSymbol)} perpetual; direction: ${input.action === 'open_short' ? 'short' : 'long'}; notional (you entered): $${String(input.sizeUsd)}; margin (you entered): $${String(input.marginValueUsd)}; estimated leverage: ${leverage}×${accountReadRequested ? '; read this venue public account state after confirmation' : ''}`;
   }
-  const routeNames: Record<string, string> = {
-    'base-aerodrome-slipstream-weth-usdc-cl100': 'Base · Aerodrome · WETH / USDC',
-    'base-aerodrome-slipstream-usdc-usdt-cl1': 'Base · Aerodrome · USDC / USDT',
-    'base-weth-usdc': 'Base · Uniswap · WETH / USDC',
-    'base-uniswap-v3-weth-usdc-500': 'Base · Uniswap · WETH / USDC · 0.05%',
-    'base-pancakeswap-v3-usdc-usdt': 'Base · PancakeSwap · USDC / USDT',
-    'bnb-pancakeswap-v3-usdt-usdc': 'BNB Chain · PancakeSwap · USDT / USDC',
-    'bnb-pancakeswap-v3-usdt-wbnb': 'BNB Chain · PancakeSwap · USDT / WBNB',
-    'hyperevm-hyperswap-v3-whype-usdc-500': 'HyperEVM · HyperSwap · WHYPE / USDC · 0.05%',
-    'solana-jupiter-sol-usdc': 'Solana · Jupiter · SOL / USDC',
-  };
-  const routeName =
-    typeof input.profileId === 'string'
-      ? (routeNames[input.profileId] ?? 'Reviewed DEX route')
-      : 'Reviewed DEX route';
+  const dexProfile =
+    typeof input.profileId === 'string' && Object.hasOwn(TELEGRAM_DEX_PROFILES, input.profileId)
+      ? TELEGRAM_DEX_PROFILES[input.profileId as TelegramDexProfileId]
+      : null;
+  const routeName = dexProfile
+    ? `${dexProfile.network.toUpperCase()} · ${dexProfile.label}`
+    : 'Reviewed DEX route';
+  const guarded = input.executionMode === 'guarded';
+  const executionDetails = guarded
+    ? locale === 'zh'
+      ? `Guard 直接调用；收款地址：${String(input.recipient)}；你填写的输入/目标资产价格：$${String(input.sourceDecisionPriceUsd)} / $${String(input.destinationDecisionPriceUsd)}`
+      : `Guarded direct calls; recipient: ${String(input.recipient)}; your source/destination prices: $${String(input.sourceDecisionPriceUsd)} / $${String(input.destinationDecisionPriceUsd)}`
+    : locale === 'zh'
+      ? '仅报价；未收集收款地址，滑点未绑定到交易调用'
+      : 'Quote only; recipient not collected and slippage is not bound to a transaction call';
   return locale === 'zh'
-    ? `兑换路线：${routeName}；方向：${input.direction === 'token1-to-token0' ? '第二种资产换第一种' : '第一种资产换第二种'}；输入数量（由你填写）：${String(input.amountIn)}；最大滑点约束：${String(input.maxSlippageBps)} 基点；参数截止时间：${new Date(Number(input.deadlineUnixSeconds) * 1000).toISOString()}；未绑定收款地址`
-    : `Route: ${routeName}; direction: ${input.direction === 'token1-to-token0' ? 'second asset to first' : 'first asset to second'}; input amount (you entered): ${String(input.amountIn)}; maximum slippage constraint: ${String(input.maxSlippageBps)} bps; parameter deadline: ${new Date(Number(input.deadlineUnixSeconds) * 1000).toISOString()}; recipient is not bound`;
+    ? `兑换路线：${routeName}；方向：${input.direction === 'token1-to-token0' ? '第二种资产换第一种' : '第一种资产换第二种'}；输入数量（由你填写）：${String(input.amountIn)}；最大滑点：${String(input.maxSlippageBps)} 基点；评估模式：${executionDetails}；参数截止时间：${new Date(Number(input.deadlineUnixSeconds) * 1000).toISOString()}`
+    : `Route: ${routeName}; direction: ${input.direction === 'token1-to-token0' ? 'second asset to first' : 'first asset to second'}; input amount (you entered): ${String(input.amountIn)}; maximum slippage: ${String(input.maxSlippageBps)} bps; mode: ${executionDetails}; request deadline: ${new Date(Number(input.deadlineUnixSeconds) * 1000).toISOString()}`;
 }
 
 function marketSideKeyboard(): Record<string, unknown> {
@@ -1467,6 +1476,10 @@ async function assessLinkedScenario(
   locale: 'en' | 'zh'
 ): Promise<{ text: string; evidence: Record<string, unknown> }> {
   const { callerPolicy, accountReadRequested, ...serviceRequest } = request;
+  const apiRequest =
+    request.scenario === 'dex_swap' && isRecord(callerPolicy)
+      ? { ...serviceRequest, callerPolicy }
+      : serviceRequest;
   const base = insightBase(env);
   const registryUrl = new URL(env.INSIGHT_KEY_REGISTRY_URL ?? '', base);
   if (
@@ -1481,7 +1494,7 @@ async function assessLinkedScenario(
       body: JSON.stringify({
         telegramUserId: String(telegramUserId),
         updateId,
-        request: serviceRequest,
+        request: apiRequest,
       }),
     }),
     fetchJson(env, registryUrl.toString(), { headers: { accept: 'application/json' } }),
@@ -1501,7 +1514,7 @@ async function assessLinkedScenario(
   )
     throw new Error('SCENARIO_RESPONSE_INVALID');
   const verified = await verifyInsightTelegramScenarioAssessment({
-    request: serviceRequest,
+    request: apiRequest,
     decision: response.data,
     keyRegistry: registry,
   });
@@ -1518,6 +1531,22 @@ async function assessLinkedScenario(
   const data = attestation.data as Record<string, unknown>;
   const committed = verified.assessmentHash;
   const riskVerdict = assessment.verdict;
+  if (scenario === 'dex_swap') {
+    const requestInput = isRecord(apiRequest.input) ? apiRequest.input : {};
+    const guardSummary = isRecord(assessment.guardSummary) ? assessment.guardSummary : null;
+    const guardDecision = assessment.baseAgentSwapGuardDecision;
+    if (requestInput.executionMode === 'guarded' && !guardSummary)
+      throw new Error('SCENARIO_RESPONSE_INVALID');
+    if (guardSummary?.attestationAvailable === true) {
+      if (!isRecord(guardDecision)) throw new Error('SCENARIO_RESPONSE_INVALID');
+      const verifiedGuard = await verifyBaseAgentSwapGuardDecision(guardDecision);
+      if (!verifiedGuard.valid) throw new Error('SCENARIO_RESPONSE_INVALID');
+      if (requestInput.executionMode === 'guarded')
+        assertTelegramDexGuardBinding(guardDecision, apiRequest);
+    } else if (guardDecision !== undefined) {
+      throw new Error('SCENARIO_RESPONSE_INVALID');
+    }
+  }
   const callerPolicyResult = callerPolicy
     ? verifyTelegramCallerPolicy(callerPolicy, scenario, assessment)
     : null;
@@ -1620,6 +1649,18 @@ async function assessLinkedScenario(
           : 'The service did not return separate reason details.',
       ];
   const exactInput = market && isRecord(market.exactInput) ? market.exactInput : null;
+  const guardSummary = isRecord(assessment.guardSummary) ? assessment.guardSummary : null;
+  const guardDecision = isRecord(assessment.baseAgentSwapGuardDecision)
+    ? assessment.baseAgentSwapGuardDecision
+    : null;
+  const guardDecisionBody =
+    guardDecision && isRecord(guardDecision.guard) ? guardDecision.guard : null;
+  const exactCalls =
+    guardDecisionBody && isRecord(guardDecisionBody.transactionsToSign)
+      ? guardDecisionBody.transactionsToSign
+      : null;
+  const exactCallsPrepared =
+    exactCalls !== null && isRecord(exactCalls.approval) && isRecord(exactCalls.swap);
   const routeLabel = market && typeof market.market === 'string' ? market.market : null;
   const assetPair =
     market && typeof market.sourceAsset === 'string' && typeof market.destinationAsset === 'string'
@@ -1671,7 +1712,7 @@ async function assessLinkedScenario(
           typeof market?.market === 'string' &&
           market.market.includes('/')
             ? [
-                `${locale === 'zh' ? '报价最小输出参考' : 'Quoted minimum output reference'}: ${safeField(quote.minimumAmountOut, 48)} ${market.market.split('/')[1]}`,
+                `${locale === 'zh' ? '报价最小输出参考' : 'Quoted minimum output reference'}: ${safeField(quote.minimumAmountOut, 48)} ${market.market.split('/')[requestInput.direction === 'token1-to-token0' ? 0 : 1]}`,
               ]
             : []),
           ...(typeof quote?.priceImpactPct === 'number' && Number.isFinite(quote.priceImpactPct)
@@ -1679,14 +1720,37 @@ async function assessLinkedScenario(
                 `${locale === 'zh' ? '路线价格影响' : 'Route price impact'}: ${quote.priceImpactPct.toFixed(4)}%`,
               ]
             : []),
+          ...(typeof quote?.priceImpactPct !== 'number' &&
+          typeof quote?.priceImpactBps === 'number' &&
+          Number.isFinite(quote.priceImpactBps)
+            ? [
+                `${locale === 'zh' ? '价格影响' : 'Price impact'}: ${(quote.priceImpactBps / 100).toFixed(4)}%`,
+              ]
+            : []),
+          ...(typeof quote?.quoteAgeSeconds === 'number' && Number.isFinite(quote.quoteAgeSeconds)
+            ? [
+                `${locale === 'zh' ? '报价年龄' : 'Quote age'}: ${quote.quoteAgeSeconds.toFixed(1)}s`,
+              ]
+            : []),
           `${locale === 'zh' ? '最大滑点约束' : 'Maximum slippage constraint'}: ${safeField(requestInput.maxSlippageBps, 16)} bps`,
           `${locale === 'zh' ? '参数截止时间（UTC）' : 'Parameter deadline (UTC)'}: ${evidenceTimestamp(new Date(Number(requestInput.deadlineUnixSeconds) * 1000).toISOString()) ?? 'n/a'}`,
-          locale === 'zh'
-            ? '这是路线报价检查；未核验任何具体交易的实际滑点或成交结果。'
-            : 'This is a route quote check; it does not verify the actual slippage or fill of any specific transaction.',
-          locale === 'zh'
-            ? '收款地址未绑定；此滑点约束没有转化为可执行交易参数。'
-            : 'Recipient is not bound; this slippage constraint is not encoded into an executable transaction.',
+          ...(exactCallsPrepared
+            ? [
+                locale === 'zh'
+                  ? 'Guard 已生成签名绑定的未签名授权与兑换调用；请先在钱包中逐项核对链、收款地址、路由、金额、期限和 calldata。Bot 不会代签、广播或成交。'
+                  : 'The Guard prepared unsigned approval and swap calls bound to a signed decision. Review chain, recipient, route, amounts, deadline, and calldata in the attached evidence before using a wallet. The bot will not sign, broadcast, or execute them.',
+              ]
+            : requestInput.executionMode === 'guarded'
+              ? [
+                  locale === 'zh'
+                    ? `Guard 未提供可用的签名调用（${guardSummary?.attestationAvailable === false ? '可信 Guard 证明不可用，调用已隐藏' : '评估未通过'}）；不要签名。`
+                    : `No signed Guard calls were returned (${guardSummary?.attestationAvailable === false ? 'trusted Guard attestation unavailable; calls withheld' : 'the assessment did not pass'}); do not sign.`,
+                ]
+              : [
+                  locale === 'zh'
+                    ? '这是报价评估，未绑定交易收款地址；最大滑点不会限制另行构造的交易。'
+                    : 'This is a quote assessment with no recipient binding; maximum slippage does not constrain a separately built transaction.',
+                ]),
         ]
       : []),
     ...(typeof projected?.effectiveLeverage === 'number' &&
@@ -1695,7 +1759,9 @@ async function assessLinkedScenario(
           `${locale === 'zh' ? '估算杠杆' : 'Estimated leverage'}: ${projected.effectiveLeverage.toFixed(2)}×`,
         ]
       : []),
-    ...(typeof exactInput?.priceImpactBps === 'number' && Number.isFinite(exactInput.priceImpactBps)
+    ...(scenario !== 'dex_swap' &&
+    typeof exactInput?.priceImpactBps === 'number' &&
+    Number.isFinite(exactInput.priceImpactBps)
       ? [
           `${locale === 'zh' ? '价格影响' : 'Price impact'}: ${(exactInput.priceImpactBps / 100).toFixed(2)}%`,
         ]

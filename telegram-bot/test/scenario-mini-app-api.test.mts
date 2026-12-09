@@ -444,3 +444,81 @@ test('Telegram Mini App rejects unknown transaction fields, profiles, invalid va
     null
   );
 });
+
+test('Telegram Mini App binds DEX caller limits and guarded-call inputs strictly', () => {
+  const callerPolicy = {
+    scenario: 'dex_swap',
+    owner: 'user',
+    maxPriceImpactBps: 100,
+    maxTwapDeviationBps: 200,
+    maxReferenceDeviationBps: 150,
+    maxQuoteAgeSeconds: 60,
+    maxRouteSteps: 3,
+  };
+  const payload = parseScenarioMiniAppData(
+    JSON.stringify({
+      type: 'insight_telegram_scenario_v1',
+      scenario: 'dex_swap',
+      input: {
+        profileId: 'base-aerodrome-slipstream-weth-usdc-cl100',
+        direction: 'token0-to-token1',
+        amountIn: '0.1',
+        maxSlippageBps: 50,
+        deadlineUnixSeconds: Math.floor(Date.now() / 1_000) + 600,
+        executionMode: 'guarded',
+        recipient: `0x${'1'.repeat(40)}`,
+        sourceDecisionPriceUsd: 3_000,
+        destinationDecisionPriceUsd: 1,
+      },
+      callerPolicy,
+    })
+  );
+  assert.equal(payload?.scenario, 'dex_swap');
+  assert.deepEqual(payload?.request.callerPolicy, callerPolicy);
+
+  const guardedInput = {
+    profileId: 'base-aerodrome-slipstream-weth-usdc-cl100',
+    direction: 'token0-to-token1',
+    amountIn: '0.1',
+    maxSlippageBps: 50,
+    deadlineUnixSeconds: Math.floor(Date.now() / 1_000) + 600,
+    executionMode: 'guarded',
+    recipient: `0x${'1'.repeat(40)}`,
+    sourceDecisionPriceUsd: 3_000,
+    destinationDecisionPriceUsd: 1,
+  };
+  assert.equal(parseScenarioMiniAppData(envelope('dex_swap', guardedInput)), null);
+  assert.equal(
+    parseScenarioMiniAppData(
+      JSON.stringify({
+        type: 'insight_telegram_scenario_v1',
+        scenario: 'dex_swap',
+        input: {
+          ...guardedInput,
+          profileId: 'hyperevm-hyperswap-v3-whype-usdc-500',
+        },
+        callerPolicy,
+      })
+    ),
+    null
+  );
+  assert.equal(
+    parseScenarioMiniAppData(
+      JSON.stringify({
+        type: 'insight_telegram_scenario_v1',
+        scenario: 'dex_swap',
+        input: {
+          profileId: 'base-weth-usdc',
+          direction: 'token0-to-token1',
+          amountIn: '0.1',
+          maxSlippageBps: 50,
+          deadlineUnixSeconds: Math.floor(Date.now() / 1_000) + 600,
+          executionMode: 'quote_only',
+          recipient: `0x${'1'.repeat(40)}`,
+        },
+        callerPolicy,
+      })
+    ),
+    null
+  );
+});
