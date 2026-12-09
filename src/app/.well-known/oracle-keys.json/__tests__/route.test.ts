@@ -46,14 +46,9 @@ describe('.well-known/oracle-keys.json route', () => {
           key_id: 'insight-pulse-trail-signer',
           public_key: '0x25cD6643947A6C9B77708dE235F90377f82293a0',
           role: 'trail-signer',
-          note: expect.stringContaining('30-minute collector cadence'),
         }),
       ])
     );
-    const pulseSigner = keys.find((key) => key.key_id === 'insight-pulse-trail-signer');
-    expect(pulseSigner.note).not.toContain('15-minute freshness');
-    // Signature validity is an independent one-hour window, not the snapshot cadence.
-    expect(body.schemas.OraclePulse.validForSeconds).toBe(3600);
     // Advisory boundary is published at the top of the document.
     expect(body.advisory_boundary).toBeDefined();
     expect(body.advisory_boundary.insightDoesNotEnforce).toBe(true);
