@@ -6,12 +6,20 @@ import { PassThrough, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { createGunzip } from 'node:zlib';
+import { createClient, type Client } from '@libsql/client/web';
 import { z } from 'zod';
+
+import {
+  storeArchiveBArtifact,
+  type ArchiveBArtifactDescriptor,
+  type ArchiveBStoreResult,
+} from '../src/lib/turso/ops/archiveBArtifactsRepository.ts';
 
 const MAX_PAYLOAD_CODE_UNITS = 8_000_000;
 const MAX_EXPORT_ROW_COUNT = 100_000;
 const MAX_POSTGRES_INTEGER = 2_147_483_647;
 const LINE_OVERHEAD_ALLOWANCE = 4_096;
+const APPROVED_STAGING_TURSO_HOST = 'insight-staging-imokokok.aws-ap-southeast-1.turso.io';
 
 // These are fail-closed operational limits, not observed archive capacity.
 // The line cap allows an estimated 8x JSON escape expansion of the exporter's
@@ -74,6 +82,7 @@ export type ArchiveBackupReport = {
   mode: 'dry-run';
   databaseWrites: 'disabled';
   artifact: string;
+  compressedSha256: string;
   compressedBytes: number;
   uncompressedBytes: number;
   rowCount: number;
@@ -81,8 +90,16 @@ export type ArchiveBackupReport = {
   lastArchiveId: number | null;
   batchSize: number;
   concurrency: 1;
-  idempotencyKeyStrategy: 'archive-b:<archive_id>';
+  idempotencyKeyStrategy: 'artifact_sha256:chunk_index';
   batches: BatchWindow[];
+};
+
+type StagingWriterConfig = { url: string; authToken: string; encryptionKeyId: string };
+type ArchiveBackupCliDependencies = {
+  env?: NodeJS.ProcessEnv;
+  createStagingClient?: (config: Pick<StagingWriterConfig, 'url' | 'authToken'>) => Client;
+  store?: typeof storeArchiveBArtifact;
+  writeStdout?: (text: string) => void;
 };
 
 /**
@@ -140,6 +157,7 @@ export async function validateArchiveBBackup(
     mode: 'dry-run',
     databaseWrites: 'disabled',
     artifact: archiveName,
+    compressedSha256: measuredDigest.digest,
     compressedBytes: measuredDigest.bytes,
     uncompressedBytes: parsed.uncompressedBytes,
     rowCount: parsed.rowCount,
@@ -147,35 +165,45 @@ export async function validateArchiveBBackup(
     lastArchiveId: parsed.lastArchiveId,
     batchSize: limits.batchSize,
     concurrency: 1,
-    idempotencyKeyStrategy: 'archive-b:<archive_id>',
+    idempotencyKeyStrategy: 'artifact_sha256:chunk_index',
     batches: parsed.batches,
   };
 }
 
-/** Stable key for a future Staging-only sink; repeated validation yields the same key. */
-export function idempotencyKeyFor(archiveId: number): string {
-  if (!Number.isSafeInteger(archiveId) || archiveId <= 0) {
-    throw new ArchiveBackupValidationError('Idempotency key requires a positive safe archive_id');
-  }
-  return `archive-b:${archiveId}`;
-}
-
 /**
- * Authorization contract for a future writer. No writer is implemented here;
- * the current CLI always stays in dry-run mode.
+ * Authorization contract for the Staging-only writer.
  */
 export function assertStagingImportGate(
   target: string | undefined,
   manuallyEnabled: boolean
 ): void {
   if (target !== 'staging') {
-    throw new ArchiveBackupValidationError(
-      'Future archive imports require an explicit Staging target'
-    );
+    throw new ArchiveBackupValidationError('Archive imports require an explicit Staging target');
   }
   if (manuallyEnabled !== true) {
-    throw new ArchiveBackupValidationError('Future archive imports require manual enablement');
+    throw new ArchiveBackupValidationError('Archive imports require manual enablement');
   }
+}
+
+/**
+ * Enforce the CLI's write-intent gates. A Staging request additionally needs
+ * dedicated Staging credentials and an installed v11 schema. Production is
+ * never an accepted target.
+ */
+export function assertImportCliMode(options: {
+  apply: boolean;
+  target: string | undefined;
+  manuallyEnabled: boolean;
+}): 'dry-run' | 'staging-import' {
+  if (!options.apply && (options.target !== undefined || options.manuallyEnabled)) {
+    throw new ArchiveBackupValidationError(
+      'Staging import target and enable flags require explicit --apply'
+    );
+  }
+  if (!options.apply) return 'dry-run';
+
+  assertStagingImportGate(options.target, options.manuallyEnabled);
+  return 'staging-import';
 }
 
 function isCalendarDate(value: string): boolean {
@@ -456,15 +484,22 @@ function isAbortError(error: unknown): boolean {
   return error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError');
 }
 
-async function main(argv: string[]): Promise<void> {
+export async function runArchiveBackupCli(
+  argv: string[],
+  dependencies: ArchiveBackupCliDependencies = {}
+): Promise<void> {
   const options = new Map<string, string>();
   for (let index = 0; index < argv.length; index++) {
     const name = argv[index];
-    if (name === '--help' || name === '-h') {
-      printHelp();
-      return;
+    if (name === '--help' || name === '-h') return;
+    if (name === '--apply' || name === '--enable-staging-import') {
+      if (options.has(name)) {
+        throw new ArchiveBackupValidationError(`Repeated option: ${name}`);
+      }
+      options.set(name, '');
+      continue;
     }
-    if (name !== '--archive' && name !== '--manifest') {
+    if (name !== '--archive' && name !== '--manifest' && name !== '--target') {
       throw new ArchiveBackupValidationError(`Unknown option: ${name}`);
     }
     if (options.has(name) || !argv[index + 1] || argv[index + 1].startsWith('--')) {
@@ -472,6 +507,11 @@ async function main(argv: string[]): Promise<void> {
     }
     options.set(name, argv[++index]);
   }
+  const mode = assertImportCliMode({
+    apply: options.has('--apply'),
+    target: options.get('--target'),
+    manuallyEnabled: options.has('--enable-staging-import'),
+  });
   const archive = options.get('--archive');
   const manifest = options.get('--manifest');
   if (!archive || !manifest) {
@@ -479,27 +519,140 @@ async function main(argv: string[]): Promise<void> {
   }
 
   const report = await validateArchiveBBackup(archive, manifest);
-  process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+  const writeStdout = dependencies.writeStdout ?? ((text: string) => process.stdout.write(text));
+  if (mode === 'dry-run') {
+    writeStdout(`${JSON.stringify(report, null, 2)}\n`);
+    return;
+  }
+
+  const staging = readStagingWriterConfig(dependencies.env ?? process.env);
+  const sourceRunId = /^snapshot-archives-(\d+)\.jsonl\.gz$/.exec(basename(archive))?.[1];
+  if (!sourceRunId) {
+    throw new ArchiveBackupValidationError('Archive filename has no source workflow run ID');
+  }
+  const descriptor: ArchiveBArtifactDescriptor = {
+    artifactSha256: report.compressedSha256,
+    sourceRunId,
+    artifactName: basename(archive),
+    compressedBytes: report.compressedBytes,
+    uncompressedBytes: report.uncompressedBytes,
+    archiveRowCount: report.rowCount,
+    encryptionKeyId: staging.encryptionKeyId,
+  };
+
+  const client = (dependencies.createStagingClient ?? createStagingTursoClient)(staging);
+  let stored: ArchiveBStoreResult;
+  try {
+    stored = await (dependencies.store ?? storeArchiveBArtifact)(
+      client,
+      descriptor,
+      createReadStream(archive, {
+        highWaterMark: 64 * 1024,
+        signal: AbortSignal.timeout(DEFAULT_LIMITS.timeoutMs),
+      }),
+      staging.encryptionKey,
+      { target: 'staging', manuallyEnabled: true }
+    );
+  } finally {
+    client.close();
+  }
+
+  writeStdout(
+    `${JSON.stringify(
+      {
+        mode: 'staging-import',
+        databaseWrites: 'staging-only',
+        artifact: report.artifact,
+        compressedSha256: report.compressedSha256,
+        compressedBytes: report.compressedBytes,
+        uncompressedBytes: report.uncompressedBytes,
+        rowCount: report.rowCount,
+        batchSize: report.batchSize,
+        concurrency: report.concurrency,
+        stored,
+      },
+      null,
+      2
+    )}\n`
+  );
+}
+
+function readStagingWriterConfig(env: NodeJS.ProcessEnv): StagingWriterConfig & {
+  encryptionKey: Buffer;
+} {
+  const url = env.ARCHIVE_B_STAGING_TURSO_DATABASE_URL?.trim();
+  const authToken = env.ARCHIVE_B_STAGING_TURSO_AUTH_TOKEN?.trim();
+  const encodedKey = env.ARCHIVE_B_STAGING_ENCRYPTION_KEY_BASE64?.trim();
+  const encryptionKeyId = env.ARCHIVE_B_STAGING_ENCRYPTION_KEY_ID?.trim();
+  if (!url || !authToken || !encodedKey || !encryptionKeyId) {
+    throw new ArchiveBackupValidationError(
+      'Staging import requires the dedicated Staging URL, auth token, encryption key, and key ID'
+    );
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new ArchiveBackupValidationError('Staging Turso URL is invalid');
+  }
+  const host = parsed.hostname.toLowerCase();
+  const approvedStagingHost = host === APPROVED_STAGING_TURSO_HOST;
+  if (
+    !['libsql:', 'https:'].includes(parsed.protocol) ||
+    !approvedStagingHost ||
+    parsed.port !== '' ||
+    parsed.username !== '' ||
+    parsed.password !== '' ||
+    parsed.search !== '' ||
+    parsed.hash !== '' ||
+    (parsed.pathname !== '' && parsed.pathname !== '/')
+  ) {
+    throw new ArchiveBackupValidationError(
+      'Turso target is not the approved insight-staging database'
+    );
+  }
+  if (!/^[A-Za-z0-9._-]{1,96}$/.test(encryptionKeyId)) {
+    throw new ArchiveBackupValidationError('Staging encryption key ID is invalid');
+  }
+
+  const encryptionKey = Buffer.from(encodedKey, 'base64');
+  if (encryptionKey.length !== 32 || encryptionKey.toString('base64') !== encodedKey) {
+    throw new ArchiveBackupValidationError(
+      'Staging encryption key must be canonical base64 for 32 bytes'
+    );
+  }
+  return { url, authToken, encryptionKey, encryptionKeyId };
+}
+
+function createStagingTursoClient(config: StagingWriterConfig): Client {
+  return createClient({ url: config.url, authToken: config.authToken, concurrency: 1 });
 }
 
 function printHelp(): void {
   process.stdout.write(
     [
-      'Archive B local backup validator (dry-run only)',
+      'Archive B local backup validator (dry-run by default)',
       'Usage: node --import tsx scripts/import-archive-b-snapshot-backup.mts --archive <file.jsonl.gz> --manifest <directory/SHA256SUMS>',
-      'This command reads local files only. It has no database, R2, or network client.',
+      'Write intent requires --apply --target staging --enable-staging-import.',
+      'Writes require dedicated ARCHIVE_B_STAGING_TURSO_* and ARCHIVE_B_STAGING_ENCRYPTION_* configuration.',
+      'Only the approved insight-staging Turso database is accepted; Production is impossible.',
       '',
     ].join('\n')
   );
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {
-  main(process.argv.slice(2)).catch((error: unknown) => {
-    const message =
-      error instanceof ArchiveBackupValidationError
-        ? error.message
-        : 'Local Archive B validation failed';
-    process.stderr.write(`Archive B backup rejected: ${message}\n`);
-    process.exitCode = 1;
-  });
+  if (process.argv.slice(2).some((argument) => argument === '--help' || argument === '-h')) {
+    printHelp();
+  } else {
+    runArchiveBackupCli(process.argv.slice(2)).catch((error: unknown) => {
+      const message =
+        error instanceof ArchiveBackupValidationError
+          ? error.message
+          : 'Local Archive B validation failed';
+      process.stderr.write(`Archive B backup rejected: ${message}\n`);
+      process.exitCode = 1;
+    });
+  }
 }
