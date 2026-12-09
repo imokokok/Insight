@@ -9,6 +9,7 @@ export type BotCommand =
   | 'language'
   | 'cancel'
   | 'check'
+  | 'market'
   | 'kalshi'
   | 'evidence'
   | 'evidence-record'
@@ -22,7 +23,7 @@ export type BotCommand =
   | 'scenario-run';
 
 const COMMAND_PATTERN =
-  /^\/(start|help|menu|usage|status|support|privacy|language|cancel|check|kalshi|multi|evidence-record|evidence|link|unlink|account|lending|perp|swap)(?:@[a-z0-9_]+)?(?:\s+([\s\S]*))?$/i;
+  /^\/(start|help|menu|usage|status|support|privacy|language|cancel|check|market|kalshi|multi|evidence-record|evidence|link|unlink|account|lending|perp|swap)(?:@[a-z0-9_]+)?(?:\s+([\s\S]*))?$/i;
 
 export function commandOf(text: string): { command: BotCommand; args: string } | null {
   const match = COMMAND_PATTERN.exec(text.trim());
@@ -39,6 +40,7 @@ export function commandOf(text: string): { command: BotCommand; args: string } |
     command !== 'language' &&
     command !== 'cancel' &&
     command !== 'check' &&
+    command !== 'market' &&
     command !== 'kalshi' &&
     command !== 'evidence' &&
     command !== 'evidence-record' &&

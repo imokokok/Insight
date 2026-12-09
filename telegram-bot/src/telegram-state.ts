@@ -14,6 +14,7 @@ type ScenarioRequestValue = string | number | boolean | null;
 type ScenarioRequest = { scenario: string; input: Record<string, ScenarioRequestValue> };
 type MultiOutcomeVenue = 'polymarket' | 'kalshi' | 'hyperliquid_hip4';
 type MultiOutcomeNetwork = 'mainnet' | 'testnet';
+type PredictionMarketVenue = MultiOutcomeVenue;
 type MultiOutcomeSelectionInput = {
   token: string;
   venue: MultiOutcomeVenue;
@@ -127,6 +128,15 @@ export class TelegramBotState extends DurableObject<Env> {
       ctx.storage.sql.exec(
         'CREATE INDEX IF NOT EXISTS event_market_selections_expiry ON event_market_selections(expires_at)'
       );
+      ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS prediction_market_search_context (
+        telegram_user_id TEXT PRIMARY KEY,
+        venue TEXT NOT NULL CHECK (venue IN ('polymarket', 'kalshi', 'hyperliquid_hip4')),
+        network TEXT NOT NULL CHECK (network IN ('mainnet', 'testnet')),
+        expires_at INTEGER NOT NULL
+      )`);
+      ctx.storage.sql.exec(
+        'CREATE INDEX IF NOT EXISTS prediction_market_search_context_expiry ON prediction_market_search_context(expires_at)'
+      );
       ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS scenario_quotes (
         token TEXT PRIMARY KEY, telegram_user_id TEXT NOT NULL, scenario TEXT NOT NULL,
         request_json TEXT NOT NULL, quoted_cost INTEGER NOT NULL, expires_at INTEGER NOT NULL, consumed INTEGER NOT NULL DEFAULT 0
@@ -232,7 +242,7 @@ export class TelegramBotState extends DurableObject<Env> {
         .exec<{
           expires_at: number;
         }>(
-          'SELECT MIN(expires_at) AS expires_at FROM (SELECT expires_at FROM source_evidence UNION ALL SELECT expires_at FROM scenario_quotes UNION ALL SELECT expires_at FROM multi_outcome_selections UNION ALL SELECT link_expires_at AS expires_at FROM action_handoffs WHERE token IS NOT NULL UNION ALL SELECT retention_expires_at AS expires_at FROM action_handoffs UNION ALL SELECT retention_expires_at AS expires_at FROM scenario_assessments)'
+          'SELECT MIN(expires_at) AS expires_at FROM (SELECT expires_at FROM source_evidence UNION ALL SELECT expires_at FROM scenario_quotes UNION ALL SELECT expires_at FROM multi_outcome_selections UNION ALL SELECT expires_at FROM prediction_market_search_context UNION ALL SELECT link_expires_at AS expires_at FROM action_handoffs WHERE token IS NOT NULL UNION ALL SELECT retention_expires_at AS expires_at FROM action_handoffs UNION ALL SELECT retention_expires_at AS expires_at FROM scenario_assessments)'
         )
         .toArray()[0]?.expires_at;
       if (typeof nextExpiry === 'number') await ctx.storage.setAlarm(nextExpiry * 1000);
@@ -308,6 +318,73 @@ export class TelegramBotState extends DurableObject<Env> {
       )
       .toArray()[0];
     return row?.locale === 'zh' ? 'zh' : 'en';
+  }
+
+  async setPredictionMarketSearchContext(
+    telegramUserId: number,
+    venue: PredictionMarketVenue,
+    network: MultiOutcomeNetwork,
+    expiresAt: number,
+    now: number
+  ): Promise<void> {
+    if (
+      !Number.isSafeInteger(telegramUserId) ||
+      telegramUserId <= 0 ||
+      !['polymarket', 'kalshi', 'hyperliquid_hip4'].includes(venue) ||
+      !['mainnet', 'testnet'].includes(network) ||
+      (network === 'testnet' && venue !== 'hyperliquid_hip4') ||
+      !Number.isSafeInteger(now) ||
+      now < 0 ||
+      !Number.isSafeInteger(expiresAt) ||
+      expiresAt <= now ||
+      expiresAt > now + 600
+    ) {
+      throw new TypeError('Invalid prediction market search context');
+    }
+    this.ctx.storage.sql.exec(
+      'INSERT INTO prediction_market_search_context(telegram_user_id, venue, network, expires_at) VALUES (?, ?, ?, ?) ON CONFLICT(telegram_user_id) DO UPDATE SET venue = excluded.venue, network = excluded.network, expires_at = excluded.expires_at',
+      String(telegramUserId),
+      venue,
+      network,
+      expiresAt
+    );
+    await this.scheduleExpiryAlarm();
+  }
+
+  async consumePredictionMarketSearchContext(
+    telegramUserId: number,
+    now: number
+  ): Promise<{ venue: PredictionMarketVenue; network: MultiOutcomeNetwork } | null> {
+    if (!Number.isSafeInteger(telegramUserId) || telegramUserId <= 0 || !Number.isSafeInteger(now))
+      return null;
+    const sql = this.ctx.storage.sql;
+    const row = sql
+      .exec<{
+        venue: string;
+        network: string;
+        expires_at: number;
+      }>(
+        'SELECT venue, network, expires_at FROM prediction_market_search_context WHERE telegram_user_id = ? LIMIT 1',
+        String(telegramUserId)
+      )
+      .toArray()[0];
+    sql.exec(
+      'DELETE FROM prediction_market_search_context WHERE telegram_user_id = ?',
+      String(telegramUserId)
+    );
+    await this.scheduleExpiryAlarm();
+    if (
+      !row ||
+      row.expires_at <= now ||
+      !['polymarket', 'kalshi', 'hyperliquid_hip4'].includes(row.venue) ||
+      !['mainnet', 'testnet'].includes(row.network) ||
+      (row.network === 'testnet' && row.venue !== 'hyperliquid_hip4')
+    )
+      return null;
+    return {
+      venue: row.venue as PredictionMarketVenue,
+      network: row.network as MultiOutcomeNetwork,
+    };
   }
 
   setLocale(telegramUserId: number, locale: 'en' | 'zh'): void {
@@ -422,6 +499,10 @@ export class TelegramBotState extends DurableObject<Env> {
     this.ctx.storage.sql.exec('DELETE FROM scenario_quotes WHERE expires_at <= ?', now);
     this.ctx.storage.sql.exec('DELETE FROM multi_outcome_selections WHERE expires_at <= ?', now);
     this.ctx.storage.sql.exec(
+      'DELETE FROM prediction_market_search_context WHERE expires_at <= ?',
+      now
+    );
+    this.ctx.storage.sql.exec(
       'DELETE FROM scenario_assessments WHERE retention_expires_at <= ?',
       now
     );
@@ -444,7 +525,7 @@ export class TelegramBotState extends DurableObject<Env> {
       .exec<{
         expires_at: number;
       }>(
-        'SELECT MIN(expires_at) AS expires_at FROM (SELECT expires_at FROM source_evidence UNION ALL SELECT expires_at FROM scenario_quotes UNION ALL SELECT expires_at FROM multi_outcome_selections UNION ALL SELECT link_expires_at AS expires_at FROM action_handoffs WHERE token IS NOT NULL UNION ALL SELECT retention_expires_at AS expires_at FROM action_handoffs UNION ALL SELECT retention_expires_at AS expires_at FROM scenario_assessments)'
+        'SELECT MIN(expires_at) AS expires_at FROM (SELECT expires_at FROM source_evidence UNION ALL SELECT expires_at FROM scenario_quotes UNION ALL SELECT expires_at FROM multi_outcome_selections UNION ALL SELECT expires_at FROM prediction_market_search_context UNION ALL SELECT link_expires_at AS expires_at FROM action_handoffs WHERE token IS NOT NULL UNION ALL SELECT retention_expires_at AS expires_at FROM action_handoffs UNION ALL SELECT retention_expires_at AS expires_at FROM scenario_assessments)'
       )
       .toArray()[0]?.expires_at;
     if (typeof nextExpiry === 'number') await this.ctx.storage.setAlarm(nextExpiry * 1000);
@@ -1215,6 +1296,7 @@ export class TelegramBotState extends DurableObject<Env> {
     ]) {
       sql.exec(`DELETE FROM ${table} WHERE telegram_user_id = ?`, userId);
     }
+    sql.exec('DELETE FROM prediction_market_search_context WHERE telegram_user_id = ?', userId);
     await this.scheduleExpiryAlarm();
   }
 
