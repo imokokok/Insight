@@ -2,6 +2,10 @@
 import { keccak256, toBytes } from 'viem';
 
 import { verifyInsightTelegramScenarioAssessment } from '../../src/lib/telegram/bot-verification.ts';
+import {
+  INSIGHT_TELEGRAM_SUPPORT_EMAIL,
+  INSIGHT_TELEGRAM_SUPPORT_URL,
+} from '../../src/lib/telegram/botLink.ts';
 import { isValidInsightScenarioEvidenceContract } from '../../src/lib/telegram/evidence-contract.ts';
 import { verifyInsightPolymarketGuardDecision } from '../../src/lib/telegram/polymarket-guard-verification.ts';
 import { verifyInsightPolymarketMarketAssessmentAttestation } from '../../src/lib/telegram/polymarket-market-verification.ts';
@@ -29,7 +33,13 @@ import {
   type PolymarketEventMarketChoice,
   type PolymarketMarketChoice,
 } from './market-data.js';
-import { commandMenu, homeKeyboard, homeText, navigationPage } from './navigation.ts';
+import {
+  accountKeyboard,
+  commandMenu,
+  homeKeyboard,
+  homeText,
+  navigationPage,
+} from './navigation.ts';
 import { accountReadMatchesEvidence } from './scenario-evidence.js';
 import {
   parseScenarioAccountAddressData,
@@ -1237,6 +1247,68 @@ type TelegramAccountStatus = {
   sourceEvidenceCostCredits?: number;
 };
 
+function accountOverviewText(locale: 'en' | 'zh', account: TelegramAccountStatus): string {
+  const sharedCredits =
+    locale === 'zh'
+      ? 'Bot 与 Insight API 共用此 Insight 账户的积分；API Key 月度预算是额外限制。'
+      : 'The bot and Insight API share this account’s Insight credits; API key monthly budgets are an additional limit.';
+  if (!account.linked) {
+    return locale === 'zh'
+      ? `此 Telegram 账户尚未绑定 Insight。发送 /link 开始绑定。\n${sharedCredits}`
+      : `This Telegram account is not linked to Insight. Send /link to connect it.\n${sharedCredits}`;
+  }
+
+  const balance = account.balance ?? 0;
+  const frozen = account.frozen ?? 0;
+  const available = Math.max(0, balance - frozen);
+  const marketCost = account.assessmentCostCredits;
+  const scenarioCost = account.scenarioAssessmentCostCredits;
+  const prices =
+    typeof marketCost === 'number'
+      ? locale === 'zh'
+        ? `市场评估每次 ${marketCost} 积分${typeof scenarioCost === 'number' ? `；借贷、永续和 DEX 场景评估每次 ${scenarioCost} 积分` : ''}。`
+        : `Market assessments cost ${marketCost} credits${typeof scenarioCost === 'number' ? `; lending, perpetuals, and DEX assessments cost ${scenarioCost} credits` : ''}.`
+      : locale === 'zh'
+        ? '当前无法读取评估费用。'
+        : 'Current assessment prices are unavailable.';
+
+  return locale === 'zh'
+    ? `Insight 账户已绑定。积分：总额 ${balance}，冻结 ${frozen}，可用 ${available}。${prices}\n仅在生成并验证有效评估后扣费。${sharedCredits}`
+    : `Insight account linked. Credits: ${balance} total, ${frozen} on hold, ${available} available. ${prices}\nCredits are charged only for a verified assessment. ${sharedCredits}`;
+}
+
+function accountServiceStatusText(locale: 'en' | 'zh', account: TelegramAccountStatus): string {
+  const timestamp = new Date().toISOString();
+  const service =
+    locale === 'zh'
+      ? 'Insight 账户与积分服务：可连接'
+      : 'Insight account and credit service: reachable';
+  const scope =
+    locale === 'zh'
+      ? '具体评估数据源和市场状态会在你发起评估时单独检查；此状态不会预先测试每个数据源。'
+      : 'Assessment data sources and market status are checked when you request an assessment; this status does not pre-test every source.';
+  return `${locale === 'zh' ? '服务状态' : 'Service status'} · ${timestamp} UTC\n${service}\n${accountOverviewText(locale, account)}\n${scope}`;
+}
+
+function supportKeyboard(locale: 'en' | 'zh'): Record<string, unknown> {
+  return {
+    inline_keyboard: [
+      [
+        {
+          text: locale === 'zh' ? '打开 Insight 联系页' : 'Open Insight contact page',
+          url: INSIGHT_TELEGRAM_SUPPORT_URL,
+        },
+      ],
+      [
+        {
+          text: locale === 'zh' ? '查看账户状态' : 'Check account status',
+          callback_data: 'account:service-status',
+        },
+      ],
+    ],
+  };
+}
+
 function insightBase(env: Env): URL {
   if (!env.INSIGHT_BASE_URL || !env.TELEGRAM_INTEGRATION_PRIVATE_KEY)
     throw new Error('TELEGRAM_ACCOUNT_SERVICE_UNAVAILABLE');
@@ -1649,7 +1721,14 @@ async function assessLinkedScenario(
 async function telegramUsage(
   env: Env,
   telegramUserId: number
-): Promise<Array<{ assessedAt: string; chargedCredits: number; verdict?: GuardVerdict }>> {
+): Promise<
+  Array<{
+    assessedAt: string;
+    chargedCredits: number;
+    requestId?: string;
+    verdict?: GuardVerdict;
+  }>
+> {
   const endpoint = new URL('/api/telegram/usage', insightBase(env));
   const response = await signedInsightJson(
     env,
@@ -1674,6 +1753,9 @@ async function telegramUsage(
           {
             assessedAt: row.assessedAt,
             chargedCredits: row.chargedCredits,
+            ...(typeof row.requestId === 'string' && /^[A-Za-z0-9:_-]{1,100}$/.test(row.requestId)
+              ? { requestId: row.requestId }
+              : {}),
             ...(row.verdict === 'ALLOW' || row.verdict === 'CAUTION' || row.verdict === 'BLOCK'
               ? { verdict: row.verdict }
               : {}),
@@ -2820,9 +2902,22 @@ export default {
         );
         return new Response('ok');
       }
-      if (callbackData === 'account:link' || callbackData === 'account:status') {
+      if (
+        callbackData === 'account:link' ||
+        callbackData === 'account:status' ||
+        callbackData === 'account:service-status' ||
+        callbackData === 'account:support'
+      ) {
         await answerTelegramCallback(env, callback.id);
-        command = { command: callbackData.endsWith(':link') ? 'link' : 'account', args: '' };
+        const callbackCommand: BotCommand =
+          callbackData === 'account:link'
+            ? 'link'
+            : callbackData === 'account:service-status'
+              ? 'status'
+              : callbackData === 'account:support'
+                ? 'support'
+                : 'account';
+        command = { command: callbackCommand, args: '' };
       } else if (callbackData.startsWith('scene-unavailable:')) {
         await answerTelegramCallback(env, callback.id);
         await sendTelegramMessage(
@@ -3253,6 +3348,8 @@ export default {
         command.command === 'help' ||
         command.command === 'menu' ||
         command.command === 'usage' ||
+        command.command === 'status' ||
+        command.command === 'support' ||
         command.command === 'privacy' ||
         command.command === 'cancel' ||
         command.command === 'language') &&
@@ -3301,6 +3398,10 @@ export default {
           : 'Prediction-market assessments and source evidence are available only in a private chat.'
       );
       return new Response('ok');
+    }
+
+    if (command.command === 'start' && command.args === 'account_link') {
+      command = { command: 'link', args: '' };
     }
 
     const checkArgs =
@@ -4029,8 +4130,8 @@ export default {
       if (command.command === 'help') {
         reply =
           locale === 'zh'
-            ? '使用 /menu 选择场景评估或预测市场。确认前会显示积分费用；只有你确认后才会运行评估。账户、绑定、用量和隐私选项都在“账户与设置”中。Bot 不连接钱包、不签署交易，也不下单。'
-            : 'Use /menu to choose a scenario assessment or prediction market. You will see the credit cost before confirming; the assessment runs only after you confirm. Find account, linking, usage, and privacy options under Account & settings. The bot never connects to a wallet, signs transactions, or places trades.';
+            ? '使用 /menu 选择场景评估或预测市场。确认前会显示积分费用；只有你确认后才会运行评估。Bot 与 Insight API 共用账户积分；API Key 月度预算是额外限制。使用 /account 查看积分，/status 检查账户服务，/support 联系支持。Bot 不连接钱包、不签署交易，也不下单。'
+            : 'Use /menu to choose a scenario assessment or prediction market. Review the credit cost before confirming; the assessment runs only after you confirm. The bot and Insight API share account credits; API key monthly budgets are additional limits. Use /account for credits, /status for account-service status, and /support for help. The bot never connects to a wallet, signs transactions, or places trades.';
         replyMarkup = homeKeyboard(locale);
       } else if (command.command === 'cancel') {
         await env.STATE.getByName(String(message.chat.id)).clearPendingAssessmentState(
@@ -4041,6 +4142,32 @@ export default {
             ? '待确认的评估已取消。准备好后发送 /menu。'
             : 'Pending assessments were cancelled. Send /menu when you are ready.';
         replyMarkup = homeKeyboard(locale);
+      } else if (
+        command.command === 'start' &&
+        (command.args === 'account_linked' || command.args === 'account_unlinked')
+      ) {
+        await object.clearPendingAssessmentState(message.chat.id);
+        object.clearScenarioQuotes(message.chat.id);
+        if (command.args === 'account_linked') {
+          try {
+            const account = await telegramAccountStatus(env, message.chat.id);
+            reply =
+              locale === 'zh'
+                ? `已返回 Insight Bot。${accountOverviewText(locale, account)}`
+                : `Welcome back to Insight Bot. ${accountOverviewText(locale, account)}`;
+          } catch {
+            reply =
+              locale === 'zh'
+                ? '绑定确认已完成，但暂时无法刷新账户状态。请使用 /status 重试；不会因此发起评估或扣费。'
+                : 'The link was confirmed, but account status could not be refreshed. Use /status to retry; no assessment or charge was started.';
+          }
+        } else {
+          reply =
+            locale === 'zh'
+              ? 'Telegram 已与 Insight 解绑。Insight 账户、积分、订阅和已完成用量记录均保留。'
+              : 'Telegram is disconnected from Insight. Your Insight account, credits, subscription, and completed usage history remain.';
+        }
+        replyMarkup = accountKeyboard(locale);
       } else {
         reply = homeText(locale);
         replyMarkup = homeKeyboard(locale);
@@ -4054,60 +4181,62 @@ export default {
       try {
         const usage = await telegramUsage(env, message.chat.id);
         reply = usage.length
-          ? `${locale === 'zh' ? '近期已计费评估（时间为 UTC）：' : 'Recent billed assessments (UTC):'}\n${usage.map((item) => `${new Date(item.assessedAt).toISOString()} · ${item.verdict ?? (locale === 'zh' ? '未知' : 'unknown')} · ${item.chargedCredits} ${locale === 'zh' ? '积分' : 'credits'}`).join('\n')}`
+          ? `${locale === 'zh' ? '近期已计费评估（时间为 UTC）：' : 'Recent billed assessments (UTC):'}\n${usage.map((item) => `${new Date(item.assessedAt).toISOString()} · ${item.verdict ?? (locale === 'zh' ? '未知' : 'unknown')} · ${item.chargedCredits} ${locale === 'zh' ? '积分' : 'credits'}${item.requestId ? ` · ${locale === 'zh' ? '回执' : 'receipt'} ${item.requestId}` : ''}`).join('\n')}\n\n${locale === 'zh' ? 'Bot 与 API 共用账户积分。完整流水（含充值、扣费和退款）请使用下方“充值与完整账单”打开 Insight 网页。' : 'Bot and API usage share account credits. For the full ledger, including top-ups, charges, and refunds, open Insight billing using the button below.'}`
           : locale === 'zh'
-            ? '暂无已计费的评估记录。'
-            : 'No billed assessments yet.';
+            ? '暂无已计费的评估记录。Bot 与 API 共用账户积分；完整积分流水可在 Insight 网页查看。'
+            : 'No billed assessments yet. Bot and API usage share account credits; view the full credit ledger on the Insight website.';
       } catch {
         reply =
           locale === 'zh'
             ? '暂时无法读取用量记录，请稍后重试。'
             : 'Usage history is temporarily unavailable. Please retry later.';
       }
-      replyMarkup = localizedMenu(locale, env);
+      replyMarkup = accountKeyboard(locale);
     } else if (command.command === 'link') {
       try {
+        await object.clearPendingAssessmentState(message.chat.id);
         object.clearScenarioQuotes(message.chat.id);
         const link = await telegramAccountLink(env, message.chat.id);
         reply =
           locale === 'zh'
             ? `打开下方 Insight 官方链接，登录后确认绑定。链接仅可使用一次，并将在 15 分钟后过期：\n${link}\n\n绑定只关联 Insight 与 Telegram 账户，不会授权或提交交易。`
             : `Open the official Insight link below, sign in, and confirm the connection. The link works once and expires in 15 minutes:\n${link}\n\nThis only links your Insight and Telegram accounts; it does not authorize or submit transactions.`;
+        replyMarkup = accountKeyboard(locale);
       } catch {
         reply =
           locale === 'zh'
-            ? '暂时无法创建账户绑定链接，账户尚未绑定。请稍后重试 /link。'
-            : 'I couldn’t create an account link, so your account is not linked. Please try /link again later.';
+            ? '暂时无法创建账户绑定链接，当前连接状态未更改。请稍后重试 /link，或使用 /account 查看状态。'
+            : 'I couldn’t create an account link. Your current connection was not changed; retry /link later or use /account to check its status.';
+        replyMarkup = accountKeyboard(locale);
       }
     } else if (command.command === 'account') {
       try {
         const account = await telegramAccountStatus(env, message.chat.id);
-        if (!account.linked) {
-          reply =
-            locale === 'zh'
-              ? '此 Telegram 聊天尚未绑定 Insight 账户。发送 /link 或点击“绑定 Insight 账户”，登录 Insight 后确认绑定。'
-              : 'This Telegram chat is not linked to an Insight account. Send /link or tap Link Insight account, then sign in to Insight and confirm.';
-        } else {
-          const balance = account.balance ?? 0;
-          const available = Math.max(0, balance - (account.frozen ?? 0));
-          const cost = account.assessmentCostCredits;
-          const scenarioCost = account.scenarioAssessmentCostCredits;
-          reply =
-            typeof cost === 'number' && Number.isSafeInteger(cost) && cost > 0
-              ? locale === 'zh'
-                ? `Insight 账户已绑定。积分：总额 ${balance}，冻结 ${account.frozen ?? 0}，可用 ${available}。市场评估每次 ${cost} 积分${typeof scenarioCost === 'number' ? `；借贷、永续和 DEX 场景评估每次 ${scenarioCost} 积分` : ''}。仅在生成并验证有效评估后扣费。`
-                : `Insight account linked. Credits: ${balance} total, ${account.frozen ?? 0} on hold, ${available} available. Market assessments cost ${cost} credits${typeof scenarioCost === 'number' ? `; lending, perpetuals, and DEX assessments cost ${scenarioCost} credits` : ''}. Credits are charged only for a verified assessment.`
-              : locale === 'zh'
-                ? 'Insight 账户已绑定，但暂时无法读取评估费用，因此当前无法发起评估。请稍后重试。'
-                : 'Insight account linked, but assessment pricing is unavailable right now. Please try again later.';
-        }
+        reply = accountOverviewText(locale, account);
       } catch {
         reply =
           locale === 'zh'
             ? '暂时无法读取 Insight 账户。没有发起评估，也没有更改账户。请稍后重试。'
             : 'I couldn’t load your Insight account. No assessment was started and no account changes were made. Please try again later.';
       }
-      replyMarkup = localizedMenu(locale, env);
+      replyMarkup = accountKeyboard(locale);
+    } else if (command.command === 'status') {
+      try {
+        const account = await telegramAccountStatus(env, message.chat.id);
+        reply = accountServiceStatusText(locale, account);
+      } catch {
+        reply =
+          locale === 'zh'
+            ? `Insight 账户与积分服务：暂时无法连接。评估数据没有读取，本次没有扣费。请稍后重试 /status，或联系支持：${INSIGHT_TELEGRAM_SUPPORT_EMAIL}`
+            : `Insight account and credit service: temporarily unavailable. No assessment data was read and no credits were charged. Retry /status later or contact ${INSIGHT_TELEGRAM_SUPPORT_EMAIL}.`;
+      }
+      replyMarkup = accountKeyboard(locale);
+    } else if (command.command === 'support') {
+      reply =
+        locale === 'zh'
+          ? `需要账户绑定、积分或评估帮助？请打开 Insight 联系页或发送邮件至 ${INSIGHT_TELEGRAM_SUPPORT_EMAIL}。请提供问题涉及的命令、UTC 时间和账单回执编号（如果有）。不要发送密码、登录验证码、私钥或助记词；官方支持不会索取这些信息。`
+          : `Need help with account linking, credits, or an assessment? Open the Insight contact page or email ${INSIGHT_TELEGRAM_SUPPORT_EMAIL}. Include the command, approximate UTC time, and billing receipt ID if available. Never send passwords, login codes, private keys, or seed phrases; official support will not ask for them.`;
+      replyMarkup = supportKeyboard(locale);
     } else if (command.command === 'unlink') {
       try {
         const unlinked = await unlinkTelegramAccount(env, message.chat.id);
@@ -4142,6 +4271,7 @@ export default {
               ? '此 Telegram 聊天原本没有绑定 Insight 账户；所有待处理的评估确认均已清除。'
               : 'This Telegram chat was not linked to an Insight account. All pending assessment confirmations were cleared.';
         }
+        replyMarkup = accountKeyboard(locale);
       } catch {
         reply =
           locale === 'zh'
