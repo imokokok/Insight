@@ -27,6 +27,7 @@ import { commandOf, parseMultiOutcomeSearchArgs, type BotCommand } from './comma
 import { createInsightFetcher } from './insight-fetch.js';
 import { verifyInsightKalshiGuardDecision } from './kalshi-assessment.js';
 import {
+  fetchKalshiEventChoice,
   fetchKalshiMarketReference,
   kalshiTickerFromReference,
   fetchMarketReference,
@@ -40,9 +41,11 @@ import {
 } from './market-data.js';
 import {
   parseMultiOutcomeDiscoveryResponse,
+  parsePredictionMarketDiscoveryResponse,
   verifyInsightMultiOutcomeAssessment,
   type MultiOutcomeAssessmentInput,
   type MultiOutcomeDiscoveryPage,
+  type PredictionMarketDiscoveryPage,
 } from './multi-outcome-assessment.ts';
 import {
   accountKeyboard,
@@ -1438,6 +1441,70 @@ function multiOutcomeSelectionKeyboard(
   return { inline_keyboard: rows };
 }
 
+function predictionMarketDiscoveryKeyboard(
+  selections: Array<{
+    token: string;
+    eventToken: string | null;
+    venue: 'polymarket' | 'kalshi' | 'hyperliquid_hip4';
+    title: string;
+    relationship: 'single_market' | 'mutually_exclusive' | 'related_markets' | 'unknown';
+    candidateCount: number | null;
+  }>,
+  pageToken: string | null,
+  locale: 'en' | 'zh'
+): Record<string, unknown> {
+  const rows = selections.map((selection) => {
+    const relationshipLabel =
+      selection.relationship === 'single_market'
+        ? locale === 'zh'
+          ? '单个合约'
+          : 'Single contract'
+        : selection.relationship === 'mutually_exclusive'
+          ? locale === 'zh'
+            ? '互斥结果组'
+            : 'Exclusive group'
+          : selection.relationship === 'related_markets'
+            ? locale === 'zh'
+              ? '关联市场，逐个评估'
+              : 'Related markets'
+            : locale === 'zh'
+              ? '关系待核验'
+              : 'Relationship unknown';
+    const count = selection.candidateCount === null ? '' : ` · ${selection.candidateCount}`;
+    const title = safeField(selection.title, 26);
+    if (selection.relationship === 'mutually_exclusive')
+      return [
+        {
+          text: `${title} · ${relationshipLabel}${count}`,
+          callback_data: `multi-select:${selection.token}`,
+        },
+        ...(selection.eventToken && selection.venue !== 'hyperliquid_hip4'
+          ? [
+              {
+                text: `${title} · ${locale === 'zh' ? '选择合约' : 'Choose contract'}`,
+                callback_data: `market-event-select:${selection.eventToken}`,
+              },
+            ]
+          : []),
+      ];
+    return [
+      {
+        text: `${title} · ${relationshipLabel}${count}`,
+        callback_data: `market-event-select:${selection.token}`,
+      },
+    ];
+  });
+  if (pageToken)
+    rows.push([
+      {
+        text: locale === 'zh' ? '下一页' : 'Next page',
+        callback_data: `market-search-page:${pageToken}`,
+      },
+    ]);
+  rows.push([{ text: locale === 'zh' ? '取消' : 'Cancel', callback_data: 'menu:cancel' }]);
+  return { inline_keyboard: rows };
+}
+
 async function discoverMultiOutcomeGroups(
   env: Env,
   telegramUserId: number,
@@ -1458,6 +1525,31 @@ async function discoverMultiOutcomeGroups(
     }),
   });
   const page = parseMultiOutcomeDiscoveryResponse(response, request);
+  if (!page) throw new Error('MARKET_DISCOVERY_RESPONSE_INVALID');
+  return page;
+}
+
+async function discoverPredictionMarketEvents(
+  env: Env,
+  telegramUserId: number,
+  request: NonNullable<ReturnType<typeof parseMultiOutcomeSearchArgs>>,
+  cursor?: string
+): Promise<PredictionMarketDiscoveryPage> {
+  const endpoint = new URL('/api/telegram/market-discovery', insightBase(env));
+  const response = await signedInsightJson(env, endpoint.toString(), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify({
+      telegramUserId: String(telegramUserId),
+      venue: request.venue,
+      network: request.network,
+      query: request.query,
+      limit: 8,
+      includeRelated: true,
+      ...(cursor ? { cursor } : {}),
+    }),
+  });
+  const page = parsePredictionMarketDiscoveryResponse(response, request);
   if (!page) throw new Error('MARKET_DISCOVERY_RESPONSE_INVALID');
   return page;
 }
@@ -2862,6 +2954,7 @@ export default {
       tickSize: number;
     } | null = null;
     let multiPageToken: string | null = null;
+    let marketSearchPageToken: string | null = null;
     let multiConfirmToken: string | null = null;
     let confirmationReceivedAtMs: number | null = null;
     const locale = await localeOf(env, update);
@@ -2957,8 +3050,8 @@ export default {
           env,
           message.chat.id,
           locale === 'zh'
-            ? `${venueName}\n${directInput}，Bot 会按平台数据进入对应的评估流程。也可以发送关键词搜索平台明确标记为互斥的结果组；系统不会把普通相关市场自动合并成一个结果组。\n\n搜索示例：${venue === 'hyperliquid_hip4' ? '/market hip4 [--testnet] 比特币价格' : `/market ${venue} 比特币价格`}`
-            : `${venueName}\n${directInput} to enter the venue-specific assessment flow. You can also send terms to find outcome groups the venue explicitly marks as mutually exclusive; related markets are never merged automatically.\n\nSearch example: ${venue === 'hyperliquid_hip4' ? '/market hip4 [--testnet] bitcoin price' : `/market ${venue} bitcoin price`}`,
+            ? `${venueName}\n${directInput}，Bot 会按平台数据进入对应的评估流程。也可以发送关键词搜索，结果会标明单个合约、平台明确标记的互斥结果组、关联市场或关系待核验；只有互斥组可以整组评估。\n\n搜索示例：${venue === 'hyperliquid_hip4' ? '/market hip4 [--testnet] 比特币价格' : `/market ${venue} 比特币价格`}`
+            : `${venueName}\n${directInput} to enter the venue-specific assessment flow. Search terms to see single contracts, venue-declared exclusive groups, related markets, or unknown relationships. Only explicitly exclusive groups can be assessed together.\n\nSearch example: ${venue === 'hyperliquid_hip4' ? '/market hip4 [--testnet] bitcoin price' : `/market ${venue} bitcoin price`}`,
           {
             inline_keyboard: [
               [
@@ -3039,8 +3132,8 @@ export default {
           env,
           message.chat.id,
           locale === 'zh'
-            ? '发送 Kalshi 市场链接或 /kalshi <ticker> 评估单个合约；使用 /market kalshi <关键词> 搜索平台明确标记为互斥的事件组。审核费用并确认后才会运行评估。'
-            : 'Send a Kalshi market link or use /kalshi <ticker> to assess one contract; use /market kalshi <terms> to search events explicitly marked as mutually exclusive by Kalshi. Review the cost and confirm before assessment.'
+            ? '发送 Kalshi 市场链接或 /kalshi <ticker> 评估单个合约；使用 /market kalshi <关键词> 搜索单个合约、互斥结果组或关联市场。只有 Kalshi 明确标记为互斥的事件才可整组评估。审核费用并确认后才会运行评估。'
+            : 'Send a Kalshi market link or use /kalshi <ticker> to assess one contract; use /market kalshi <terms> to find single contracts, exclusive groups, and related markets. Only events Kalshi explicitly marks as mutually exclusive can be assessed as a group. Review the cost and confirm before assessment.'
         );
         return new Response('ok');
       }
@@ -3050,8 +3143,8 @@ export default {
           env,
           message.chat.id,
           locale === 'zh'
-            ? '预测市场评估支持 Polymarket、Kalshi 和 Hyperliquid HIP-4。用 /market <平台> <关键词> 搜索平台明确声明互斥的结果组；也可直接发送市场或 event 链接评估单个合约。费用会先展示，确认后才运行。评估不会预测结果、判断最终结算或执行交易。'
-            : 'Prediction-market assessment supports Polymarket, Kalshi, and Hyperliquid HIP-4. Use /market <venue> <terms> to search outcome groups the venue explicitly declares mutually exclusive, or send a market or event link to assess an individual contract. Review the cost before confirming. Assessments do not forecast outcomes, determine final settlement, or execute trades.'
+            ? '预测市场评估支持 Polymarket、Kalshi 和 Hyperliquid HIP-4。用 /market <平台> <关键词> 搜索单个合约、互斥结果组、关联市场和关系待核验事件；也可直接发送市场或 event 链接评估单个合约。只有平台明确声明互斥的结果组可整组评估。费用会先展示，确认后才运行。评估不会预测结果、判断最终结算或执行交易。'
+            : 'Prediction-market assessment supports Polymarket, Kalshi, and Hyperliquid HIP-4. Use /market <venue> <terms> to find single contracts, exclusive groups, related markets, and events with unknown relationships, or send a market or event link to assess an individual contract. Only venue-declared exclusive groups can be assessed together. Review the cost before confirming. Assessments do not forecast outcomes, determine final settlement, or execute trades.'
         );
         return new Response('ok');
       }
@@ -3185,6 +3278,16 @@ export default {
           locale === 'zh' ? '正在读取下一页。' : 'Loading the next page.'
         );
       }
+      const marketSearchPageMatch = /^market-search-page:([a-f0-9]{24})$/.exec(callbackData);
+      if (marketSearchPageMatch) {
+        marketSearchPageToken = marketSearchPageMatch[1]!;
+        command = { command: 'market', args: '' };
+        await answerTelegramCallback(
+          env,
+          callback.id,
+          locale === 'zh' ? '正在读取下一页事件。' : 'Loading the next page of events.'
+        );
+      }
       const multiConfirmMatch = /^multi-confirm:([a-f0-9]{24})$/.exec(callbackData);
       if (multiConfirmMatch) {
         multiConfirmToken = multiConfirmMatch[1]!;
@@ -3196,6 +3299,122 @@ export default {
             ? '正在核对报价并评估。'
             : 'Checking the quote and starting the assessment.'
         );
+      }
+      const marketEventSelectMatch = /^market-event-select:([a-f0-9]{24})$/.exec(callbackData);
+      if (marketEventSelectMatch) {
+        const state = env.STATE.getByName(String(message.chat.id));
+        const selection = await state.consumePredictionMarketEventSelection(
+          marketEventSelectMatch[1]!,
+          message.chat.id,
+          Math.floor(Date.now() / 1_000)
+        );
+        if (!selection) {
+          await answerTelegramCallback(
+            env,
+            callback.id,
+            locale === 'zh'
+              ? '事件选项已过期，请重新搜索。'
+              : 'This event choice expired. Search again.'
+          );
+          return new Response('ok');
+        }
+        if (selection.venue === 'polymarket') {
+          await answerTelegramCallback(
+            env,
+            callback.id,
+            locale === 'zh' ? '正在读取事件和候选市场。' : 'Loading the event and its markets.'
+          );
+          command = { command: 'check', args: selection.eventId };
+        } else if (selection.venue === 'kalshi') {
+          await answerTelegramCallback(
+            env,
+            callback.id,
+            locale === 'zh' ? '正在读取事件合约。' : 'Loading event contracts.'
+          );
+          try {
+            const event = await fetchKalshiEventChoice(selection.eventId);
+            const now = Math.floor(Date.now() / 1_000);
+            const eventToken = randomStateToken();
+            const marketChoices = event.markets.map((market) => ({
+              id: market.ticker,
+              slug: market.ticker,
+              question: market.title,
+              label: market.title,
+            }));
+            await state.createEventMarketSelection(
+              eventToken,
+              message.chat.id,
+              event.eventTicker,
+              event.title,
+              marketChoices,
+              now + 600,
+              now,
+              'kalshi'
+            );
+            let groupToken: string | null = null;
+            if (event.mutuallyExclusive === true) {
+              groupToken = randomStateToken();
+              await state.createMultiOutcomeSelections(
+                message.chat.id,
+                [
+                  {
+                    token: groupToken,
+                    venue: 'kalshi',
+                    network: 'mainnet',
+                    groupId: event.eventTicker,
+                    title: event.title,
+                    candidateCount: null,
+                    expiresAt: now + 300,
+                  },
+                ],
+                now
+              );
+            }
+            const page = await state.getEventMarketSelectionPage(
+              eventToken,
+              message.chat.id,
+              0,
+              now
+            );
+            if (!page) throw new Error('KALSHI_EVENT_MARKET_PAGE_INVALID');
+            const relation =
+              event.mutuallyExclusive === true
+                ? locale === 'zh'
+                  ? 'Kalshi 明确将本事件标记为互斥结果组。'
+                  : 'Kalshi explicitly marks this event as mutually exclusive.'
+                : event.mutuallyExclusive === false
+                  ? locale === 'zh'
+                    ? 'Kalshi 未将本事件标记为互斥；以下合约需逐个评估。'
+                    : 'Kalshi does not mark this event as mutually exclusive; assess contracts individually.'
+                  : locale === 'zh'
+                    ? '平台没有提供互斥关系标记；以下合约需逐个评估。'
+                    : 'The venue does not provide an exclusivity marker; assess contracts individually.';
+            await sendTelegramMessage(
+              env,
+              message.chat.id,
+              locale === 'zh'
+                ? `${safeField(event.title, 220)}\n${event.markets.length} 个开放 YES/NO 合约。${relation}选择一个合约查看报价与费用。`
+                : `${safeField(event.title, 220)}\n${event.markets.length} open YES/NO contracts. ${relation}Choose one contract to review its quote and cost.`,
+              eventMarketSelectionKeyboard(
+                eventToken,
+                page.page,
+                page.pageCount,
+                page.markets,
+                locale,
+                groupToken
+              )
+            );
+          } catch {
+            await sendTelegramMessage(
+              env,
+              message.chat.id,
+              locale === 'zh'
+                ? '暂时无法读取该 Kalshi 事件的开放合约。没有发起评估；请直接发送具体市场 ticker。'
+                : 'The open contracts for this Kalshi event could not be loaded. No assessment was started; send a specific market ticker instead.'
+            );
+          }
+          return new Response('ok');
+        }
       }
       const kalshiSelectMatch = /^kalshi-select:([a-f0-9]{24}):(yes|no)$/.exec(callbackData);
       if (kalshiSelectMatch) {
@@ -3257,7 +3476,10 @@ export default {
               ? '已选择市场，正在读取 Yes/No 选项。'
               : 'Market selected. Loading its Yes/No outcomes.'
           );
-          command = { command: 'check', args: market.id };
+          command =
+            market.venue === 'kalshi'
+              ? { command: 'kalshi', args: market.id }
+              : { command: 'check', args: market.id };
         } else {
           const page = await state.getEventMarketSelectionPage(
             token,
@@ -3280,8 +3502,8 @@ export default {
             env,
             message.chat.id,
             locale === 'zh'
-              ? `${safeField(page.eventTitle, 220)}\n选择一个开放的子市场（第 ${page.page + 1}/${page.pageCount} 页），然后选择 Yes 或 No。`
-              : `${safeField(page.eventTitle, 220)}\nChoose an open market (page ${page.page + 1} of ${page.pageCount}), then choose Yes or No.`,
+              ? `${safeField(page.eventTitle, 220)}\n选择一个开放的合约（第 ${page.page + 1}/${page.pageCount} 页），然后选择 Yes 或 No。`
+              : `${safeField(page.eventTitle, 220)}\nChoose an open contract (page ${page.page + 1} of ${page.pageCount}), then choose Yes or No.`,
             eventMarketSelectionKeyboard(token, page.page, page.pageCount, page.markets, locale)
           );
           return new Response('ok');
@@ -3726,7 +3948,12 @@ export default {
             : 'Checking the current price and account.'
         );
         command = { command: 'check', args: `btc ${side}` };
-      } else if (multiPageMatch || multiConfirmMatch) {
+      } else if (
+        multiPageMatch ||
+        multiConfirmMatch ||
+        marketSearchPageMatch ||
+        marketEventSelectMatch
+      ) {
         // These callbacks continue through the same bounded reservation path as /multi.
       } else if (kalshiSelectMatch) {
         // The selected Kalshi side has already been validated above.
@@ -3755,7 +3982,7 @@ export default {
         if (context) {
           const venue = context.venue === 'hyperliquid_hip4' ? 'hip4' : context.venue;
           command = {
-            command: 'multi',
+            command: 'market',
             args: `${venue}${context.network === 'testnet' ? ' --testnet' : ''} ${candidate}`,
           };
         }
@@ -3818,7 +4045,6 @@ export default {
       }
       return new Response('ok');
     }
-    if (command.command === 'market') command = { command: 'multi', args: command.args };
     if (
       (command.command === 'start' ||
         command.command === 'help' ||
@@ -3848,7 +4074,8 @@ export default {
         command.command === 'perp' ||
         command.command === 'swap' ||
         command.command === 'kalshi' ||
-        command.command === 'multi') &&
+        command.command === 'multi' ||
+        command.command === 'market') &&
       message.chat.id <= 0
     ) {
       await sendTelegramMessage(
@@ -3864,6 +4091,7 @@ export default {
       (command.command === 'check' ||
         command.command === 'kalshi' ||
         command.command === 'multi' ||
+        command.command === 'market' ||
         command.command === 'evidence' ||
         command.command === 'evidence-record') &&
       message.chat.id <= 0
@@ -3957,9 +4185,12 @@ export default {
         : null);
     const multiSearchRequest =
       command.command === 'multi' ? parseMultiOutcomeSearchArgs(command.args) : null;
+    const marketSearchRequest =
+      command.command === 'market' ? parseMultiOutcomeSearchArgs(command.args) : null;
     const validMultiOutcomeRequest = Boolean(
       multiSearchRequest || multiPageToken || multiConfirmToken
     );
+    const validPredictionMarketRequest = Boolean(marketSearchRequest || marketSearchPageToken);
     const object = env.STATE.getByName(String(message.chat.id));
     const reservation = await object.reserveUpdate(
       update.update_id,
@@ -3969,6 +4200,7 @@ export default {
         validEvidence ||
         validKalshiInput ||
         validMultiOutcomeRequest ||
+        validPredictionMarketRequest ||
         command.command === 'scenario-run' ||
         Boolean(scenarioCommand)
         ? 'check'
@@ -3994,6 +4226,135 @@ export default {
         locale === 'zh'
           ? `已达到请求上限：每个聊天滚动 1 小时内最多 ${MAX_SCENARIO_REQUESTS_PER_HOUR} 次场景或来源证据评估请求，滚动 1 天内最多 ${MAX_SCENARIO_REQUESTS_PER_DAY} 次。请稍后再试。`
           : `Request limit reached: each chat can make up to ${MAX_SCENARIO_REQUESTS_PER_HOUR} scenario or source-evidence requests in any rolling hour and ${MAX_SCENARIO_REQUESTS_PER_DAY} in any rolling day. Please try again later.`;
+    } else if (command.command === 'market') {
+      if (marketSearchRequest || marketSearchPageToken) {
+        try {
+          const now = Math.floor(Date.now() / 1_000);
+          const pageRequest = marketSearchPageToken
+            ? await object.consumeMultiOutcomeSearchPage(
+                marketSearchPageToken,
+                message.chat.id,
+                now
+              )
+            : null;
+          if (marketSearchPageToken && !pageRequest)
+            throw new Error('MARKET_DISCOVERY_CURSOR_EXPIRED');
+          const request = marketSearchRequest ?? {
+            venue: pageRequest!.venue,
+            network: pageRequest!.network,
+            query: pageRequest!.query,
+          };
+          const page = await discoverPredictionMarketEvents(
+            env,
+            message.chat.id,
+            request,
+            pageRequest?.cursor
+          );
+          const searchChoices = page.events.map((event) => ({
+            event,
+            groupToken: event.relationship === 'mutually_exclusive' ? randomStateToken() : null,
+            eventToken: event.venue === 'hyperliquid_hip4' ? null : randomStateToken(),
+          }));
+          const groupSelections = searchChoices.flatMap(({ event, groupToken }) =>
+            groupToken
+              ? [
+                  {
+                    token: groupToken,
+                    venue: event.venue,
+                    network: request.network,
+                    groupId: event.groupId,
+                    title: event.title,
+                    candidateCount: event.candidateCount,
+                    expiresAt: now + 300,
+                  },
+                ]
+              : []
+          );
+          const eventSelections = searchChoices.flatMap(({ event, eventToken }) =>
+            eventToken
+              ? [
+                  {
+                    token: eventToken,
+                    venue: event.venue,
+                    network: request.network,
+                    eventId: event.groupId,
+                    title: event.title,
+                    relationship: event.relationship,
+                    candidateCount: event.candidateCount,
+                    expiresAt: now + 300,
+                  },
+                ]
+              : []
+          );
+          await object.createMultiOutcomeSelections(message.chat.id, groupSelections, now);
+          await object.createPredictionMarketEventSelections(message.chat.id, eventSelections, now);
+          let pageToken: string | null = null;
+          if (page.hasMore && page.nextCursor) {
+            pageToken = randomStateToken();
+            await object.createMultiOutcomeSearchPage(
+              message.chat.id,
+              {
+                token: pageToken,
+                venue: request.venue,
+                network: request.network,
+                query: request.query,
+                cursor: page.nextCursor,
+                expiresAt: now + 300,
+              },
+              now
+            );
+          }
+          const venueLabel =
+            request.venue === 'polymarket'
+              ? 'Polymarket'
+              : request.venue === 'kalshi'
+                ? 'Kalshi'
+                : 'Hyperliquid HIP-4';
+          const counts = page.events.reduce(
+            (summary, event) => {
+              summary[event.relationship]++;
+              return summary;
+            },
+            { single_market: 0, mutually_exclusive: 0, related_markets: 0, unknown: 0 }
+          );
+          reply = page.events.length
+            ? locale === 'zh'
+              ? `${venueLabel} 事件搜索\n关键词：${safeField(request.query, 100)}\n找到 ${page.events.length} 个事件：${counts.single_market} 个单合约、${counts.mutually_exclusive} 个平台明确标记的互斥结果组、${counts.related_markets} 组关联市场、${counts.unknown} 个关系待核验。选择互斥组可评估整组；其他事件会进入合约列表逐个评估，不会推断互斥关系。确认费用前不会读取评估数据或扣费。`
+              : `${venueLabel} event search\nQuery: ${safeField(request.query, 100)}\nFound ${page.events.length} events: ${counts.single_market} single contracts, ${counts.mutually_exclusive} venue-declared exclusive groups, ${counts.related_markets} related-market events, and ${counts.unknown} with unknown relationships. Exclusive groups can be assessed together; other events open a contract list for individual assessment. The bot never infers exclusivity. Assessment data and credits are untouched until you confirm the price.`
+            : locale === 'zh'
+              ? `${venueLabel} 没有找到匹配事件。请换关键词，或直接发送市场链接 / ticker。`
+              : `No matching ${venueLabel} events were found. Try different terms or send a market link or ticker directly.`;
+          if (page.events.length)
+            replyMarkup = predictionMarketDiscoveryKeyboard(
+              [
+                ...searchChoices.map(({ event, groupToken, eventToken }) => ({
+                  token: groupToken ?? eventToken!,
+                  eventToken,
+                  venue: event.venue,
+                  title: event.title,
+                  relationship: event.relationship,
+                  candidateCount: event.candidateCount,
+                })),
+              ],
+              pageToken,
+              locale
+            );
+        } catch (error) {
+          const reason = safeOperationalErrorCode(error);
+          console.error(
+            JSON.stringify({ event: 'prediction_market_discovery_failed', code: reason })
+          );
+          reply =
+            locale === 'zh'
+              ? '暂时无法读取该平台的事件目录，或此分页已过期。没有发起评估或扣费，请重新搜索。'
+              : 'The venue event directory is temporarily unavailable or this page expired. No assessment or charge was started; search again.';
+        }
+      } else {
+        reply =
+          locale === 'zh'
+            ? '用法：/market polymarket <关键词>、/market kalshi <关键词>、/market hip4 [--testnet] <关键词>。搜索会区分单合约、互斥结果组、关联市场和关系未知事件。'
+            : 'Usage: /market polymarket <terms>, /market kalshi <terms>, or /market hip4 [--testnet] <terms>. Search classifies single contracts, exclusive groups, related markets, and unknown relationships.';
+      }
     } else if (command.command === 'multi') {
       if (multiConfirmToken) {
         const quote = await object.consumeMultiOutcomeQuote(
@@ -4179,8 +4540,8 @@ export default {
       } else {
         reply =
           locale === 'zh'
-            ? '用法：/market polymarket <关键词>、/market kalshi <关键词>、/market hip4 [--testnet] <关键词>。搜索结果只包含平台明确声明互斥的结果组；评估单个合约可直接发送市场链接或 ticker。/multi 仍可用于兼容旧版调用。'
-            : 'Usage: /market polymarket <terms>, /market kalshi <terms>, or /market hip4 [--testnet] <terms>. Search returns only outcome groups the venue explicitly declares mutually exclusive. Send a market link or ticker to assess one contract. /multi remains available for compatibility.';
+            ? '用法：/market polymarket <关键词>、/market kalshi <关键词>、/market hip4 [--testnet] <关键词>。搜索会区分单个合约、平台明确声明互斥的结果组、关联市场和关系待核验事件。单个合约可独立评估；只有明确互斥组可以整组评估。/multi 仍可用于兼容旧版调用。'
+            : 'Usage: /market polymarket <terms>, /market kalshi <terms>, or /market hip4 [--testnet] <terms>. Search distinguishes single contracts, venue-declared exclusive groups, related markets, and unknown relationships. Single contracts can be assessed individually; only confirmed exclusive groups can be assessed together. /multi remains available for compatibility.';
       }
     } else if (command.command === 'scenario-run' && confirmedScenario) {
       try {
@@ -4827,8 +5188,8 @@ export default {
       if (command.command === 'help') {
         reply =
           locale === 'zh'
-            ? '使用 /menu 选择场景评估或预测市场。预测市场可以直接发送 Polymarket、Kalshi 或 HIP-4 的市场链接；用 /market <平台> <关键词> 搜索平台明确标记的互斥结果组。确认前会显示积分费用；只有确认后才会运行评估。Bot 与 Insight API 共用账户积分；API Key 月度预算是额外限制。使用 /account 查看积分，/status 检查账户服务，/support 联系支持。Bot 不连接钱包、不签署交易，也不下单。'
-            : 'Use /menu to choose a scenario assessment or prediction market. Send a Polymarket, Kalshi, or HIP-4 market link directly, or use /market <venue> <terms> to search outcome groups explicitly marked as mutually exclusive. Review the credit cost before confirming; assessment runs only after confirmation. The bot and Insight API share account credits; API key monthly budgets are additional limits. Use /account for credits, /status for account-service status, and /support for help. The bot never connects to a wallet, signs transactions, or places trades.';
+            ? '使用 /menu 选择场景评估或预测市场。预测市场可以直接发送 Polymarket、Kalshi 或 HIP-4 的市场链接；用 /market <平台> <关键词> 搜索并识别单个合约、互斥结果组、关联市场和关系待核验事件。只有平台明确声明互斥的结果组可整组评估。确认前会显示积分费用；只有确认后才会运行评估。Bot 与 Insight API 共用账户积分；API Key 月度预算是额外限制。使用 /account 查看积分，/status 检查账户服务，/support 联系支持。Bot 不连接钱包、不签署交易，也不下单。'
+            : 'Use /menu to choose a scenario assessment or prediction market. Send a Polymarket, Kalshi, or HIP-4 market link directly, or use /market <venue> <terms> to find single contracts, exclusive groups, related markets, and unknown relationships. Only venue-declared exclusive groups can be assessed together. Review the credit cost before confirming; assessment runs only after confirmation. The bot and Insight API share account credits; API key monthly budgets are additional limits. Use /account for credits, /status for account-service status, and /support for help. The bot never connects to a wallet, signs transactions, or places trades.';
         replyMarkup = homeKeyboard(locale);
       } else if (command.command === 'cancel') {
         await env.STATE.getByName(String(message.chat.id)).clearPendingAssessmentState(
