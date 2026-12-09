@@ -1,17 +1,53 @@
-import { runS6BaseChecksFromEnvironment } from './s6-base-capped-runner.mts';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
-type EnvironmentRunOptions = Parameters<typeof runS6BaseChecksFromEnvironment>[0];
+import {
+  initializeS6BaseChecksFromEnvironment,
+  runS6BaseChecksFromEnvironment,
+  S6RunnerError,
+  type S6RunSummary,
+  type S6JournalInitializationSummary,
+} from './s6-base-capped-runner.internal.mts';
 
-export type S6ManagedProductionRunOptions = EnvironmentRunOptions;
+/** Managed production dispatch entrypoint; flags and environment come from process state. */
+export function runS6BaseCappedProduction(): Promise<S6RunSummary> {
+  return runS6BaseChecksFromEnvironment();
+}
 
-/**
- * Managed production library entrypoint. The caller supplies quote/payment
- * adapters; process argv/env are read internally and cannot be overridden here.
- * No workflow, scheduler, or concrete transport adapter is installed here, so
- * this is not a runnable or approved payment flow by itself.
- */
-export function runS6BaseCappedProduction(
-  options: S6ManagedProductionRunOptions
-): ReturnType<typeof runS6BaseChecksFromEnvironment> {
-  return runS6BaseChecksFromEnvironment(options);
+/** Managed initializer entrypoint; production gates are enforced by the runner. */
+export function initializeS6BaseCappedProduction(): Promise<S6JournalInitializationSummary> {
+  return initializeS6BaseChecksFromEnvironment();
+}
+
+function isMainModule(): boolean {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  return pathToFileURL(resolve(entry)).href === import.meta.url;
+}
+
+function errorCode(error: unknown): string {
+  if (error instanceof S6RunnerError) return error.code;
+  if (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    typeof error.code === 'string' &&
+    /^[a-z0-9_]{1,80}$/.test(error.code)
+  ) {
+    return error.code;
+  }
+  return 'unexpected_failure';
+}
+
+if (isMainModule()) {
+  const initialize = process.argv.includes('--initialize-ledger');
+  const command = initialize ? initializeS6BaseCappedProduction() : runS6BaseCappedProduction();
+  command
+    .then((summary) => {
+      process.stdout.write(JSON.stringify(summary) + '\n');
+    })
+    .catch((error: unknown) => {
+      process.stderr.write(`S6 production command stopped: ${errorCode(error)}\n`);
+      process.exitCode = 1;
+    });
 }
