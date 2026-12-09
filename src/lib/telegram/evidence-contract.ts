@@ -91,7 +91,8 @@ type Scenario =
   | 'dex_swap'
   | 'polymarket_market'
   | 'polymarket_binary'
-  | 'kalshi';
+  | 'kalshi'
+  | 'multi_outcome_market';
 type JsonRecord = Record<string, unknown>;
 
 function isRecord(value: unknown): value is JsonRecord {
@@ -227,6 +228,13 @@ function inputSources(
   scenario: Scenario,
   input: JsonRecord
 ): TelegramAssessmentEvidenceContract['inputSources'] {
+  if (scenario === 'multi_outcome_market') {
+    return [
+      { path: '/input/venue', kind: 'user_selected' },
+      { path: '/input/groupId', kind: 'user_selected' },
+      { path: '/input/network', kind: 'reviewed_configuration' },
+    ];
+  }
   if (scenario === 'polymarket_market') {
     return [
       { path: '/input/marketId', kind: 'user_selected' },
@@ -454,6 +462,11 @@ function sourceObservations(
   retrievedAt: string
 ): ObservationRows {
   switch (scenario) {
+    case 'multi_outcome_market': {
+      const venue = typeof assessment.venue === 'string' ? assessment.venue : 'unknown';
+      const fetchedAt = validDate(assessment.evaluatedAt) ?? retrievedAt;
+      return [sourceRow('venue_market', `prediction-market:${venue}`, fetchedAt)];
+    }
     case 'polymarket_market':
       return polymarketMarketObservations(assessment, retrievedAt);
     case 'polymarket_binary':
