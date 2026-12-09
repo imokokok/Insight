@@ -14,7 +14,7 @@ function assertNoDashPunctuation(value: string): void {
   assert.doesNotMatch(value, /[\u2012-\u2015\u2E3A\u2E3B]/u);
 }
 
-test('home exposes only Insight assessments, prediction markets, and account controls', () => {
+test('home groups Insight analysis under one entry and keeps account controls separate', () => {
   const text = homeText('en');
   assertNoDashPunctuation(text);
   assertNoDashPunctuation(homeText('zh'));
@@ -22,19 +22,32 @@ test('home exposes only Insight assessments, prediction markets, and account con
   assert.match(homeText('zh'), /Insight 市场助手/);
   assert.match(text, /credits/);
   assert.doesNotMatch(text, /authorize|authorization/i);
-  assert.deepEqual(callbackDataRows(homeKeyboard('en')), [
+  const home = homeKeyboard('en');
+  assert.deepEqual(callbackDataRows(home), ['product:insight', 'product:account', 'language:zh']);
+  assert.deepEqual(
+    (home.inline_keyboard as Array<Array<Record<string, unknown>>>)
+      .flat()
+      .map((button) => button.text),
+    ['Start analysis', 'Account & settings', '🌐 中文']
+  );
+  const localizedHome = homeKeyboard('zh');
+  assert.deepEqual(callbackDataRows(localizedHome), [
     'product:insight',
-    'scenario:prediction',
     'product:account',
-    'language:zh',
+    'language:en',
   ]);
+  assert.equal(
+    (localizedHome.inline_keyboard as Array<Array<Record<string, unknown>>>)[0]?.[0]?.text,
+    '开始分析'
+  );
 });
 
-test('Insight scenarios and prediction venues stay within the one product menu', () => {
+test('analysis menu groups DeFi scenarios and prediction venues under one Insight entry', () => {
   const insight = navigationPage('product:insight', 'en', {
     scenarioAvailability: { base_lending: false, dex_swap: false, hyperliquid_perps: false },
   })!;
   assertNoDashPunctuation(insight.text);
+  assert.match(insight.text, /Choose what you want to assess/);
   assert.deepEqual(callbackDataRows(insight.replyMarkup), [
     'scene-unavailable:base_lending',
     'scene-unavailable:dex_swap',
