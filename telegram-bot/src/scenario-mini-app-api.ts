@@ -1,4 +1,5 @@
 import { TELEGRAM_DEX_PROFILE_IDS } from '../../src/lib/telegram/scenario-profiles.ts';
+import { TelegramPreTradeCallerPolicySchema } from '../../src/lib/telegram/telegramPreTradeSchema.ts';
 
 type ScenarioPayload = {
   scenario: 'base_lending' | 'hyperliquid_perps' | 'dex_swap';
@@ -86,11 +87,18 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
     return null;
   const input = parsed.input;
   const accountReadRequested = parsed.accountReadRequested === true;
+  const policyResult =
+    parsed.callerPolicy === undefined
+      ? null
+      : TelegramPreTradeCallerPolicySchema.safeParse(parsed.callerPolicy);
+  if (parsed.callerPolicy !== undefined && !policyResult?.success) return null;
+  const callerPolicy = policyResult?.success ? policyResult.data : null;
   const envelopeKeys = [
     'type',
     'scenario',
     'input',
     ...(parsed.accountReadRequested !== undefined ? ['accountReadRequested'] : []),
+    ...(parsed.callerPolicy !== undefined ? ['callerPolicy'] : []),
   ];
 
   if (parsed.scenario === 'base_lending') {
@@ -118,6 +126,7 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
     if (
       !hasOnlyKeys(parsed, envelopeKeys) ||
       !hasOnlyKeys(input, expectedKeys) ||
+      (callerPolicy !== null && callerPolicy.scenario !== 'base_lending') ||
       typeof input.protocolId !== 'string' ||
       !(protocolId in LENDING_PROTOCOL_CHAIN) ||
       input.chainId !== LENDING_PROTOCOL_CHAIN[protocolId] ||
@@ -146,7 +155,11 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
       return null;
     return {
       scenario: 'base_lending',
-      request: { scenario: 'base_lending', input },
+      request: {
+        scenario: 'base_lending',
+        input,
+        ...(callerPolicy ? { callerPolicy } : {}),
+      },
       accountReadRequested,
     };
   }
@@ -163,6 +176,7 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
     if (
       !hasOnlyKeys(parsed, envelopeKeys) ||
       !hasOnlyKeys(input, expectedPerpKeys) ||
+      (callerPolicy !== null && callerPolicy.scenario !== 'hyperliquid_perps') ||
       (accountReadRequested &&
         !['hyperliquid-perps-mainnet', 'aster-perps-bnb-mainnet'].includes(
           String(input.protocolId)
@@ -188,7 +202,11 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
       return null;
     return {
       scenario: 'hyperliquid_perps',
-      request: { scenario: 'hyperliquid_perps', input },
+      request: {
+        scenario: 'hyperliquid_perps',
+        input,
+        ...(callerPolicy ? { callerPolicy } : {}),
+      },
       accountReadRequested,
     };
   }
@@ -196,6 +214,7 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
   if (parsed.scenario === 'dex_swap') {
     if (
       !hasOnlyKeys(parsed, envelopeKeys) ||
+      callerPolicy !== null ||
       accountReadRequested ||
       !hasOnlyKeys(input, [
         'profileId',

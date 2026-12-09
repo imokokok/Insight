@@ -1,3 +1,9 @@
+import {
+  INSIGHT_TELEGRAM_BILLING_URL,
+  INSIGHT_TELEGRAM_SETTINGS_URL,
+  INSIGHT_TELEGRAM_SUPPORT_URL,
+} from '../../src/lib/telegram/botLink.ts';
+
 export type TelegramLocale = 'en' | 'zh';
 export type InsightScenario = 'base_lending' | 'hyperliquid_perps' | 'dex_swap';
 
@@ -39,8 +45,7 @@ export function homeText(locale: TelegramLocale): string {
 
 export function homeKeyboard(locale: TelegramLocale): Record<string, unknown> {
   return keyboard([
-    [button(locale === 'zh' ? '场景评估' : 'Scenario assessments', 'product:insight')],
-    [button(locale === 'zh' ? '预测市场' : 'Prediction markets', 'scenario:prediction')],
+    [button(locale === 'zh' ? '开始分析' : 'Start analysis', 'product:insight')],
     [button(locale === 'zh' ? '账户与设置' : 'Account & settings', 'product:account')],
     [
       button(
@@ -52,9 +57,7 @@ export function homeKeyboard(locale: TelegramLocale): Record<string, unknown> {
 }
 
 function insightText(locale: TelegramLocale): string {
-  return locale === 'zh'
-    ? '场景评估\n选择要评估的场景：'
-    : 'Scenario assessments\nChoose a scenario to assess:';
+  return locale === 'zh' ? '开始分析\n选择分析类型：' : 'Analysis\nChoose what you want to assess:';
 }
 
 function insightKeyboard(
@@ -115,11 +118,11 @@ function predictionVenuePage(
 
 function accountText(locale: TelegramLocale): string {
   return locale === 'zh'
-    ? '账户与设置\n绑定或解除 Insight 账户，查看积分和近期用量，设置界面语言或查看隐私说明。'
-    : 'Account & settings\nLink or unlink your Insight account, check credits and recent usage, change the language, or read the privacy notice.';
+    ? '账户与设置\nBot 与 Insight API 共用同一账户积分；API Key 月度预算是额外限制。绑定或解除账户，查看积分和近期用量，或前往网页查看完整账单。'
+    : 'Account & settings\nThe bot and Insight API share one account credit balance; API key monthly budgets are additional limits. Link or unlink your account, check credits and recent usage, or open the website for the full ledger.';
 }
 
-function accountKeyboard(locale: TelegramLocale): Record<string, unknown> {
+export function accountKeyboard(locale: TelegramLocale): Record<string, unknown> {
   return keyboard([
     [button(locale === 'zh' ? '绑定 Insight 账户' : 'Link Insight account', 'account:link')],
     [
@@ -129,6 +132,22 @@ function accountKeyboard(locale: TelegramLocale): Record<string, unknown> {
     [
       button(locale === 'zh' ? '隐私说明' : 'Privacy', 'account:privacy'),
       button(locale === 'zh' ? '语言' : 'Language', 'account:language'),
+    ],
+    [
+      {
+        text: locale === 'zh' ? '充值与完整账单' : 'Top up & full billing',
+        url: INSIGHT_TELEGRAM_BILLING_URL,
+      },
+    ],
+    [
+      {
+        text: locale === 'zh' ? '管理 Telegram 绑定' : 'Manage Telegram link',
+        url: INSIGHT_TELEGRAM_SETTINGS_URL,
+      },
+    ],
+    [
+      button(locale === 'zh' ? '服务状态' : 'Service status', 'account:service-status'),
+      { text: locale === 'zh' ? '联系支持' : 'Contact support', url: INSIGHT_TELEGRAM_SUPPORT_URL },
     ],
     [backButton(locale)],
   ]);
@@ -190,6 +209,8 @@ export function commandMenu(
         { command: 'link', description: '绑定 Insight 账户' },
         { command: 'unlink', description: '解除 Insight 账户绑定' },
         { command: 'usage', description: '查看近期已计费评估' },
+        { command: 'status', description: '查看账户与积分服务状态' },
+        { command: 'support', description: '联系 Insight 支持' },
         { command: 'language', description: '切换界面语言' },
         { command: 'privacy', description: '查看隐私与数据说明' },
         { command: 'cancel', description: '取消待确认的评估' },
@@ -208,6 +229,8 @@ export function commandMenu(
         { command: 'link', description: 'Link your Insight account' },
         { command: 'unlink', description: 'Unlink your Insight account' },
         { command: 'usage', description: 'View recent billed assessments' },
+        { command: 'status', description: 'Check account and credit service status' },
+        { command: 'support', description: 'Contact Insight support' },
         { command: 'language', description: 'Change the display language' },
         { command: 'privacy', description: 'Read the privacy and data notice' },
         { command: 'cancel', description: 'Cancel a pending assessment' },
