@@ -56,7 +56,13 @@ the limit is changed.
 The validator enforces strictly increasing `archive_id` order, but does not
 write archive rows individually. Validation batch windows are descriptive
 only. The Staging writer stores the original compressed package as encrypted
-opaque chunks; it does not flatten the archive into destination rows. The
+opaque chunks; it does not flatten the archive into destination rows. Before
+any database call, the writer copies the complete source into a function-local
+snapshot capped at 64 MiB and verifies the exact byte count and SHA-256. A bad
+source therefore creates no manifest or chunks. The writer's source snapshot
+is capped at 64 MiB; each copied input part is capped at 64 KiB, and each
+encrypted write batch contains at most four 256 KiB chunks (1 MiB of plaintext
+payload), plus bounded cipher output and client serialization overhead. The
 artifact SHA-256 is the package idempotency key, and
 `(artifact_sha256, chunk_index)` identifies each chunk. Writes run serially in
 batches of at most four chunks. An

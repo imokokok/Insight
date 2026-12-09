@@ -50,7 +50,7 @@ function descriptor(bytes: Buffer) {
   };
 }
 
-async function* sourceParts(bytes: Buffer, partSize = 65_537): AsyncGenerator<Uint8Array> {
+async function* sourceParts(bytes: Buffer, partSize = 65_536): AsyncGenerator<Uint8Array> {
   for (let offset = 0; offset < bytes.length; offset += partSize) {
     yield bytes.subarray(offset, Math.min(offset + partSize, bytes.length));
   }
@@ -135,7 +135,7 @@ describe('Archive B encrypted package repository', () => {
         sql: 'SELECT ciphertext FROM archive_b_chunks WHERE artifact_sha256 = ? AND chunk_index = 0',
         args: [details.artifactSha256],
       });
-      expect(Buffer.from(cipherRow.rows[0].ciphertext as Uint8Array)).not.toEqual(
+      expect(Buffer.from(cipherRow.rows[0].ciphertext as unknown as Uint8Array)).not.toEqual(
         bytes.subarray(0, ARCHIVE_B_CHUNK_BYTES)
       );
 
@@ -191,19 +191,36 @@ describe('Archive B encrypted package repository', () => {
     });
   });
 
-  it('leaves an interrupted package staging and resumes without duplicate chunks', async () => {
+  it('leaves a transaction-interrupted package staging and resumes without duplicate chunks', async () => {
     await withClient(async (client) => {
       await prepareArchiveBSchema(client);
       const bytes = syntheticArtifact(ARCHIVE_B_CHUNK_BYTES * 5 + 11);
       const details = descriptor(bytes);
-      async function* interruptedSource(): AsyncGenerator<Uint8Array> {
-        yield bytes.subarray(0, ARCHIVE_B_CHUNK_BYTES * 4);
-        throw new Error('synthetic source interruption');
-      }
+      const beginTransaction = client.transaction.bind(client);
+      let transactionCount = 0;
+      const clientWithInterruptedTransaction = new Proxy(client, {
+        get(target, property) {
+          if (property === 'transaction') {
+            return () => {
+              transactionCount++;
+              if (transactionCount === 2) throw new Error('synthetic storage interruption');
+              return beginTransaction('write');
+            };
+          }
+          const value = Reflect.get(target, property);
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      }) as Client;
 
       await expect(
-        storeArchiveBArtifact(client, details, interruptedSource(), KEY, AUTHORIZATION)
-      ).rejects.toThrow('synthetic source interruption');
+        storeArchiveBArtifact(
+          clientWithInterruptedTransaction,
+          details,
+          sourceParts(bytes),
+          KEY,
+          AUTHORIZATION
+        )
+      ).rejects.toThrow('synthetic storage interruption');
       const partialManifest = await client.execute({
         sql: 'SELECT status FROM archive_b_artifacts WHERE artifact_sha256 = ?',
         args: [details.artifactSha256],
@@ -231,6 +248,111 @@ describe('Archive B encrypted package repository', () => {
     });
   });
 
+  it('rejects a corrupt source over four chunks before persistence, then accepts the correct retry', async () => {
+    await withClient(async (client) => {
+      await prepareArchiveBSchema(client);
+      const bytes = syntheticArtifact(ARCHIVE_B_CHUNK_BYTES * 5 + 11);
+      const corruptBytes = Buffer.from(bytes);
+      corruptBytes[ARCHIVE_B_CHUNK_BYTES * 4 + 3] ^= 0xff;
+      const details = descriptor(bytes);
+      let databaseCalls = 0;
+      const execute = client.execute.bind(client);
+      const clientCountingCalls = new Proxy(client, {
+        get(target, property) {
+          if (property === 'execute') {
+            return async (statement: Parameters<Client['execute']>[0]) => {
+              databaseCalls++;
+              return execute(statement);
+            };
+          }
+          if (property === 'transaction') {
+            return (...args: Parameters<Client['transaction']>) => {
+              databaseCalls++;
+              return client.transaction(...args);
+            };
+          }
+          const value = Reflect.get(target, property);
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      }) as Client;
+
+      await expect(
+        storeArchiveBArtifact(
+          clientCountingCalls,
+          details,
+          sourceParts(corruptBytes),
+          KEY,
+          AUTHORIZATION
+        )
+      ).rejects.toThrow(/SHA-256 verification before persistence/);
+      expect(databaseCalls).toBe(0);
+
+      const manifestBeforeRetry = await execute({
+        sql: 'SELECT status FROM archive_b_artifacts WHERE artifact_sha256 = ?',
+        args: [details.artifactSha256],
+      });
+      const chunksBeforeRetry = await execute({
+        sql: 'SELECT COUNT(*) AS chunks FROM archive_b_chunks WHERE artifact_sha256 = ?',
+        args: [details.artifactSha256],
+      });
+      expect(manifestBeforeRetry.rows).toHaveLength(0);
+      expect(Number(chunksBeforeRetry.rows[0].chunks)).toBe(0);
+
+      const correctRetry = await storeArchiveBArtifact(
+        client,
+        details,
+        sourceParts(bytes),
+        KEY,
+        AUTHORIZATION
+      );
+      expect(correctRetry).toMatchObject({
+        status: 'complete',
+        chunkCount: 6,
+        manifestInserted: 1,
+        insertedChunks: 6,
+        existingChunksVerified: 0,
+        completionUpdated: 1,
+      });
+    });
+  });
+
+  it('rejects an oversized source part before copying or persistence', async () => {
+    await withClient(async (client) => {
+      const bytes = syntheticArtifact(65_537);
+      let databaseCalls = 0;
+      const execute = client.execute.bind(client);
+      const clientCountingCalls = new Proxy(client, {
+        get(target, property) {
+          if (property === 'execute') {
+            return async (statement: Parameters<Client['execute']>[0]) => {
+              databaseCalls++;
+              return execute(statement);
+            };
+          }
+          if (property === 'transaction') {
+            return (...args: Parameters<Client['transaction']>) => {
+              databaseCalls++;
+              return client.transaction(...args);
+            };
+          }
+          const value = Reflect.get(target, property);
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      }) as Client;
+
+      await expect(
+        storeArchiveBArtifact(
+          clientCountingCalls,
+          descriptor(bytes),
+          sourceParts(bytes, bytes.length),
+          KEY,
+          AUTHORIZATION
+        )
+      ).rejects.toThrow(/exceeded its validated byte limit/);
+      expect(databaseCalls).toBe(0);
+    });
+  });
+
   it('does not complete a package until stored ciphertext passes full readback verification', async () => {
     await withClient(async (client) => {
       await prepareArchiveBSchema(client);
@@ -242,7 +364,10 @@ describe('Archive B encrypted package repository', () => {
         get(target, property) {
           if (property === 'execute') {
             return async (statement: Parameters<Client['execute']>[0]) => {
-              const sql = typeof statement === 'string' ? statement : statement.sql;
+              const sql =
+                typeof statement === 'string'
+                  ? statement
+                  : ((statement as unknown as { sql?: string }).sql ?? '');
               if (!corrupted && sql.includes('SELECT COUNT(*) AS chunk_count')) {
                 corrupted = true;
                 await execute({

@@ -16,6 +16,7 @@ export const ARCHIVE_B_MAX_CHUNKS = 256;
 
 const ARCHIVE_B_MAX_UNCOMPRESSED_BYTES = 2 * 1024 * 1024 * 1024;
 const ARCHIVE_B_MAX_ROWS = 250_000;
+const ARCHIVE_B_MAX_SOURCE_PART_BYTES = 64 * 1024;
 const SHA256_PATTERN = /^[a-f0-9]{64}$/;
 const KEY_ID_PATTERN = /^[A-Za-z0-9._-]{1,96}$/;
 
@@ -137,8 +138,9 @@ export function archiveBChunkAad(
 
 /**
  * Persist an already validated local package using an injected Turso client.
- * The function never creates a client. The Staging/manual gate is checked
- * before any database call; schema upgrades are deliberately not automatic.
+ * The function never creates a client. It checks Staging/manual authorization,
+ * snapshots and verifies the complete source before any database call, and
+ * never applies schema upgrades automatically.
  */
 export async function storeArchiveBArtifact(
   client: Client,
@@ -151,7 +153,33 @@ export async function storeArchiveBArtifact(
   assertStagingArchiveBAuthorization(authorization);
   const chunkCount = validateDescriptor(descriptor);
   assertEncryptionKey(encryptionKey);
+  // Verify a private, bounded snapshot before the first database call. This
+  // prevents a late whole-source hash failure from leaving poisoned chunks.
+  const verifiedSource = await collectVerifiedSource(source, descriptor);
   const key = Buffer.from(encryptionKey);
+  try {
+    return await persistVerifiedArchiveBArtifact(
+      client,
+      descriptor,
+      chunkCount,
+      verifiedSource,
+      key,
+      now
+    );
+  } finally {
+    verifiedSource.fill(0);
+    key.fill(0);
+  }
+}
+
+async function persistVerifiedArchiveBArtifact(
+  client: Client,
+  descriptor: ArchiveBArtifactDescriptor,
+  chunkCount: number,
+  verifiedSource: Buffer,
+  key: Buffer,
+  now: () => string
+): Promise<ArchiveBStoreResult> {
   if (!(await isArchiveBStagingSchemaCurrent(client))) {
     throw new ArchiveBArtifactStoreError(
       'Turso Archive B schema v11 is not installed; use the separately reviewed Staging migration first'
@@ -164,7 +192,7 @@ export async function storeArchiveBArtifact(
   let nextChunkIndex = 0;
   let pending: ArchiveBChunk[] = [];
 
-  for await (const plaintext of verifiedFixedChunks(source, descriptor)) {
+  for await (const plaintext of verifiedFixedChunks(bufferParts(verifiedSource), descriptor)) {
     if (nextChunkIndex >= chunkCount) {
       throw new ArchiveBArtifactStoreError('Archive produced more chunks than its manifest');
     }
@@ -469,6 +497,53 @@ async function* verifiedFixedChunks(
     digest.digest('hex') !== descriptor.artifactSha256
   ) {
     throw new ArchiveBArtifactStoreError('Source package changed after validation');
+  }
+}
+
+async function collectVerifiedSource(
+  source: AsyncIterable<Uint8Array>,
+  descriptor: ArchiveBArtifactDescriptor
+): Promise<Buffer> {
+  // validateDescriptor() has already capped this allocation at 64 MiB.
+  const snapshot = Buffer.alloc(descriptor.compressedBytes);
+  const digest = createHash('sha256');
+  let offset = 0;
+  try {
+    for await (const sourcePart of source) {
+      const partBytes = sourcePart.byteLength;
+      if (
+        !Number.isSafeInteger(partBytes) ||
+        partBytes < 0 ||
+        partBytes > ARCHIVE_B_MAX_SOURCE_PART_BYTES ||
+        partBytes > snapshot.length - offset
+      ) {
+        throw new ArchiveBArtifactStoreError('Source package exceeded its validated byte limit');
+      }
+      const part = Buffer.from(sourcePart);
+      if (part.length === 0) continue;
+      part.copy(snapshot, offset);
+      digest.update(part);
+      offset += part.length;
+    }
+  } catch (error) {
+    snapshot.fill(0);
+    if (error instanceof ArchiveBArtifactStoreError) throw error;
+    throw new ArchiveBArtifactStoreError('Source package could not be read before persistence');
+  }
+
+  if (offset !== descriptor.compressedBytes || digest.digest('hex') !== descriptor.artifactSha256) {
+    snapshot.fill(0);
+    throw new ArchiveBArtifactStoreError(
+      'Source package failed byte-count or SHA-256 verification before persistence'
+    );
+  }
+  return snapshot;
+}
+
+async function* bufferParts(snapshot: Buffer): AsyncGenerator<Uint8Array> {
+  const partBytes = 64 * 1024;
+  for (let offset = 0; offset < snapshot.length; offset += partBytes) {
+    yield snapshot.subarray(offset, Math.min(offset + partBytes, snapshot.length));
   }
 }
 
