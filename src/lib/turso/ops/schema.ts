@@ -15,10 +15,12 @@
 // and tests use the node client against file::memory: databases.
 import type { Client } from '@libsql/client';
 
-export const TURSO_OPS_SCHEMA_VERSION = 10;
+export const TURSO_OPS_SCHEMA_VERSION = 11;
+export const TURSO_OPS_BASE_SCHEMA_VERSION = 10;
 
 const OPS_SCHEMA_RECHECK_MS = 5 * 60_000;
 const schemaEnsures = new WeakMap<Client, { promise: Promise<void>; expiresAt: number }>();
+const archiveBSchemaEnsures = new WeakMap<Client, { promise: Promise<void>; expiresAt: number }>();
 
 const MARKET_REFERENCE_SNAPSHOTS_DDL = [
   `CREATE TABLE IF NOT EXISTS market_reference_snapshots (
@@ -280,7 +282,49 @@ const ORACLE_REPUTATION_DDL = [
   )`,
 ];
 
-const ALL_DDL: string[] = [
+// Archive B one-time encrypted package store (v11). The artifact table is the
+// manifest and completion marker; chunks use only their composite primary key
+// and have no secondary indexes. Encryption keys remain outside Turso.
+const ARCHIVE_B_ARTIFACTS_DDL = [
+  `CREATE TABLE IF NOT EXISTS archive_b_artifacts (
+    artifact_sha256 TEXT PRIMARY KEY CHECK (
+      length(artifact_sha256) = 64 AND artifact_sha256 NOT GLOB '*[^0-9a-f]*'
+    ),
+    source_run_id TEXT NOT NULL CHECK (
+      length(source_run_id) BETWEEN 1 AND 32 AND source_run_id NOT GLOB '*[^0-9]*'
+    ),
+    artifact_name TEXT NOT NULL,
+    compressed_bytes INTEGER NOT NULL CHECK (compressed_bytes BETWEEN 1 AND 67108864),
+    uncompressed_bytes INTEGER NOT NULL CHECK (uncompressed_bytes BETWEEN 0 AND 2147483648),
+    archive_row_count INTEGER NOT NULL CHECK (archive_row_count BETWEEN 0 AND 250000),
+    chunk_size INTEGER NOT NULL CHECK (chunk_size = 262144),
+    chunk_count INTEGER NOT NULL CHECK (chunk_count BETWEEN 1 AND 256),
+    encryption_key_id TEXT NOT NULL CHECK (length(encryption_key_id) BETWEEN 1 AND 96),
+    status TEXT NOT NULL CHECK (status IN ('staging', 'complete')),
+    created_at TEXT NOT NULL,
+    completed_at TEXT,
+    CHECK (
+      (status = 'staging' AND completed_at IS NULL) OR
+      (status = 'complete' AND completed_at IS NOT NULL)
+    )
+  )`,
+  `CREATE TABLE IF NOT EXISTS archive_b_chunks (
+    artifact_sha256 TEXT NOT NULL CHECK (
+      length(artifact_sha256) = 64 AND artifact_sha256 NOT GLOB '*[^0-9a-f]*'
+    ),
+    chunk_index INTEGER NOT NULL CHECK (chunk_index BETWEEN 0 AND 255),
+    plaintext_bytes INTEGER NOT NULL CHECK (plaintext_bytes BETWEEN 1 AND 262144),
+    plaintext_sha256 TEXT NOT NULL CHECK (
+      length(plaintext_sha256) = 64 AND plaintext_sha256 NOT GLOB '*[^0-9a-f]*'
+    ),
+    nonce BLOB NOT NULL CHECK (length(nonce) = 12),
+    auth_tag BLOB NOT NULL CHECK (length(auth_tag) = 16),
+    ciphertext BLOB NOT NULL CHECK (length(ciphertext) = plaintext_bytes),
+    PRIMARY KEY (artifact_sha256, chunk_index)
+  )`,
+];
+
+const BASE_DDL: string[] = [
   ...OPS_SCHEMA_META_DDL,
   ...MARKET_REFERENCE_SNAPSHOTS_DDL,
   ...HOURLY_PRICE_SNAPSHOTS_DDL,
@@ -299,17 +343,40 @@ const ALL_DDL: string[] = [
   'DROP INDEX IF EXISTS manip_cost_pool_snapshots_retention_idx',
 ];
 
+const ALL_DDL: string[] = [...BASE_DDL, ...ARCHIVE_B_ARTIFACTS_DDL];
+
 export function tursoOpsMigrations(): readonly string[] {
   return ALL_DDL;
 }
 
-/** True when every statement is already reflected in the live schema. */
+/** True when the shared runtime schema is at v10 or the full schema is at v11. */
 export async function isTursoOpsSchemaCurrent(client: Client): Promise<boolean> {
   try {
     const result = await client.execute(
       `SELECT value FROM ops_schema_meta WHERE key = 'schema_version'`
     );
-    return Number(result.rows[0]?.value) === TURSO_OPS_SCHEMA_VERSION;
+    const version = Number(result.rows[0]?.value);
+    return version === TURSO_OPS_BASE_SCHEMA_VERSION || version === TURSO_OPS_SCHEMA_VERSION;
+  } catch {
+    return false;
+  }
+}
+
+/** True only after the explicit Archive B v11 migration created both tables. */
+export async function isArchiveBStagingSchemaCurrent(client: Client): Promise<boolean> {
+  try {
+    const [versionResult, tablesResult] = await Promise.all([
+      client.execute(`SELECT value FROM ops_schema_meta WHERE key = 'schema_version'`),
+      client.execute({
+        sql: `SELECT name FROM sqlite_master
+              WHERE type = 'table' AND name IN (?, ?)`,
+        args: ['archive_b_artifacts', 'archive_b_chunks'],
+      }),
+    ]);
+    return (
+      Number(versionResult.rows[0]?.value) === TURSO_OPS_SCHEMA_VERSION &&
+      tablesResult.rows.length === 2
+    );
   } catch {
     return false;
   }
@@ -382,12 +449,48 @@ async function applyTursoOpsSchema(client: Client): Promise<void> {
   }
   if (current) return;
 
-  for (const ddl of ALL_DDL) {
+  for (const ddl of BASE_DDL) {
     await client.execute(ddl);
   }
   await client.execute(
     `INSERT INTO ops_schema_meta (key, value)
-     VALUES ('schema_version', '${TURSO_OPS_SCHEMA_VERSION}')
+     VALUES ('schema_version', '${TURSO_OPS_BASE_SCHEMA_VERSION}')
+     ON CONFLICT(key) DO UPDATE SET value =
+       CASE WHEN CAST(ops_schema_meta.value AS INTEGER) > CAST(excluded.value AS INTEGER)
+            THEN ops_schema_meta.value ELSE excluded.value END`
+  );
+}
+
+/**
+ * Explicit v11 migration. Runtime callers of ensureTursoOpsSchema() stay on
+ * the v10 base DDL; only the manual migrate-ops command invokes this upgrade.
+ */
+export async function ensureArchiveBStagingSchema(client: Client): Promise<void> {
+  const existing = archiveBSchemaEnsures.get(client);
+  if (existing && existing.expiresAt > Date.now()) return existing.promise;
+
+  const pending = applyArchiveBStagingSchema(client);
+  const entry = { promise: pending, expiresAt: Number.POSITIVE_INFINITY };
+  archiveBSchemaEnsures.set(client, entry);
+  try {
+    await pending;
+    entry.expiresAt = Date.now() + OPS_SCHEMA_RECHECK_MS;
+  } catch (error) {
+    if (archiveBSchemaEnsures.get(client) === entry) archiveBSchemaEnsures.delete(client);
+    throw error;
+  }
+}
+
+async function applyArchiveBStagingSchema(client: Client): Promise<void> {
+  await ensureTursoOpsSchema(client);
+  if (await isArchiveBStagingSchemaCurrent(client)) return;
+
+  for (const ddl of ARCHIVE_B_ARTIFACTS_DDL) await client.execute(ddl);
+  await client.execute(
+    `INSERT INTO ops_schema_meta (key, value) VALUES ('schema_version', '${TURSO_OPS_SCHEMA_VERSION}')
      ON CONFLICT(key) DO UPDATE SET value = excluded.value`
   );
+  if (!(await isArchiveBStagingSchemaCurrent(client))) {
+    throw new Error('Archive B Turso ops schema v11 verification failed');
+  }
 }
