@@ -101,6 +101,7 @@ jobs:
     if: github.event_name == 'schedule' && needs.report.result == 'success'
     needs: report
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     permissions:
       issues: write
     steps:

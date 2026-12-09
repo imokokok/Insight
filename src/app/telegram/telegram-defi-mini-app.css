@@ -1,0 +1,160 @@
+.telegram-scenario-standalone {
+  --ink: var(--foreground);
+  --muted: var(--gray-600);
+  --porcelain: #fff;
+  --rule: var(--gray-200);
+  --canvas: var(--background);
+  --wine: var(--danger-600);
+  color: var(--foreground);
+  background: var(--background);
+}
+.telegram-scenario-page-header {
+  max-width: 780px;
+  margin-bottom: 24px;
+}
+.telegram-scenario-page-header h1 {
+  margin: 4px 0 10px;
+  font-size: clamp(28px, 6vw, 40px);
+  line-height: 1.1;
+}
+.telegram-scenario-page-header p:last-child {
+  color: var(--gray-600);
+  line-height: 1.6;
+}
+.telegram-scenario-eyebrow {
+  margin: 0;
+  color: var(--primary-700);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+}
+.telegram-scenario-info {
+  padding: 16px 18px;
+  border: 1px solid var(--info-200);
+  border-left: 4px solid var(--info-500);
+  border-radius: 12px;
+  background: var(--info-50);
+}
+.telegram-scenario-info p {
+  margin: 6px 0 0;
+  color: var(--gray-700);
+  line-height: 1.55;
+}
+.telegram-scenario-panel {
+  padding: clamp(18px, 4vw, 28px);
+  border: 1px solid var(--gray-200);
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 8px 30px rgb(15 23 42 / 5%);
+}
+.telegram-scenario-submit {
+  min-height: 46px;
+  padding: 10px 18px;
+  border: 0;
+  border-radius: 10px;
+  color: #fff;
+  background: var(--primary-600);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.telegram-scenario-submit:hover {
+  background: var(--primary-700);
+}
+.telegram-scenario-submit:focus-visible,
+.telegram-scenario-card:focus-visible {
+  outline: 3px solid var(--primary-300);
+  outline-offset: 2px;
+}
+.telegram-scenario-standalone {
+  min-height: 100vh;
+  padding: clamp(16px, 4vw, 44px);
+}
+.telegram-defi-mini-app {
+  max-width: 920px;
+  padding-bottom: 38px;
+}
+.telegram-scenario-notices {
+  margin: 20px 0;
+}
+.telegram-scenario-picker {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 20px 0;
+}
+.telegram-scenario-card {
+  min-height: 102px;
+  padding: 16px;
+  text-align: left;
+  color: var(--ink);
+  background: var(--porcelain);
+  border: 1px solid var(--rule);
+  cursor: pointer;
+  font: inherit;
+}
+.telegram-scenario-card.is-selected {
+  border-color: var(--ink);
+  box-shadow: inset 0 -3px 0 var(--ink);
+}
+.telegram-scenario-card span {
+  display: block;
+  font-weight: 700;
+}
+.telegram-scenario-card small {
+  display: block;
+  margin-top: 7px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+.telegram-scenario-form h2 {
+  margin: 0;
+  font-size: clamp(22px, 2.5vw, 28px);
+}
+.telegram-field-help {
+  max-width: 720px;
+  margin: 8px 0 22px;
+  color: var(--muted);
+  line-height: 1.6;
+}
+.telegram-scenario-form label {
+  display: grid;
+  gap: 7px;
+  color: var(--ink);
+  font-weight: 600;
+}
+.telegram-scenario-form input,
+.telegram-scenario-form select {
+  width: 100%;
+  min-width: 0;
+  min-height: 46px;
+  padding: 10px 12px;
+  color: var(--ink);
+  background: var(--porcelain);
+  border: 1px solid var(--rule);
+  border-radius: 0;
+  font: inherit;
+}
+.telegram-scenario-submit {
+  min-height: 46px;
+  padding: 10px 18px;
+}
+.telegram-scenario-status {
+  margin: 16px 0 0;
+  color: var(--ink);
+  line-height: 1.55;
+}
+.telegram-scenario-disclaimer {
+  margin: 18px 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+@media (max-width: 680px) {
+  .telegram-scenario-picker {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .telegram-scenario-card {
+    min-height: 76px;
+  }
+}

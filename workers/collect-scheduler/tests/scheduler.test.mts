@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-// Node's native TypeScript test runner needs the .ts source suffix; keep this
-// narrow suppression out of the project compiler configuration.
-// @ts-expect-error TS5097 is expected for Node's direct TypeScript source import.
+// Node's native TypeScript test runner imports the source module directly.
 import * as scheduler from '../src/scheduler.ts';
 
 const {
