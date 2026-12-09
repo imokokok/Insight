@@ -1,12 +1,37 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { commandOf } from '../src/command-parser.ts';
+import { commandOf, parseMultiOutcomeSearchArgs } from '../src/command-parser.ts';
 import { privateBetaStartMessage } from '../src/start-access.ts';
 
 test('Insight commands parse case-insensitively with optional bot suffixes', () => {
   assert.deepEqual(commandOf('/MeNu@InsightAssistant'), { command: 'menu', args: '' });
   assert.deepEqual(commandOf('/check market-slug'), { command: 'check', args: 'market-slug' });
+  assert.deepEqual(commandOf('/multi@InsightAssistant kalshi US election'), {
+    command: 'multi',
+    args: 'kalshi US election',
+  });
+});
+
+test('multi-outcome search args normalize supported venues and constrain testnet to HIP-4', () => {
+  assert.deepEqual(parseMultiOutcomeSearchArgs('polymarket US election'), {
+    venue: 'polymarket',
+    query: 'US election',
+    network: 'mainnet',
+  });
+  assert.deepEqual(parseMultiOutcomeSearchArgs('kalshi fed rates'), {
+    venue: 'kalshi',
+    query: 'fed rates',
+    network: 'mainnet',
+  });
+  assert.deepEqual(parseMultiOutcomeSearchArgs('hip4 --testnet BTC'), {
+    venue: 'hyperliquid_hip4',
+    query: 'BTC',
+    network: 'testnet',
+  });
+  assert.equal(parseMultiOutcomeSearchArgs('kalshi --testnet election'), null);
+  assert.equal(parseMultiOutcomeSearchArgs('unknown election'), null);
+  assert.equal(parseMultiOutcomeSearchArgs('kalshi ' + 'x'.repeat(121)), null);
 });
 
 test('retired action commands are no longer registered', () => {

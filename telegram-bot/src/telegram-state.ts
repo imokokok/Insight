@@ -12,6 +12,17 @@ type CheckCommand = 'check' | 'other';
 type Reservation = 'reserved' | 'duplicate' | 'in_progress' | 'rate_limited';
 type ScenarioRequestValue = string | number | boolean | null;
 type ScenarioRequest = { scenario: string; input: Record<string, ScenarioRequestValue> };
+type MultiOutcomeVenue = 'polymarket' | 'kalshi' | 'hyperliquid_hip4';
+type MultiOutcomeNetwork = 'mainnet' | 'testnet';
+type MultiOutcomeSelectionInput = {
+  token: string;
+  venue: MultiOutcomeVenue;
+  network: MultiOutcomeNetwork;
+  groupId: string;
+  title: string;
+  candidateCount: number | null;
+  expiresAt: number;
+};
 const EVIDENCE_RETENTION_SECONDS = 30 * 86_400;
 const MAX_SOURCE_EVIDENCE_RECORDS = 100;
 const EVENT_MARKET_PAGE_SIZE = 8;
@@ -86,6 +97,12 @@ export class TelegramBotState extends DurableObject<Env> {
       )`);
       ctx.storage.sql.exec(
         'CREATE INDEX IF NOT EXISTS assessment_quotes_expiry ON assessment_quotes(expires_at)'
+      );
+      ctx.storage.sql.exec(
+        "CREATE TABLE IF NOT EXISTS multi_outcome_selections (token TEXT PRIMARY KEY, telegram_user_id TEXT NOT NULL, venue TEXT NOT NULL CHECK (venue IN ('polymarket', 'kalshi', 'hyperliquid_hip4')), network TEXT NOT NULL CHECK (network IN ('mainnet', 'testnet')), group_id TEXT NOT NULL, title TEXT NOT NULL, candidate_count INTEGER, stage TEXT NOT NULL CHECK (stage IN ('selection', 'quoted', 'consumed', 'page')), quoted_cost INTEGER, expires_at INTEGER NOT NULL)"
+      );
+      ctx.storage.sql.exec(
+        'CREATE INDEX IF NOT EXISTS multi_outcome_selections_expiry ON multi_outcome_selections(expires_at)'
       );
       ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS market_selections (
         token TEXT PRIMARY KEY, telegram_user_id TEXT NOT NULL, market_id TEXT NOT NULL,
@@ -215,7 +232,7 @@ export class TelegramBotState extends DurableObject<Env> {
         .exec<{
           expires_at: number;
         }>(
-          'SELECT MIN(expires_at) AS expires_at FROM (SELECT expires_at FROM source_evidence UNION ALL SELECT expires_at FROM scenario_quotes UNION ALL SELECT link_expires_at AS expires_at FROM action_handoffs WHERE token IS NOT NULL UNION ALL SELECT retention_expires_at AS expires_at FROM action_handoffs UNION ALL SELECT retention_expires_at AS expires_at FROM scenario_assessments)'
+          'SELECT MIN(expires_at) AS expires_at FROM (SELECT expires_at FROM source_evidence UNION ALL SELECT expires_at FROM scenario_quotes UNION ALL SELECT expires_at FROM multi_outcome_selections UNION ALL SELECT link_expires_at AS expires_at FROM action_handoffs WHERE token IS NOT NULL UNION ALL SELECT retention_expires_at AS expires_at FROM action_handoffs UNION ALL SELECT retention_expires_at AS expires_at FROM scenario_assessments)'
         )
         .toArray()[0]?.expires_at;
       if (typeof nextExpiry === 'number') await ctx.storage.setAlarm(nextExpiry * 1000);
@@ -403,6 +420,7 @@ export class TelegramBotState extends DurableObject<Env> {
     const now = Math.floor(Date.now() / 1000);
     this.ctx.storage.sql.exec('DELETE FROM source_evidence WHERE expires_at <= ?', now);
     this.ctx.storage.sql.exec('DELETE FROM scenario_quotes WHERE expires_at <= ?', now);
+    this.ctx.storage.sql.exec('DELETE FROM multi_outcome_selections WHERE expires_at <= ?', now);
     this.ctx.storage.sql.exec(
       'DELETE FROM scenario_assessments WHERE retention_expires_at <= ?',
       now
@@ -426,7 +444,7 @@ export class TelegramBotState extends DurableObject<Env> {
       .exec<{
         expires_at: number;
       }>(
-        'SELECT MIN(expires_at) AS expires_at FROM (SELECT expires_at FROM source_evidence UNION ALL SELECT expires_at FROM scenario_quotes UNION ALL SELECT link_expires_at AS expires_at FROM action_handoffs WHERE token IS NOT NULL UNION ALL SELECT retention_expires_at AS expires_at FROM action_handoffs UNION ALL SELECT retention_expires_at AS expires_at FROM scenario_assessments)'
+        'SELECT MIN(expires_at) AS expires_at FROM (SELECT expires_at FROM source_evidence UNION ALL SELECT expires_at FROM scenario_quotes UNION ALL SELECT expires_at FROM multi_outcome_selections UNION ALL SELECT link_expires_at AS expires_at FROM action_handoffs WHERE token IS NOT NULL UNION ALL SELECT retention_expires_at AS expires_at FROM action_handoffs UNION ALL SELECT retention_expires_at AS expires_at FROM scenario_assessments)'
       )
       .toArray()[0]?.expires_at;
     if (typeof nextExpiry === 'number') await this.ctx.storage.setAlarm(nextExpiry * 1000);
@@ -1193,10 +1211,288 @@ export class TelegramBotState extends DurableObject<Env> {
       'event_market_selections',
       'scenario_quotes',
       'evidence_quotes',
+      'multi_outcome_selections',
     ]) {
       sql.exec(`DELETE FROM ${table} WHERE telegram_user_id = ?`, userId);
     }
     await this.scheduleExpiryAlarm();
+  }
+
+  async createMultiOutcomeSelections(
+    telegramUserId: number,
+    selections: MultiOutcomeSelectionInput[],
+    now: number
+  ): Promise<void> {
+    if (
+      !Number.isSafeInteger(telegramUserId) ||
+      telegramUserId <= 0 ||
+      !Number.isSafeInteger(now) ||
+      now < 0 ||
+      selections.length > 12
+    ) {
+      throw new TypeError('Invalid multi-outcome selection list');
+    }
+    const tokens = new Set<string>();
+    for (const selection of selections) {
+      const validGroupId =
+        selection.venue === 'polymarket'
+          ? /^[a-z0-9][a-z0-9_-]{1,199}$/i.test(selection.groupId)
+          : selection.venue === 'kalshi'
+            ? /^[A-Za-z0-9._:-]{1,256}$/.test(selection.groupId)
+            : selection.venue === 'hyperliquid_hip4'
+              ? /^(0|[1-9][0-9]{0,11})$/.test(selection.groupId)
+              : false;
+      if (
+        !/^[a-f0-9]{24}$/.test(selection.token) ||
+        tokens.has(selection.token) ||
+        !validGroupId ||
+        !['polymarket', 'kalshi', 'hyperliquid_hip4'].includes(selection.venue) ||
+        !['mainnet', 'testnet'].includes(selection.network) ||
+        (selection.network === 'testnet' && selection.venue !== 'hyperliquid_hip4') ||
+        !selection.title.trim() ||
+        selection.title.length > 2_000 ||
+        (selection.candidateCount !== null &&
+          (!Number.isSafeInteger(selection.candidateCount) ||
+            selection.candidateCount < 2 ||
+            selection.candidateCount > 100_000)) ||
+        !Number.isSafeInteger(selection.expiresAt) ||
+        selection.expiresAt <= now ||
+        selection.expiresAt > now + 300
+      ) {
+        throw new TypeError('Invalid multi-outcome selection');
+      }
+      tokens.add(selection.token);
+    }
+    const sql = this.ctx.storage.sql;
+    const userId = String(telegramUserId);
+    sql.exec('DELETE FROM multi_outcome_selections WHERE expires_at <= ?', now);
+    sql.exec(
+      "DELETE FROM multi_outcome_selections WHERE telegram_user_id = ? AND stage IN ('selection', 'quoted', 'page')",
+      userId
+    );
+    for (const selection of selections) {
+      sql.exec(
+        'INSERT INTO multi_outcome_selections(token, telegram_user_id, venue, network, group_id, title, candidate_count, stage, quoted_cost, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)',
+        selection.token,
+        userId,
+        selection.venue,
+        selection.network,
+        selection.groupId,
+        selection.title,
+        selection.candidateCount,
+        'selection',
+        selection.expiresAt
+      );
+    }
+    await this.scheduleExpiryAlarm();
+  }
+
+  async createMultiOutcomeSearchPage(
+    telegramUserId: number,
+    page: {
+      token: string;
+      venue: MultiOutcomeVenue;
+      network: MultiOutcomeNetwork;
+      query: string;
+      cursor: string;
+      expiresAt: number;
+    },
+    now: number
+  ): Promise<void> {
+    if (
+      !Number.isSafeInteger(telegramUserId) ||
+      telegramUserId <= 0 ||
+      !/^[a-f0-9]{24}$/.test(page.token) ||
+      !['polymarket', 'kalshi', 'hyperliquid_hip4'].includes(page.venue) ||
+      !['mainnet', 'testnet'].includes(page.network) ||
+      (page.network === 'testnet' && page.venue !== 'hyperliquid_hip4') ||
+      !page.query.trim() ||
+      page.query.length > 120 ||
+      page.cursor.length < 1 ||
+      page.cursor.length > 4_096 ||
+      !Number.isSafeInteger(now) ||
+      now < 0 ||
+      !Number.isSafeInteger(page.expiresAt) ||
+      page.expiresAt <= now ||
+      page.expiresAt > now + 300
+    ) {
+      throw new TypeError('Invalid multi-outcome search cursor');
+    }
+    const sql = this.ctx.storage.sql;
+    sql.exec('DELETE FROM multi_outcome_selections WHERE expires_at <= ?', now);
+    sql.exec(
+      "DELETE FROM multi_outcome_selections WHERE telegram_user_id = ? AND stage = 'page'",
+      String(telegramUserId)
+    );
+    sql.exec(
+      "INSERT INTO multi_outcome_selections(token, telegram_user_id, venue, network, group_id, title, candidate_count, stage, quoted_cost, expires_at) VALUES (?, ?, ?, ?, ?, ?, NULL, 'page', NULL, ?)",
+      page.token,
+      String(telegramUserId),
+      page.venue,
+      page.network,
+      page.query,
+      page.cursor,
+      page.expiresAt
+    );
+    await this.scheduleExpiryAlarm();
+  }
+
+  consumeMultiOutcomeSearchPage(
+    token: string,
+    telegramUserId: number,
+    now: number
+  ): {
+    venue: MultiOutcomeVenue;
+    network: MultiOutcomeNetwork;
+    query: string;
+    cursor: string;
+  } | null {
+    if (
+      !/^[a-f0-9]{24}$/.test(token) ||
+      !Number.isSafeInteger(telegramUserId) ||
+      telegramUserId <= 0 ||
+      !Number.isSafeInteger(now) ||
+      now < 0
+    ) {
+      return null;
+    }
+    const sql = this.ctx.storage.sql;
+    const row = sql
+      .exec<{
+        venue: string;
+        network: string;
+        group_id: string;
+        title: string;
+        expires_at: number;
+      }>(
+        "SELECT venue, network, group_id, title, expires_at FROM multi_outcome_selections WHERE token = ? AND telegram_user_id = ? AND stage = 'page' LIMIT 1",
+        token,
+        String(telegramUserId)
+      )
+      .toArray()[0];
+    if (!row || row.expires_at <= now) return null;
+    sql.exec(
+      "UPDATE multi_outcome_selections SET stage = 'consumed' WHERE token = ? AND telegram_user_id = ? AND stage = 'page'",
+      token,
+      String(telegramUserId)
+    );
+    return {
+      venue: row.venue as MultiOutcomeVenue,
+      network: row.network as MultiOutcomeNetwork,
+      query: row.group_id,
+      cursor: row.title,
+    };
+  }
+
+  prepareMultiOutcomeQuote(
+    token: string,
+    telegramUserId: number,
+    cost: number,
+    now: number
+  ):
+    | (Omit<MultiOutcomeSelectionInput, 'token' | 'expiresAt'> & {
+        cost: number;
+        expiresAt: number;
+      })
+    | null {
+    if (
+      !/^[a-f0-9]{24}$/.test(token) ||
+      !Number.isSafeInteger(telegramUserId) ||
+      telegramUserId <= 0 ||
+      !Number.isSafeInteger(cost) ||
+      cost <= 0 ||
+      !Number.isSafeInteger(now) ||
+      now < 0
+    ) {
+      return null;
+    }
+    const sql = this.ctx.storage.sql;
+    const row = sql
+      .exec<{
+        venue: string;
+        network: string;
+        group_id: string;
+        title: string;
+        candidate_count: number | null;
+        expires_at: number;
+      }>(
+        "SELECT venue, network, group_id, title, candidate_count, expires_at FROM multi_outcome_selections WHERE token = ? AND telegram_user_id = ? AND stage = 'selection' LIMIT 1",
+        token,
+        String(telegramUserId)
+      )
+      .toArray()[0];
+    if (!row || row.expires_at <= now) return null;
+    const expiresAt = now + 120;
+    sql.exec(
+      "UPDATE multi_outcome_selections SET stage = 'quoted', quoted_cost = ?, expires_at = ? WHERE token = ? AND telegram_user_id = ? AND stage = 'selection'",
+      cost,
+      expiresAt,
+      token,
+      String(telegramUserId)
+    );
+    return {
+      venue: row.venue as MultiOutcomeVenue,
+      network: row.network as MultiOutcomeNetwork,
+      groupId: row.group_id,
+      title: row.title,
+      candidateCount: row.candidate_count,
+      cost,
+      expiresAt,
+    };
+  }
+
+  consumeMultiOutcomeQuote(
+    token: string,
+    telegramUserId: number,
+    now: number
+  ): (Omit<MultiOutcomeSelectionInput, 'token'> & { cost: number }) | null {
+    if (
+      !/^[a-f0-9]{24}$/.test(token) ||
+      !Number.isSafeInteger(telegramUserId) ||
+      telegramUserId <= 0 ||
+      !Number.isSafeInteger(now) ||
+      now < 0
+    ) {
+      return null;
+    }
+    const sql = this.ctx.storage.sql;
+    const row = sql
+      .exec<{
+        venue: string;
+        network: string;
+        group_id: string;
+        title: string;
+        candidate_count: number | null;
+        quoted_cost: number | null;
+        expires_at: number;
+      }>(
+        "SELECT venue, network, group_id, title, candidate_count, quoted_cost, expires_at FROM multi_outcome_selections WHERE token = ? AND telegram_user_id = ? AND stage = 'quoted' LIMIT 1",
+        token,
+        String(telegramUserId)
+      )
+      .toArray()[0];
+    if (
+      !row ||
+      row.expires_at <= now ||
+      row.quoted_cost === null ||
+      !Number.isSafeInteger(row.quoted_cost)
+    ) {
+      return null;
+    }
+    sql.exec(
+      "UPDATE multi_outcome_selections SET stage = 'consumed' WHERE token = ? AND telegram_user_id = ? AND stage = 'quoted'",
+      token,
+      String(telegramUserId)
+    );
+    return {
+      venue: row.venue as MultiOutcomeVenue,
+      network: row.network as MultiOutcomeNetwork,
+      groupId: row.group_id,
+      title: row.title,
+      candidateCount: row.candidate_count,
+      expiresAt: row.expires_at,
+      cost: row.quoted_cost,
+    };
   }
 
   createEvidenceQuote(
