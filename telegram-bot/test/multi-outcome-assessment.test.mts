@@ -11,6 +11,7 @@ import {
   MULTI_OUTCOME_ASSESSMENT_TYPES,
   MULTI_OUTCOME_ATTESTATION_SCHEMA,
   parseMultiOutcomeDiscoveryResponse,
+  parsePredictionMarketDiscoveryResponse,
   verifyInsightMultiOutcomeAssessment,
   type MultiOutcomeAssessmentInput,
 } from '../src/multi-outcome-assessment.ts';
@@ -118,6 +119,109 @@ test('discovery response parsing binds results to each requested venue and netwo
         },
       },
       { venue: 'kalshi', network: 'mainnet', query: 'fed rates' }
+    ),
+    null
+  );
+});
+
+test('unified discovery validates relationship labels before Telegram renders choices', () => {
+  const events = [
+    {
+      venue: 'polymarket',
+      network: 'polygon-mainnet',
+      groupId: 'btc-price-single',
+      title: 'Single BTC contract',
+      candidateCount: 1,
+      relationship: 'single_market',
+      groupDefinition: null,
+    },
+    {
+      venue: 'polymarket',
+      network: 'polygon-mainnet',
+      groupId: 'btc-price-neg-risk',
+      title: 'BTC price winner',
+      candidateCount: 4,
+      relationship: 'mutually_exclusive',
+      groupDefinition: 'neg_risk',
+    },
+    {
+      venue: 'kalshi',
+      network: 'kalshi-mainnet',
+      groupId: 'KX-BTC-RELATED',
+      title: 'Related BTC contracts',
+      candidateCount: 3,
+      relationship: 'related_markets',
+      groupDefinition: null,
+    },
+    {
+      venue: 'kalshi',
+      network: 'kalshi-mainnet',
+      groupId: 'KX-BTC-UNKNOWN',
+      title: 'BTC event without a relationship flag',
+      candidateCount: 2,
+      relationship: 'unknown',
+      groupDefinition: null,
+    },
+    {
+      venue: 'hyperliquid_hip4',
+      network: 'hyperliquid-mainnet',
+      groupId: '12',
+      title: 'HIP-4 BTC outcomes',
+      candidateCount: 5,
+      relationship: 'mutually_exclusive',
+      groupDefinition: 'hip4_question_including_fallback',
+    },
+  ];
+  const parsed = parsePredictionMarketDiscoveryResponse(
+    {
+      success: true,
+      data: { venue: 'polymarket', query: 'BTC', events: events.slice(0, 2), hasMore: false },
+    },
+    { venue: 'polymarket', network: 'mainnet', query: 'BTC' }
+  );
+  assert.deepEqual(
+    parsed?.events.map((event) => event.relationship),
+    ['single_market', 'mutually_exclusive']
+  );
+  assert.equal(
+    parsePredictionMarketDiscoveryResponse(
+      {
+        success: true,
+        data: { venue: 'kalshi', query: 'BTC', events: [events[2], events[3]], hasMore: false },
+      },
+      { venue: 'kalshi', network: 'mainnet', query: 'BTC' }
+    )?.events.length,
+    2
+  );
+  assert.equal(
+    parsePredictionMarketDiscoveryResponse(
+      {
+        success: true,
+        data: { venue: 'hyperliquid_hip4', query: 'BTC', events: [events[4]], hasMore: false },
+      },
+      { venue: 'hyperliquid_hip4', network: 'mainnet', query: 'BTC' }
+    )?.events[0]?.groupDefinition,
+    'hip4_question_including_fallback'
+  );
+
+  const tampered = { ...events[2], relationship: 'mutually_exclusive' };
+  assert.equal(
+    parsePredictionMarketDiscoveryResponse(
+      {
+        success: true,
+        data: { venue: 'kalshi', query: 'BTC', events: [tampered], hasMore: false },
+      },
+      { venue: 'kalshi', network: 'mainnet', query: 'BTC' }
+    ),
+    null
+  );
+  assert.equal(
+    parsePredictionMarketDiscoveryResponse(
+      {
+        success: true,
+        data: { venue: 'kalshi', query: 'BTC', events: [events[3]], hasMore: true },
+      },
+      { venue: 'kalshi', network: 'mainnet', query: 'BTC' }
     ),
     null
   );
