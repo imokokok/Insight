@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { evaluateSwapQuotePolicy } from '@/lib/dex/swapQuotePolicy';
+import { evaluateSwapQuotePolicy } from '../dex/swapQuotePolicy.ts';
 
 /** User-owned limits stay separate from oracle evidence and Insight's guard verdict. */
 export const TelegramPreTradeCallerPolicySchema = z.discriminatedUnion('scenario', [
