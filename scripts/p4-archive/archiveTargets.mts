@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomUUID } from 'node:crypto';
+import { createHash, hkdfSync, randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 
 import {
@@ -387,6 +387,7 @@ export type ApiUsageAuditEvent = Readonly<{
 }>;
 
 export type NewApiUsageAuditEvent = Readonly<{
+  /** Unique per request; used for deterministic idempotency and never stored. */
   requestId: string;
   rawApiKey: string;
   pseudonymizationKey: Uint8Array;
@@ -438,7 +439,6 @@ export function createApiUsageAuditEvent(input: NewApiUsageAuditEvent): ApiUsage
       // codeql[js/insufficient-password-hash] This hashes an already-keyed pseudonym with request metadata for idempotency, not a password.
       JSON.stringify([
         'insight-api-usage-v1',
-        apiKeyHash,
         input.requestId,
         input.occurredAt,
         input.endpointTemplate.template,
@@ -941,11 +941,16 @@ function timeoutError(): Error {
 }
 
 function createApiKeyPseudonym(secretKey: Uint8Array, apiKey: string): string {
-  // API keys are machine credentials; this keyed HMAC is a stable pseudonym,
-  // not a password verifier. The independent secret key is absent from events.
-
-  // codeql[js/insufficient-password-hash] API keys are machine credentials; this is keyed pseudonymization, not password storage.
-  return createHmac('sha256', secretKey).update(apiKey, 'utf8').digest('hex');
+  // Domain-separated HKDF keeps the pseudonym stable without exposing either input.
+  return Buffer.from(
+    hkdfSync(
+      'sha256',
+      Buffer.from(apiKey, 'utf8'),
+      secretKey,
+      Buffer.from('insight/api-key-pseudonym/v1', 'utf8'),
+      32
+    )
+  ).toString('hex');
 }
 
 function isEndpointTemplate(value: string): boolean {

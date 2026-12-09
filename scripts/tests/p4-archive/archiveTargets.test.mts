@@ -352,6 +352,16 @@ test('rejects archive ID reuse with a different manifest and reports the checkpo
 test('audit event keeps exactly seven approved fields and derives stable pseudonymous identifiers', () => {
   const first = event(9);
   const repeated = event(9);
+  const sameRequestWithNewPseudonymKey = createApiUsageAuditEvent({
+    requestId: 'request-9',
+    rawApiKey: 'api-key-value-9',
+    pseudonymizationKey: Buffer.alloc(32, 4),
+    occurredAt: NOW,
+    endpointTemplate: POSITION_ROUTE,
+    method: 'GET',
+    statusCode: 200,
+    latencyMs: 42,
+  });
   assert.deepEqual(Object.keys(first).sort(), [
     'apiKeyHash',
     'endpointTemplate',
@@ -363,6 +373,8 @@ test('audit event keeps exactly seven approved fields and derives stable pseudon
   ]);
   assert.equal(first.apiKeyHash, repeated.apiKeyHash);
   assert.equal(first.eventId, repeated.eventId);
+  assert.notEqual(first.apiKeyHash, sameRequestWithNewPseudonymKey.apiKeyHash);
+  assert.equal(first.eventId, sameRequestWithNewPseudonymKey.eventId);
   assert.equal(JSON.stringify(first).includes('api-key-value-9'), false);
   assert.equal(JSON.stringify(first).includes('request-9'), false);
   assert.throws(
