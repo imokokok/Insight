@@ -73,16 +73,23 @@ declare global {
 }
 
 const DEX_ROUTES = [
-  ['base-aerodrome-slipstream-weth-usdc-cl100', 'Base · Aerodrome · WETH / USDC'],
-  ['base-aerodrome-slipstream-usdc-usdt-cl1', 'Base · Aerodrome · USDC / USDT'],
-  ['base-weth-usdc', 'Base · Uniswap · WETH / USDC'],
-  ['base-uniswap-v3-weth-usdc-500', 'Base · Uniswap · WETH / USDC · 0.05% pool'],
-  ['base-pancakeswap-v3-usdc-usdt', 'Base · PancakeSwap · USDC / USDT'],
-  ['bnb-pancakeswap-v3-usdt-usdc', 'BNB Chain · PancakeSwap · USDT / USDC'],
-  ['bnb-pancakeswap-v3-usdt-wbnb', 'BNB Chain · PancakeSwap · USDT / WBNB'],
-  ['hyperevm-hyperswap-v3-whype-usdc-500', 'HyperEVM · HyperSwap · WHYPE / USDC · 0.05%'],
-  ['solana-jupiter-sol-usdc', 'Solana · Jupiter · SOL / USDC'],
+  ['base-aerodrome-slipstream-weth-usdc-cl100', 'Aerodrome · WETH / USDC', 'base'],
+  ['base-aerodrome-slipstream-usdc-usdt-cl1', 'Aerodrome · USDC / USDT', 'base'],
+  ['base-weth-usdc', 'Uniswap · WETH / USDC', 'base'],
+  ['base-uniswap-v3-weth-usdc-500', 'Uniswap · WETH / USDC · 0.05% pool', 'base'],
+  ['base-pancakeswap-v3-usdc-usdt', 'PancakeSwap · USDC / USDT', 'base'],
+  ['bnb-pancakeswap-v3-usdt-usdc', 'PancakeSwap · USDT / USDC', 'bnb'],
+  ['bnb-pancakeswap-v3-usdt-wbnb', 'PancakeSwap · USDT / WBNB', 'bnb'],
+  ['hyperevm-hyperswap-v3-whype-usdc-500', 'HyperSwap · WHYPE / USDC · 0.05%', 'hyperevm'],
+  ['solana-jupiter-sol-usdc', 'Jupiter · SOL / USDC', 'solana'],
 ] as const;
+const DEX_NETWORKS = [
+  ['base', 'Base'],
+  ['bnb', 'BNB Chain'],
+  ['hyperevm', 'HyperEVM'],
+  ['solana', 'Solana'],
+] as const;
+type DexNetwork = (typeof DEX_NETWORKS)[number][0];
 const PERP_VENUES = [
   {
     id: 'hyperliquid-perps-mainnet',
@@ -118,55 +125,55 @@ const DEX_ASSETS: Record<(typeof DEX_ROUTES)[number][0], [string, string]> = {
 const copy = {
   en: {
     eyebrow: 'INSIGHT TELEGRAM',
-    title: 'Choose a risk check',
+    title: 'Set up an assessment',
     intro:
-      'Tell us what you are considering. We will show the inputs and credit cost in Telegram before checking live data.',
-    mode: 'Assessment only',
+      'Choose a scenario and enter your assumptions. The bot will show the inputs and credit cost before running the assessment.',
+    mode: 'Read-only assessment',
     noWallet:
-      'No wallet connection or signing. You can opt in to a public position read; the bot asks for the address only after you confirm.',
+      'No wallet connection or transaction signing. If you opt in, a public position is read only after you confirm; you enter the address then.',
     lending: 'Lending',
-    lendingSub: 'Check a what-if borrow against current protocol limits.',
+    lendingSub: 'Check a hypothetical supply or borrow against current protocol limits.',
     perp: 'Perpetuals',
-    perpSub: 'Compare supported venues, leverage, oracle prices, funding, and market evidence.',
+    perpSub: 'Review supported venues, leverage, oracle prices, funding, and market data.',
     swap: 'DEX swap',
-    swapSub: 'Review a current quote and route price impact for a reviewed market.',
+    swapSub: 'Review a live quote and price impact for a supported route.',
     scenario: 'Scenario',
     protocol: 'Protocol',
     network: 'Network',
-    action: 'What are you planning?',
+    action: 'Action',
     collateral: 'Collateral asset',
     loan: 'Borrow asset',
-    collateralValue: 'Collateral value after the action (USD)',
-    debtValue: 'Total debt after the action (USD)',
-    size: 'Position size (USD)',
-    margin: 'Margin (USD)',
+    collateralValue: 'Estimated collateral value after the action (USD)',
+    debtValue: 'Estimated total debt after the action (USD)',
+    size: 'Position notional (USD)',
+    margin: 'Margin amount (USD)',
     accountAddress: 'Public account address',
-    accountReadOptIn: 'Include a one-time public position read after confirmation',
-    accountAddressPrompt: 'Enter the public address for this one-time read',
+    accountReadOptIn: 'Read one public position after confirmation',
+    accountAddressPrompt: 'Enter a public address for this one-time read',
     accountReadHint:
-      'The address is sent only after you confirm. It is used for this read and is not stored in the confirmation quote or report.',
+      'The address is sent only after you confirm. It is used for this read and is not saved in the quote or report.',
     accountAddressInvalid: 'Enter a valid EVM public address.',
-    addressSubmit: 'Send address for this confirmed assessment',
-    addressSent: 'Address sent for this confirmed assessment.',
+    addressSubmit: 'Use this address for the assessment',
+    addressSent: 'Address received. It will be used for this assessment only.',
     market: 'Market',
     venue: 'Venue',
-    side: 'Direction',
-    route: 'Reviewed swap route',
-    amount: 'Amount to swap',
+    side: 'Outcome / direction',
+    route: 'Supported swap route',
+    amount: 'Input amount',
     direction: 'Swap direction',
-    forward: 'First asset to second',
-    reverse: 'Second asset to first',
-    long: 'Long · benefit if price rises',
-    short: 'Short · benefit if price falls',
+    forward: 'Asset 1 → Asset 2',
+    reverse: 'Asset 2 → Asset 1',
+    long: 'Long · benefits if price rises',
+    short: 'Short · benefits if price falls',
     supply: 'Supply',
     borrow: 'Borrow',
-    prepare: 'Continue in Telegram',
-    notInTelegram: 'Open this page from the bot menu in Telegram to send your choices securely.',
-    sent: 'Sent to the bot. Review the displayed credit cost and press Confirm to start the assessment.',
+    prepare: 'Review in Telegram',
+    notInTelegram: 'Open this page from the bot menu in Telegram to send your choices to the bot.',
+    sent: 'Sent to Telegram. Review your inputs and credit cost, then confirm to run the assessment.',
     amountHint:
-      'Enter a positive number. USD values are your own estimate; we do not read your wallet.',
+      'Enter an amount greater than zero. USD values are your estimates; no wallet is read.',
     lendHint:
-      'Use the total collateral and debt you expect after the action. Current on-chain risk limits are checked; a supported protocol may also read your current public position.',
+      'Enter the estimated collateral and total debt after the action. The assessment checks current on-chain protocol limits and, where supported, can also read a public position.',
     marketId: 'Market ID (bytes32)',
     marketAddress: 'Market or vault address',
     collateralVaultAddress: 'Collateral vault address',
@@ -174,87 +181,83 @@ const copy = {
     loanMarketId: 'Borrow market ID',
     accountNumber: 'Dolomite account number',
     marketRefHint:
-      'This protocol needs its exact market. Paste the market reference; the bot checks it against live chain data.',
-    marketRefHintZh: '该协议需要指定具体市场。粘贴市场标识，机器人会读取链上数据校验。',
+      'This protocol requires an exact market reference. Enter it here; the bot checks it against current on-chain data.',
     marketRefRequired: 'Enter the required market reference before continuing.',
     assetHint:
-      'Type an asset symbol or choose a common example. Availability is checked against the selected protocol live.',
+      'Enter an asset symbol or choose an example. Availability is checked against the selected protocol.',
     perpHint:
-      'The assessment checks size and margin against venue and oracle evidence. Hyperliquid and Aster can optionally read a public account; other venues use your entered estimates. No order is submitted.',
+      'Position size and margin are checked against venue rules and oracle data. You may opt in to a public account read for Hyperliquid or Aster; other venues use your estimates. No order is placed.',
     swapHint:
-      'The signed review binds the route, amount, maximum slippage, and 10-minute expiry. It does not bind a recipient, prepare wallet calls, authorize, sign, or submit a swap.',
+      'The assessment reviews the route, input amount, maximum slippage, and quote expiry. It does not connect to a wallet or create or submit a transaction.',
     solanaQuoteLimit:
-      'Solana uses a live Jupiter aggregator quote, not a single-pool state simulation; keyless quote access is rate limited.',
-    slippage: 'Maximum slippage (basis points)',
+      'Jupiter provides a live aggregator quote, not a single-pool simulation. Quote access may be rate-limited.',
+    slippage: 'Maximum slippage (bps)',
     disclaimer:
-      'The result is a read-only risk assessment, not a prediction, financial advice, or permission to trade.',
+      'Read-only assessment for information only. Not a prediction, financial advice, or approval to trade.',
   },
   zh: {
     eyebrow: 'INSIGHT TELEGRAM',
-    title: '选择风险评估',
-    intro: '告诉我们你正在考虑的操作。读取实时数据前，机器人会先展示参数和积分费用。',
-    mode: '仅评估',
-    noWallet:
-      '不连接钱包、不代签。你可以选择读取公开仓位；只有确认评估后，机器人才会请你输入地址。',
+    title: '填写评估信息',
+    intro: '选择评估场景并填写你的假设参数。Bot 会先展示参数和积分费用，确认后才运行评估。',
+    mode: '只读评估',
+    noWallet: '不连接钱包、不签署交易。若你选择读取公开仓位，确认评估后再输入地址。',
     lending: '借贷',
-    lendingSub: '按协议当前参数检查假设中的借款风险。',
+    lendingSub: '根据协议当前风险参数，评估假设中的存入或借款操作。',
     perp: '永续合约',
-    perpSub: '比较支持的交易场所、杠杆、预言机价格、资金费率和市场数据。',
+    perpSub: '查看支持的平台、杠杆、预言机价格、资金费率和市场数据。',
     swap: 'DEX 兑换',
-    swapSub: '查看已审核市场的实时报价和路线价格影响。',
+    swapSub: '查看支持路线的实时报价和价格影响。',
     scenario: '场景',
     protocol: '协议',
     network: '网络',
-    action: '你准备做什么？',
+    action: '操作',
     collateral: '抵押资产',
     loan: '借款资产',
-    collateralValue: '操作后的抵押品总价值（美元）',
-    debtValue: '操作后的债务总额（美元）',
+    collateralValue: '操作后的抵押品估值（美元）',
+    debtValue: '操作后的债务总额估值（美元）',
     size: '仓位名义价值（美元）',
     margin: '保证金（美元）',
     accountAddress: '公开账户地址',
-    accountReadOptIn: '确认评估后进行一次公开仓位读取',
-    accountAddressPrompt: '输入本次读取要使用的公开地址',
-    accountReadHint: '只有确认评估后才会发送地址。地址仅用于本次读取，不会写入确认报价或评估报告。',
+    accountReadOptIn: '确认后读取一次公开仓位',
+    accountAddressPrompt: '输入本次读取使用的公开地址',
+    accountReadHint: '只有确认后才会发送地址。地址仅用于本次读取，不会保存到报价或评估报告中。',
     accountAddressInvalid: '请输入有效的 EVM 公开地址。',
-    addressSubmit: '发送地址并继续本次评估',
-    addressSent: '地址已发送，将用于本次已确认的评估。',
+    addressSubmit: '使用此地址进行评估',
+    addressSent: '已收到地址，仅用于本次评估。',
     market: '交易对',
     venue: '交易场所',
-    side: '方向',
-    route: '已审核兑换池',
-    amount: '兑换数量',
+    side: '结果 / 方向',
+    route: '支持的兑换路线',
+    amount: '输入数量',
     direction: '兑换方向',
-    forward: '池中第一种资产 → 第二种',
-    reverse: '池中第二种资产 → 第一种',
+    forward: '资产 1 → 资产 2',
+    reverse: '资产 2 → 资产 1',
     long: '做多 · 价格上涨时获益',
     short: '做空 · 价格下跌时获益',
     supply: '存入',
     borrow: '借款',
-    prepare: '继续到 Telegram 确认',
-    notInTelegram: '请从 Telegram 机器人菜单打开此页面，才能安全地把选项发送给机器人。',
-    sent: '已发送给机器人。请先查看积分费用，再点击“确认”开始评估。',
-    amountHint: '请输入大于 0 的数字。美元估值由你填写；我们不会读取钱包。',
+    prepare: '返回 Telegram 审核',
+    notInTelegram: '请从 Telegram Bot 菜单打开此页面，再将选项发送回 Bot。',
+    sent: '已发送到 Telegram。请核对参数和积分费用，再确认运行评估。',
+    amountHint: '请输入大于 0 的数值。美元估值由你填写；系统不会读取钱包。',
     lendHint:
-      '填写操作完成后的抵押品与债务总额。评估会读取协议链上风险参数；支持的协议还可读取当前公开仓位。',
+      '填写操作后的抵押品估值和债务总额。评估会读取当前链上协议风险参数；支持的协议还可读取公开仓位。',
     marketId: '市场 ID（bytes32）',
     marketAddress: '市场或金库地址',
     collateralVaultAddress: '抵押金库地址',
     collateralMarketId: '抵押市场 ID',
     loanMarketId: '借款市场 ID',
     accountNumber: 'Dolomite 账户编号',
-    marketRefHint: '该协议需要指定具体市场。粘贴市场标识，机器人会读取链上数据校验。',
-    marketRefHintZh: '该协议需要指定具体市场。粘贴市场标识，机器人会读取链上数据校验。',
+    marketRefHint: '该协议要求指定具体市场。请填写市场标识，Bot 会读取当前链上数据进行校验。',
     marketRefRequired: '请先填写该协议要求的市场标识。',
-    assetHint: '输入资产代码，或从常见示例中选择。评估时会按所选协议实时校验资产是否可用。',
+    assetHint: '输入资产代码或选择常见示例。系统会根据所选协议检查该资产是否可用。',
     perpHint:
-      '评估会结合交易场所和预言机数据检查仓位与保证金。Hyperliquid 和 Aster 可选读取公开账户；其他场所使用你填写的估值，不会提交订单。',
-    swapHint:
-      '签名评估绑定兑换路线、数量、最大滑点和 10 分钟有效期；不绑定收款地址、不生成钱包调用、不授权、不签名、不提交兑换。',
+      '评估会结合平台规则和预言机数据检查仓位与保证金。Hyperliquid 和 Aster 可选读取公开账户；其他平台使用你填写的估值。不会提交订单。',
+    swapHint: '评估会检查兑换路线、输入数量、最大滑点和报价有效期；不会连接钱包、生成或提交交易。',
     solanaQuoteLimit:
-      'Solana 报价来自 Jupiter 聚合器，不是对单个池状态的模拟；无 API key 的报价访问有速率限制。',
-    slippage: '最大滑点（基点）',
-    disclaimer: '结果是只读风险评估，不是预测、投资建议或交易许可。',
+      '报价由 Jupiter 聚合器提供，不是对单一流动性池的模拟；报价访问可能受到频率限制。',
+    slippage: '最大滑点（bps）',
+    disclaimer: '只读评估仅供参考，不构成预测、投资建议或交易许可。',
   },
 } as const;
 
@@ -291,6 +294,7 @@ export function TelegramScenarioMiniAppPage() {
   const [perpAction, setPerpAction] = useState<'open_long' | 'open_short'>('open_long');
   const [sizeUsd, setSizeUsd] = useState('600');
   const [marginValueUsd, setMarginValueUsd] = useState('300');
+  const [dexNetwork, setDexNetwork] = useState<DexNetwork>('base');
   const [profileId, setProfileId] = useState<(typeof DEX_ROUTES)[number][0]>(DEX_ROUTES[0][0]);
   const [direction, setDirection] = useState<'token0-to-token1' | 'token1-to-token0'>(
     'token0-to-token1'
@@ -313,6 +317,7 @@ export function TelegramScenarioMiniAppPage() {
     'venus-core-bnb',
   ]).has(protocolId);
   const protocolsForChain = LENDING_PROTOCOLS.filter((protocol) => protocol.chainId === chainId);
+  const dexRoutesForNetwork = DEX_ROUTES.filter(([, , network]) => network === dexNetwork);
   const miniApp = typeof window !== 'undefined' ? window.Telegram?.WebApp : undefined;
 
   useEffect(() => {
@@ -633,9 +638,7 @@ export function TelegramScenarioMiniAppPage() {
                       </label>
                     )}
                     {selectedProtocol.ref && (
-                      <p className="telegram-field-help">
-                        {language === 'zh' ? t.marketRefHintZh : t.marketRefHint}
-                      </p>
+                      <p className="telegram-field-help">{t.marketRefHint}</p>
                     )}
                     {selectedProtocol.ref === 'marketId' && (
                       <label>
@@ -800,14 +803,46 @@ export function TelegramScenarioMiniAppPage() {
                   </p>
                   <div className="lending-form-grid">
                     <label>
+                      {t.network}
+                      <select
+                        value={dexNetwork}
+                        onChange={(event) => {
+                          const nextNetwork = DEX_NETWORKS.find(
+                            ([id]) => id === event.target.value
+                          )?.[0];
+                          if (!nextNetwork) return;
+                          const nextRoute = DEX_ROUTES.find(
+                            ([, , network]) => network === nextNetwork
+                          );
+                          if (!nextRoute) return;
+                          setDexNetwork(nextNetwork);
+                          setProfileId(nextRoute[0]);
+                          setDirection('token0-to-token1');
+                          setAmountIn('');
+                          setMaxSlippageBps('50');
+                          setNotice('');
+                        }}
+                      >
+                        {DEX_NETWORKS.map(([id, label]) => (
+                          <option value={id} key={id}>
+                            {label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
                       {t.route}
                       <select
                         value={profileId}
-                        onChange={(event) =>
-                          setProfileId(event.target.value as (typeof DEX_ROUTES)[number][0])
-                        }
+                        onChange={(event) => {
+                          setProfileId(event.target.value as (typeof DEX_ROUTES)[number][0]);
+                          setDirection('token0-to-token1');
+                          setAmountIn('');
+                          setMaxSlippageBps('50');
+                          setNotice('');
+                        }}
                       >
-                        {DEX_ROUTES.map(([id, label]) => (
+                        {dexRoutesForNetwork.map(([id, label]) => (
                           <option value={id} key={id}>
                             {label}
                           </option>

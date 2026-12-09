@@ -18,7 +18,8 @@ test('home exposes only Insight assessments, prediction markets, and account con
   const text = homeText('en');
   assertNoDashPunctuation(text);
   assertNoDashPunctuation(homeText('zh'));
-  assert.match(text, /Insight Telegram assistant/);
+  assert.match(text, /Insight Market Assistant/);
+  assert.match(homeText('zh'), /Insight 市场助手/);
   assert.match(text, /credits/);
   assert.doesNotMatch(text, /authorize|authorization/i);
   assert.deepEqual(callbackDataRows(homeKeyboard('en')), [
@@ -64,7 +65,24 @@ test('localized BotFather menus do not register action authorization commands', 
     for (const { description } of commands) assertNoDashPunctuation(description);
     assert.deepEqual(
       commands.map(({ command }) => command),
-      ['start', 'menu', 'help', 'language', 'account', 'usage', 'privacy', 'cancel']
+      [
+        'start',
+        'menu',
+        'help',
+        'lending',
+        'perp',
+        'swap',
+        'check',
+        'kalshi',
+        'evidence',
+        'account',
+        'link',
+        'unlink',
+        'usage',
+        'language',
+        'privacy',
+        'cancel',
+      ]
     );
     assert.ok(commands.every(({ description }) => description.length <= 80));
   }
