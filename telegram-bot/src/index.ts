@@ -3031,7 +3031,7 @@ export default {
         }
         const cost = account.assessmentCostCredits;
         const available = Math.max(0, (account.balance ?? 0) - (account.frozen ?? 0));
-        if (!Number.isSafeInteger(cost) || cost <= 0) {
+        if (typeof cost !== 'number' || !Number.isSafeInteger(cost) || cost <= 0) {
           await sendTelegramMessage(
             env,
             message.chat.id,
@@ -3911,7 +3911,11 @@ export default {
             const currentCost = account.assessmentCostCredits;
             const available = Math.max(0, (account.balance ?? 0) - (account.frozen ?? 0));
             if (!account.linked) throw new Error('TELEGRAM_ACCOUNT_NOT_LINKED');
-            if (!Number.isSafeInteger(currentCost) || currentCost <= 0)
+            if (
+              typeof currentCost !== 'number' ||
+              !Number.isSafeInteger(currentCost) ||
+              currentCost <= 0
+            )
               throw new Error('TELEGRAM_ASSESSMENT_PRICE_UNAVAILABLE');
             if (currentCost !== quote.cost || available < currentCost) {
               reply =
@@ -3945,7 +3949,7 @@ export default {
               const checks = Array.isArray(assessment.checks)
                 ? assessment.checks.filter(isRecord)
                 : [];
-              const checkCounts = checks.reduce(
+              const checkCounts = checks.reduce<{ pass: number; caution: number; block: number }>(
                 (counts, check) => {
                   if (check.status === 'pass') counts.pass++;
                   else if (check.status === 'caution') counts.caution++;
