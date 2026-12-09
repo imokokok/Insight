@@ -16,6 +16,14 @@ const scripts = JSON.parse(
 ).scripts;
 
 const staged = stagedPaths();
+const canonicalNodeVersion = readFileSync(
+  join(dirname(fileURLToPath(import.meta.url)), '..', '.node-version'),
+  'utf8'
+).trim();
+const canonicalCronBuilder =
+  process.platform === 'linux' &&
+  process.arch === 'x64' &&
+  process.versions.node === canonicalNodeVersion;
 
 const checks = [];
 
@@ -66,7 +74,15 @@ if (
   staged.length === 0 ||
   touches(staged, /^(src|scripts)\//, /^\.github\/cron-dist\//, /^(package|tsconfig)\.json$/)
 ) {
-  checks.push('build:cron:check');
+  if (canonicalCronBuilder) {
+    checks.push('build:cron:check');
+  } else {
+    console.warn(
+      `precommit: skipping local build:cron:check on ${process.platform}/${process.arch} Node ${process.versions.node}; ` +
+        `canonical bundles require ubuntu-24.04 x64 with Node ${canonicalNodeVersion}. ` +
+        'Required GitHub CI validate:generated remains enforced on Ubuntu.'
+    );
+  }
 }
 
 // The MCP catalog is derived from src/mcp/tools only (verified: no parent

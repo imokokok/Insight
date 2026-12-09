@@ -1,8 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-export const CAPTURE_SLOT_INTERVAL_MS = 15 * 60 * 1000;
-export const CAPTURE_CONTINUITY_WINDOW_SLOTS = 8;
-export const CAPTURE_CONTINUITY_MIN_COVERED_SLOTS = 7;
+export const CAPTURE_SLOT_INTERVAL_MS = 30 * 60 * 1000;
+export const CAPTURE_CONTINUITY_WINDOW_SLOTS = 4;
+export const CAPTURE_CONTINUITY_MIN_COVERED_SLOTS = 3;
 
 export type CaptureContinuityCheck = 'ok' | 'degraded' | 'unknown';
 
@@ -23,15 +23,12 @@ export type CaptureContinuity = {
  * the newest slot. A dead capture window that ends before the next check leaves
  * zero pending slots, an empty backlog, and a fresh latest slot, while a run of
  * interior slots was never captured at all. This check compares the receipt
- * ledger against the fixed 15-minute slot grid instead.
+ * ledger against the fixed 30-minute slot grid instead.
  *
- * The window is the 8 grid slots immediately before the newest (in-flight)
- * grid slot, i.e. 15 to 120 minutes old at evaluation time. One missing slot
- * is tolerated: the receipt-gated fallback dispatcher recovers a delayed slot
- * within its own window and backfills the receipt. Two or more consecutive
- * missing receipts mean neither the primary capture nor the fallback produced
- * raw evidence, so the control plane is degraded even though the newest slot
- * looks fresh.
+ * The window is the 4 grid slots immediately before the newest (in-flight)
+ * grid slot, i.e. 30 to 120 minutes old at evaluation time. One missing slot
+ * is tolerated; two or more consecutive missing receipts degrade continuity
+ * even if the newest slot looks fresh.
  */
 export function expectedRecentSlotMs(nowMs: number): number[] {
   const newestGridSlotMs = Math.floor(nowMs / CAPTURE_SLOT_INTERVAL_MS) * CAPTURE_SLOT_INTERVAL_MS;

@@ -18,7 +18,7 @@ on:
         required: false
         type: string
       scheduled_for:
-        description: 'Supabase scheduled slot (audit only)'
+        description: 'Deterministic UTC ISO 8601 slot from the T2 router'
         required: false
         type: string
 
@@ -34,6 +34,7 @@ env:
   SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
   CRON_WORKFLOW: reputation-cron.yml
   CRON_DISPATCH_ID: ${{ inputs.dispatch_id || '' }}
+  CRON_SCHEDULED_FOR: ${{ inputs.scheduled_for || '' }}
   # Egress retirement (2026-11): the reputation data plane defaults to Turso
   # so this pipeline recovers from the Supabase restricted window without a
   # manual repo-variable flip. Set repo variable TURSO_REPUTATION_MODE=supabase

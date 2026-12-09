@@ -14,7 +14,7 @@
  * identical.
  *
  * Both horizons inspect hourly observations and between-hour incidents from
- * the 15-minute spine, matching ml/train.py. Check-time features remain
+ * the 30-minute spine, matching ml/train.py. Check-time features remain
  * real-time and are stored with an explicit schema version.
  */
 
@@ -41,7 +41,7 @@ export const OUTCOME_THRESHOLDS = {
    *  mirrors ml/train.py MARKET_DIVERGENCE_PCT (label spec v2). */
   marketDivergencePct: 2,
   /** Label spec version — must match ml/train.py LABEL_SPEC_VERSION. */
-  labelSpecVersion: 2,
+  labelSpecVersion: 3,
   /** Distinguishes corrected dual-spine/coverage labels from older v2 rows. */
   methodVersion: 2,
   /** Max rows to label per cron run (free-tier friendly). */
@@ -86,8 +86,8 @@ interface SnapshotRow {
   deviation_pct: number | null;
 }
 
-/** The collection job runs every 15 minutes; a missed slot censors negatives. */
-const FINE_COVERAGE_GAP_MS = 20 * 60_000;
+/** The collection job runs every 30 minutes; leave five minutes of gap slack. */
+const FINE_COVERAGE_GAP_MS = 35 * 60_000;
 const SNAPSHOT_PAGE_SIZE = 1_000;
 const SNAPSHOT_MAX_ROWS = 5_000;
 
@@ -117,7 +117,7 @@ export async function computeOutcome(
   const fromMinus = new Date(from.getTime() - 2 * 3600_000);
 
   // Training labels use hourly observations plus any between-hour incident
-  // found in the 15-minute spine for BOTH horizons. Backfill must use the same
+  // found in the 30-minute spine for BOTH horizons. Backfill must use the same
   // sources, or the same event can be positive in training and negative live.
   const fetchRows = async (
     table: 'price_snapshot_history' | 'hourly_snapshot_history',

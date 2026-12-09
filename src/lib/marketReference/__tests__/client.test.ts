@@ -25,7 +25,7 @@ jest.mock('@/lib/turso/ops/marketReferenceRepository', () => ({
 jest.mock('@/lib/turso/ops/schema', () => ({ ensureTursoOpsSchema: jest.fn() }));
 
 jest.mock('@/lib/dataRights/evidenceRights', () => ({
-  customerEligibleMarketReferenceVenues: jest.fn(() => ['coinbase']),
+  customerEligibleMarketReferenceVenues: jest.fn(() => ['kraken']),
 }));
 
 const mockedCreateServiceRoleClient = createServiceRoleClient as jest.MockedFunction<
@@ -68,7 +68,7 @@ describe('marketReference client', () => {
   beforeEach(() => {
     resetMarketReferenceCacheForTests();
     jest.clearAllMocks();
-    mockedCustomerEligibleVenues.mockReturnValue(['coinbase']);
+    mockedCustomerEligibleVenues.mockReturnValue(['kraken']);
     mockedTursoMode.mockReturnValue('supabase');
     mockedEnsureTursoSchema.mockResolvedValue(undefined);
   });

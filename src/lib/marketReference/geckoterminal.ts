@@ -3,7 +3,7 @@
  *
  * GeckoTerminal indexes public on-chain DEX liquidity pools. Its free token
  * endpoint accepts up to 100 comma-separated addresses, so ONE request prices
- * the whole Solana registry per run. Together with DexScreener it forms the
+ * the whole Solana registry per run. Together with Jupiter it forms the
  * two-source cross-check for Solana assets (both independent of the CEX layer,
  * derived from on-chain pools rather than order books).
  *

@@ -22,8 +22,8 @@ import { readTursoPriceProjectionMaxLagSeconds } from '@/lib/turso/price/project
 import { ensureTursoPriceSchema } from '@/lib/turso/price/schema';
 import { getTursoPriceProjectionBacklog } from '@/lib/turso/price/slotRepository';
 
-const MAX_SNAPSHOT_AGE_MS = 45 * 60 * 1000;
-const MAX_SCHEDULER_AGE_MS = 25 * 60 * 1000;
+export const MAX_SNAPSHOT_AGE_MS = 75 * 60 * 1000;
+export const MAX_SCHEDULER_AGE_MS = 55 * 60 * 1000;
 const CHECK_TIMEOUT_MS = 2500;
 
 type ProjectionCheck = 'ok' | 'catching_up' | 'lagging' | 'quarantined' | 'unknown';

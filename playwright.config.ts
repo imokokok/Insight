@@ -75,6 +75,10 @@ export default defineConfig({
     command: process.env.CI
       ? `npm run start -- --hostname 127.0.0.1 --port ${testPort}`
       : `npm run dev -- --hostname 127.0.0.1 --port ${testPort}`,
+    env: {
+      ...process.env,
+      ...(process.env.CI ? { INSIGHT_E2E_RATE_LIMIT_STORE: 'memory' } : {}),
+    },
     url: testHealthUrl,
     reuseExistingServer: !process.env.CI,
     timeout: 120 * 1000,

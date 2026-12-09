@@ -15,8 +15,9 @@
  * Run locally:
  *   npx tsx --env-file=.env.local scripts/collect-snapshot.ts
  *
- * Requires: SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY (service-role, bypasses
- * RLS — same credentials the ml-train workflow already uses).
+ * Normal mode requires the Supabase service-role credentials. The one-off
+ * Turso-only manual validation mode writes the durable slot to Turso and
+ * skips Supabase-backed side effects.
  */
 import { runSnapshotIngest } from '@/lib/reports/snapshotIngest';
 
@@ -35,7 +36,14 @@ async function main(): Promise<void> {
   console.log('[collect-snapshot] starting collection pipeline…');
 
   try {
-    const result = await runSnapshotIngest(process.env.CRON_SCHEDULED_FOR, resolveTriggerSource());
+    const slotIntervalMs = process.env.SNAPSHOT_SLOT_INTERVAL_MS
+      ? Number(process.env.SNAPSHOT_SLOT_INTERVAL_MS)
+      : undefined;
+    const result = await runSnapshotIngest(process.env.CRON_SCHEDULED_FOR, resolveTriggerSource(), {
+      tursoOnlyManualValidation: process.env.SNAPSHOT_TURSO_ONLY_MANUAL_VALIDATION === 'true',
+      slotIntervalMs,
+      skipLegacySideEffects: process.env.SNAPSHOT_SKIP_LEGACY_SIDE_EFFECTS === 'true',
+    });
     console.log(
       `[collect-snapshot] ${result.outcome} slot=${new Date(result.slotMs).toISOString()} ` +
         `projection=${result.projection ?? 'n/a'} inputs=${result.inputCount} ` +
@@ -58,7 +66,7 @@ async function main(): Promise<void> {
 // Hard deadline: if the pipeline hangs beyond this (e.g. an oracle client
 // keeps an open socket that prevents the event loop from draining), force
 // exit so the GitHub Actions job fails fast instead of timing out at the
-// 15-min workflow limit. Mirrors the pattern in scripts/sync-feeds.ts.
+// workflow limit. Mirrors the pattern in scripts/sync-feeds.ts.
 const HARD_DEADLINE_MS = Number(process.env.SNAPSHOT_DEADLINE_MS) || 12 * 60 * 1000;
 const deadlineTimer = setTimeout(() => {
   console.error(`[collect-snapshot] hard deadline (${HARD_DEADLINE_MS}ms) exceeded — forcing exit`);

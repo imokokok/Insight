@@ -31,3 +31,38 @@ test('Supabase is the authoritative Turso clock and keeps receipt probes recover
   assert.doesNotMatch(snapshotWorkflow, /\n\s*schedule:/);
   assert.doesNotMatch(projectionWorkflow, /\n\s*schedule:/);
 });
+
+test('manual Turso-only snapshot validation skips Supabase side effects and evidence job', async () => {
+  const snapshotWorkflow = await readFile(
+    new URL('../../.github/workflows/snapshot-collect.yml', import.meta.url),
+    'utf8'
+  );
+  const ingest = await readFile(
+    new URL('../../src/lib/reports/snapshotIngest.ts', import.meta.url),
+    'utf8'
+  );
+  const collector = await readFile(
+    new URL('../../scripts/collect-snapshot.ts', import.meta.url),
+    'utf8'
+  );
+
+  assert.match(snapshotWorkflow, /turso_only_manual_validation:[\s\S]*?default: false/);
+  assert.match(
+    snapshotWorkflow,
+    /SNAPSHOT_TURSO_ONLY_MANUAL_VALIDATION:.*inputs\.turso_only_manual_validation/
+  );
+  assert.match(snapshotWorkflow, /evidence:\s+if:.*inputs\.turso_only_manual_validation/);
+  assert.doesNotMatch(
+    snapshotWorkflow,
+    /TURSO_PRICE_RECORDS_MODE|TURSO_PRICE_RECORDS_FALLBACK_ON_MISS/
+  );
+  assert.doesNotMatch(snapshotWorkflow, /api\/cron\/price-records/);
+  assert.match(snapshotWorkflow, /TURSO_PRICE_WRITE_MODE.*primary/);
+  assert.match(collector, /SNAPSHOT_TURSO_ONLY_MANUAL_VALIDATION === 'true'/);
+  assert.match(ingest, /tursoOnlyManualValidation/);
+  assert.match(ingest, /SELECT slot_ms FROM snapshot_slots WHERE slot_ms=\? LIMIT 1/);
+  assert.match(
+    ingest,
+    /if \(tursoOnlyManualValidation \|\| options\.skipLegacySideEffects\)[\s\S]*?Turso-primary capture skipped legacy Supabase cache and feed-health writes/
+  );
+});

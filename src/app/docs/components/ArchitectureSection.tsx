@@ -31,9 +31,9 @@ const layers = [
   {
     icon: Database,
     title: 'Backend & Database',
-    subtitle: 'Supabase PostgreSQL',
+    subtitle: 'Turso + Supabase PostgreSQL',
     description:
-      'PostgreSQL stores price records, oracle feeds, API keys, reputation history, and daily reports. Row Level Security, database functions, and cron jobs run inside the database.',
+      'Turso is authoritative for the feed registry and canonical latest and snapshot prices. Supabase remains the account and authentication store during migration. Legacy rich price records are not part of the active price path.',
   },
   {
     icon: Workflow,
@@ -59,15 +59,19 @@ const layers = [
 ];
 
 const tables = [
-  { name: 'price_records', purpose: 'Raw and normalized prices with TTL' },
-  { name: 'oracle_feeds', purpose: 'Active feed metadata per provider + chain' },
+  {
+    name: 'price_records',
+    purpose:
+      'Legacy rich records; the active price path uses Turso price_latest and price_snapshots',
+  },
+  { name: 'oracle_feeds', purpose: 'Legacy Supabase mirror; Turso is the registry authority' },
   {
     name: 'hourly_price_snapshots',
     purpose: 'Hourly-grain snapshots (upsert, 120-day retention)',
   },
   {
     name: 'price_snapshots',
-    purpose: '15-min-grain snapshots for ML / anomaly detection (120-day retention)',
+    purpose: '30-min-grain snapshots for ML / anomaly detection (120-day retention)',
   },
   { name: 'reputation_history', purpose: 'Per-fetch samples for scoring' },
   { name: 'oracle_reputation', purpose: 'Aggregated 7-day provider scores' },
@@ -78,12 +82,13 @@ const tables = [
 const cronJobs = [
   {
     name: 'snapshot-collect',
-    schedule: '15 min',
-    purpose: 'Collect price snapshots from all oracle feeds (dual-writes hourly + 15-min tables)',
+    schedule: '30 min',
+    purpose:
+      'Collect price snapshots from all oracle feeds (30-min slots, with hourly projections)',
   },
   {
     name: 'feed-health-snapshot-collect',
-    schedule: 'Hourly',
+    schedule: '30 min (in collect)',
     purpose: 'Persist feed-health snapshots used by shared ML training',
   },
   {
@@ -154,7 +159,7 @@ const securityItems = [
   {
     title: 'API Key Rate Limiting',
     description:
-      'Each API key carries a plan-based rate limit. Usage is logged per endpoint for billing and abuse detection.',
+      'Sharded Cloudflare Durable Objects keep plan-based rate-limit counters durable across Worker instances. Usage is logged per endpoint for billing and abuse detection.',
   },
   {
     title: 'Row Level Security',
@@ -233,7 +238,7 @@ export default function ArchitectureSection() {
             </h2>
           </div>
           <p className="text-slate-600 leading-relaxed max-w-3xl">
-            Insight is a full-stack oracle analytics platform built for reliability, 15-minute
+            Insight is a full-stack oracle analytics platform built for reliability, 30-minute
             assessment, and multi-provider comparison across blockchains.
           </p>
         </motion.div>

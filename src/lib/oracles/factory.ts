@@ -1,7 +1,7 @@
 import { FEATURE_FLAGS } from '@/lib/config/env';
 import { OracleClientError, ValidationError } from '@/lib/errors';
 import { createLogger } from '@/lib/utils/logger';
-import { OracleProvider } from '@/types/oracle';
+import { ORACLE_PROVIDER_VALUES, OracleProvider } from '@/types/oracle';
 
 import { API3Client } from './clients/api3';
 import { BandClient } from './clients/band';
@@ -40,6 +40,13 @@ const ORACLE_CLIENT_CONSTRUCTORS: Partial<Record<OracleProvider, () => BaseOracl
   [OracleProvider.FLARE]: () => new FlareClient(),
   [OracleProvider.BAND]: () => new BandClient(),
 };
+
+/** Providers the factory can actually construct. */
+export function getSupportedOracleProviders(): OracleProvider[] {
+  return ORACLE_PROVIDER_VALUES.filter(
+    (provider) => ORACLE_CLIENT_CONSTRUCTORS[provider] !== undefined
+  );
+}
 
 class OracleClientFactory {
   private instances = new Map<OracleProvider, BaseOracleClient>();

@@ -895,6 +895,28 @@ describe('preTradeSafetyCheck — ML score plumbing', () => {
     expect(opts).toEqual({ assetClass: 'ETH' });
   });
 
+  it('surfaces stale model freshness without changing the advisory score', async () => {
+    mockedGetConsensusPrice.mockResolvedValue(makeConsensus([makeProvider()]));
+    mockedGetModelStatus.mockReturnValue({
+      active: true,
+      trainedAt: new Date(Date.now() - 32 * 24 * 60 * 60 * 1_000).toISOString(),
+      metrics: {},
+    });
+    mockedScorePreTradeMultiHorizon.mockReturnValue({
+      combined: 0.42,
+      score1h: 0.005,
+      score6h: 0.42,
+    });
+
+    const result = await preTradeSafetyCheck(makeInput());
+
+    expect(result.mlScore).toBe(0.42);
+    expect(result.manipulationRiskScore).toBe(0.42);
+    expect(result.mlModelFreshness).toBe('stale');
+    expect(result.mlModelAgeDays).toBeGreaterThan(30);
+    expect(result.mlModelReviewAfterDays).toBe(30);
+  });
+
   it('passes the v4 oracle-vs-market divergence feature when a model is active', async () => {
     mockedGetConsensusPrice.mockResolvedValue(makeConsensus([makeProvider()]));
     mockedGetModelStatus.mockReturnValue({

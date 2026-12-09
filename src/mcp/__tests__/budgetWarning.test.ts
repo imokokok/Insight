@@ -43,7 +43,7 @@ jest.mock('@/lib/billing/creditWallet', () => ({
   recordWaivedCredit: (...args: unknown[]) => recordWaivedCreditMock(...(args as [])),
 }));
 
-jest.mock('@/lib/api/apiKey', () => ({
+jest.mock('@/lib/api/apiKeyUsage', () => ({
   // A plain function: `resetMocks` would wipe a jest.fn() implementation and
   // make the fire-and-forget `.catch()` in recordMcpToolUsage throw.
   logApiKeyUsage: () => Promise.resolve(undefined),

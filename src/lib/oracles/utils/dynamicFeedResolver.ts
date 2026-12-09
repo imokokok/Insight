@@ -1,15 +1,6 @@
 import { type OracleFeed } from '@/lib/supabase/queries';
-import { getAdminQueries } from '@/lib/supabase/server';
-import {
-  getTursoPriceClient,
-  readTursoFeedRegistryPolicy,
-  readTursoPriceWriteMode,
-} from '@/lib/turso/price/client';
-import {
-  canonicalRegistry,
-  publishTursoFeedRegistry,
-  readTursoFeedRegistry,
-} from '@/lib/turso/price/controlPlaneRepository';
+import { getTursoPriceClient, readTursoFeedRegistryPolicy } from '@/lib/turso/price/client';
+import { canonicalRegistry, readTursoFeedRegistry } from '@/lib/turso/price/controlPlaneRepository';
 import { ensureTursoPriceSchema } from '@/lib/turso/price/schema';
 import { createLogger } from '@/lib/utils/logger';
 import { Blockchain } from '@/types/oracle';
@@ -20,38 +11,10 @@ import { extractBaseSymbol } from './oracleDataUtils';
 const logger = createLogger('DynamicFeedResolver');
 
 const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
-// A database outage used to be represented as an empty registry, which made
-// the snapshot collector skip every candidate and repeatedly retried the same
-// failed read for every feed. Keep fallback reads available, but bound retry
-// pressure while the registry dependency is unavailable.
+// A registry outage used to be represented as an empty registry, which made
+// the snapshot collector retry the same failed read for every feed. Keep the
+// Turso failure closed and bound repeated reads while it remains unavailable.
 const REGISTRY_FAILURE_BACKOFF_MS = 30_000;
-// A single transient registry read failure used to abort the whole 15-minute
-// snapshot run, which permanently lost that slot (there is no backfill). Retry
-// twice inside the same run before declaring the registry unavailable.
-const FEED_REGISTRY_RETRY_DELAYS_MS = [2_000, 5_000] as const;
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function readActiveFeedsWithRetry(): Promise<{
-  feeds: OracleFeed[];
-  errored: boolean;
-}> {
-  const queries = getAdminQueries();
-  let result = await queries.getOracleFeedsWithStatus('');
-
-  for (const delayMs of FEED_REGISTRY_RETRY_DELAYS_MS) {
-    if (!result.errored) return result;
-    logger.warn(`Failed to get oracle feeds; retrying in ${delayMs}ms`, {
-      retryDelayMs: delayMs,
-    });
-    await sleep(delayMs);
-    result = await queries.getOracleFeedsWithStatus('');
-  }
-
-  return result;
-}
 
 interface FeedCacheEntry {
   /** Every active feed, keyed by its exact DB symbol and chain. */
@@ -140,13 +103,11 @@ function hydrateFeedCaches(entry: AllFeedsCacheEntry): void {
 }
 
 /**
- * In primary mode, the mirrored registry keeps intake independent from a
- * Supabase read. A stale mirror is deliberately rejected: configuration
- * changes such as a deliberate feed deactivation must take effect within the
- * operator-selected maximum age.
+ * The registry snapshot in Turso is authoritative. Its age is reported for
+ * operations, but it remains usable during a Supabase outage; a registry
+ * refresh must never depend on reading Supabase successfully.
  */
-async function loadFreshTursoFeedRegistry(): Promise<AllFeedsCacheEntry | null> {
-  if (readTursoPriceWriteMode() !== 'primary') return null;
+async function loadAuthoritativeTursoFeedRegistry(): Promise<AllFeedsCacheEntry | null> {
   try {
     const client = getTursoPriceClient();
     await ensureTursoPriceSchema(client);
@@ -154,49 +115,31 @@ async function loadFreshTursoFeedRegistry(): Promise<AllFeedsCacheEntry | null> 
     if (!snapshot) return null;
     const { maxAgeMs } = readTursoFeedRegistryPolicy();
     const ageMs = Date.now() - snapshot.publishedAtMs;
-    if (ageMs < 0 || ageMs > maxAgeMs) {
-      logger.warn('Turso feed registry mirror is stale', { ageMs, maxAgeMs });
+    if (ageMs < 0) {
+      logger.warn('Turso feed registry has a future publication timestamp', {
+        publishedAtMs: snapshot.publishedAtMs,
+      });
       return null;
+    }
+    if (ageMs > maxAgeMs) {
+      logger.warn('Turso authoritative feed registry is stale; using the last published snapshot', {
+        ageMs,
+        maxAgeMs,
+      });
     }
     return buildAllFeedsCacheEntry(snapshot.feeds, Date.now());
   } catch (error) {
-    // Turso is the primary dependency in this mode. Preserve the Supabase
-    // fallback for a bounded recovery attempt, but never let a mirror failure
-    // crash unrelated server paths.
     logger.warn(
-      'Failed to load Turso feed registry mirror',
+      'Failed to load authoritative Turso feed registry',
       error instanceof Error ? error : undefined
     );
     return null;
   }
 }
 
-async function publishFreshTursoFeedRegistry(feeds: OracleFeed[]): Promise<void> {
-  if (readTursoPriceWriteMode() !== 'primary') return;
-  try {
-    const client = getTursoPriceClient();
-    await ensureTursoPriceSchema(client);
-    await publishTursoFeedRegistry(client, feeds);
-  } catch (error) {
-    // Supabase remains authoritative for the registry. A mirror write failure
-    // must not discard a successful authoritative read or prevent capture.
-    logger.warn(
-      'Failed to publish Turso feed registry mirror',
-      error instanceof Error ? error : undefined
-    );
-  }
-}
-
 async function loadAllActiveFeeds(): Promise<AllFeedsCacheEntry | null> {
   if (allFeedsCache && !isAllFeedsCacheStale()) {
     return allFeedsCache;
-  }
-
-  const mirrored = await loadFreshTursoFeedRegistry();
-  if (mirrored) {
-    hydrateFeedCaches(mirrored);
-    logger.debug(`Loaded ${mirrored.feeds.length} active feeds from Turso registry mirror`);
-    return mirrored;
   }
 
   if (Date.now() < registryFailureUntilMs) return null;
@@ -208,37 +151,23 @@ async function loadAllActiveFeeds(): Promise<AllFeedsCacheEntry | null> {
   const generation = cacheGeneration;
   const fetchPromise: Promise<AllFeedsCacheEntry | null> = (async () => {
     try {
-      // Empty provider string returns all active feeds (see getOracleFeeds).
-      // Retries twice inside this run before the failure is cached.
-      const result = await readActiveFeedsWithRetry();
-      if (result.errored) {
+      const entry = await loadAuthoritativeTursoFeedRegistry();
+      if (!entry) {
         registryFailureUntilMs = Date.now() + REGISTRY_FAILURE_BACKOFF_MS;
         return null;
       }
-      const feeds = result.feeds;
-      const entry = buildAllFeedsCacheEntry(feeds, Date.now());
-
-      // Bootstrap or refresh the Turso mirror only after the complete,
-      // authoritative Supabase read succeeds. Cold GitHub/Vercel processes
-      // subsequently use Turso and no longer issue a registry query each run.
-      await publishFreshTursoFeedRegistry(feeds);
 
       if (generation === cacheGeneration) {
-        // The complete registry already contains each provider's rows. Reuse
-        // it for exact-feed validation instead of loading every provider again.
         hydrateFeedCaches(entry);
       }
-      logger.debug(
-        `Loaded ${feeds.length} active feeds across ${entry.providers.length} providers`
-      );
+      logger.debug(`Loaded ${entry.feeds.length} active feeds from authoritative Turso registry`);
       return entry;
     } catch (error) {
       registryFailureUntilMs = Date.now() + REGISTRY_FAILURE_BACKOFF_MS;
       logger.warn(
-        'Failed to load all active feeds from database',
+        'Failed to load all active feeds from authoritative Turso registry',
         error instanceof Error ? error : undefined
       );
-      // Don't cache null on error so the next call can retry.
       return null;
     } finally {
       if (generation === cacheGeneration) allFeedsFetchPromise = null;
@@ -311,56 +240,22 @@ async function loadFeedsForProvider(provider: string): Promise<Map<string, Oracl
     return entry.feeds;
   }
 
-  // Provider-specific resolver paths (notably individual upstream adapters)
-  // must enjoy the same control-plane independence as batch collection. A
-  // fresh full mirror can answer this exact request without a Supabase query.
-  const mirrored = await loadFreshTursoFeedRegistry();
-  if (mirrored) {
-    hydrateFeedCaches(mirrored);
-    return providerCaches.get(provider)?.feeds ?? new Map();
+  // Batch collection and provider-specific adapters share the same authoritative
+  // Turso registry so no runtime provider lookup reaches Supabase.
+  const allFeeds = await loadAllActiveFeeds();
+  if (allFeeds) {
+    const cached = providerCaches.get(provider);
+    if (cached?.timestamp === allFeeds.timestamp) return cached.feeds;
+    return buildProviderCache(
+      allFeeds.feeds.filter((feed) => feed.provider === provider),
+      allFeeds.timestamp
+    ).feeds;
   }
-
   const cache = providerCaches.get(provider);
   if (cache && !isCacheStale(provider)) {
     return cache.feeds;
   }
-  if (Date.now() < registryFailureUntilMs) return new Map();
-
-  const map = new Map<string, OracleFeed>();
-  const lookup = new Map<string, OracleFeed>();
-  const generation = cacheGeneration;
-  const aggregateAtStart = allFeedsCache;
-
-  try {
-    const queries = getAdminQueries();
-    const feeds = await queries.getOracleFeeds(provider);
-
-    for (const feed of feeds) {
-      map.set(feedKey(feed.symbol, feed.chain_id), feed);
-
-      const key = lookupKey(feed.symbol, feed.chain_id);
-      const existing = lookup.get(key);
-      if (!existing || (hasCanonicalCasing(feed.symbol) && !hasCanonicalCasing(existing.symbol))) {
-        lookup.set(key, feed);
-      }
-    }
-
-    if (generation === cacheGeneration && allFeedsCache === aggregateAtStart) {
-      providerCaches.set(provider, { feeds: map, lookup, timestamp: Date.now() });
-    } else if (allFeedsCache && !isAllFeedsCacheStale()) {
-      return loadFeedsForProvider(provider);
-    }
-    logger.debug(`Loaded ${map.size} feeds for ${provider} from database`);
-  } catch (error) {
-    registryFailureUntilMs = Date.now() + REGISTRY_FAILURE_BACKOFF_MS;
-    logger.warn(
-      `Failed to load feeds for ${provider} from database`,
-      error instanceof Error ? error : undefined
-    );
-    // Don't cache an empty map on error so the next call can retry.
-  }
-
-  return map;
+  return new Map();
 }
 
 export function matchesChainId(feed: OracleFeed, chainId?: number): boolean {

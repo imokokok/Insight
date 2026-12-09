@@ -199,6 +199,10 @@ jobs:
         # longest pole; 100% uses the whole box and still restarts idle workers
         # through workerIdleMemoryLimit.
         run: npm run test:coverage -- --maxWorkers=100%
+      - name: Typecheck and test Insight Telegram Worker
+        run: |
+          npx tsc --noEmit -p telegram-bot/tsconfig.json
+          node --experimental-strip-types --test telegram-bot/test/*.test.mts
       - name: Save Jest transform cache
         if: github.ref == 'refs/heads/main' && steps.jest-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

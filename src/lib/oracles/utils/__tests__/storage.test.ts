@@ -3,119 +3,69 @@
 import {
   getHistoricalPricesFromDatabase,
   getLatestPriceSnapshotFromDatabase,
+  getPriceFromDatabase,
   savePriceToDatabase,
+  savePricesToDatabase,
 } from '../storage';
 
-const mockGetPriceRecords = jest.fn();
-const mockSavePriceRecords = jest.fn();
-const mockSaveD1PriceRecords = jest.fn();
-const mockGetPriceRecordsD1Database = jest.fn();
-const mockHistory = jest.fn();
+const mockLatest = jest.fn();
+const mockHistoryPage = jest.fn();
 const mockLoggerError = jest.fn();
-const mockSnapshotMaybeSingle = jest.fn();
-const mockSnapshotFrom = jest.fn();
+const mockEnsureSchema = jest.fn();
+const mockClient = {};
 
-const mockSnapshotQuery = {
-  select: jest.fn(),
-  eq: jest.fn(),
-  gt: jest.fn(),
-  order: jest.fn(),
-  limit: jest.fn(),
-  maybeSingle: (...args: unknown[]) => mockSnapshotMaybeSingle(...args),
-};
-for (const method of ['select', 'eq', 'gt', 'order', 'limit'] as const) {
-  mockSnapshotQuery[method].mockReturnValue(mockSnapshotQuery);
-}
-
-jest.mock('@/lib/supabase/server', () => ({
-  getAdminQueries: () => ({
-    getPriceRecords: (...args: unknown[]) => mockGetPriceRecords(...args),
-    savePriceRecords: (...args: unknown[]) => mockSavePriceRecords(...args),
-  }),
-  createServiceRoleClient: () => ({
-    from: (...args: unknown[]) => mockSnapshotFrom(...args),
-  }),
+jest.mock('@/lib/turso/price/client', () => ({
+  getTursoPriceClient: () => mockClient,
 }));
-jest.mock('@/lib/cloudflare/priceRecords', () => ({
-  getPriceRecordsFallbackOnMiss: async () => true,
-  getPriceRecordsMode: async () => process.env.TURSO_PRICE_RECORDS_MODE ?? 'supabase',
-  getLatestD1PriceRecord: jest.fn(),
-  getPriceRecordsD1Database: (...args: unknown[]) => mockGetPriceRecordsD1Database(...args),
-  listD1PriceRecords: jest.fn(),
-  saveD1PriceRecordsForRuntime: (...args: unknown[]) => mockSaveD1PriceRecords(...args),
+jest.mock('@/lib/turso/price/historyRepository', () => ({
+  loadTursoLatestPrice: (...args: unknown[]) => mockLatest(...args),
+  loadTursoPriceHistoryPage: (...args: unknown[]) => mockHistoryPage(...args),
 }));
-jest.mock('@/lib/supabase/snapshotHistory', () => ({
-  loadSnapshotHistoryRange: (...args: unknown[]) => mockHistory(...args),
+jest.mock('@/lib/turso/price/schema', () => ({
+  ensureTursoPriceSchema: (...args: unknown[]) => mockEnsureSchema(...args),
 }));
 jest.mock('@/lib/utils/logger', () => ({
   createLogger: () => ({ error: (...args: unknown[]) => mockLoggerError(...args) }),
   normalizeError: (error: unknown) => error,
 }));
 
-function makePriceRecord(timestamp: string) {
+function makeSnapshot(timestamp: string) {
   return {
-    id: 'record-1',
+    snapshot_ts: timestamp,
     provider: 'chainlink',
     symbol: 'BTC',
-    chain: 'ethereum',
+    chain_id: 1,
     price: 50_100,
-    timestamp,
-    confidence: 0.99,
-    source: 'live',
-    created_at: timestamp,
-    ttl: new Date(Date.now() + 60_000).toISOString(),
+    confidence: 0.98,
+    data_age_seconds: 90,
+    is_success: true,
   };
 }
 
-describe('oracle storage historical archive', () => {
+describe('canonical Turso oracle storage', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    mockSavePriceRecords.mockResolvedValue(1);
-    mockGetPriceRecordsD1Database.mockResolvedValue({});
-    mockSaveD1PriceRecords.mockResolvedValue(1);
-    mockSnapshotFrom.mockReturnValue(mockSnapshotQuery);
-    for (const method of ['select', 'eq', 'gt', 'order', 'limit'] as const) {
-      mockSnapshotQuery[method].mockReturnValue(mockSnapshotQuery);
-    }
+    mockEnsureSchema.mockResolvedValue(undefined);
   });
 
-  it('mirrors price cache writes to D1 while Supabase remains primary in d1-shadow mode', async () => {
-    const previous = process.env.TURSO_PRICE_RECORDS_MODE;
-    process.env.TURSO_PRICE_RECORDS_MODE = 'd1-shadow';
-    try {
-      await expect(
-        savePriceToDatabase({
-          provider: 'chainlink',
-          symbol: 'BTC',
-          price: 50_100,
-          timestamp: Date.now(),
-        })
-      ).resolves.toBe(true);
-      expect(mockSavePriceRecords).toHaveBeenCalledTimes(1);
-      expect(mockSaveD1PriceRecords).toHaveBeenCalledTimes(1);
-    } finally {
-      if (previous === undefined) delete process.env.TURSO_PRICE_RECORDS_MODE;
-      else process.env.TURSO_PRICE_RECORDS_MODE = previous;
-    }
-  });
-
-  it('loads the newest successful snapshot as an outage-only fallback', async () => {
-    const snapshotTs = new Date().toISOString();
-    mockSnapshotMaybeSingle.mockResolvedValue({
-      data: {
-        snapshot_ts: snapshotTs,
+  it('does not write excluded rich price_records rows', async () => {
+    await expect(
+      savePriceToDatabase({
         provider: 'chainlink',
         symbol: 'BTC',
-        chain_id: 1,
-        price: '50100',
-        confidence: '0.98',
-        data_age_seconds: 90,
-      },
-      error: null,
-    });
+        price: 50_100,
+        timestamp: Date.now(),
+      })
+    ).resolves.toBe(false);
+    await expect(savePricesToDatabase([])).resolves.toBe(0);
+  });
+
+  it('reads the newest canonical price as an outage fallback', async () => {
+    const snapshotTs = new Date().toISOString();
+    mockLatest.mockResolvedValue(makeSnapshot(snapshotTs));
 
     const fallback = await getLatestPriceSnapshotFromDatabase('chainlink', 'BTC', 'ethereum');
-    expect(mockLoggerError.mock.calls).toEqual([]);
+
     expect(fallback).toMatchObject({
       provider: 'chainlink',
       symbol: 'BTC',
@@ -124,51 +74,63 @@ describe('oracle storage historical archive', () => {
       source: 'price_snapshots',
     });
     expect(fallback?.timestamp).toBe(Date.parse(snapshotTs) - 90_000);
-    expect(mockSnapshotFrom).toHaveBeenCalledWith('price_snapshots');
-    expect(mockSnapshotQuery.eq).toHaveBeenCalledWith('chain_id', 1);
+    expect(mockLatest).toHaveBeenCalledWith(mockClient, {
+      provider: 'chainlink',
+      symbol: 'BTC',
+      chainId: 1,
+      successOnly: true,
+    });
+    expect(mockEnsureSchema).toHaveBeenCalledWith(mockClient);
+    expect(mockLoggerError.mock.calls).toEqual([]);
   });
 
-  it('does not present the 24-hour TTL cache as long-term history', async () => {
-    mockGetPriceRecords.mockResolvedValue([makePriceRecord(new Date().toISOString())]);
-    mockHistory.mockResolvedValue([]);
+  it('reads the latest price from Turso price_latest', async () => {
+    const snapshotTs = new Date().toISOString();
+    mockLatest.mockResolvedValue(makeSnapshot(snapshotTs));
 
-    await expect(
-      getHistoricalPricesFromDatabase('chainlink', 'BTC', 'ethereum', 48)
-    ).resolves.toBeNull();
+    const price = await getPriceFromDatabase('chainlink', 'BTC', 'ethereum');
+
+    expect(price?.source).toBe('price_latest');
+    expect(price?.timestamp).toBe(Date.parse(snapshotTs) - 90_000);
   });
 
-  it('merges durable snapshots with richer recent records in timestamp order', async () => {
-    const now = Date.now();
-    mockGetPriceRecords.mockResolvedValue([
-      makePriceRecord(new Date(now - 30 * 60 * 1000).toISOString()),
-    ]);
-    mockHistory.mockResolvedValue([
-      {
-        snapshot_ts: new Date(now - 36 * 60 * 60 * 1000).toISOString(),
-        provider: 'chainlink',
-        symbol: 'BTC',
-        chain_id: 1,
-        price: '50000',
-        confidence: '0.98',
-      },
-    ]);
+  it('reads bounded history from Turso price_snapshots', async () => {
+    const snapshotTs = new Date().toISOString();
+    mockHistoryPage.mockResolvedValue([makeSnapshot(snapshotTs)]);
 
     const prices = await getHistoricalPricesFromDatabase('chainlink', 'BTC', 'ethereum', 48);
 
-    expect(mockLoggerError.mock.calls).toEqual([]);
-    expect(prices).toHaveLength(2);
-    expect(prices?.[0].source).toBe('price_snapshots');
-    expect(prices?.[1].source).toBe('live');
-    expect(prices?.[0].timestamp).toBeLessThan(prices?.[1].timestamp ?? 0);
+    expect(prices).toHaveLength(1);
+    expect(prices?.[0]).toMatchObject({
+      provider: 'chainlink',
+      symbol: 'BTC',
+      chain: 'ethereum',
+      price: 50_100,
+      source: 'price_snapshots',
+    });
+    expect(mockHistoryPage).toHaveBeenCalledWith(
+      mockClient,
+      expect.any(Number),
+      expect.any(Number),
+      {
+        providers: ['chainlink'],
+        symbol: 'BTC',
+        chainId: 1,
+        successOnly: true,
+        ascending: true,
+        limit: 192,
+      }
+    );
   });
 
-  it('continues serving recent cache history when the archive has no row', async () => {
-    mockGetPriceRecords.mockResolvedValue([makePriceRecord(new Date().toISOString())]);
-    mockHistory.mockResolvedValue([]);
+  it('caps large history reads and rejects invalid periods', async () => {
+    mockHistoryPage.mockResolvedValue([]);
+    await getHistoricalPricesFromDatabase('chainlink', 'BTC', undefined, 10_000);
+    expect(mockHistoryPage.mock.calls[0][3]).toMatchObject({ limit: 10_000 });
 
-    const prices = await getHistoricalPricesFromDatabase('chainlink', 'BTC', 'ethereum', 24);
-
-    expect(prices).toHaveLength(1);
-    expect(prices?.[0].source).toBe('live');
+    await expect(
+      getHistoricalPricesFromDatabase('chainlink', 'BTC', undefined, 0)
+    ).resolves.toBeNull();
+    expect(mockHistoryPage).toHaveBeenCalledTimes(1);
   });
 });

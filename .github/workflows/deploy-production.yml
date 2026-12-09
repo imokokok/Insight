@@ -53,7 +53,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      runtime: ${{ steps.impact.outputs.runtime }}
+      runtime: ${{ steps.impact.outputs.runtime == 'true' || steps.telegram.outputs.telegram_bot == 'true' }}
+      telegram_bot: ${{ steps.telegram.outputs.telegram_bot }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -76,6 +77,24 @@ jobs:
             git fetch --no-tags --depth=1 origin "$CHANGE_BASE_SHA"
           fi
           node scripts/determine-runtime-impact.mts
+      - name: Determine whether the Insight Telegram Worker needs release
+        id: telegram
+        env:
+          CHANGE_BASE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" || ! "$CHANGE_BASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "telegram_bot=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! git cat-file -e "${CHANGE_BASE_SHA}^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$CHANGE_BASE_SHA"
+          fi
+          if git diff --name-only "$CHANGE_BASE_SHA" "$GITHUB_SHA" | grep -Eq '^(telegram-bot/|src/app/telegram/|src/lib/telegram/)'; then
+            echo "telegram_bot=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "telegram_bot=false" >> "$GITHUB_OUTPUT"
+          fi
 
   deploy-production:
     name: Deploy production (gated and verified)
@@ -229,7 +248,6 @@ jobs:
           SUPABASE_ARCHIVE_URL: https://oikujlppvmbpaucxgelv.supabase.co
           MPP_ENABLED: ${{ vars.MPP_ENABLED }}
           MPP_MCP_ENABLED: ${{ vars.MPP_MCP_ENABLED }}
-          RATE_LIMIT_STORE: ${{ vars.RATE_LIMIT_STORE }}
           TURSO_COVERAGE_SLO_MODE: ${{ vars.TURSO_COVERAGE_SLO_MODE }}
           TURSO_DAILY_REPORTS_MODE: ${{ vars.TURSO_DAILY_REPORTS_MODE }}
           TURSO_DEX_MARKET_MODE: ${{ vars.TURSO_DEX_MARKET_MODE }}
@@ -274,7 +292,7 @@ jobs:
           npm run build:vinext
           RELEASE_MANIFEST_PATH="$RUNNER_TEMP/insight-release-manifest.json" \
             node --import tsx scripts/write-release-manifest.mts build
-          npx cf deploy --prebuilt --secrets-file "$RUNNER_TEMP/insight-worker-secrets.json" --tag "$GITHUB_SHA" --message "$RELEASE_MESSAGE"
+          npx cf deploy --prebuilt --mode production --secrets-file "$RUNNER_TEMP/insight-worker-secrets.json" --tag "$GITHUB_SHA" --message "$RELEASE_MESSAGE"
 
       # The live smoke below probes the public domain, so it can only prove the
       # release if the domain actually serves it. A READY (even STAGED) deployment
@@ -325,6 +343,41 @@ jobs:
           echo "::error::Live smoke never reached an application verdict after 3 infrastructure attempts; not rolling back automatically. Verify manually with scripts/smoke-live-payment-rails.mjs."
           echo "classification=infrastructure" >> "$GITHUB_OUTPUT"
           exit 1
+
+      # The bot shares Insight's gated release but deploys only when its code,
+      # verification logic, or Mini App changes. Existing Worker secrets,
+      # webhook hostname, and Durable Object identity are preserved.
+      - name: Deploy and verify the Insight Telegram Worker
+        id: telegram-bot-deploy
+        if: needs.runtime-impact.outputs.telegram_bot == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          RELEASE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$CLOUDFLARE_API_TOKEN" || -z "$CLOUDFLARE_ACCOUNT_ID" ]]; then
+            echo "::error::Production Cloudflare credentials are not configured."
+            exit 1
+          fi
+
+          deploy_output="$(npm exec -- wrangler deploy --config telegram-bot/wrangler.jsonc --tag "$RELEASE_SHA" --message "Insight Telegram bot Git $RELEASE_SHA")"
+          printf '%s\n' "$deploy_output"
+          version_id="$(printf '%s\n' "$deploy_output" | sed -nE 's/^Current Version ID: ([0-9a-f-]{36})$/\1/p' | tail -n 1)"
+          if [[ -z "$version_id" ]]; then
+            echo "::error::Wrangler did not report the Telegram Worker version ID."
+            exit 1
+          fi
+
+          versions="$(npm exec -- wrangler versions list --config telegram-bot/wrangler.jsonc --json)"
+          version_number="$(printf '%s\n' "$versions" | jq -er --arg id "$version_id" --arg sha "$RELEASE_SHA" '.[] | select(.id == $id and .annotations["workers/tag"] == $sha) | .number')"
+          deployments="$(npm exec -- wrangler deployments list --config telegram-bot/wrangler.jsonc --json)"
+          printf '%s\n' "$deployments" | jq -e --arg id "$version_id" 'any(.[]; any(.versions[]?; .version_id == $id and .percentage == 100))' >/dev/null
+          curl --fail --silent --show-error --max-time 20 https://telegram-bot-api.priorseal.xyz/health >/dev/null
+
+          echo "version_id=$version_id" >> "$GITHUB_OUTPUT"
+          echo "version_number=$version_number" >> "$GITHUB_OUTPUT"
+          echo "Verified Telegram Worker version $version_number ($version_id) at 100% with Git SHA $RELEASE_SHA"
 
       # The rollback runs only for an application-class failure and only while
       # production still serves the deployment this run released. If a queued
