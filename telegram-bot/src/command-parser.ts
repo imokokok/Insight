@@ -10,6 +10,7 @@ export type BotCommand =
   | 'cancel'
   | 'check'
   | 'market'
+  | 'hip4'
   | 'kalshi'
   | 'evidence'
   | 'evidence-record'
@@ -23,7 +24,7 @@ export type BotCommand =
   | 'scenario-run';
 
 const COMMAND_PATTERN =
-  /^\/(start|help|menu|usage|status|support|privacy|language|cancel|check|market|kalshi|multi|evidence-record|evidence|link|unlink|account|lending|perp|swap)(?:@[a-z0-9_]+)?(?:\s+([\s\S]*))?$/i;
+  /^\/(start|help|menu|usage|status|support|privacy|language|cancel|check|market|hip4|kalshi|multi|evidence-record|evidence|link|unlink|account|lending|perp|swap)(?:@[a-z0-9_]+)?(?:\s+([\s\S]*))?$/i;
 
 export function commandOf(text: string): { command: BotCommand; args: string } | null {
   const match = COMMAND_PATTERN.exec(text.trim());
@@ -41,6 +42,7 @@ export function commandOf(text: string): { command: BotCommand; args: string } |
     command !== 'cancel' &&
     command !== 'check' &&
     command !== 'market' &&
+    command !== 'hip4' &&
     command !== 'kalshi' &&
     command !== 'evidence' &&
     command !== 'evidence-record' &&
@@ -54,6 +56,34 @@ export function commandOf(text: string): { command: BotCommand; args: string } |
   )
     return null;
   return { command, args: match[2]?.trim() ?? '' };
+}
+
+export type Hip4OutcomeArgs = {
+  outcomeId: number;
+  network: 'mainnet' | 'testnet';
+  sideIndex: 0 | 1 | null;
+};
+
+/** Parse a direct outcome selection plus bot-internal side callback arguments. */
+export function parseHip4OutcomeArgs(raw: string): Hip4OutcomeArgs | null {
+  const parts = raw.trim().split(/\s+/).filter(Boolean);
+  if (parts.length < 1 || parts.length > 4 || !/^(0|[1-9][0-9]{0,11})$/.test(parts[0]!))
+    return null;
+  const outcomeId = Number(parts.shift());
+  if (!Number.isSafeInteger(outcomeId) || outcomeId < 1 || outcomeId > 1_000_000_000) return null;
+  let network: 'mainnet' | 'testnet' = 'mainnet';
+  let sideIndex: 0 | 1 | null = null;
+  while (parts.length) {
+    const flag = parts.shift()?.toLowerCase();
+    if ((flag === '--testnet' || flag === 'testnet') && network === 'mainnet') {
+      network = 'testnet';
+    } else if (flag === '--side' && sideIndex === null) {
+      const side = parts.shift();
+      if (side !== '0' && side !== '1') return null;
+      sideIndex = Number(side) as 0 | 1;
+    } else return null;
+  }
+  return { outcomeId, network, sideIndex };
 }
 
 export type MultiOutcomeVenue = 'polymarket' | 'kalshi' | 'hyperliquid_hip4';

@@ -220,8 +220,7 @@ function parsePredictionMarketDiscoveryEvent(
       validRelationship = (count as number) >= 2 && groupDefinition === exclusiveDefinition;
       break;
   }
-  if (!validRelationship || (venue === 'hyperliquid_hip4' && relationship !== 'mutually_exclusive'))
-    return null;
+  if (!validRelationship) return null;
   return {
     venue,
     groupId,

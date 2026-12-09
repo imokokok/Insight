@@ -75,12 +75,19 @@ export const MultiOutcomeDiscoveryInputSchema = z
         message: 'Only HIP-4 supports a selectable testnet',
       });
     }
-    if (value.cursor && value.venue !== 'kalshi') {
+    if (value.cursor && value.venue === 'polymarket') {
       context.addIssue({
         code: 'custom',
         path: ['cursor'],
-        message: 'Cursor is only supported for Kalshi',
+        message: 'Cursor is not supported for Polymarket',
       });
+    }
+    if (
+      value.venue === 'hyperliquid_hip4' &&
+      value.cursor !== undefined &&
+      (!/^(0|[1-9][0-9]{0,5})$/.test(value.cursor) || Number(value.cursor) > 200_000)
+    ) {
+      context.addIssue({ code: 'custom', path: ['cursor'], message: 'Invalid HIP-4 page cursor' });
     }
   });
 export type MultiOutcomeDiscoveryInput = z.infer<typeof MultiOutcomeDiscoveryInputSchema>;
@@ -1023,75 +1030,111 @@ export async function discoverMultiOutcomeMarketGroups(rawInput: MultiOutcomeDis
     input.network === 'testnet'
       ? HYPERLIQUID_HIP4_PROTOCOL_ID
       : HYPERLIQUID_HIP4_MAINNET_PROTOCOL_ID;
-  const value = await hyperliquidInfo(protocolId, { type: 'outcomeMeta' });
+  const [value, templateValue] = await Promise.all([
+    hyperliquidInfo(protocolId, { type: 'outcomeMeta' }),
+    hyperliquidInfo(protocolId, { type: 'outcomeTemplates' }),
+  ]);
   if (
     !isRecord(value) ||
     !Array.isArray(value.questions) ||
     value.questions.length > MAX_HYPERLIQUID_OUTCOMES ||
-    !Array.isArray(value.outcomes)
+    !Array.isArray(value.outcomes) ||
+    value.outcomes.length > MAX_HYPERLIQUID_OUTCOMES
   ) {
     throw new Error('Hyperliquid returned invalid HIP-4 question metadata');
   }
+  const templates = parseHip4Templates(templateValue);
+  if (!templates) throw new Error('Hyperliquid returned invalid HIP-4 outcome templates');
   const outcomeMap = new Map<number, Record<string, unknown>>();
   for (const raw of value.outcomes) {
-    if (!isRecord(raw)) continue;
+    if (!isRecord(raw)) throw new Error('Hyperliquid returned malformed HIP-4 outcome metadata');
     const id = positiveId(raw.outcome);
-    if (id !== null && typeof raw.name === 'string' && typeof raw.description === 'string')
-      outcomeMap.set(id, raw);
+    if (
+      id === null ||
+      typeof raw.name !== 'string' ||
+      raw.name.length > 200 ||
+      typeof raw.description !== 'string' ||
+      raw.description.length > 2_000 ||
+      outcomeMap.has(id)
+    )
+      throw new Error('Hyperliquid returned invalid or duplicate HIP-4 outcome metadata');
+    outcomeMap.set(id, raw);
   }
   const needle = input.query.toLocaleLowerCase('en-US');
-  const events = value.questions
+  const questions = value.questions
     .map(parseHip4Question)
-    .filter((question): question is Hip4QuestionRecord => question !== null)
-    .map((question) => {
-      const namedLabels = question.namedOutcomes.map((id) => {
-        const outcome = outcomeMap.get(id);
-        return outcome ? hip4DisplayName(outcome, false) : `Unavailable outcome ${id}`;
-      });
-      const fallback = outcomeMap.get(question.fallbackOutcome);
-      const labels = [
-        ...namedLabels,
-        fallback ? 'Other / fallback' : 'Other / fallback metadata unavailable',
-      ];
-      return {
-        question,
-        labels,
-        missing: labels.filter(
-          (label) => label.startsWith('Unavailable') || label.includes('metadata unavailable')
-        ).length,
-      };
-    })
-    .filter(({ question, labels }) =>
-      `${question.name} ${labels.join(' ')}`.toLocaleLowerCase('en-US').includes(needle)
+    .filter((question): question is Hip4QuestionRecord => question !== null);
+  const questionOutcomeIds = new Set<number>();
+  for (const question of questions) {
+    for (const outcomeId of [...question.namedOutcomes, question.fallbackOutcome])
+      questionOutcomeIds.add(outcomeId);
+  }
+  const questionEvents = questions.flatMap((question) => {
+    const namedLabels = question.namedOutcomes.map((id) => {
+      const outcome = outcomeMap.get(id);
+      return outcome ? hip4DisplayName(outcome, false) : `Unavailable outcome ${id}`;
+    });
+    const fallback = outcomeMap.get(question.fallbackOutcome);
+    const labels = [
+      ...namedLabels,
+      fallback ? 'Other / fallback' : 'Other / fallback metadata unavailable',
+    ];
+    const missing = labels.filter(
+      (label) => label.startsWith('Unavailable') || label.includes('metadata unavailable')
+    ).length;
+    if (!`${question.name} ${labels.join(' ')}`.toLocaleLowerCase('en-US').includes(needle))
+      return [];
+    return [
+      {
+        venue: 'hyperliquid_hip4' as const,
+        network: input.network === 'testnet' ? 'hyperliquid-testnet' : 'hyperliquid-mainnet',
+        groupId: String(question.question),
+        title: question.name,
+        category: null,
+        candidateCount: question.namedOutcomes.length + 1,
+        relationship: 'mutually_exclusive' as const,
+        candidates: labels,
+        groupDefinition: 'hip4_question_including_fallback' as const,
+        missingOutcomeMetadata: missing,
+      },
+    ];
+  });
+  const standaloneEvents = [...outcomeMap.entries()].flatMap(([outcomeId, outcome]) => {
+    if (questionOutcomeIds.has(outcomeId)) return [];
+    const templateId =
+      typeof outcome.name === 'string' && outcome.name.startsWith('template:')
+        ? outcome.name.slice('template:'.length)
+        : '';
+    if (templates.get(templateId)?.role !== 'standaloneOutcome') return [];
+    const title = `${hip4DisplayName(outcome, false)} · #${outcomeId}`;
+    if (
+      !`${title} ${String(outcome.description ?? '')}`.toLocaleLowerCase('en-US').includes(needle)
     )
-    .slice(0, input.limit)
-    .map(({ question, labels, missing }) => ({
-      venue: 'hyperliquid_hip4' as const,
-      network: input.network === 'testnet' ? 'hyperliquid-testnet' : 'hyperliquid-mainnet',
-      groupId: String(question.question),
-      title: question.name,
-      category: null,
-      candidateCount: question.namedOutcomes.length + 1,
-      relationship: classifyPredictionMarketRelationship({
-        venue: 'hyperliquid_hip4',
-        marketCount: question.namedOutcomes.length + 1,
-        explicitlyExclusive: true,
-      }),
-      candidates: [
-        ...labels.slice(0, -1),
-        ...(question.fallbackOutcome && outcomeMap.has(question.fallbackOutcome)
-          ? ['Other / fallback']
-          : ['Other / fallback metadata unavailable']),
-      ],
-      groupDefinition: 'hip4_question_including_fallback',
-      missingOutcomeMetadata: missing,
-    }));
+      return [];
+    return [
+      {
+        venue: 'hyperliquid_hip4' as const,
+        network: input.network === 'testnet' ? 'hyperliquid-testnet' : 'hyperliquid-mainnet',
+        groupId: String(outcomeId),
+        title,
+        category: null,
+        candidateCount: 1,
+        relationship: 'single_market' as const,
+        groupDefinition: null,
+      },
+    ];
+  });
+  const matching = [...questionEvents, ...standaloneEvents];
+  const offset = input.cursor === undefined ? 0 : Number(input.cursor);
+  const events = matching.slice(offset, offset + input.limit);
+  const hasMore = offset + input.limit < matching.length;
   return {
     venue: input.venue,
     network: input.network === 'testnet' ? 'hyperliquid-testnet' : 'hyperliquid-mainnet',
     query: input.query,
     events,
-    hasMore: false,
+    hasMore,
+    ...(hasMore ? { nextCursor: String(offset + input.limit) } : {}),
     fetchedAt: new Date().toISOString(),
   };
 }

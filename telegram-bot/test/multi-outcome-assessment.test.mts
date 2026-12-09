@@ -171,6 +171,15 @@ test('unified discovery validates relationship labels before Telegram renders ch
       relationship: 'mutually_exclusive',
       groupDefinition: 'hip4_question_including_fallback',
     },
+    {
+      venue: 'hyperliquid_hip4',
+      network: 'hyperliquid-mainnet',
+      groupId: '987',
+      title: 'BTC above 100k · #987',
+      candidateCount: 1,
+      relationship: 'single_market',
+      groupDefinition: null,
+    },
   ];
   const parsed = parsePredictionMarketDiscoveryResponse(
     {
@@ -193,15 +202,20 @@ test('unified discovery validates relationship labels before Telegram renders ch
     )?.events.length,
     2
   );
-  assert.equal(
+  assert.deepEqual(
     parsePredictionMarketDiscoveryResponse(
       {
         success: true,
-        data: { venue: 'hyperliquid_hip4', query: 'BTC', events: [events[4]], hasMore: false },
+        data: {
+          venue: 'hyperliquid_hip4',
+          query: 'BTC',
+          events: [events[4], events[5]],
+          hasMore: false,
+        },
       },
       { venue: 'hyperliquid_hip4', network: 'mainnet', query: 'BTC' }
-    )?.events[0]?.groupDefinition,
-    'hip4_question_including_fallback'
+    )?.events.map((event) => event.relationship),
+    ['mutually_exclusive', 'single_market']
   );
 
   const tampered = { ...events[2], relationship: 'mutually_exclusive' };
