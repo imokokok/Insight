@@ -127,7 +127,10 @@ test('W1 preflight query probes only four indexed slot keys without payloads', (
     statement.sql,
     /LEFT JOIN snapshot_slots ON snapshot_slots\.slot_ms = expected\.slot_ms/
   );
-  assert.doesNotMatch(statement.sql, /\b(payload|canonical_payload|INSERT|UPDATE|DELETE|REPLACE)\b/i);
+  assert.doesNotMatch(
+    statement.sql,
+    /\b(payload|canonical_payload|INSERT|UPDATE|DELETE|REPLACE)\b/i
+  );
 });
 
 test('W1 preflight requires the four exact present keys and no extra interval rows', () => {
@@ -141,17 +144,15 @@ test('W1 preflight requires the four exact present keys and no extra interval ro
   assert.equal(rows.length, 4);
   assert.equal(isCompleteW1Preflight(rows, 4, W1_START_MS, Date.parse(W1_END_AT)), true);
   assert.equal(isCompleteW1Preflight(rows, 5, W1_START_MS, Date.parse(W1_END_AT)), false);
-  assert.equal(isCompleteW1Preflight(rows, 4, W1_START_MS, Date.parse(W1_END_AT) + HALF_HOUR_MS), false);
+  assert.equal(
+    isCompleteW1Preflight(rows, 4, W1_START_MS, Date.parse(W1_END_AT) + HALF_HOUR_MS),
+    false
+  );
 
   const withGap = [...rawRows];
   withGap[2] = { ...withGap[2], result: 'MISSING' };
   assert.equal(
-    isCompleteW1Preflight(
-      normalizeW1PreflightRows(withGap),
-      4,
-      W1_START_MS,
-      Date.parse(W1_END_AT)
-    ),
+    isCompleteW1Preflight(normalizeW1PreflightRows(withGap), 4, W1_START_MS, Date.parse(W1_END_AT)),
     false
   );
 
