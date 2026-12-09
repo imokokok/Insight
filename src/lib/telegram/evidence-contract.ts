@@ -91,7 +91,8 @@ type Scenario =
   | 'dex_swap'
   | 'polymarket_market'
   | 'polymarket_binary'
-  | 'kalshi';
+  | 'kalshi'
+  | 'multi_outcome_market';
 type JsonRecord = Record<string, unknown>;
 
 function isRecord(value: unknown): value is JsonRecord {
@@ -225,8 +226,16 @@ function oracleRows(value: unknown, retrievedAt: string) {
 
 function inputSources(
   scenario: Scenario,
-  input: JsonRecord
+  input: JsonRecord,
+  callerPolicy?: unknown
 ): TelegramAssessmentEvidenceContract['inputSources'] {
+  if (scenario === 'multi_outcome_market') {
+    return [
+      { path: '/input/venue', kind: 'user_selected' },
+      { path: '/input/groupId', kind: 'user_selected' },
+      { path: '/input/network', kind: 'reviewed_configuration' },
+    ];
+  }
   if (scenario === 'polymarket_market') {
     return [
       { path: '/input/marketId', kind: 'user_selected' },
@@ -279,6 +288,7 @@ function inputSources(
     { path: '/input/amountIn', kind: 'user_declared' },
     { path: '/input/maxSlippageBps', kind: 'user_declared' },
     { path: '/input/deadlineUnixSeconds', kind: 'user_declared' },
+    ...(isRecord(callerPolicy) ? [{ path: '/callerPolicy', kind: 'user_declared' as const }] : []),
   ];
 }
 
@@ -454,6 +464,11 @@ function sourceObservations(
   retrievedAt: string
 ): ObservationRows {
   switch (scenario) {
+    case 'multi_outcome_market': {
+      const venue = typeof assessment.venue === 'string' ? assessment.venue : 'unknown';
+      const fetchedAt = validDate(assessment.evaluatedAt) ?? retrievedAt;
+      return [sourceRow('venue_market', `prediction-market:${venue}`, fetchedAt)];
+    }
     case 'polymarket_market':
       return polymarketMarketObservations(assessment, retrievedAt);
     case 'polymarket_binary':
@@ -472,18 +487,25 @@ function sourceObservations(
 export function createTelegramAssessmentEvidenceContract(args: {
   scenario: Scenario;
   input: JsonRecord;
+  callerPolicy?: unknown;
   assessment: JsonRecord;
 }): TelegramAssessmentEvidenceContract {
   const retrievedAt = new Date().toISOString();
   const evaluatedAt = validDate(args.assessment.evaluatedAt) ?? retrievedAt;
-  const request = { scenario: args.scenario, input: args.input };
+  if (args.callerPolicy !== undefined && !isRecord(args.callerPolicy))
+    throw new Error('SCENARIO_EVIDENCE_INVALID');
+  const request = {
+    scenario: args.scenario,
+    input: args.input,
+    ...(isRecord(args.callerPolicy) ? { callerPolicy: args.callerPolicy } : {}),
+  };
   const contract = {
     schema: 'insight.telegram-assessment-evidence.v2' as const,
     version: 2 as const,
     requestHash: keccak256(toBytes(canonical(request))),
     request,
     evaluatedAt,
-    inputSources: inputSources(args.scenario, args.input),
+    inputSources: inputSources(args.scenario, args.input, args.callerPolicy),
     observations: sourceObservations(args.scenario, args.assessment, retrievedAt),
     accountState:
       args.assessment.accountRead && isRecord(args.assessment.accountRead)

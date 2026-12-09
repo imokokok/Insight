@@ -5,6 +5,11 @@ import { getEndpointCreditCost } from '@/lib/billing/productPricing';
 import { KALSHI_GUARD_PROTOCOL_ID } from '@/lib/prediction/kalshi';
 import type { KalshiGuardResult } from '@/lib/prediction/kalshiGuard';
 import { attestKalshiGuardResult } from '@/lib/prediction/kalshiGuardAttestation';
+import {
+  MultiOutcomeAssessmentInputSchema,
+  assessMultiOutcomeMarket,
+} from '@/lib/prediction/multiOutcomeAssessment';
+import { attestMultiOutcomeAssessment } from '@/lib/prediction/multiOutcomeAssessmentAttestation';
 import type { PolymarketGuardResult } from '@/lib/prediction/polymarketGuard';
 import { attestPolymarketGuardResult } from '@/lib/prediction/polymarketGuardAttestation';
 import { attestPolymarketMarketAssessment } from '@/lib/prediction/polymarketMarketAssessmentAttestation';
@@ -49,7 +54,8 @@ export async function POST(request: Request) {
   }
   const guardInput = PredictionGuardInputSchema.safeParse(body.input);
   const marketInput = PolymarketAssessmentInputSchema.safeParse(body.input);
-  if (!guardInput.success && !marketInput.success) {
+  const multiOutcomeInput = MultiOutcomeAssessmentInputSchema.safeParse(body.input);
+  if (!guardInput.success && !marketInput.success && !multiOutcomeInput.success) {
     return NextResponse.json(
       { success: false, message: 'Invalid prediction-market assessment input' },
       { status: 400 }
@@ -134,6 +140,19 @@ export async function POST(request: Request) {
       const attestation = await attestPolymarketMarketAssessment(assessment);
       decision = attestation ? { assessment, attestation } : null;
       verdict = assessment.verdict;
+    } else if (multiOutcomeInput.success) {
+      const rawAssessment = await assessMultiOutcomeMarket(multiOutcomeInput.data);
+      const assessment = {
+        ...rawAssessment,
+        evidenceContract: createTelegramAssessmentEvidenceContract({
+          scenario: 'multi_outcome_market',
+          input: multiOutcomeInput.data,
+          assessment: rawAssessment,
+        }),
+      };
+      const attestation = await attestMultiOutcomeAssessment(assessment);
+      decision = attestation ? { assessment, attestation } : null;
+      verdict = assessment.verdict;
     }
   } catch {
     decision = null;
@@ -162,13 +181,33 @@ export async function POST(request: Request) {
     p_request_id: requestId,
     p_meta: {
       channel: 'telegram',
-      product: guardInput.success
-        ? guardInput.data.protocolId === KALSHI_GUARD_PROTOCOL_ID
+      product: multiOutcomeInput.success
+        ? multiOutcomeInput.data.venue === 'kalshi'
           ? 'kalshi'
           : 'polymarket_assessment'
-        : 'polymarket_assessment',
+        : guardInput.success
+          ? guardInput.data.protocolId === KALSHI_GUARD_PROTOCOL_ID
+            ? 'kalshi'
+            : 'polymarket_assessment'
+          : 'polymarket_assessment',
+      ...(multiOutcomeInput.success
+        ? {
+            assessmentKind: 'multi_outcome_market',
+            marketVenue: multiOutcomeInput.data.venue,
+            marketGroupId: multiOutcomeInput.data.groupId,
+            marketNetwork: multiOutcomeInput.data.network,
+          }
+        : {}),
       requestHash: await sha256Hex(
-        JSON.stringify(guardInput.success ? guardInput.data : marketInput.data)
+        JSON.stringify(
+          guardInput.success
+            ? guardInput.data
+            : marketInput.success
+              ? marketInput.data
+              : multiOutcomeInput.success
+                ? multiOutcomeInput.data
+                : null
+        )
       ),
       ...(verdict ? { verdict } : {}),
       ...(marketInput.success

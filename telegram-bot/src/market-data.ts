@@ -19,6 +19,7 @@ export type PolymarketEventChoice = {
   slug: string;
   title: string;
   markets: PolymarketEventMarketChoice[];
+  negativeRisk: boolean;
   singleMarketChoice?: PolymarketMarketChoice;
 };
 
@@ -353,6 +354,7 @@ export async function fetchPolymarketEventChoice(
     slug: eventSlug,
     title,
     markets,
+    negativeRisk: rawEvent.negRisk === true || rawEvent.neg_risk === true,
     ...(markets.length === 1 && singleMarketChoice ? { singleMarketChoice } : {}),
   };
 }

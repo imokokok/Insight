@@ -9,6 +9,87 @@ import {
 const envelope = (scenario: string, input: Record<string, unknown>) =>
   JSON.stringify({ type: 'insight_telegram_scenario_v1', scenario, input });
 
+test('Telegram Mini App validates and preserves caller-owned lending and perp policies', () => {
+  const lendingInput = {
+    chainId: 8453,
+    protocolId: 'aave-v3-base',
+    action: 'borrow',
+    collateralSymbol: 'WETH',
+    loanSymbol: 'USDC',
+    collateralValueUsd: 5_000,
+    debtValueUsd: 1_200,
+  };
+  const lendingPolicy = {
+    scenario: 'base_lending',
+    owner: 'user',
+    maxProjectedLtvPct: 70,
+  };
+  const lending = parseScenarioMiniAppData(
+    JSON.stringify({
+      type: 'insight_telegram_scenario_v1',
+      scenario: 'base_lending',
+      input: lendingInput,
+      callerPolicy: lendingPolicy,
+    })
+  );
+  assert.deepEqual(lending?.request, {
+    scenario: 'base_lending',
+    input: lendingInput,
+    callerPolicy: lendingPolicy,
+  });
+
+  const perpInput = {
+    protocolId: 'hyperliquid-perps-mainnet',
+    action: 'open_long',
+    assetSymbol: 'BTC',
+    marginAssetSymbol: 'USDC',
+    sizeUsd: 600,
+    marginValueUsd: 300,
+  };
+  const perpPolicy = {
+    scenario: 'hyperliquid_perps',
+    owner: 'user',
+    maxEffectiveLeverage: 5,
+    maxOrderNotionalUsd: 10_000,
+  };
+  const perps = parseScenarioMiniAppData(
+    JSON.stringify({
+      type: 'insight_telegram_scenario_v1',
+      scenario: 'hyperliquid_perps',
+      input: perpInput,
+      callerPolicy: perpPolicy,
+    })
+  );
+  assert.deepEqual(perps?.request, {
+    scenario: 'hyperliquid_perps',
+    input: perpInput,
+    callerPolicy: perpPolicy,
+  });
+
+  assert.equal(
+    parseScenarioMiniAppData(
+      JSON.stringify({
+        type: 'insight_telegram_scenario_v1',
+        scenario: 'base_lending',
+        input: lendingInput,
+        callerPolicy: { ...lendingPolicy, maxProjectedLtvPct: 96 },
+      })
+    ),
+    null
+  );
+  assert.equal(
+    parseScenarioMiniAppData(
+      JSON.stringify({
+        type: 'insight_telegram_scenario_v1',
+        scenario: 'base_lending',
+        input: lendingInput,
+        callerPolicy: perpPolicy,
+      })
+    ),
+    null
+  );
+});
+
 test('Telegram Mini App accepts reviewed lending, perp, and DEX inputs', () => {
   assert.equal(
     parseScenarioMiniAppData(
@@ -358,6 +439,84 @@ test('Telegram Mini App rejects unknown transaction fields, profiles, invalid va
         marginAssetSymbol: 'AUSD',
         sizeUsd: 600,
         marginValueUsd: 300,
+      })
+    ),
+    null
+  );
+});
+
+test('Telegram Mini App binds DEX caller limits and guarded-call inputs strictly', () => {
+  const callerPolicy = {
+    scenario: 'dex_swap',
+    owner: 'user',
+    maxPriceImpactBps: 100,
+    maxTwapDeviationBps: 200,
+    maxReferenceDeviationBps: 150,
+    maxQuoteAgeSeconds: 60,
+    maxRouteSteps: 3,
+  };
+  const payload = parseScenarioMiniAppData(
+    JSON.stringify({
+      type: 'insight_telegram_scenario_v1',
+      scenario: 'dex_swap',
+      input: {
+        profileId: 'base-aerodrome-slipstream-weth-usdc-cl100',
+        direction: 'token0-to-token1',
+        amountIn: '0.1',
+        maxSlippageBps: 50,
+        deadlineUnixSeconds: Math.floor(Date.now() / 1_000) + 600,
+        executionMode: 'guarded',
+        recipient: `0x${'1'.repeat(40)}`,
+        sourceDecisionPriceUsd: 3_000,
+        destinationDecisionPriceUsd: 1,
+      },
+      callerPolicy,
+    })
+  );
+  assert.equal(payload?.scenario, 'dex_swap');
+  assert.deepEqual(payload?.request.callerPolicy, callerPolicy);
+
+  const guardedInput = {
+    profileId: 'base-aerodrome-slipstream-weth-usdc-cl100',
+    direction: 'token0-to-token1',
+    amountIn: '0.1',
+    maxSlippageBps: 50,
+    deadlineUnixSeconds: Math.floor(Date.now() / 1_000) + 600,
+    executionMode: 'guarded',
+    recipient: `0x${'1'.repeat(40)}`,
+    sourceDecisionPriceUsd: 3_000,
+    destinationDecisionPriceUsd: 1,
+  };
+  assert.equal(parseScenarioMiniAppData(envelope('dex_swap', guardedInput)), null);
+  assert.equal(
+    parseScenarioMiniAppData(
+      JSON.stringify({
+        type: 'insight_telegram_scenario_v1',
+        scenario: 'dex_swap',
+        input: {
+          ...guardedInput,
+          profileId: 'hyperevm-hyperswap-v3-whype-usdc-500',
+        },
+        callerPolicy,
+      })
+    ),
+    null
+  );
+  assert.equal(
+    parseScenarioMiniAppData(
+      JSON.stringify({
+        type: 'insight_telegram_scenario_v1',
+        scenario: 'dex_swap',
+        input: {
+          profileId: 'base-weth-usdc',
+          direction: 'token0-to-token1',
+          amountIn: '0.1',
+          maxSlippageBps: 50,
+          deadlineUnixSeconds: Math.floor(Date.now() / 1_000) + 600,
+          executionMode: 'quote_only',
+          recipient: `0x${'1'.repeat(40)}`,
+        },
+        callerPolicy,
       })
     ),
     null

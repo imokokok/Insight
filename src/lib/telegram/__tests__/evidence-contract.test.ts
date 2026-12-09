@@ -1,6 +1,9 @@
 import { keccak256, toBytes } from 'viem';
 
-import { createTelegramAssessmentEvidenceContract } from '../evidence-contract';
+import {
+  createTelegramAssessmentEvidenceContract,
+  isValidInsightScenarioEvidenceContract,
+} from '../evidence-contract';
 
 describe('Telegram assessment evidence contract', () => {
   it('points each declared input source at a value in the signed request', () => {
@@ -136,6 +139,44 @@ describe('Telegram assessment evidence contract', () => {
     );
     expect(JSON.stringify(observed)).not.toContain(`0x${'1'.repeat(40)}`);
     expect(observed.requestHash).toMatch(/^0x[\da-f]{64}$/i);
+  });
+
+  it('binds DEX caller policy into the signed request and input sources', () => {
+    const callerPolicy = {
+      maxSlippageBps: 75,
+      maxPriceImpactBps: 100,
+      maxQuoteAgeSeconds: 30,
+      maxRouteSteps: 2,
+    };
+    const request = {
+      scenario: 'dex_swap',
+      input: {
+        profileId: 'base-weth-usdc',
+        direction: 'token0-to-token1',
+        amountIn: '1',
+        maxSlippageBps: 75,
+        deadlineUnixSeconds: 1_800_000_000,
+      },
+      callerPolicy,
+    };
+    const contract = createTelegramAssessmentEvidenceContract({
+      scenario: 'dex_swap',
+      input: request.input,
+      callerPolicy,
+      assessment: {
+        evaluatedAt: new Date().toISOString(),
+        market: { profileId: 'base-weth-usdc' },
+        scope: { chainId: 8453, venue: 'aerodrome' },
+        quote: { observedAt: new Date().toISOString(), sourceFreshnessSeconds: 1 },
+      },
+    });
+
+    expect(contract.request).toEqual(request);
+    expect(contract.inputSources).toContainEqual({
+      path: '/callerPolicy',
+      kind: 'user_declared',
+    });
+    expect(isValidInsightScenarioEvidenceContract(contract, request)).toBe(true);
   });
 
   it('marks attempted but unavailable account reads explicitly', () => {

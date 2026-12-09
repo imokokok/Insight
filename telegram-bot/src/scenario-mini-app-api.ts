@@ -1,4 +1,9 @@
-import { TELEGRAM_DEX_PROFILE_IDS } from '../../src/lib/telegram/scenario-profiles.ts';
+import {
+  TELEGRAM_DEX_PROFILES,
+  TELEGRAM_DEX_PROFILE_IDS,
+  type TelegramDexProfileId,
+} from '../../src/lib/telegram/scenario-profiles.ts';
+import { TelegramPreTradeCallerPolicySchema } from '../../src/lib/telegram/telegramPreTradeSchema.ts';
 
 type ScenarioPayload = {
   scenario: 'base_lending' | 'hyperliquid_perps' | 'dex_swap';
@@ -86,11 +91,18 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
     return null;
   const input = parsed.input;
   const accountReadRequested = parsed.accountReadRequested === true;
+  const policyResult =
+    parsed.callerPolicy === undefined
+      ? null
+      : TelegramPreTradeCallerPolicySchema.safeParse(parsed.callerPolicy);
+  if (parsed.callerPolicy !== undefined && !policyResult?.success) return null;
+  const callerPolicy = policyResult?.success ? policyResult.data : null;
   const envelopeKeys = [
     'type',
     'scenario',
     'input',
     ...(parsed.accountReadRequested !== undefined ? ['accountReadRequested'] : []),
+    ...(parsed.callerPolicy !== undefined ? ['callerPolicy'] : []),
   ];
 
   if (parsed.scenario === 'base_lending') {
@@ -118,6 +130,7 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
     if (
       !hasOnlyKeys(parsed, envelopeKeys) ||
       !hasOnlyKeys(input, expectedKeys) ||
+      (callerPolicy !== null && callerPolicy.scenario !== 'base_lending') ||
       typeof input.protocolId !== 'string' ||
       !(protocolId in LENDING_PROTOCOL_CHAIN) ||
       input.chainId !== LENDING_PROTOCOL_CHAIN[protocolId] ||
@@ -146,7 +159,11 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
       return null;
     return {
       scenario: 'base_lending',
-      request: { scenario: 'base_lending', input },
+      request: {
+        scenario: 'base_lending',
+        input,
+        ...(callerPolicy ? { callerPolicy } : {}),
+      },
       accountReadRequested,
     };
   }
@@ -163,6 +180,7 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
     if (
       !hasOnlyKeys(parsed, envelopeKeys) ||
       !hasOnlyKeys(input, expectedPerpKeys) ||
+      (callerPolicy !== null && callerPolicy.scenario !== 'hyperliquid_perps') ||
       (accountReadRequested &&
         !['hyperliquid-perps-mainnet', 'aster-perps-bnb-mainnet'].includes(
           String(input.protocolId)
@@ -188,25 +206,54 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
       return null;
     return {
       scenario: 'hyperliquid_perps',
-      request: { scenario: 'hyperliquid_perps', input },
+      request: {
+        scenario: 'hyperliquid_perps',
+        input,
+        ...(callerPolicy ? { callerPolicy } : {}),
+      },
       accountReadRequested,
     };
   }
 
   if (parsed.scenario === 'dex_swap') {
+    const dexRequiredKeys = [
+      'profileId',
+      'direction',
+      'amountIn',
+      'maxSlippageBps',
+      'deadlineUnixSeconds',
+    ];
+    const dexOptionalKeys = [
+      'executionMode',
+      'recipient',
+      'sourceDecisionPriceUsd',
+      'destinationDecisionPriceUsd',
+    ];
+    const expectedDexKeys = [...dexRequiredKeys, ...dexOptionalKeys.filter((key) => key in input)];
+    const executionMode = input.executionMode ?? 'quote_only';
+    const profile =
+      typeof input.profileId === 'string' && DEX_PROFILES.has(input.profileId)
+        ? TELEGRAM_DEX_PROFILES[input.profileId as TelegramDexProfileId]
+        : null;
+    const isGuarded = executionMode === 'guarded';
     if (
       !hasOnlyKeys(parsed, envelopeKeys) ||
+      (callerPolicy !== null && callerPolicy.scenario !== 'dex_swap') ||
       accountReadRequested ||
-      !hasOnlyKeys(input, [
-        'profileId',
-        'direction',
-        'amountIn',
-        'maxSlippageBps',
-        'deadlineUnixSeconds',
-      ]) ||
-      !['profileId', 'direction', 'amountIn', 'maxSlippageBps', 'deadlineUnixSeconds'].every(
-        (key) => key in input
-      ) ||
+      !hasOnlyKeys(input, expectedDexKeys) ||
+      !dexRequiredKeys.every((key) => key in input) ||
+      !['quote_only', 'guarded'].includes(String(executionMode)) ||
+      (isGuarded &&
+        (!profile?.guardProfileId ||
+          callerPolicy === null ||
+          typeof input.recipient !== 'string' ||
+          !EVM_ADDRESS.test(input.recipient) ||
+          !boundedAmount(input.sourceDecisionPriceUsd) ||
+          !boundedAmount(input.destinationDecisionPriceUsd))) ||
+      (!isGuarded &&
+        (input.recipient !== undefined ||
+          input.sourceDecisionPriceUsd !== undefined ||
+          input.destinationDecisionPriceUsd !== undefined)) ||
       typeof input.profileId !== 'string' ||
       !DEX_PROFILES.has(input.profileId) ||
       !['token0-to-token1', 'token1-to-token0'].includes(String(input.direction)) ||
@@ -226,7 +273,11 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
       return null;
     return {
       scenario: 'dex_swap',
-      request: { scenario: 'dex_swap', input },
+      request: {
+        scenario: 'dex_swap',
+        input,
+        ...(callerPolicy ? { callerPolicy } : {}),
+      },
       accountReadRequested: false,
     };
   }

@@ -58,10 +58,12 @@ test('analysis menu groups DeFi scenarios and prediction venues under one Insigh
   const prediction = navigationPage('scenario:prediction', 'en')!;
   assertNoDashPunctuation(prediction.text);
   assert.deepEqual(callbackDataRows(prediction.replyMarkup), [
-    'venue:polymarket',
-    'venue:kalshi',
+    'market-venue:polymarket',
+    'market-venue:kalshi',
+    'market-venue:hyperliquid_hip4',
     'product:insight',
   ]);
+  assert.match(prediction.text, /explicitly/);
   const kalshi = navigationPage('venue:kalshi', 'en')!;
   assertNoDashPunctuation(kalshi.text);
   assert.match(kalshi.text, /Kalshi/);
@@ -86,7 +88,9 @@ test('localized BotFather menus do not register action authorization commands', 
         'perp',
         'swap',
         'check',
+        'market',
         'kalshi',
+        'multi',
         'evidence',
         'account',
         'link',
