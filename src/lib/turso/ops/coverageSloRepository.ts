@@ -186,12 +186,17 @@ const SUPPORTED_WINDOWS = [24, 168, 672] as const;
 export async function readTursoCoverageSummary(
   client: Client,
   windowHours: 24 | 168 | 672,
-  now: Date = new Date()
+  now: Date = new Date(),
+  cadenceSeconds: 900 | 1800 = 1800
 ): Promise<TursoCoverageSummaryRow[]> {
   if (!SUPPORTED_WINDOWS.includes(windowHours)) {
     throw new Error('Unsupported SLO window');
   }
-  const endSlot = Math.floor(now.getTime() / 900_000) * 900;
+  if (cadenceSeconds !== 900 && cadenceSeconds !== 1800) {
+    throw new Error('Unsupported coverage cadence');
+  }
+  const intervalMs = cadenceSeconds * 1000;
+  const endSlot = Math.floor(now.getTime() / intervalMs) * cadenceSeconds;
   const targets = await client.execute(
     `SELECT id, asset, chain_id, policy_id, objective_bps, enrolled_at
      FROM coverage_slo_targets ORDER BY asset, chain_id, policy_id`
@@ -202,7 +207,9 @@ export async function readTursoCoverageSummary(
     const enrolledMs = Date.parse(String(target.enrolled_at ?? ''));
     // Rows enrolled before the v5 column existed carry an empty string; treat
     // them as enrolled at the epoch so the full window is evaluated.
-    const enrolledSlot = Number.isFinite(enrolledMs) ? Math.ceil(enrolledMs / 900_000) * 900 : 0;
+    const enrolledSlot = Number.isFinite(enrolledMs)
+      ? Math.ceil(enrolledMs / intervalMs) * cadenceSeconds
+      : 0;
     const startSlot = Math.max(enrolledSlot, endSlot - windowHours * 3600);
     const samples = await client.execute({
       sql: `SELECT slot, status, signed_ready, reasons, proof
@@ -257,7 +264,7 @@ export async function readTursoCoverageSummary(
       };
     }
 
-    const expected = Math.max(0, Math.floor((endSlot - startSlot) / 900));
+    const expected = Math.max(0, Math.floor((endSlot - startSlot) / cadenceSeconds));
     const observed = samples.rows.length;
     rows.push({
       id: String(target.id),

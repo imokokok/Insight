@@ -31,6 +31,8 @@ env:
   CRON_WORKFLOW: coverage-slo.yml
   CRON_DISPATCH_ID: ${{ inputs.dispatch_id || '' }}
   CRON_SCHEDULED_FOR: ${{ inputs.scheduled_for || '' }}
+  # Keep this legacy path on its existing grain until collect.yml is cut over.
+  COVERAGE_SLOT_CADENCE_SECONDS: '900'
 jobs:
   collect:
     # COVERAGE_SIGNER_PRIVATE_KEY is a Production environment secret. Without

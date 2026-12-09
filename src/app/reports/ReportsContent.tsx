@@ -122,7 +122,7 @@ function Header({
         label="Publication cycle"
         activeIndex={reportCount > 0 ? 2 : 0}
         items={[
-          { label: 'Collect snapshots', detail: '15 minute observations' },
+          { label: 'Collect snapshots', detail: '30 minute observations' },
           { label: 'Publish the record', detail: 'UTC · signed chronology' },
           { label: 'Review the trail', detail: 'Events · reliability · coverage' },
         ]}

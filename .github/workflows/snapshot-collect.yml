@@ -78,6 +78,9 @@ env:
   TURSO_MANIP_COST_MODE: ${{ vars.TURSO_MANIP_COST_MODE || 'supabase' }}
   TURSO_PRICE_READ_CUTOVER_AT: ${{ vars.TURSO_PRICE_READ_CUTOVER_AT || '' }}
   SNAPSHOT_TRIGGER_SOURCE: github_actions
+  # Preserve this workflow's existing 15-minute slot contract until the new
+  # 30-minute collect workflow has passed the P1 cutover gate.
+  SNAPSHOT_SLOT_INTERVAL_MS: '900000'
   SNAPSHOT_TURSO_ONLY_MANUAL_VALIDATION: ${{ github.event_name == 'workflow_dispatch' && inputs.turso_only_manual_validation }}
   CRON_WORKFLOW: snapshot-collect.yml
   CRON_DISPATCH_ID: ${{ inputs.dispatch_id || '' }}

@@ -21,9 +21,9 @@ test('bounded history pages match the complete SQL history across hot/cold bound
         observed_data_age_p90_s integer,observed_cadence_updated_at timestamptz);
       GRANT SELECT ON price_snapshots,hourly_price_snapshots TO service_role;
       INSERT INTO price_snapshots(snapshot_ts,snapshot_hour,provider,symbol,chain_id,price,is_success)
-      SELECT ((now() AT TIME ZONE 'UTC')::date-d)::timestamp AT TIME ZONE 'UTC'+(v%96)*interval '15 minutes',
+      SELECT ((now() AT TIME ZONE 'UTC')::date-d)::timestamp AT TIME ZONE 'UTC'+(v%48)*interval '30 minutes',
         ((now() AT TIME ZONE 'UTC')::date-d)::timestamp AT TIME ZONE 'UTC',
-        CASE WHEN v%2=0 THEN 'dia' ELSE 'chainlink' END,'ASSET'||(v/96),v%2,
+        CASE WHEN v%2=0 THEN 'dia' ELSE 'chainlink' END,'ASSET'||(v/48),v%2,
         CASE WHEN v%7=0 THEN 0 ELSE v+1 END,v%5<>0
         FROM generate_series(0,2500) v CROSS JOIN unnest(ARRAY[1,3,9,11]) d;
       INSERT INTO hourly_price_snapshots(snapshot_hour,provider,symbol,chain_id,price,is_success)

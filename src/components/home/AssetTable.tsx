@@ -173,7 +173,7 @@ function AssetTableComponent({ assets, isLoading, now }: AssetTableProps) {
                     </strong>
                     <small
                       className={
-                        asset.lastUpdatedAt > 0 && now - asset.lastUpdatedAt >= 20 * 60_000
+                        asset.lastUpdatedAt > 0 && now - asset.lastUpdatedAt >= 35 * 60_000
                           ? 'is-delayed'
                           : undefined
                       }
