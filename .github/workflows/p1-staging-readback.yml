@@ -4,18 +4,18 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Read a bounded Staging baseline or reconcile the completed W2 window
+        description: Verify four W1 Staging keys or reconcile the completed W2 window
         required: true
         type: choice
         options:
           - preflight
           - reconcile
       start_at:
-        description: W2 UTC half-hour start boundary (required for reconcile)
+        description: UTC half-hour start boundary (required; two-hour W1 interval for preflight)
         required: false
         type: string
       end_at:
-        description: W2 UTC half-hour end boundary (required for reconcile)
+        description: UTC half-hour end boundary (required; two-hour W1 interval for preflight)
         required: false
         type: string
 
