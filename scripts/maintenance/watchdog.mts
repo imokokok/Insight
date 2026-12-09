@@ -286,20 +286,20 @@ function quotaMetrics(env: NodeJS.ProcessEnv, nowMs: number): ProviderMetric[] {
     ),
     configuredMetric(
       env,
-      'Cloudflare R2',
-      'stored bytes',
-      'Cloudflare R2 Analytics read-only snapshot',
-      'CLOUDFLARE_R2_STORED_BYTES',
-      'CLOUDFLARE_R2_STORED_BYTES_LIMIT',
+      'Neon',
+      'project storage bytes',
+      'Neon project storage read-only usage snapshot',
+      'NEON_STORAGE_BYTES',
+      'NEON_STORAGE_BYTES_LIMIT',
       nowMs
     ),
     configuredMetric(
       env,
-      'Cloudflare R2',
-      'operations this billing period',
-      'Cloudflare R2 Analytics read-only snapshot',
-      'CLOUDFLARE_R2_OPERATIONS',
-      'CLOUDFLARE_R2_OPERATIONS_LIMIT',
+      'API key audit',
+      'request events in the 90-day audit window',
+      'Read-only API request-volume snapshot; not raw per-request audit evidence',
+      'API_KEY_USAGE_REQUESTS_90D',
+      'API_KEY_USAGE_REQUESTS_90D_LIMIT',
       nowMs
     ),
   ];
@@ -398,6 +398,7 @@ export async function buildWatchdogReport(
       'Slot continuity window is capped at 72 hours; database read timeout is 10 seconds.',
       'Quota values are read-only snapshots supplied by provider metrics jobs; this script does not call quota APIs or modify provider settings.',
       'No full-table counts, pagination scans, writes, restarts, cleanup, or backup operations are performed.',
+      'Provider quotas are supplied as timestamped snapshots; unknown or stale Neon storage, CU, egress, or API request metrics keep the report blocked.',
     ],
   };
 }
