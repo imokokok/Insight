@@ -1,3 +1,5 @@
+import { NextResponse } from 'next/server';
+
 import { createLogger } from '@/lib/utils/logger';
 import { createErrorResponse as createStandardErrorResponse, ErrorCode } from '@/types/api/error';
 
@@ -9,10 +11,10 @@ const logger = createLogger('error-handler');
 const MAX_DEV_ERROR_MESSAGE_LENGTH = 200;
 
 /**
- * Convert errors to a Fetch API response that works in both Next.js and Workers.
+ * Convert error to NextResponse response
  * Reuse the standard error response creation function from errorTypes.ts
  */
-export function errorToResponse(error: unknown): Response {
+export function errorToResponse(error: unknown): NextResponse {
   // Log error
   if (error instanceof AppError) {
     logger.error(`AppError: ${error.code} - ${error.message}`, error as Error, {
@@ -26,7 +28,7 @@ export function errorToResponse(error: unknown): Response {
       : ErrorCode.INTERNAL_ERROR;
     const standardResponse = createStandardErrorResponse(errorCode, error.message);
 
-    return Response.json(standardResponse, { status: error.statusCode });
+    return NextResponse.json(standardResponse, { status: error.statusCode });
   }
 
   // Handle native Error
@@ -41,7 +43,7 @@ export function errorToResponse(error: unknown): Response {
         : 'An internal error occurred'
     );
 
-    return Response.json(standardResponse, { status: 500 });
+    return NextResponse.json(standardResponse, { status: 500 });
   }
 
   // Handle unknown error type
@@ -52,7 +54,7 @@ export function errorToResponse(error: unknown): Response {
     'An unexpected error occurred'
   );
 
-  return Response.json(standardResponse, { status: 500 });
+  return NextResponse.json(standardResponse, { status: 500 });
 }
 
 export function isAppError(error: unknown): error is AppError {
