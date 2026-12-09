@@ -248,6 +248,73 @@ describe('Archive B encrypted package repository', () => {
     });
   });
 
+  it('recovers when a committed chunk batch loses its response before idempotent retry', async () => {
+    await withClient(async (client) => {
+      await prepareArchiveBSchema(client);
+      const bytes = syntheticArtifact(ARCHIVE_B_CHUNK_BYTES * 5 + 11);
+      const details = descriptor(bytes);
+      const beginTransaction = client.transaction.bind(client);
+      let commitCount = 0;
+      const clientWithLostCommitResponse = new Proxy(client, {
+        get(target, property) {
+          if (property === 'transaction') {
+            return async (...args: Parameters<Client['transaction']>) => {
+              const transaction = await beginTransaction(...args);
+              return new Proxy(transaction, {
+                get(transactionTarget, transactionProperty) {
+                  if (transactionProperty === 'commit') {
+                    return async () => {
+                      commitCount++;
+                      await transactionTarget.commit();
+                      if (commitCount === 1) {
+                        throw new Error('synthetic timeout after remote commit');
+                      }
+                    };
+                  }
+                  const value = Reflect.get(transactionTarget, transactionProperty);
+                  return typeof value === 'function' ? value.bind(transactionTarget) : value;
+                },
+              });
+            };
+          }
+          const value = Reflect.get(target, property);
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      }) as Client;
+
+      await expect(
+        storeArchiveBArtifact(
+          clientWithLostCommitResponse,
+          details,
+          sourceParts(bytes),
+          KEY,
+          AUTHORIZATION
+        )
+      ).rejects.toThrow(/archive remains recoverable/);
+      const chunksAfterLostResponse = await client.execute({
+        sql: 'SELECT COUNT(*) AS chunks FROM archive_b_chunks WHERE artifact_sha256 = ?',
+        args: [details.artifactSha256],
+      });
+      expect(Number(chunksAfterLostResponse.rows[0].chunks)).toBe(4);
+
+      const retried = await storeArchiveBArtifact(
+        client,
+        details,
+        sourceParts(bytes),
+        KEY,
+        AUTHORIZATION
+      );
+      expect(retried).toMatchObject({
+        status: 'complete',
+        chunkCount: 6,
+        manifestInserted: 0,
+        insertedChunks: 2,
+        existingChunksVerified: 4,
+        completionUpdated: 1,
+      });
+    });
+  });
+
   it('rejects a corrupt source over four chunks before persistence, then accepts the correct retry', async () => {
     await withClient(async (client) => {
       await prepareArchiveBSchema(client);

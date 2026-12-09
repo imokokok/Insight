@@ -43,9 +43,12 @@ claims:
 | Payload             | 8,000,000 JS code units per row | Matches the exporter schema.                                                                |
 | JSONL line          |                64,004,096 bytes | Conservative estimated 8x payload escape expansion plus 4,096 bytes of metadata allowance.  |
 | Manifest            |                     4,096 bytes | Exactly one newline-terminated SHA256SUMS record.                                           |
+| Supabase page       |                     64 MiB body | Stream-counted before JSON parse; response pages contain at most 100 rows.                  |
+| Exported package    |       Same row/line/byte limits | Producer rejects output beyond the importer’s 250,000-row, 2 GiB, or 64 MiB limits.         |
 | Validation batches  |         100 rows, concurrency 1 | Metadata-only validation windows; the Staging sink stores the compressed package in chunks. |
 | Staging chunk write |      256 KiB, 4 per transaction | Serial encrypted chunk writes with bounded readback and recovery.                           |
-| Stream pass         |                      15 minutes | Separate timeout for hashing and validation passes.                                         |
+| Local validation    |                      15 minutes | Separate timeout for hashing and validation passes.                                         |
+| Turso writer        |  30 sec/request, 15 min overall | HTTP requests are aborted individually and the full write/readback phase has a deadline.    |
 
 For context only, the W0 GitHub artifact metadata supplied on 2026-12-09 listed
 run `46913227973` at 19,616,261 compressed bytes. The artifact itself was not
@@ -72,6 +75,17 @@ chunk back, authenticates AES-GCM, checks each plaintext length and SHA-256,
 and verifies the reconstructed package SHA-256 and byte count. Errors fail
 closed without returning archive payloads.
 
+The Supabase producer counts page response bytes before JSON parsing and caps
+aggregate rows, line bytes, uncompressed JSONL bytes, and compressed gzip
+bytes against the importer’s limits, and validates the same strict row bounds
+as the importer. It writes to a unique sibling `.partial` file and publishes
+the final name only after the complete gzip is closed; an existing destination
+is never overwritten or deleted. A caught failure removes the temporary file.
+An abrupt process termination or temporary-link cleanup failure can leave a
+uniquely named `.partial` orphan, but it cannot be mistaken for the final
+archive or block a retry. Before removing an orphan, verify that no exporter
+is still running. Each Supabase page request has a 60-second timeout.
+
 ## Turso Staging package schema v11
 
 The explicit v11 schema contains `archive_b_artifacts` and
@@ -84,6 +98,25 @@ separate migration command requires `--target staging
 --enable-staging-migration`, dedicated Staging credentials, and the exact
 `insight-staging-imokokok.aws-ap-southeast-1.turso.io` host check; it never
 falls back to generic, ops, or price database credentials.
+
+A writer timeout can leave the last transaction outcome unknown. Retry only
+with the same validated package and SHA-256 idempotency key; the writer
+authenticates existing chunks and inserts only missing chunks before verifying
+the complete artifact. Do not retry a timed-out write with different bytes.
+
+## Encryption key retention and recovery
+
+The AES-256 key is required to authenticate and restore every chunk associated
+with its key ID. Before any real Staging import, designate an independently
+administered secret store and a separate recovery copy with named custodians;
+neither Turso nor the artifact is a key backup. Keep each key version until all
+artifacts that name it have passed their retention period and are deleted, or
+have been re-encrypted and fully verified under a retained replacement key.
+Rotation uses a new key ID and does not discard the prior key. Test key
+retrieval and decryption with synthetic data after recording the recovery
+procedure. If every copy of a key is lost, the corresponding ciphertext is
+unrecoverable; database metadata cannot reconstruct the key. Never put key
+material in Turso, the artifact, fixtures, or logs.
 
 Using the handoff's 19,616,261-byte package metadata and a 256 KiB chunk target,
 the estimated logical mutation count is 75 chunk inserts, one artifact
@@ -133,5 +166,7 @@ under the OS temporary directory. They cover invalid manifests, changed file
 hashes, corrupt gzip, payload checksum failures, duplicate and out-of-order
 IDs, exact/over-limit boundaries, dry-run and manual Staging gates, migration
 target rejection, encrypted storage/restore, idempotency, interrupted recovery,
-and tampered-chunk readback failures. No real artifact data is used in
-fixtures or logs.
+and tampered-chunk readback failures. Producer tests cover aggregate output
+and page caps, partial-file removal, and preservation of existing destinations;
+Turso fetch tests cover request and overall deadline aborts. No real artifact
+data is used in fixtures or logs.

@@ -5,15 +5,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { gzipSync } from 'node:zlib';
-import type { Client } from '@libsql/client/web';
 
 import {
+  ARCHIVE_B_TURSO_REQUEST_TIMEOUT_MS,
   DEFAULT_LIMITS,
+  createArchiveBStagingFetch,
   assertImportCliMode,
   assertStagingImportGate,
   runArchiveBackupCli,
   validateArchiveBBackup,
 } from '../import-archive-b-snapshot-backup.mts';
+
+import type { Client } from '@libsql/client/web';
 
 // Every payload in this suite is generated from tiny synthetic fixture values.
 type FixtureTestContext = { after(callback: () => void): void };
@@ -290,6 +293,61 @@ test('CLI Staging writer uses only the approved identity and explicit manual gat
   assert.equal('payload' in result, false);
   assert.equal(output.includes('synthetic-staging-token'), false);
   assert.equal(output.includes(key.toString('base64')), false);
+});
+
+test('Turso fetch aborts a stalled request at the per-request timeout', async () => {
+  const overall = new AbortController();
+  const requestTimeoutMs = 15;
+  const stalledFetch: typeof fetch = (_input, init) =>
+    new Promise((_resolve, reject) => {
+      const signal = init?.signal;
+      assert.ok(signal);
+      if (signal.aborted) {
+        reject(signal.reason);
+        return;
+      }
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
+  const boundedFetch = createArchiveBStagingFetch(overall.signal, requestTimeoutMs, stalledFetch);
+  // AbortSignal.timeout() may use an unref'd timer. Keep this test's event loop
+  // alive until the bounded request has exercised that timer.
+  const keepAlive = setTimeout(() => undefined, 2_000);
+
+  try {
+    await assert.rejects(
+      boundedFetch(new Request('https://synthetic-staging.invalid/rpc')),
+      (error: unknown) => error instanceof Error && error.name === 'TimeoutError'
+    );
+    assert.equal(ARCHIVE_B_TURSO_REQUEST_TIMEOUT_MS, 30_000);
+  } finally {
+    clearTimeout(keepAlive);
+  }
+});
+
+test('Turso fetch aborts in-flight and subsequent requests at the overall deadline', async () => {
+  const overall = new AbortController();
+  let requestsStarted = 0;
+  const stalledFetch: typeof fetch = (_input, init) =>
+    new Promise((_resolve, reject) => {
+      requestsStarted++;
+      const signal = init?.signal;
+      assert.ok(signal);
+      if (signal.aborted) {
+        reject(signal.reason);
+        return;
+      }
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
+  const boundedFetch = createArchiveBStagingFetch(overall.signal, 60_000, stalledFetch);
+  const request = boundedFetch(new Request('https://synthetic-staging.invalid/rpc'));
+  overall.abort(new DOMException('synthetic overall deadline', 'TimeoutError'));
+
+  await assert.rejects(request, /synthetic overall deadline/);
+  await assert.rejects(
+    boundedFetch(new Request('https://synthetic-staging.invalid/rpc')),
+    /synthetic overall deadline/
+  );
+  assert.equal(requestsStarted, 1);
 });
 
 test('CLI refuses unknown Staging endpoint and bad encryption key before client creation', async (t) => {

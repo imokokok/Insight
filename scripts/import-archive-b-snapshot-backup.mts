@@ -6,6 +6,7 @@ import { PassThrough, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { createGunzip } from 'node:zlib';
+
 import { createClient, type Client } from '@libsql/client/web';
 import { z } from 'zod';
 
@@ -20,6 +21,7 @@ const MAX_EXPORT_ROW_COUNT = 100_000;
 const MAX_POSTGRES_INTEGER = 2_147_483_647;
 const LINE_OVERHEAD_ALLOWANCE = 4_096;
 const APPROVED_STAGING_TURSO_HOST = 'insight-staging-imokokok.aws-ap-southeast-1.turso.io';
+export const ARCHIVE_B_TURSO_REQUEST_TIMEOUT_MS = 30_000;
 
 // These are fail-closed operational limits, not observed archive capacity.
 // The line cap allows an estimated 8x JSON escape expansion of the exporter's
@@ -626,7 +628,35 @@ function readStagingWriterConfig(env: NodeJS.ProcessEnv): StagingWriterConfig & 
 }
 
 function createStagingTursoClient(config: StagingWriterConfig): Client {
-  return createClient({ url: config.url, authToken: config.authToken, concurrency: 1 });
+  const deadline = AbortSignal.timeout(DEFAULT_LIMITS.timeoutMs);
+  return createClient({
+    url: config.url,
+    authToken: config.authToken,
+    concurrency: 1,
+    fetch: createArchiveBStagingFetch(deadline),
+  });
+}
+
+/** Bound every remote Turso HTTP request and the full write/readback phase. */
+export function createArchiveBStagingFetch(
+  overallDeadline: AbortSignal,
+  requestTimeoutMs = ARCHIVE_B_TURSO_REQUEST_TIMEOUT_MS,
+  fetchImplementation: typeof fetch = globalThis.fetch
+): typeof fetch {
+  if (!Number.isSafeInteger(requestTimeoutMs) || requestTimeoutMs < 1) {
+    throw new ArchiveBackupValidationError('Turso request timeout must be a positive integer');
+  }
+
+  return async (input, init) => {
+    const inputSignal = input instanceof Request ? input.signal : undefined;
+    const requestDeadline = AbortSignal.timeout(requestTimeoutMs);
+    const signals = [overallDeadline, requestDeadline, init?.signal, inputSignal].filter(
+      (signal): signal is AbortSignal => signal !== undefined
+    );
+    const signal = AbortSignal.any(signals);
+    if (signal.aborted) throw signal.reason;
+    return fetchImplementation(input, { ...init, signal });
+  };
 }
 
 function printHelp(): void {
