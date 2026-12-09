@@ -7,13 +7,9 @@ on:
         description: 'Branch or ref to rebuild the bundles on'
         required: true
         default: 'main'
-      commit_message:
-        description: 'Commit message for the rebuilt bundles'
-        required: false
-        default: 'chore(cron): rebuild bundles from a clean npm ci environment'
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: rebuild-cron-bundles-${{ github.event.inputs.ref }}
@@ -42,19 +38,13 @@ jobs:
       - name: Rebuild cron bundles
         run: npm run build:cron
 
-      - name: Commit rebuilt bundles if changed
-        run: |
-          if git diff --quiet; then
-            echo 'Cron bundles already match a clean npm ci rebuild; nothing to commit.'
-            exit 0
-          fi
-          git config user.name 'imokokok'
-          git config user.email '145034722+imokokok@users.noreply.github.com'
-          unexpected="$(git diff --name-only -- . ':(exclude).github/cron-dist')"
-          if [ -n "$unexpected" ]; then
-            echo "::error::rebuild changed files outside cron-dist: $unexpected"
-            exit 1
-          fi
-          git add .github/cron-dist
-          git commit -m "${{ github.event.inputs.commit_message }}"
-          git push
+      - name: Check rebuilt bundles
+        run: npm run build:cron:check
+
+      - name: Upload generated cron bundle artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: cron-bundles-${{ github.run_id }}
+          path: .github/cron-dist
+          if-no-files-found: error
+          retention-days: 7

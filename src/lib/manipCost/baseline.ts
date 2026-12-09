@@ -1,7 +1,7 @@
 /**
  * Manipulation-cost advisory baseline — hot-path reader for the pre-trade
  * response. Reads the freshest successful snapshots from
- * `manip_cost_pool_snapshots` (migration 0082, written every 15 min by the
+ * `manip_cost_pool_snapshots` (migration 0082, written every 30 min by the
  * production collector) and shapes them into a per-symbol advisory context.
  *
  * DISCIPLINE (mirrors collector.ts): EVIDENCE ONLY. This is an advisory
@@ -40,7 +40,7 @@ const logger = createLogger('manip-cost-baseline');
 export const MANIP_COST_MAX_AGE_MS = 2 * 60 * 60 * 1000;
 
 /**
- * The collector writes snapshots every 15 minutes. Reuse a verified advisory
+ * The collector writes snapshots every 30 minutes. Reuse a verified advisory
  * for one minute on warm instances to avoid repeating an identical DB query on
  * each pre-trade request. The cache is always cut short before the oldest pool
  * in the advisory can reach the strict two-hour freshness limit.

@@ -1,10 +1,10 @@
 /* eslint-disable no-console */
 /**
- * Delivers Turso-captured price slots to Supabase's hourly business projection.
+ * Delivers Turso-captured price slots to the configured hourly projection store.
  *
  * This runs independently from collection so a transient Supabase issue cannot
  * delay or fail a durable Turso capture. The outbox payload is immutable and
- * the Supabase receipt makes every retry idempotent.
+ * its destination receipt makes every retry idempotent.
  */
 import { readTursoPriceWriteMode } from '@/lib/turso/price/client';
 import {

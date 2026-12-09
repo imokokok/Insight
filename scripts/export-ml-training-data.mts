@@ -204,7 +204,7 @@ async function readTursoFine(): Promise<Record<string, unknown>[]> {
         typeof last.symbol !== 'string' ||
         !Number.isSafeInteger(last.chain_id)
       ) {
-        throw new Error('Invalid Turso 15-minute snapshot cursor');
+        throw new Error('Invalid Turso 30-minute snapshot cursor');
       }
       cursor = {
         slotMs: Number(last.slot_ms),

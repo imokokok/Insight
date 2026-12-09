@@ -121,7 +121,7 @@ jobs:
           age=$(( ( $(date -u +%s) - $(date -u -d "$last" +%s) ) / 60 ))
           echo "last collector run: $last (${age}m ago)"
           echo "last_run=$last" >> "$GITHUB_OUTPUT"
-          if [ "$age" -gt 45 ]; then
+          if [ "$age" -gt 75 ]; then
             echo "stale=true" >> "$GITHUB_OUTPUT"
           else
             echo "stale=false" >> "$GITHUB_OUTPUT"
@@ -143,7 +143,7 @@ jobs:
           existing="$(gh issue list --repo "$REPO" --state open --search "in:title \"$marker\"" --json number --jq '.[0].number' || true)"
           body="🚨 Data-plane incident detected at ${stamp}.
           - Authenticated REST probe: ${PROBE_HEALTHY:-unknown} (false = failed 3x at 20s); known signature is db+rest UNHEALTHY with queries hanging while unauthenticated 401s stay fast.
-          - Collector heartbeat: stale=${STALE:-unknown}, last Snapshot Collect run ${LAST_RUN:-unknown} (threshold 45m; the DB-owned clock dispatches every 15m).
+          - Collector heartbeat: stale=${STALE:-unknown}, last Snapshot Collect run ${LAST_RUN:-unknown} (threshold 75m; the scheduler dispatches every 30m).
           The watch will attempt an automatic restart (45-min cooldown between attempts)."
           if [ -n "${existing:-}" ]; then
             gh issue comment "$existing" --repo "$REPO" --body "$body"

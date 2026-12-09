@@ -69,7 +69,7 @@ export function readTursoPriceConfig(env: NodeJS.ProcessEnv = process.env): Turs
  * Fine-grained Turso events are a short-lived operational/audit layer. The
  * durable long-range business projection remains in hourly snapshots. The
  * 30-day window bounds storage and index size; exports and latency queries that
- * read the raw 15-minute stream cannot return older observations.
+ * read the raw 30-minute stream cannot return older observations.
  */
 export function readTursoPriceRetentionPolicy(
   env: NodeJS.ProcessEnv = process.env

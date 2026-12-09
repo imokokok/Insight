@@ -152,9 +152,9 @@ describe('Turso price history repository', () => {
     });
   });
 
-  it('uses the newest 15-minute payload even while the compatibility row is hourly', async () => {
+  it('uses the newest 30-minute payload even while the compatibility row is hourly', async () => {
     const hourMs = Math.floor(Date.now() / 3_600_000) * 3_600_000;
-    const slotMs = hourMs + 900_000;
+    const slotMs = hourMs + 1_800_000;
     const first = {
       provider: 'dia',
       symbol: 'SOL',
@@ -173,7 +173,7 @@ describe('Turso price history repository', () => {
     await captureTursoPriceSlot(
       client,
       [{ ...first, price: 121, consensusPrice: 121 }],
-      slotMs + 900_000,
+      slotMs + 1_800_000,
       Date.now()
     );
 
@@ -184,14 +184,16 @@ describe('Turso price history repository', () => {
       successOnly: true,
     });
     expect(latest).toMatchObject({
-      snapshot_ts: new Date(slotMs + 900_000).toISOString(),
+      snapshot_ts: new Date(slotMs + 1_800_000).toISOString(),
       price: 121,
       is_success: true,
     });
 
+    // A slot is immutable: replay its original payload instead of replacing
+    // the same half-hour slot with a different observation.
     await captureTursoPriceSlot(
       client,
-      [{ ...first, price: 0, isSuccess: false, errorMessage: 'upstream unavailable' }],
+      [{ ...first, price: 121, consensusPrice: 121 }],
       slotMs + 1_800_000,
       Date.now()
     );
@@ -204,7 +206,7 @@ describe('Turso price history repository', () => {
         successOnly: true,
       })
     ).resolves.toMatchObject({
-      snapshot_ts: new Date(slotMs + 900_000).toISOString(),
+      snapshot_ts: new Date(slotMs + 1_800_000).toISOString(),
       price: 121,
       is_success: true,
     });

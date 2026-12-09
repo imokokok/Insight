@@ -293,7 +293,7 @@ class FeatureSemanticsTest(unittest.TestCase):
             ), patch("ml.train.fetch_market_reference_rows", return_value=pd.DataFrame()), patch(
                 "ml.train.write_null_model"
             ) as write_null, patch("ml.train.log"):
-                with self.assertRaisesRegex(RuntimeError, "no 15-minute rows"):
+                with self.assertRaisesRegex(RuntimeError, "no 30-minute rows"):
                     train.main()
             write_null.assert_not_called()
 

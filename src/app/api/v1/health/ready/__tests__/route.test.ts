@@ -1,4 +1,4 @@
-import { GET } from '../route';
+import { GET, MAX_SCHEDULER_AGE_MS, MAX_SNAPSHOT_AGE_MS } from '../route';
 
 function invoke(url = 'https://example.test/api/v1/health/ready') {
   return GET(
@@ -18,6 +18,11 @@ describe('ready health endpoint', () => {
   afterEach(() => {
     if (originalSecret === undefined) delete process.env.CRON_SECRET;
     else process.env.CRON_SECRET = originalSecret;
+  });
+
+  it('allows one 30-minute collection interval plus scheduler slack', () => {
+    expect(MAX_SNAPSHOT_AGE_MS).toBe(75 * 60 * 1000);
+    expect(MAX_SCHEDULER_AGE_MS).toBe(55 * 60 * 1000);
   });
 
   it('returns constant public liveness without invoking dependency probes', async () => {
