@@ -103,6 +103,14 @@ npm run mcp:http
 
 The app uses Next.js, React, TypeScript, Tailwind CSS, and Supabase. App routes and API handlers live under `src/app/`; core oracle, risk, attestation, and billing logic lives under `src/lib/`; MCP code lives under `src/mcp/`.
 
+### Regenerate scheduled cron bundles
+
+`.github/cron-dist/` is generated output and should not be edited by hand. The same source, lockfile, and Node 22.23.2 produced different bundles on `darwin/arm64` and the required `ubuntu-24.04` x64 CI runner. Therefore `npm run build:cron` and `npm run build:cron:check` require Ubuntu 24.04 x64 and the pinned Node version; other hosts fail early with the supported path.
+
+To refresh bundles from a managed worktree, dispatch **Rebuild cron bundles** from `main` with its `ref` input set to the task branch. It runs `npm ci`, the standard generator, and the bundle check, then uploads `cron-bundles-<run-id>` without committing or pushing. Download that artifact into the task worktree and replace its `.github/cron-dist/` contents with the artifact files; use `npm run wt -- ship <task> --message "chore(cron): rebuild bundles"` to commit and update the PR.
+
+On other hosts, the local pre-commit planner prints a skip notice for this platform-specific bundle check while continuing its other fast checks. The direct `build:cron:check` command fails early, and the required PR `validate:generated` job performs the canonical generation check on Ubuntu.
+
 ## Project identity
 
 Insight is an API and Agent service and issues no token. Its active ERC-8004 agent registration is on BNB Mainnet. The Monad registration is a historical deployment record, not an active product or collection target.
