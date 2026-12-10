@@ -1,4 +1,6 @@
-import { GET, MAX_SCHEDULER_AGE_MS, MAX_SNAPSHOT_AGE_MS } from '../route';
+import { MAX_SCHEDULER_AGE_MS, MAX_SNAPSHOT_AGE_MS } from '@/lib/api/health/readinessThresholds';
+
+import { GET } from '../route';
 
 function invoke(url = 'https://example.test/api/v1/health/ready') {
   return GET(

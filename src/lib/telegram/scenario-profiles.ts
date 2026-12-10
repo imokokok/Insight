@@ -12,6 +12,12 @@ export const TELEGRAM_DEX_PROFILE_IDS = [
 ] as const;
 
 export type TelegramDexProfileId = (typeof TELEGRAM_DEX_PROFILE_IDS)[number];
+export type TelegramDexCallerPolicyField =
+  | 'maxPriceImpactBps'
+  | 'maxTwapDeviationBps'
+  | 'maxReferenceDeviationBps'
+  | 'maxQuoteAgeSeconds'
+  | 'maxRouteSteps';
 export type TelegramDexNetwork = 'base' | 'bnb' | 'hyperevm' | 'solana';
 export type TelegramDexVenue =
   | 'aerodrome-slipstream'
@@ -128,4 +134,23 @@ export function getTelegramDexProfile(profileId: string): TelegramDexProfile | n
   return Object.hasOwn(TELEGRAM_DEX_PROFILES, profileId)
     ? TELEGRAM_DEX_PROFILES[profileId as TelegramDexProfileId]
     : null;
+}
+
+/** Only expose caller limits that the selected route and mode can evaluate. */
+export function getTelegramDexCallerPolicyFields(
+  profileId: string,
+  executionMode: 'quote_only' | 'guarded'
+): readonly TelegramDexCallerPolicyField[] {
+  const profile = getTelegramDexProfile(profileId);
+  if (!profile) return [];
+  if (profile.venue === 'jupiter')
+    return ['maxPriceImpactBps', 'maxQuoteAgeSeconds', 'maxRouteSteps'];
+  if (executionMode === 'guarded')
+    return [
+      'maxPriceImpactBps',
+      'maxTwapDeviationBps',
+      'maxReferenceDeviationBps',
+      'maxQuoteAgeSeconds',
+    ];
+  return ['maxPriceImpactBps', 'maxTwapDeviationBps', 'maxQuoteAgeSeconds'];
 }

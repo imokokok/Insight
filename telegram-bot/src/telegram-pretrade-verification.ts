@@ -4,6 +4,7 @@ import {
   type TelegramPreTradeCallerPolicy,
   type TelegramPreTradePolicyResult,
 } from '../../src/lib/telegram/telegramPreTradeSchema.ts';
+import { canonicalJsonString } from '../../src/lib/utils/canonicalJson.ts';
 
 type RecordValue = Record<string, unknown>;
 
@@ -11,7 +12,7 @@ function isRecord(value: unknown): value is RecordValue {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-/** Apply user-owned limits after the signed Insight assessment has verified. */
+/** Recompute the signed caller-policy result before displaying the assessment. */
 export function verifyTelegramCallerPolicy(
   rawPolicy: unknown,
   scenario: string,
@@ -21,11 +22,19 @@ export function verifyTelegramCallerPolicy(
   if (!parsed.success) throw new Error('CALLER_POLICY_INVALID');
   if (parsed.data.scenario !== scenario) throw new Error('CALLER_POLICY_SCENARIO_MISMATCH');
   if (!isRecord(assessment)) throw new Error('CALLER_POLICY_ASSESSMENT_INVALID');
-  const result = evaluateTelegramPreTradeCallerPolicy(
-    parsed.data,
-    parsed.data.scenario,
-    assessment
-  );
+  const insightVerdict = assessment.insightVerdict;
+  if (!['ALLOW', 'CAUTION', 'BLOCK'].includes(String(insightVerdict)))
+    throw new Error('CALLER_POLICY_ASSESSMENT_INVALID');
+  const result = evaluateTelegramPreTradeCallerPolicy(parsed.data, parsed.data.scenario, {
+    ...assessment,
+    verdict: insightVerdict,
+  });
+  if (
+    !isRecord(assessment.callerPolicyResult) ||
+    canonicalJsonString(assessment.callerPolicyResult) !== canonicalJsonString(result) ||
+    assessment.verdict !== result.combinedVerdict
+  )
+    throw new Error('CALLER_POLICY_RESULT_MISMATCH');
   return { policy: parsed.data, result };
 }
 
@@ -49,9 +58,23 @@ export function callerPolicySummary(
     return locale === 'zh'
       ? `用户风险上限（由你设定）：杠杆不超过 ${policy.maxEffectiveLeverage}×；单笔名义金额不超过 $${policy.maxOrderNotionalUsd}`
       : `Your caller limits: leverage at or below ${policy.maxEffectiveLeverage}×; order notional at or below $${policy.maxOrderNotionalUsd}`;
+  const limits: Array<[string, number | undefined]> = [
+    [locale === 'zh' ? '价格影响' : 'price impact', policy.maxPriceImpactBps],
+    [locale === 'zh' ? 'TWAP 偏差' : 'TWAP deviation', policy.maxTwapDeviationBps],
+    [locale === 'zh' ? '参考价格偏差' : 'reference deviation', policy.maxReferenceDeviationBps],
+    [locale === 'zh' ? '报价年龄' : 'quote age', policy.maxQuoteAgeSeconds],
+    [locale === 'zh' ? '路线跳数' : 'route steps', policy.maxRouteSteps],
+  ].filter((entry): entry is [string, number] => entry[1] !== undefined);
+  const renderedLimits = limits
+    .map(([name, limit]) =>
+      locale === 'zh'
+        ? `${name} ≤ ${limit}${name === '报价年龄' ? ' 秒' : name === '路线跳数' ? ' 跳' : ' bps'}`
+        : `${name} ≤ ${limit}${name === 'quote age' ? 's' : name === 'route steps' ? ' steps' : ' bps'}`
+    )
+    .join(locale === 'zh' ? '；' : '; ');
   return locale === 'zh'
-    ? `DEX 用户上限：价格影响 ≤ ${policy.maxPriceImpactBps} bps；TWAP 偏差 ≤ ${policy.maxTwapDeviationBps} bps；参考价格偏差 ≤ ${policy.maxReferenceDeviationBps} bps；报价年龄 ≤ ${policy.maxQuoteAgeSeconds} 秒；Jupiter 路线 ≤ ${policy.maxRouteSteps} 跳`
-    : `Your DEX limits: price impact ≤ ${policy.maxPriceImpactBps} bps; TWAP deviation ≤ ${policy.maxTwapDeviationBps} bps; reference deviation ≤ ${policy.maxReferenceDeviationBps} bps; quote age ≤ ${policy.maxQuoteAgeSeconds}s; Jupiter route ≤ ${policy.maxRouteSteps} steps`;
+    ? `DEX 用户上限（${policy.profileId} · ${policy.executionMode}）：${renderedLimits}`
+    : `Your DEX limits (${policy.profileId} · ${policy.executionMode}): ${renderedLimits}`;
 }
 
 export function callerPolicyResultSummary(

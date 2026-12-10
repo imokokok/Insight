@@ -2,6 +2,12 @@ import { z } from 'zod';
 
 import { evaluateSwapQuotePolicy } from '../dex/swapQuotePolicy.ts';
 
+import {
+  getTelegramDexCallerPolicyFields,
+  TELEGRAM_DEX_PROFILE_IDS,
+  type TelegramDexCallerPolicyField,
+} from './scenario-profiles';
+
 /** User-owned limits stay separate from oracle evidence and Insight's guard verdict. */
 export const TelegramPreTradeCallerPolicySchema = z.discriminatedUnion('scenario', [
   z
@@ -23,13 +29,38 @@ export const TelegramPreTradeCallerPolicySchema = z.discriminatedUnion('scenario
     .object({
       scenario: z.literal('dex_swap'),
       owner: z.literal('user'),
-      maxPriceImpactBps: z.number().finite().min(0).max(1_000),
-      maxTwapDeviationBps: z.number().finite().min(0).max(1_000),
-      maxReferenceDeviationBps: z.number().int().min(0).max(1_000),
-      maxQuoteAgeSeconds: z.number().int().min(1).max(60),
-      maxRouteSteps: z.number().int().min(1).max(16),
+      profileId: z.enum([...TELEGRAM_DEX_PROFILE_IDS]),
+      executionMode: z.enum(['quote_only', 'guarded']),
+      maxPriceImpactBps: z.number().finite().min(0).max(1_000).optional(),
+      maxTwapDeviationBps: z.number().finite().min(0).max(1_000).optional(),
+      maxReferenceDeviationBps: z.number().int().min(0).max(1_000).optional(),
+      maxQuoteAgeSeconds: z.number().int().min(1).max(60).optional(),
+      maxRouteSteps: z.number().int().min(1).max(16).optional(),
     })
-    .strict(),
+    .strict()
+    .superRefine((policy, context) => {
+      const required = new Set(
+        getTelegramDexCallerPolicyFields(policy.profileId, policy.executionMode)
+      );
+      for (const field of [
+        'maxPriceImpactBps',
+        'maxTwapDeviationBps',
+        'maxReferenceDeviationBps',
+        'maxQuoteAgeSeconds',
+        'maxRouteSteps',
+      ] as const satisfies readonly TelegramDexCallerPolicyField[]) {
+        const present = policy[field] !== undefined;
+        if (required.has(field) !== present) {
+          context.addIssue({
+            code: 'custom',
+            path: [field],
+            message: required.has(field)
+              ? 'This route requires a limit for every supported caller-policy metric'
+              : 'This route cannot evaluate this caller-policy metric',
+          });
+        }
+      }
+    }),
 ]);
 
 export type TelegramPreTradeCallerPolicy = z.infer<typeof TelegramPreTradeCallerPolicySchema>;
@@ -73,7 +104,7 @@ function finite(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
-/** Apply a caller's limits only to an already verified Insight assessment. */
+/** Apply caller limits to the core assessment before the combined verdict is signed. */
 export function evaluateTelegramPreTradeCallerPolicy(
   rawPolicy: unknown,
   scenario: TelegramPreTradeCallerPolicy['scenario'],
@@ -141,16 +172,27 @@ export function evaluateTelegramPreTradeCallerPolicy(
     const metrics = isRecord(source.policyMetrics) ? source.policyMetrics : {};
     const enforced = isRecord(metrics.enforced) ? metrics.enforced : {};
     const slippageLimit = finite(input.maxSlippageBps);
-    if (slippageLimit === null || slippageLimit < 0 || slippageLimit > 1_000)
+    if (
+      slippageLimit !== null &&
+      (slippageLimit < 0 || slippageLimit > 1_000 || !Number.isInteger(slippageLimit))
+    )
       throw new Error('CALLER_POLICY_ASSESSMENT_INVALID');
     const quotePolicy = evaluateSwapQuotePolicy({
       policy: {
-        maxSlippageBps: slippageLimit,
-        maxPriceImpactBps: policy.maxPriceImpactBps,
-        maxTwapDeviationBps: policy.maxTwapDeviationBps,
-        maxReferenceDeviationBps: policy.maxReferenceDeviationBps,
-        maxQuoteAgeSeconds: policy.maxQuoteAgeSeconds,
-        maxRouteSteps: policy.maxRouteSteps,
+        ...(slippageLimit !== null ? { maxSlippageBps: slippageLimit } : {}),
+        ...(policy.maxPriceImpactBps !== undefined
+          ? { maxPriceImpactBps: policy.maxPriceImpactBps }
+          : {}),
+        ...(policy.maxTwapDeviationBps !== undefined
+          ? { maxTwapDeviationBps: policy.maxTwapDeviationBps }
+          : {}),
+        ...(policy.maxReferenceDeviationBps !== undefined
+          ? { maxReferenceDeviationBps: policy.maxReferenceDeviationBps }
+          : {}),
+        ...(policy.maxQuoteAgeSeconds !== undefined
+          ? { maxQuoteAgeSeconds: policy.maxQuoteAgeSeconds }
+          : {}),
+        ...(policy.maxRouteSteps !== undefined ? { maxRouteSteps: policy.maxRouteSteps } : {}),
       },
       metrics: {
         slippageBps: finite(metrics.slippageBps),

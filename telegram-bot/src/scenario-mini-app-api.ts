@@ -235,11 +235,17 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
   }
 
   if (parsed.scenario === 'dex_swap') {
+    const executionMode = input.executionMode ?? 'quote_only';
+    const profile =
+      typeof input.profileId === 'string' && DEX_PROFILES.has(input.profileId)
+        ? TELEGRAM_DEX_PROFILES[input.profileId as TelegramDexProfileId]
+        : null;
+    const slippageRequired = executionMode === 'guarded' || profile?.venue === 'jupiter';
     const dexRequiredKeys = [
       'profileId',
       'direction',
       'amountIn',
-      'maxSlippageBps',
+      ...(slippageRequired ? ['maxSlippageBps'] : []),
       'deadlineUnixSeconds',
     ];
     const dexOptionalKeys = [
@@ -249,15 +255,13 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
       'destinationDecisionPriceUsd',
     ];
     const expectedDexKeys = [...dexRequiredKeys, ...dexOptionalKeys.filter((key) => key in input)];
-    const executionMode = input.executionMode ?? 'quote_only';
-    const profile =
-      typeof input.profileId === 'string' && DEX_PROFILES.has(input.profileId)
-        ? TELEGRAM_DEX_PROFILES[input.profileId as TelegramDexProfileId]
-        : null;
     const isGuarded = executionMode === 'guarded';
     if (
       !hasOnlyKeys(parsed, envelopeKeys) ||
       (callerPolicy !== null && callerPolicy.scenario !== 'dex_swap') ||
+      (callerPolicy?.scenario === 'dex_swap' &&
+        (callerPolicy.profileId !== input.profileId ||
+          callerPolicy.executionMode !== executionMode)) ||
       accountReadRequested ||
       !hasOnlyKeys(input, expectedDexKeys) ||
       !dexRequiredKeys.every((key) => key in input) ||
@@ -279,11 +283,12 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
       typeof input.amountIn !== 'string' ||
       input.amountIn.length > 32 ||
       !/^(?:0\.(?:0*[1-9][0-9]*)|[1-9][0-9]*(?:\.[0-9]+)?)$/.test(input.amountIn) ||
-      typeof input.maxSlippageBps !== 'number' ||
-      !Number.isSafeInteger(input.maxSlippageBps) ||
-      input.maxSlippageBps < 0 ||
-      input.maxSlippageBps > 1000 ||
-      (input.profileId === 'solana-jupiter-sol-usdc' && input.maxSlippageBps < 1) ||
+      (slippageRequired &&
+        (typeof input.maxSlippageBps !== 'number' ||
+          !Number.isSafeInteger(input.maxSlippageBps) ||
+          input.maxSlippageBps < (profile?.venue === 'jupiter' ? 1 : 0) ||
+          input.maxSlippageBps > 1000)) ||
+      (!slippageRequired && input.maxSlippageBps !== undefined) ||
       typeof input.deadlineUnixSeconds !== 'number' ||
       !Number.isSafeInteger(input.deadlineUnixSeconds) ||
       input.deadlineUnixSeconds <= Math.floor(Date.now() / 1000) ||

@@ -1,5 +1,9 @@
 import { TelegramScenarioInputSchema } from './scenario-assessment';
-import { TELEGRAM_DEX_PROFILES, TELEGRAM_DEX_PROFILE_IDS } from './scenario-profiles';
+import {
+  getTelegramDexCallerPolicyFields,
+  TELEGRAM_DEX_PROFILES,
+  TELEGRAM_DEX_PROFILE_IDS,
+} from './scenario-profiles';
 
 describe('Telegram DEX profile registry', () => {
   it('is the single profile allowlist accepted by the Insight scenario API', () => {
@@ -14,7 +18,7 @@ describe('Telegram DEX profile registry', () => {
             profileId,
             direction: 'token0-to-token1',
             amountIn: '0.01',
-            maxSlippageBps: profileId === 'solana-jupiter-sol-usdc' ? 1 : 50,
+            ...(profileId === 'solana-jupiter-sol-usdc' ? { maxSlippageBps: 1 } : {}),
             deadlineUnixSeconds: Math.floor(Date.now() / 1_000) + 600,
           },
         }).success
@@ -41,14 +45,36 @@ describe('Telegram DEX profile registry', () => {
         callerPolicy: {
           scenario: 'dex_swap',
           owner: 'user',
+          profileId,
+          executionMode: 'guarded',
           maxPriceImpactBps: 100,
           maxTwapDeviationBps: 200,
           maxReferenceDeviationBps: 150,
           maxQuoteAgeSeconds: 60,
-          maxRouteSteps: 3,
         },
       });
       expect(guarded.success).toBe(Boolean(profile.guardProfileId));
     }
+  });
+
+  it('only exposes caller limits that the selected DEX route can evaluate', () => {
+    expect(getTelegramDexCallerPolicyFields('base-weth-usdc', 'quote_only')).toEqual([
+      'maxPriceImpactBps',
+      'maxTwapDeviationBps',
+      'maxQuoteAgeSeconds',
+    ]);
+    expect(getTelegramDexCallerPolicyFields('solana-jupiter-sol-usdc', 'quote_only')).toEqual([
+      'maxPriceImpactBps',
+      'maxQuoteAgeSeconds',
+      'maxRouteSteps',
+    ]);
+    expect(
+      getTelegramDexCallerPolicyFields('base-aerodrome-slipstream-weth-usdc-cl100', 'guarded')
+    ).toEqual([
+      'maxPriceImpactBps',
+      'maxTwapDeviationBps',
+      'maxReferenceDeviationBps',
+      'maxQuoteAgeSeconds',
+    ]);
   });
 });
