@@ -4,6 +4,11 @@ import { z } from 'zod';
 import { getAttesterAccount } from '@/lib/attestations/attesterAccount';
 import { buildKeyRegistryConfig, trustedAttesterEntry } from '@/lib/attestations/keyRegistryConfig';
 import {
+  HYPERLIQUID_HIP3_MAX_NOTIONAL_USD,
+  HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID,
+  HYPERLIQUID_HIP3_REVIEWED_MARKETS,
+} from '@/lib/dex/hyperliquidHip3Profiles';
+import {
   createTelegramDexAssessment,
   TelegramDexAssessmentInputSchema,
 } from '@/lib/dex/telegramDexAssessment';
@@ -19,6 +24,7 @@ import {
 } from '@/lib/perps/basePerpGuard';
 import { fetchBasePerpLiquidityEvidence } from '@/lib/perps/basePerpLiquidityEvidence';
 import { assessBnbPerpGuard, BNB_PERP_GUARD_ASTER_PROTOCOL_ID } from '@/lib/perps/bnbPerpGuard';
+import { assessHyperliquidHip3PerpGuard } from '@/lib/perps/hyperliquidHip3Guard';
 import { assessHyperliquidPerpGuard } from '@/lib/perps/hyperliquidPerpGuard';
 import { importPosition } from '@/lib/protocols/importer';
 import { getBlockNumber } from '@/lib/protocols/importer/rpcClient';
@@ -184,9 +190,14 @@ const perps = z
   .object({
     protocolId: z.enum([
       'hyperliquid-perps-mainnet',
+      HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID,
       SYNTHETIX_PERPS_V3_BASE_PROTOCOL_ID,
       BNB_PERP_GUARD_ASTER_PROTOCOL_ID,
     ]),
+    dex: z
+      .string()
+      .regex(/^[a-z0-9][a-z0-9_.-]{0,31}$/)
+      .optional(),
     accountAddress: z
       .string()
       .regex(/^0x[a-fA-F0-9]{40}$/)
@@ -201,7 +212,11 @@ const perps = z
   .superRefine((input, context) => {
     if (
       input.accountAddress &&
-      !['hyperliquid-perps-mainnet', BNB_PERP_GUARD_ASTER_PROTOCOL_ID].includes(input.protocolId)
+      ![
+        'hyperliquid-perps-mainnet',
+        HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID,
+        BNB_PERP_GUARD_ASTER_PROTOCOL_ID,
+      ].includes(input.protocolId)
     ) {
       context.addIssue({
         code: 'custom',
@@ -211,6 +226,9 @@ const perps = z
     }
     const supportedAssets: Record<string, readonly string[]> = {
       'hyperliquid-perps-mainnet': ['BTC', 'ETH'],
+      [HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID]: Object.keys(HYPERLIQUID_HIP3_REVIEWED_MARKETS).map(
+        (market) => market.split(':')[1]!
+      ),
       [SYNTHETIX_PERPS_V3_BASE_PROTOCOL_ID]: ['BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'PEPE'],
       [BNB_PERP_GUARD_ASTER_PROTOCOL_ID]: ['BTC', 'ETH'],
     };
@@ -227,6 +245,19 @@ const perps = z
         code: 'custom',
         path: ['marginAssetSymbol'],
         message: 'Margin asset does not match venue',
+      });
+    }
+    if (
+      (input.protocolId === HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID &&
+        (input.dex !== 'xyz' ||
+          input.sizeUsd > HYPERLIQUID_HIP3_MAX_NOTIONAL_USD ||
+          input.marginValueUsd > HYPERLIQUID_HIP3_MAX_NOTIONAL_USD)) ||
+      (input.protocolId !== HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID && input.dex !== undefined)
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['dex'],
+        message: 'HIP-3 assessment requires a reviewed DEX and bounded notional',
       });
     }
   });
@@ -339,12 +370,19 @@ async function readBoundedJson(response: Response, maxBytes: number): Promise<un
   return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as unknown;
 }
 
-async function readHyperliquidAccount(address: string): Promise<Record<string, unknown>> {
+async function readHyperliquidAccount(
+  address: string,
+  dex?: string
+): Promise<Record<string, unknown>> {
   try {
     const response = await fetch('https://api.hyperliquid.xyz/info', {
       method: 'POST',
       headers: { 'content-type': 'application/json', accept: 'application/json' },
-      body: JSON.stringify({ type: 'clearinghouseState', user: address }),
+      body: JSON.stringify({
+        type: 'clearinghouseState',
+        user: address,
+        ...(dex ? { dex } : {}),
+      }),
       signal: AbortSignal.timeout(8_000),
     });
     if (!response.ok) throw new Error('HYPERLIQUID_ACCOUNT_HTTP');
@@ -388,6 +426,7 @@ async function readHyperliquidAccount(address: string): Promise<Record<string, u
     return {
       status: 'observed',
       provider: 'hyperliquid-info-api',
+      ...(dex ? { dex } : {}),
       readAt: new Date().toISOString(),
       addressHash: keccak256(toBytes(address.toLowerCase())),
       openPositionCount: positions.filter((position) => position.size !== 0).length,
@@ -397,6 +436,7 @@ async function readHyperliquidAccount(address: string): Promise<Record<string, u
     return {
       status: 'unavailable',
       provider: 'hyperliquid-info-api',
+      ...(dex ? { dex } : {}),
       readAt: new Date().toISOString(),
       addressHash: keccak256(toBytes(address.toLowerCase())),
       reason: 'public_account_read_unavailable',
@@ -582,18 +622,26 @@ export async function createTelegramScenarioAssessment(raw: unknown) {
         ? await assessHyperliquidPerpGuard(
             guardInput as Parameters<typeof assessHyperliquidPerpGuard>[0]
           )
-        : input.protocolId === SYNTHETIX_PERPS_V3_BASE_PROTOCOL_ID
-          ? await assessBasePerpGuard(guardInput as Parameters<typeof assessBasePerpGuard>[0], {
-              fetchLiquidityEvidence: fetchBasePerpLiquidityEvidence,
-            })
-          : await assessBnbPerpGuard(guardInput as Parameters<typeof assessBnbPerpGuard>[0]);
+        : input.protocolId === HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID
+          ? await assessHyperliquidHip3PerpGuard(
+              guardInput as Parameters<typeof assessHyperliquidHip3PerpGuard>[0]
+            )
+          : input.protocolId === SYNTHETIX_PERPS_V3_BASE_PROTOCOL_ID
+            ? await assessBasePerpGuard(guardInput as Parameters<typeof assessBasePerpGuard>[0], {
+                fetchLiquidityEvidence: fetchBasePerpLiquidityEvidence,
+              })
+            : await assessBnbPerpGuard(guardInput as Parameters<typeof assessBnbPerpGuard>[0]);
     assessment = {
       ...decision,
       ...(input.accountAddress
         ? {
             accountRead:
-              input.protocolId === 'hyperliquid-perps-mainnet'
-                ? await readHyperliquidAccount(input.accountAddress)
+              input.protocolId === 'hyperliquid-perps-mainnet' ||
+              input.protocolId === HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID
+                ? await readHyperliquidAccount(
+                    input.accountAddress,
+                    input.protocolId === HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID ? input.dex : undefined
+                  )
                 : input.protocolId === BNB_PERP_GUARD_ASTER_PROTOCOL_ID
                   ? await readAsterAccount(input.accountAddress)
                   : null,
@@ -604,9 +652,14 @@ export async function createTelegramScenarioAssessment(raw: unknown) {
       scope: { ...decision.scope, protocolId: input.protocolId, transactionAuthority: 'none' },
       limitations: [
         input.accountAddress
-          ? `A temporary public account read was requested for ${input.protocolId}; the address is not persisted. The proposed size and margin remain caller-declared, and this does not predict the venue liquidation engine.`
+          ? `A temporary public account read was requested for ${input.protocolId}${input.dex ? ` (${input.dex})` : ''}; the address is not persisted. The proposed size and margin remain caller-declared, and this does not predict the venue liquidation engine.`
           : 'This reads venue and oracle evidence, but not your wallet or open positions. Size and margin are your estimates; it does not predict the venue liquidation engine.',
         'This report does not construct, authorize, or submit an order. Any separate venue interaction happens outside this assessment.',
+        ...(input.protocolId === HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID
+          ? [
+              'The deployer halt state is not independently verified by the available HIP-3 Info response; verify operational status with the DEX before acting.',
+            ]
+          : []),
       ],
     };
   } else {

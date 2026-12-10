@@ -59,7 +59,12 @@ describe('Hyperliquid HIP-3 catalog', () => {
     const result = await listHyperliquidHip3Dexes({ fetcher: fetcher({ calls }) });
     expect(calls).toEqual(['perpDexs']);
     expect(result.dexes).toHaveLength(2);
-    expect(result.dexes[0]).toMatchObject({ name: 'xyz', dexIndex: 1, status: 'REVIEW_REQUIRED' });
+    expect(result.dexes[0]).toMatchObject({
+      name: 'xyz',
+      dexIndex: 1,
+      assessmentAvailable: true,
+      status: 'REVIEW_REQUIRED',
+    });
   });
 
   it('pages aligned per-market contexts without reading individual books', async () => {
@@ -78,6 +83,8 @@ describe('Hyperliquid HIP-3 catalog', () => {
       qualifiedCoin: 'xyz:TSLA',
       marketIndex: 0,
       assetIndex: 110_000,
+      assessmentAvailable: true,
+      assessmentOracleChainId: 56,
       onlyIsolated: true,
       marginMode: 'strictIsolated',
       markOracleDeviationBps: expect.any(Number),
