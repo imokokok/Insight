@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { commandMenu, homeKeyboard, homeText, navigationPage } from '../src/navigation.ts';
+import {
+  commandMenu,
+  homeKeyboard,
+  homeText,
+  navigationPage,
+  scenarioFormKeyboard,
+} from '../src/navigation.ts';
 
 function callbackDataRows(markup: Record<string, unknown>): string[] {
   const rows = markup.inline_keyboard as Array<Array<Record<string, unknown>>>;
@@ -21,6 +27,8 @@ test('home groups Insight analysis under one entry and keeps account controls se
   assert.match(text, /Insight Market Assistant/);
   assert.match(homeText('zh'), /Insight 市场助手/);
   assert.match(text, /credits/);
+  assert.match(text, /prediction-market structure and quotes/i);
+  assert.match(homeText('zh'), /预测市场结构与报价/);
   assert.doesNotMatch(text, /authorize|authorization/i);
   const home = homeKeyboard('en');
   assert.deepEqual(callbackDataRows(home), ['product:insight', 'product:account', 'language:zh']);
@@ -55,23 +63,44 @@ test('analysis menu groups DeFi scenarios and prediction venues under one Insigh
     'scenario:prediction',
     'navigation:home',
   ]);
+  const localizedInsight = navigationPage('product:insight', 'zh')!;
+  const localizedLabels = (
+    localizedInsight.replyMarkup.inline_keyboard as Array<Array<Record<string, unknown>>>
+  )
+    .flat()
+    .map((button) => button.text);
+  assert.ok(localizedLabels.includes('预测市场结构'));
   const prediction = navigationPage('scenario:prediction', 'en')!;
   assertNoDashPunctuation(prediction.text);
+  assert.match(prediction.text, /structure and quote checks/i);
+  assert.match(
+    prediction.text,
+    /not oracle-risk assessments, outcome forecasts, or settlement determinations/i
+  );
   assert.deepEqual(callbackDataRows(prediction.replyMarkup), [
     'market-venue:polymarket',
     'market-venue:kalshi',
     'market-venue:hyperliquid_hip4',
     'product:insight',
   ]);
-  assert.match(prediction.text, /explicitly/);
+  assert.match(prediction.text, /venue-declared exclusive groups/);
+  const localizedPrediction = navigationPage('scenario:prediction', 'zh')!;
+  assertNoDashPunctuation(localizedPrediction.text);
+  assert.match(localizedPrediction.text, /市场结构与报价检查/);
+  assert.match(localizedPrediction.text, /不构成预言机风险评估、不预测事件结果，也不判定最终结算/);
   const kalshi = navigationPage('venue:kalshi', 'en')!;
   assertNoDashPunctuation(kalshi.text);
   assert.match(kalshi.text, /Kalshi/);
+  assert.match(kalshi.text, /structure and quote check/i);
+  assert.match(kalshi.text, /not event outcomes/i);
   assert.match(kalshi.text, /\/kalshi <ticker>/);
   assert.deepEqual(callbackDataRows(kalshi.replyMarkup), [
     'scenario:prediction',
     'navigation:home',
   ]);
+  const polymarket = navigationPage('venue:polymarket', 'zh')!;
+  assert.match(polymarket.text, /市场结构与报价检查/);
+  assert.match(polymarket.text, /不预测事件结果/);
 });
 
 test('localized BotFather menus do not register action authorization commands', () => {
@@ -106,4 +135,19 @@ test('localized BotFather menus do not register action authorization commands', 
     );
     assert.ok(commands.every(({ description }) => description.length <= 80));
   }
+});
+
+test('scenario form buttons open the selected structured form without hiding its URL', () => {
+  const keyboard = scenarioFormKeyboard(
+    'hyperliquid_perps',
+    'https://www.oracleinsight.xyz/telegram/scenarios?scenario=hyperliquid_perps',
+    'zh'
+  );
+  const rows = keyboard.inline_keyboard as Array<Array<Record<string, unknown>>>;
+
+  assert.equal(rows[0]?.[0]?.text, '打开永续合约表单');
+  assert.deepEqual(rows[0]?.[0]?.web_app, {
+    url: 'https://www.oracleinsight.xyz/telegram/scenarios?scenario=hyperliquid_perps',
+  });
+  assert.equal(rows[1]?.[0]?.callback_data, 'product:insight');
 });

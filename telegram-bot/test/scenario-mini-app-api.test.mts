@@ -192,7 +192,7 @@ test('Telegram Mini App accepts reviewed lending, perp, and DEX inputs', () => {
         profileId,
         direction: 'token0-to-token1',
         amountIn: '0.01',
-        maxSlippageBps: 50,
+        ...(profileId === 'solana-jupiter-sol-usdc' ? { maxSlippageBps: 50 } : {}),
         deadlineUnixSeconds: Math.floor(Date.now() / 1000) + 600,
       })
     );
@@ -506,11 +506,12 @@ test('Telegram Mini App binds DEX caller limits and guarded-call inputs strictly
   const callerPolicy = {
     scenario: 'dex_swap',
     owner: 'user',
+    profileId: 'base-aerodrome-slipstream-weth-usdc-cl100',
+    executionMode: 'guarded',
     maxPriceImpactBps: 100,
     maxTwapDeviationBps: 200,
     maxReferenceDeviationBps: 150,
     maxQuoteAgeSeconds: 60,
-    maxRouteSteps: 3,
   };
   const payload = parseScenarioMiniAppData(
     JSON.stringify({
@@ -532,6 +533,30 @@ test('Telegram Mini App binds DEX caller limits and guarded-call inputs strictly
   );
   assert.equal(payload?.scenario, 'dex_swap');
   assert.deepEqual(payload?.request.callerPolicy, callerPolicy);
+
+  const quoteOnly = parseScenarioMiniAppData(
+    JSON.stringify({
+      type: 'insight_telegram_scenario_v1',
+      scenario: 'dex_swap',
+      input: {
+        profileId: 'base-weth-usdc',
+        direction: 'token0-to-token1',
+        amountIn: '0.1',
+        deadlineUnixSeconds: Math.floor(Date.now() / 1_000) + 600,
+        executionMode: 'quote_only',
+      },
+      callerPolicy: {
+        scenario: 'dex_swap',
+        owner: 'user',
+        profileId: 'base-weth-usdc',
+        executionMode: 'quote_only',
+        maxPriceImpactBps: 100,
+        maxTwapDeviationBps: 200,
+        maxQuoteAgeSeconds: 30,
+      },
+    })
+  );
+  assert.equal(quoteOnly?.scenario, 'dex_swap');
 
   const guardedInput = {
     profileId: 'base-aerodrome-slipstream-weth-usdc-cl100',

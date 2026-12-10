@@ -30,7 +30,10 @@ import { importPosition } from '@/lib/protocols/importer';
 import { getBlockNumber } from '@/lib/protocols/importer/rpcClient';
 import { getProtocolById } from '@/lib/protocols/protocolRegistry';
 import { createTelegramAssessmentEvidenceContract } from '@/lib/telegram/evidence-contract';
-import { TelegramPreTradeCallerPolicySchema } from '@/lib/telegram/telegramPreTradeSchema';
+import {
+  evaluateTelegramPreTradeCallerPolicy,
+  TelegramPreTradeCallerPolicySchema,
+} from '@/lib/telegram/telegramPreTradeSchema';
 
 const TELEGRAM_LENDING_PROTOCOL_IDS = [
   'aave-v3-base',
@@ -264,8 +267,20 @@ const perps = z
 const dex = TelegramDexAssessmentInputSchema;
 
 const telegramScenarioRequest = z.discriminatedUnion('scenario', [
-  z.object({ scenario: z.literal('base_lending'), input: lending }).strict(),
-  z.object({ scenario: z.literal('hyperliquid_perps'), input: perps }).strict(),
+  z
+    .object({
+      scenario: z.literal('base_lending'),
+      input: lending,
+      callerPolicy: TelegramPreTradeCallerPolicySchema.optional(),
+    })
+    .strict(),
+  z
+    .object({
+      scenario: z.literal('hyperliquid_perps'),
+      input: perps,
+      callerPolicy: TelegramPreTradeCallerPolicySchema.optional(),
+    })
+    .strict(),
   z
     .object({
       scenario: z.literal('dex_swap'),
@@ -277,15 +292,27 @@ const telegramScenarioRequest = z.discriminatedUnion('scenario', [
 
 export const TelegramScenarioInputSchema = telegramScenarioRequest.superRefine(
   (request, context) => {
-    if (request.scenario !== 'dex_swap') return;
-    if (request.callerPolicy && request.callerPolicy.scenario !== 'dex_swap') {
+    if (request.callerPolicy && request.callerPolicy.scenario !== request.scenario) {
       context.addIssue({
         code: 'custom',
         path: ['callerPolicy', 'scenario'],
-        message: 'Caller policy scenario does not match the DEX request',
+        message: 'Caller policy scenario does not match the assessment request',
       });
     }
-    if (request.input.executionMode === 'guarded' && !request.callerPolicy) {
+    if (request.scenario !== 'dex_swap') return;
+    const executionMode = request.input.executionMode ?? 'quote_only';
+    if (
+      request.callerPolicy?.scenario === 'dex_swap' &&
+      (request.callerPolicy.profileId !== request.input.profileId ||
+        request.callerPolicy.executionMode !== executionMode)
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['callerPolicy'],
+        message: 'DEX caller limits must be bound to the selected profile and execution mode',
+      });
+    }
+    if (executionMode === 'guarded' && !request.callerPolicy) {
       context.addIssue({
         code: 'custom',
         path: ['callerPolicy'],
@@ -338,9 +365,7 @@ function publicScenarioRequest(
   return {
     scenario: request.scenario,
     input,
-    ...(request.scenario === 'dex_swap' && request.callerPolicy
-      ? { callerPolicy: request.callerPolicy }
-      : {}),
+    ...(request.callerPolicy ? { callerPolicy: request.callerPolicy } : {}),
   };
 }
 
@@ -670,9 +695,23 @@ export async function createTelegramScenarioAssessment(raw: unknown) {
     });
   }
 
-  const verdict = assessment.verdict;
-  if (verdict !== 'ALLOW' && verdict !== 'CAUTION' && verdict !== 'BLOCK')
+  const insightVerdict = assessment.verdict;
+  if (insightVerdict !== 'ALLOW' && insightVerdict !== 'CAUTION' && insightVerdict !== 'BLOCK')
     throw new Error('SCENARIO_ASSESSMENT_INVALID');
+  if (request.callerPolicy) {
+    const callerPolicyResult = evaluateTelegramPreTradeCallerPolicy(
+      request.callerPolicy,
+      request.scenario,
+      { ...assessment, verdict: insightVerdict }
+    );
+    assessment = {
+      ...assessment,
+      insightVerdict,
+      callerPolicyResult,
+      verdict: callerPolicyResult.combinedVerdict,
+    };
+  }
+  const verdict = assessment.verdict;
   const assessmentRecord = isRecord(assessment) ? assessment : {};
   const assessmentRequest = isRecord(assessmentRecord.request) ? assessmentRecord.request : null;
   const normalizedInput =
@@ -682,9 +721,7 @@ export async function createTelegramScenarioAssessment(raw: unknown) {
   assessment.evidenceContract = createTelegramAssessmentEvidenceContract({
     scenario: request.scenario,
     input: normalizedInput,
-    ...(request.scenario === 'dex_swap' && request.callerPolicy
-      ? { callerPolicy: request.callerPolicy }
-      : {}),
+    ...(request.callerPolicy ? { callerPolicy: request.callerPolicy } : {}),
     assessment,
   });
   const account = await getAttesterAccount();

@@ -34,6 +34,19 @@ The product hierarchy is:
 
 The shared capability path is **evidence collection and normalization → freshness, provenance, and consistency checks → scenario-specific policy → explainable assessment → optional signed evidence and independent verification**. Oracle assessment remains the deepest shared data capability. Prediction-market evidence uses domain-specific market and resolution sources rather than treating every market as an oracle-consensus problem. Coverage and exact-action support remain limited to reviewed profiles.
 
+### Telegram bot product contract
+
+The Telegram bot is a fast, read-only entry point into Insight's four scenario modules. It must carry the assessment to the user's actual choice: identify the proposed position, order, swap, market/outcome/side, or venue-declared exclusive group; collect only critical missing inputs; show the decision status, reasons, evidence time, input basis, and scope; then return the signed report when available. It does not authorize or execute the action.
+
+- Keep chat interaction to no more than one or two critical follow-ups. Send structured numeric inputs and optional public-account reads to the Mini App. Required values remain blank until the user enters them; missing critical fields return **unable to assess** and never receive silent defaults.
+- Show the credit cost and confirmation before fetching assessment data. Retain a charge only after the signed result passes trust and request-binding verification and the report is delivered; reconcile or reverse a charge when trusted delivery fails.
+- Lending results distinguish user-entered what-if values from an observed public position. Observing an address is contextual evidence and does not imply a complete account-risk analysis.
+- Perpetual and swap checks stay within reviewed venue, asset, and route profiles. Caller limits remain visibly user-owned and separate from Insight's checks. The bot never submits an order or swap.
+- Prediction markets remain a shallower, venue-specific **market structure and quote check**. Assess only venue-declared exclusive groups as groups; do not imply oracle consensus, outcome probability, or independent settlement verification.
+- Attach the signed report privately. A share card carries only fixed, signed identifiers, verdict, report hash, validity window, signer, and signature. The public verifier uses a schema-pinned EIP-712 verifier for each result family and states that it cannot inspect the private report or make the market claims listed above.
+
+Treat launch readiness as per-scenario and per-profile acceptance, not one undifferentiated “TG bot ready” flag. Before widening access, confirm the live web and bot release SHAs, then walk the private-chat flow through missing/invalid fields, source failures and stale quotes, insufficient credits, expired confirmations, delivery/refund behavior, signature/key trust, and shared receipt verification. After release, validate that intended users understand the scope and return to the workflow; implementation alone does not prove adoption or buyer demand.
+
 ## Pre-Trade Decision Intelligence
 
 **Pre-Trade Decision Intelligence** is the action-facing workflow built on Insight's shared evidence and assessment core. It connects a proposed onchain action with the evidence and scenario checks relevant to that action, then returns an explainable assessment for the application, agent, or person making the decision.

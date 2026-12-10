@@ -4,6 +4,7 @@ import {
   TELEGRAM_DEX_NETWORKS,
   TELEGRAM_DEX_PROFILES,
   TELEGRAM_DEX_PROFILE_IDS,
+  getTelegramDexCallerPolicyFields,
   type TelegramDexNetwork,
   type TelegramDexProfileId,
 } from '@/lib/telegram/scenario-profiles';
@@ -140,11 +141,16 @@ const copy = {
     debtValue: 'Estimated total debt after the action (USD)',
     policyHeading: 'Your risk limits',
     policyHint:
-      'The prefilled values are editable examples, not Insight recommendations. These limits belong to you and are checked separately from Insight’s oracle and protocol rules.',
+      'Optional as a group: leave every field blank to use Insight’s configured checks only. To add caller limits, complete the whole group; partial groups are rejected. These limits are yours and are checked separately from Insight’s oracle and protocol rules.',
     maxLtv: 'Maximum projected LTV (%)',
     maxLeverage: 'Maximum effective leverage (×)',
     maxNotional: 'Maximum order notional (USD)',
-    policyInvalid: 'Enter a valid caller limit within the supported range.',
+    policyInvalid:
+      'Enter valid caller limits within the supported range, or leave the optional limits blank.',
+    policyIncomplete:
+      'Complete every optional limit in this group, or leave the whole group blank.',
+    guardedPolicyRequired:
+      'Guarded mode requires each supported caller limit below. Quote-only mode can leave them blank and use Insight’s configured checks only.',
     size: 'Position notional (USD)',
     margin: 'Margin amount (USD)',
     accountAddress: 'Public account address',
@@ -172,6 +178,7 @@ const copy = {
     sent: 'Sent to Telegram. Review your inputs and credit cost, then confirm to run the assessment.',
     amountHint:
       'Enter an amount greater than zero. USD values are your estimates; no wallet is read.',
+    slippageHint: 'Enter a whole-number slippage limit within the supported range.',
     lendHint:
       'Enter the estimated collateral and total debt after the action. The assessment checks current on-chain protocol limits and, where supported, can also read a public position.',
     marketId: 'Market ID (bytes32)',
@@ -235,11 +242,14 @@ const copy = {
     debtValue: '操作后的债务总额估值（美元）',
     policyHeading: '你的风险上限',
     policyHint:
-      '预填值只是可编辑示例，不是 Insight 的建议。这些上限由你设定，并与 Insight 的预言机和协议规则分开检查。',
+      '整组可选：全部留空时只检查 Insight 配置的规则。填写用户上限时请补齐整组；部分填写会被拒绝。这些上限由你设定，并与 Insight 的预言机和协议规则分开检查。',
     maxLtv: '最高预测 LTV（%）',
     maxLeverage: '最高有效杠杆（倍）',
     maxNotional: '单笔最高名义金额（美元）',
-    policyInvalid: '请输入支持范围内的有效用户风险上限。',
+    policyInvalid: '请输入范围内的有效用户上限，或将可选上限留空。',
+    policyIncomplete: '请填写此组中的全部可选上限，或将整组留空。',
+    guardedPolicyRequired:
+      'Guarded 模式需要填写下方所有受支持的用户上限。Quote-only 模式可以留空，只使用 Insight 配置的检查。',
     size: '仓位名义价值（美元）',
     margin: '保证金（美元）',
     accountAddress: '公开账户地址',
@@ -265,6 +275,7 @@ const copy = {
     notInTelegram: '请从 Telegram Bot 菜单打开此页面，再将选项发送回 Bot。',
     sent: '已发送到 Telegram。请核对参数和积分费用，再确认运行评估。',
     amountHint: '请输入大于 0 的数值。美元估值由你填写；系统不会读取钱包。',
+    slippageHint: '请输入支持范围内的整数滑点上限。',
     lendHint:
       '填写操作后的抵押品估值和债务总额。评估会读取当前链上协议风险参数；支持的协议还可读取公开仓位。',
     marketId: '市场 ID（bytes32）',
@@ -330,9 +341,9 @@ export function TelegramScenarioMiniAppPage() {
   const [action, setAction] = useState<'supply' | 'borrow'>('borrow');
   const [collateralSymbol, setCollateralSymbol] = useState('WETH');
   const [loanSymbol, setLoanSymbol] = useState('USDC');
-  const [collateralValueUsd, setCollateralValueUsd] = useState('5000');
-  const [debtValueUsd, setDebtValueUsd] = useState('1200');
-  const [maxProjectedLtvPct, setMaxProjectedLtvPct] = useState('70');
+  const [collateralValueUsd, setCollateralValueUsd] = useState('');
+  const [debtValueUsd, setDebtValueUsd] = useState('');
+  const [maxProjectedLtvPct, setMaxProjectedLtvPct] = useState('');
   const [includeAccountRead, setIncludeAccountRead] = useState(false);
   const [accountAddress, setAccountAddress] = useState('');
   const [marketId, setMarketId] = useState('');
@@ -340,35 +351,37 @@ export function TelegramScenarioMiniAppPage() {
   const [collateralVaultAddress, setCollateralVaultAddress] = useState('');
   const [collateralMarketId, setCollateralMarketId] = useState('');
   const [loanMarketId, setLoanMarketId] = useState('');
-  const [accountNumber, setAccountNumber] = useState('0');
+  const [accountNumber, setAccountNumber] = useState('');
   const [assetSymbol, setAssetSymbol] = useState<string>('BTC');
   const [perpVenueId, setPerpVenueId] = useState<(typeof PERP_VENUES)[number]['id']>(
     PERP_VENUES[0].id
   );
   const [perpAction, setPerpAction] = useState<'open_long' | 'open_short'>('open_long');
-  const [sizeUsd, setSizeUsd] = useState('600');
-  const [marginValueUsd, setMarginValueUsd] = useState('300');
-  const [maxEffectiveLeverage, setMaxEffectiveLeverage] = useState('5');
-  const [maxOrderNotionalUsd, setMaxOrderNotionalUsd] = useState('10000');
+  const [sizeUsd, setSizeUsd] = useState('');
+  const [marginValueUsd, setMarginValueUsd] = useState('');
+  const [maxEffectiveLeverage, setMaxEffectiveLeverage] = useState('');
+  const [maxOrderNotionalUsd, setMaxOrderNotionalUsd] = useState('');
   const [dexNetwork, setDexNetwork] = useState<DexNetwork>('base');
   const [profileId, setProfileId] = useState<TelegramDexProfileId>(DEX_ROUTES[0][0]);
   const [direction, setDirection] = useState<'token0-to-token1' | 'token1-to-token0'>(
     'token0-to-token1'
   );
-  const [amountIn, setAmountIn] = useState('0.01');
-  const [maxSlippageBps, setMaxSlippageBps] = useState('50');
+  const [amountIn, setAmountIn] = useState('');
+  const [maxSlippageBps, setMaxSlippageBps] = useState('');
   const [dexExecutionMode, setDexExecutionMode] = useState<'quote_only' | 'guarded'>('quote_only');
   const [dexRecipient, setDexRecipient] = useState('');
   const [sourceDecisionPriceUsd, setSourceDecisionPriceUsd] = useState('');
   const [destinationDecisionPriceUsd, setDestinationDecisionPriceUsd] = useState('');
-  const [maxPriceImpactBps, setMaxPriceImpactBps] = useState('100');
-  const [maxTwapDeviationBps, setMaxTwapDeviationBps] = useState('200');
-  const [maxReferenceDeviationBps, setMaxReferenceDeviationBps] = useState('150');
-  const [maxQuoteAgeSeconds, setMaxQuoteAgeSeconds] = useState('60');
-  const [maxRouteSteps, setMaxRouteSteps] = useState('3');
+  const [maxPriceImpactBps, setMaxPriceImpactBps] = useState('');
+  const [maxTwapDeviationBps, setMaxTwapDeviationBps] = useState('');
+  const [maxReferenceDeviationBps, setMaxReferenceDeviationBps] = useState('');
+  const [maxQuoteAgeSeconds, setMaxQuoteAgeSeconds] = useState('');
+  const [maxRouteSteps, setMaxRouteSteps] = useState('');
   const [notice, setNotice] = useState('');
   const t = copy[language];
   const selectedDexProfile = TELEGRAM_DEX_PROFILES[profileId];
+  const dexCallerPolicyFields = getTelegramDexCallerPolicyFields(profileId, dexExecutionMode);
+  const dexNeedsSlippage = dexExecutionMode === 'guarded' || selectedDexProfile.venue === 'jupiter';
   const { token0, token1 } = selectedDexProfile;
   const selectedProtocol =
     LENDING_PROTOCOLS.find((protocol) => protocol.id === protocolId) ?? LENDING_PROTOCOLS[0];
@@ -402,30 +415,66 @@ export function TelegramScenarioMiniAppPage() {
 
   function buildDexSwapPayload(): Record<string, unknown> | null {
     const slippage = Number(maxSlippageBps);
-    if (
-      positive(amountIn) === null ||
-      !Number.isInteger(slippage) ||
-      slippage < (profileId === 'solana-jupiter-sol-usdc' ? 1 : 0) ||
-      slippage > 1000
-    ) {
+    if (positive(amountIn) === null) {
       setNotice(t.amountHint);
       return null;
     }
-    const impactLimit = boundedNumber(maxPriceImpactBps, 0, 1000);
-    const twapLimit = boundedNumber(maxTwapDeviationBps, 0, 1000);
-    const referenceLimit = boundedNumber(maxReferenceDeviationBps, 0, 1000);
-    const quoteAgeLimit = Number(maxQuoteAgeSeconds);
-    const routeStepsLimit = Number(maxRouteSteps);
     if (
-      impactLimit === null ||
-      twapLimit === null ||
-      referenceLimit === null ||
-      !Number.isInteger(quoteAgeLimit) ||
-      quoteAgeLimit < 1 ||
-      quoteAgeLimit > 60 ||
-      !Number.isInteger(routeStepsLimit) ||
-      routeStepsLimit < 1 ||
-      routeStepsLimit > 16
+      dexNeedsSlippage &&
+      (!/^(?:0|[1-9][0-9]{0,3})$/.test(maxSlippageBps.trim()) ||
+        !Number.isInteger(slippage) ||
+        slippage < (profileId === 'solana-jupiter-sol-usdc' ? 1 : 0) ||
+        slippage > 1000)
+    ) {
+      setNotice(t.slippageHint);
+      return null;
+    }
+    const policyInputValues: Record<string, string> = {
+      maxPriceImpactBps,
+      maxTwapDeviationBps,
+      maxReferenceDeviationBps,
+      maxQuoteAgeSeconds,
+      maxRouteSteps,
+    };
+    const policyValues = dexCallerPolicyFields.map((field) => policyInputValues[field] ?? '');
+    const hasAnyCallerPolicy = policyValues.some((value) => value.trim().length > 0);
+    const hasCompleteCallerPolicy = policyValues.every((value) => value.trim().length > 0);
+    if (
+      hasAnyCallerPolicy !== hasCompleteCallerPolicy ||
+      (dexExecutionMode === 'guarded' && !hasAnyCallerPolicy)
+    ) {
+      setNotice(t.policyIncomplete);
+      return null;
+    }
+    const policyBounds: Record<string, { min: number; max: number; integer?: boolean }> = {
+      maxPriceImpactBps: { min: 0, max: 1000 },
+      maxTwapDeviationBps: { min: 0, max: 1000 },
+      maxReferenceDeviationBps: { min: 0, max: 1000 },
+      maxQuoteAgeSeconds: { min: 1, max: 60, integer: true },
+      maxRouteSteps: { min: 1, max: 16, integer: true },
+    };
+    const parsedPolicyValues = Object.fromEntries(
+      dexCallerPolicyFields.map((field) => {
+        const bounds = policyBounds[field];
+        const value = bounds.integer
+          ? Number(policyInputValues[field])
+          : boundedNumber(policyInputValues[field] ?? '', bounds.min, bounds.max);
+        return [field, value];
+      })
+    );
+    if (
+      hasAnyCallerPolicy &&
+      dexCallerPolicyFields.some((field) => {
+        const value = parsedPolicyValues[field];
+        const bounds = policyBounds[field];
+        return (
+          typeof value !== 'number' ||
+          !Number.isFinite(value) ||
+          value < bounds.min ||
+          value > bounds.max ||
+          (bounds.integer === true && !Number.isInteger(value))
+        );
+      })
     ) {
       setNotice(t.policyInvalid);
       return null;
@@ -443,13 +492,22 @@ export function TelegramScenarioMiniAppPage() {
       setNotice(t.guardInputInvalid);
       return null;
     }
+    const callerPolicy = hasAnyCallerPolicy
+      ? {
+          scenario: 'dex_swap',
+          owner: 'user',
+          profileId,
+          executionMode: dexExecutionMode,
+          ...parsedPolicyValues,
+        }
+      : undefined;
     return {
       scenario: 'dex_swap',
       input: {
         profileId,
         direction,
         amountIn,
-        maxSlippageBps: slippage,
+        ...(dexNeedsSlippage ? { maxSlippageBps: slippage } : {}),
         deadlineUnixSeconds: tenMinuteSwapDeadlineUnixSeconds(),
         executionMode: dexExecutionMode,
         ...(dexExecutionMode === 'guarded'
@@ -460,15 +518,7 @@ export function TelegramScenarioMiniAppPage() {
             }
           : {}),
       },
-      callerPolicy: {
-        scenario: 'dex_swap',
-        owner: 'user',
-        maxPriceImpactBps: impactLimit,
-        maxTwapDeviationBps: twapLimit,
-        maxReferenceDeviationBps: referenceLimit,
-        maxQuoteAgeSeconds: quoteAgeLimit,
-        maxRouteSteps: routeStepsLimit,
-      },
+      ...(callerPolicy ? { callerPolicy } : {}),
     };
   }
 
@@ -504,8 +554,8 @@ export function TelegramScenarioMiniAppPage() {
         setNotice(t.amountHint);
         return;
       }
-      const ltvPolicy = boundedNumber(maxProjectedLtvPct, 0, 95);
-      if (ltvPolicy === null) {
+      const ltvPolicy = maxProjectedLtvPct.trim() ? boundedNumber(maxProjectedLtvPct, 0, 95) : null;
+      if (maxProjectedLtvPct.trim() && ltvPolicy === null) {
         setNotice(t.policyInvalid);
         return;
       }
@@ -550,11 +600,15 @@ export function TelegramScenarioMiniAppPage() {
       payload = {
         scenario,
         input,
-        callerPolicy: {
-          scenario: 'base_lending',
-          owner: 'user',
-          maxProjectedLtvPct: ltvPolicy,
-        },
+        ...(ltvPolicy !== null
+          ? {
+              callerPolicy: {
+                scenario: 'base_lending',
+                owner: 'user',
+                maxProjectedLtvPct: ltvPolicy,
+              },
+            }
+          : {}),
       };
     } else {
       const size = positive(sizeUsd);
@@ -564,9 +618,17 @@ export function TelegramScenarioMiniAppPage() {
         setNotice(t.amountHint);
         return;
       }
-      const leveragePolicy = boundedNumber(maxEffectiveLeverage, 1, 40);
-      const notionalPolicy = boundedNumber(maxOrderNotionalUsd, 0.01, 1_000_000_000_000);
-      if (leveragePolicy === null || notionalPolicy === null) {
+      const hasLeveragePolicy = maxEffectiveLeverage.trim().length > 0;
+      const hasNotionalPolicy = maxOrderNotionalUsd.trim().length > 0;
+      if (hasLeveragePolicy !== hasNotionalPolicy) {
+        setNotice(t.policyIncomplete);
+        return;
+      }
+      const leveragePolicy = hasLeveragePolicy ? boundedNumber(maxEffectiveLeverage, 1, 40) : null;
+      const notionalPolicy = hasNotionalPolicy
+        ? boundedNumber(maxOrderNotionalUsd, 0.01, 1_000_000_000_000)
+        : null;
+      if (hasLeveragePolicy && (leveragePolicy === null || notionalPolicy === null)) {
         setNotice(t.policyInvalid);
         return;
       }
@@ -581,12 +643,16 @@ export function TelegramScenarioMiniAppPage() {
           sizeUsd: size,
           marginValueUsd: margin,
         },
-        callerPolicy: {
-          scenario: 'hyperliquid_perps',
-          owner: 'user',
-          maxEffectiveLeverage: leveragePolicy,
-          maxOrderNotionalUsd: notionalPolicy,
-        },
+        ...(leveragePolicy !== null && notionalPolicy !== null
+          ? {
+              callerPolicy: {
+                scenario: 'hyperliquid_perps',
+                owner: 'user',
+                maxEffectiveLeverage: leveragePolicy,
+                maxOrderNotionalUsd: notionalPolicy,
+              },
+            }
+          : {}),
       };
     }
     const accountReadRequested =
@@ -1011,7 +1077,7 @@ export function TelegramScenarioMiniAppPage() {
                           setProfileId(nextRoute[0]);
                           setDirection('token0-to-token1');
                           setAmountIn('');
-                          setMaxSlippageBps('50');
+                          setMaxSlippageBps('');
                           setDexExecutionMode('quote_only');
                           setDexRecipient('');
                           setSourceDecisionPriceUsd('');
@@ -1034,7 +1100,7 @@ export function TelegramScenarioMiniAppPage() {
                           setProfileId(event.target.value as TelegramDexProfileId);
                           setDirection('token0-to-token1');
                           setAmountIn('');
-                          setMaxSlippageBps('50');
+                          setMaxSlippageBps('');
                           setDexExecutionMode('quote_only');
                           setDexRecipient('');
                           setSourceDecisionPriceUsd('');
@@ -1075,16 +1141,18 @@ export function TelegramScenarioMiniAppPage() {
                         onChange={(event) => setAmountIn(event.target.value)}
                       />
                     </label>
-                    <label>
-                      {t.slippage}
-                      <input
-                        inputMode="numeric"
-                        min={profileId === 'solana-jupiter-sol-usdc' ? '1' : '0'}
-                        max="1000"
-                        value={maxSlippageBps}
-                        onChange={(event) => setMaxSlippageBps(event.target.value)}
-                      />
-                    </label>
+                    {dexNeedsSlippage && (
+                      <label>
+                        {t.slippage}
+                        <input
+                          inputMode="numeric"
+                          min={profileId === 'solana-jupiter-sol-usdc' ? '1' : '0'}
+                          max="1000"
+                          value={maxSlippageBps}
+                          onChange={(event) => setMaxSlippageBps(event.target.value)}
+                        />
+                      </label>
+                    )}
                     <label>
                       {t.dexExecutionMode}
                       <select
@@ -1099,6 +1167,10 @@ export function TelegramScenarioMiniAppPage() {
                         )}
                       </select>
                     </label>
+                    <h3>{t.policyHeading}</h3>
+                    <p className="telegram-field-help">
+                      {dexExecutionMode === 'guarded' ? t.guardedPolicyRequired : t.policyHint}
+                    </p>
                     <label>
                       {t.maxImpact}
                       <input
@@ -1119,31 +1191,31 @@ export function TelegramScenarioMiniAppPage() {
                         onChange={(event) => setMaxQuoteAgeSeconds(event.target.value)}
                       />
                     </label>
-                    {profileId !== 'solana-jupiter-sol-usdc' && (
-                      <>
-                        <label>
-                          {t.maxTwapDeviation}
-                          <input
-                            inputMode="decimal"
-                            min="0"
-                            max="1000"
-                            value={maxTwapDeviationBps}
-                            onChange={(event) => setMaxTwapDeviationBps(event.target.value)}
-                          />
-                        </label>
-                        <label>
-                          {t.maxReferenceDeviation}
-                          <input
-                            inputMode="numeric"
-                            min="0"
-                            max="1000"
-                            value={maxReferenceDeviationBps}
-                            onChange={(event) => setMaxReferenceDeviationBps(event.target.value)}
-                          />
-                        </label>
-                      </>
+                    {dexCallerPolicyFields.includes('maxTwapDeviationBps') && (
+                      <label>
+                        {t.maxTwapDeviation}
+                        <input
+                          inputMode="decimal"
+                          min="0"
+                          max="1000"
+                          value={maxTwapDeviationBps}
+                          onChange={(event) => setMaxTwapDeviationBps(event.target.value)}
+                        />
+                      </label>
                     )}
-                    {profileId === 'solana-jupiter-sol-usdc' && (
+                    {dexCallerPolicyFields.includes('maxReferenceDeviationBps') && (
+                      <label>
+                        {t.maxReferenceDeviation}
+                        <input
+                          inputMode="numeric"
+                          min="0"
+                          max="1000"
+                          value={maxReferenceDeviationBps}
+                          onChange={(event) => setMaxReferenceDeviationBps(event.target.value)}
+                        />
+                      </label>
+                    )}
+                    {dexCallerPolicyFields.includes('maxRouteSteps') && (
                       <label>
                         {t.maxRouteSteps}
                         <input

@@ -34,7 +34,7 @@ export const TelegramDexAssessmentInputSchema = z
     profileId: z.enum([...TELEGRAM_DEX_PROFILE_IDS]),
     direction: z.enum(['token0-to-token1', 'token1-to-token0']),
     amountIn: z.string().regex(DECIMAL_AMOUNT).max(32),
-    maxSlippageBps: z.number().int().min(0).max(1_000),
+    maxSlippageBps: z.number().int().min(0).max(1_000).optional(),
     deadlineUnixSeconds: z.number().int().positive(),
     executionMode: z.enum(['quote_only', 'guarded']).optional(),
     recipient: z.string().regex(EVM_ADDRESS).optional(),
@@ -44,7 +44,26 @@ export const TelegramDexAssessmentInputSchema = z
   .strict()
   .superRefine((input, context) => {
     const now = Math.floor(Date.now() / 1_000);
-    if (input.profileId === 'solana-jupiter-sol-usdc' && input.maxSlippageBps < 1) {
+    const profile = TELEGRAM_DEX_PROFILES[input.profileId];
+    const slippageRequired = input.executionMode === 'guarded' || profile.venue === 'jupiter';
+    if (slippageRequired && input.maxSlippageBps === undefined) {
+      context.addIssue({
+        code: 'custom',
+        path: ['maxSlippageBps'],
+        message: 'This route and mode require an explicit slippage limit',
+      });
+    } else if (!slippageRequired && input.maxSlippageBps !== undefined) {
+      context.addIssue({
+        code: 'custom',
+        path: ['maxSlippageBps'],
+        message: 'Quote-only single-pool assessment does not apply slippage limits',
+      });
+    }
+    if (
+      profile.venue === 'jupiter' &&
+      input.maxSlippageBps !== undefined &&
+      input.maxSlippageBps < 1
+    ) {
       context.addIssue({
         code: 'custom',
         path: ['maxSlippageBps'],
@@ -58,7 +77,6 @@ export const TelegramDexAssessmentInputSchema = z
         message: 'Deadline must be within the next 30 minutes',
       });
     }
-    const profile = TELEGRAM_DEX_PROFILES[input.profileId];
     if (input.executionMode === 'guarded') {
       if (!profile.guardProfileId) {
         context.addIssue({
@@ -103,14 +121,13 @@ export const TelegramDexAssessmentInputSchema = z
 
 export type TelegramDexAssessmentInput = z.infer<typeof TelegramDexAssessmentInputSchema>;
 type TelegramDexCallerPolicy = Extract<TelegramPreTradeCallerPolicy, { scenario: 'dex_swap' }>;
-type TelegramDexGuardPolicy = Pick<
-  TelegramDexCallerPolicy,
-  | 'maxPriceImpactBps'
-  | 'maxTwapDeviationBps'
-  | 'maxReferenceDeviationBps'
-  | 'maxQuoteAgeSeconds'
-  | 'maxRouteSteps'
->;
+type TelegramDexGuardPolicy = {
+  maxPriceImpactBps: number;
+  maxTwapDeviationBps: number;
+  maxReferenceDeviationBps: number;
+  maxQuoteAgeSeconds: number;
+  maxRouteSteps: number;
+};
 
 const DEFAULT_POLICY: TelegramDexGuardPolicy = {
   maxPriceImpactBps: 100,
@@ -207,6 +224,11 @@ function rawAmountToDecimal(rawAmount: string, decimals: number): string {
   return fraction ? `${whole}.${fraction}` : whole;
 }
 
+function requireSlippageBps(input: TelegramDexAssessmentInput): number {
+  if (input.maxSlippageBps === undefined) throw new Error('SCENARIO_INPUT_MISMATCH');
+  return input.maxSlippageBps;
+}
+
 function routeFor(
   profileId: Exclude<TelegramDexProfileId, 'solana-jupiter-sol-usdc'>,
   forward: boolean
@@ -225,14 +247,15 @@ async function assessJupiter(args: {
   request: Record<string, unknown>;
   policy: TelegramDexGuardPolicy;
 }) {
+  const slippageBps = requireSlippageBps(args.input);
   const forward = args.input.direction === 'token0-to-token1';
   const quote = await quoteSolanaJupiterSwap(
     {
       inputMint: forward ? SOLANA_WRAPPED_SOL : SOLANA_USDC,
       outputMint: forward ? SOLANA_USDC : SOLANA_WRAPPED_SOL,
       amount: args.input.amountIn,
-      slippageBps: args.input.maxSlippageBps,
-      maxSlippageBps: args.input.maxSlippageBps,
+      slippageBps,
+      maxSlippageBps: slippageBps,
       quoteTtlSeconds: 60,
     },
     { signal: AbortSignal.timeout(15_000) }
@@ -252,13 +275,13 @@ async function assessJupiter(args: {
       amountOutRaw: quote.quote.amountOutRaw,
       minimumOutRaw: quote.quote.minimumOutRaw,
       priceImpactPct: quote.quote.priceImpactPct,
-      slippageBps: args.input.maxSlippageBps,
+      slippageBps,
       quoteContextSlot: quote.quote.contextSlot,
       quotedAt: quote.quote.quotedAt,
       tradeAmountUsd,
       routePlan: quote.quote.route,
       policy: {
-        maxSlippageBps: args.input.maxSlippageBps,
+        maxSlippageBps: slippageBps,
         maxPriceImpactPct: args.policy.maxPriceImpactBps / 100,
         cautionPriceImpactPct: args.policy.maxPriceImpactBps / 100,
         maxQuoteAgeSeconds: args.policy.maxQuoteAgeSeconds,
@@ -332,7 +355,7 @@ async function assessJupiter(args: {
       },
     }),
     transactionIntent: {
-      maxSlippageBps: args.input.maxSlippageBps,
+      maxSlippageBps: slippageBps,
       deadlineUnixSeconds: args.input.deadlineUnixSeconds,
       recipientBinding: 'not_collected',
       execution: 'not_performed',
@@ -350,8 +373,9 @@ async function assessJupiter(args: {
 async function assessGuardedEvm(args: {
   input: TelegramDexAssessmentInput;
   request: Record<string, unknown>;
-  policy: TelegramDexCallerPolicy;
+  policy: TelegramDexGuardPolicy;
 }) {
+  const slippageBps = requireSlippageBps(args.input);
   const profileConfig = TELEGRAM_DEX_PROFILES[args.input.profileId];
   const forward = args.input.direction === 'token0-to-token1';
   const route = routeFor(
@@ -369,7 +393,7 @@ async function assessGuardedEvm(args: {
     sourceDecisionPriceUsd: guardInput.sourceDecisionPriceUsd,
     destinationDecisionPriceUsd: guardInput.destinationDecisionPriceUsd,
     policy: {
-      maxSlippageBps: args.input.maxSlippageBps,
+      maxSlippageBps: slippageBps,
       maxPriceImpactBps: args.policy.maxPriceImpactBps,
       maxTwapDeviationBps: args.policy.maxTwapDeviationBps,
       maxReferenceDeviationBps: args.policy.maxReferenceDeviationBps,
@@ -435,7 +459,7 @@ async function assessGuardedEvm(args: {
       oracleChecks: guard.oracleChecks,
     },
     policyMetrics: buildPolicyMetrics({
-      slippageBps: args.input.maxSlippageBps,
+      slippageBps,
       priceImpactBps: quote?.priceImpactBps ?? null,
       twapDeviationBps,
       referenceDeviationBps,
@@ -466,7 +490,7 @@ async function assessGuardedEvm(args: {
     },
     ...(guardAttested ? { baseAgentSwapGuardDecision: guardDecision } : {}),
     transactionIntent: {
-      maxSlippageBps: args.input.maxSlippageBps,
+      maxSlippageBps: slippageBps,
       deadlineUnixSeconds: args.input.deadlineUnixSeconds,
       recipientBinding: 'bound',
       execution: guardAttested ? 'unsigned_calls_prepared' : 'calls_withheld',
@@ -581,7 +605,6 @@ async function assessQuoteOnlyEvm(args: {
       },
     }),
     transactionIntent: {
-      maxSlippageBps: args.input.maxSlippageBps,
       deadlineUnixSeconds: args.input.deadlineUnixSeconds,
       recipientBinding: 'not_collected',
       execution: 'not_performed',
@@ -616,7 +639,7 @@ export async function createTelegramDexAssessment(args: {
     return assessJupiter({ input, request: args.request, policy });
   if (input.executionMode === 'guarded') {
     if (!suppliedPolicy) throw new Error('CALLER_POLICY_REQUIRED_FOR_GUARDED_MODE');
-    return assessGuardedEvm({ input, request: args.request, policy: suppliedPolicy });
+    return assessGuardedEvm({ input, request: args.request, policy });
   }
   return assessQuoteOnlyEvm({ input, request: args.request });
 }
