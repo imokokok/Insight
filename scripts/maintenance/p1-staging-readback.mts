@@ -10,6 +10,10 @@ const READBACK_GRACE_MS = 30 * 60 * 1000;
 const EXPECTED_SLOTS = 48;
 const W1_PREFLIGHT_SLOTS = 4;
 const W1_PREFLIGHT_WINDOW_MS = 2 * 60 * 60 * 1000;
+const W1_PREFLIGHT_START_AT = '2026-12-07T16:00:00.000Z';
+const W1_PREFLIGHT_END_AT = '2026-12-07T18:00:00.000Z';
+const W1_PREFLIGHT_START_MS = Date.parse(W1_PREFLIGHT_START_AT);
+const W1_PREFLIGHT_END_MS = Date.parse(W1_PREFLIGHT_END_AT);
 const PREFLIGHT_OVERFLOW_LIMIT = W1_PREFLIGHT_SLOTS + 1;
 const EXPECTED_READONLY_TOKEN_EVIDENCE = 'verified:insight-staging:read-only';
 
@@ -62,6 +66,11 @@ export function validateW1PreflightWindow(
   const endMs = requiredBoundary(rawEnd, 'end_at');
   if (endMs - startMs !== W1_PREFLIGHT_WINDOW_MS) {
     throw new Error('The W1 preflight interval must be exactly two hours (four half-hour slots).');
+  }
+  if (rawStart !== W1_PREFLIGHT_START_AT || rawEnd !== W1_PREFLIGHT_END_AT) {
+    throw new Error(
+      `The W1 preflight interval must match the fixed historical UTC window (${W1_PREFLIGHT_START_AT} to ${W1_PREFLIGHT_END_AT}).`
+    );
   }
   return { startMs, endMs };
 }
@@ -123,6 +132,8 @@ export function isCompleteW1Preflight(
   endMs: number
 ): boolean {
   return (
+    startMs === W1_PREFLIGHT_START_MS &&
+    endMs === W1_PREFLIGHT_END_MS &&
     endMs - startMs === W1_PREFLIGHT_WINDOW_MS &&
     rows.length === W1_PREFLIGHT_SLOTS &&
     slotsInWindowCappedAtFive === W1_PREFLIGHT_SLOTS &&
