@@ -2,15 +2,20 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
+import { createClient } from '@libsql/client';
+
 import {
   assertBeforeHardDeadline,
   buildPreflightQuery,
   buildReconcileQuery,
+  isCompleteW1Preflight,
   isCompleteReconcile,
   isCompleteW2Readback,
+  normalizeW1PreflightRows,
   normalizeReconcileRows,
   requiredBoundary,
   validateReadOnlyTokenGate,
+  validateW1PreflightWindow,
   validateW2Window,
 } from '../maintenance/p1-staging-readback.mts';
 
@@ -18,6 +23,9 @@ const START_AT = '2026-12-09T08:30:00.000Z';
 const END_AT = '2026-12-10T08:30:00.000Z';
 const START_MS = Date.parse(START_AT);
 const HALF_HOUR_MS = 30 * 60 * 1000;
+const W1_START_AT = '2026-12-07T16:00:00.000Z';
+const W1_END_AT = '2026-12-07T18:00:00.000Z';
+const W1_START_MS = Date.parse(W1_START_AT);
 const READBACK_WORKFLOW = readFileSync(
   new URL('../../.github/workflows/p1-staging-readback.yml', import.meta.url),
   'utf8'
@@ -93,11 +101,111 @@ test('workflow passes only the dedicated read-only Staging credential and eviden
   assert.match(READBACK_WORKFLOW, /^permissions:\n  contents: read$/m);
 });
 
-test('preflight reads only a five-row bounded slot summary', () => {
-  const sql = buildPreflightQuery();
-  assert.match(sql, /^\s*SELECT\b/i);
-  assert.match(sql, /ORDER BY slot_ms DESC\s+LIMIT 5/i);
-  assert.doesNotMatch(sql, /\b(INSERT|UPDATE|DELETE|REPLACE)\b/i);
+test('W1 preflight requires exactly a two-hour four-slot UTC interval', () => {
+  assert.deepEqual(validateW1PreflightWindow(W1_START_AT, W1_END_AT), {
+    startMs: W1_START_MS,
+    endMs: Date.parse(W1_END_AT),
+  });
+  assert.throws(
+    () => validateW1PreflightWindow(W1_START_AT, '2026-12-07T18:30:00.000Z'),
+    /exactly two hours \(four half-hour slots\)/
+  );
+  assert.throws(
+    () => validateW1PreflightWindow(W1_START_AT, '2026-12-07T18:15:00.000Z'),
+    /:00 or :30 boundary/
+  );
+});
+
+test('W1 preflight query probes only four indexed slot keys without payloads', () => {
+  const statement = buildPreflightQuery(W1_START_MS, Date.parse(W1_END_AT));
+  assert.deepEqual(statement.args, [W1_START_MS, W1_START_MS, Date.parse(W1_END_AT)]);
+  assert.match(statement.sql, /^\s*WITH RECURSIVE expected/i);
+  assert.match(statement.sql, /n < 3/);
+  assert.match(statement.sql, /WHERE slot_ms >= \? AND slot_ms < \?/);
+  assert.match(statement.sql, /LIMIT 5/);
+  assert.match(
+    statement.sql,
+    /LEFT JOIN snapshot_slots ON snapshot_slots\.slot_ms = expected\.slot_ms/
+  );
+  assert.doesNotMatch(
+    statement.sql,
+    /\b(payload|canonical_payload|INSERT|UPDATE|DELETE|REPLACE)\b/i
+  );
+});
+
+test('W1 preflight requires the four exact present keys and no extra interval rows', () => {
+  const rawRows = Array.from({ length: 4 }, (_, n) => ({
+    n,
+    slot_ms: W1_START_MS + n * HALF_HOUR_MS,
+    result: 'present',
+    slots_in_window: 4,
+  }));
+  const rows = normalizeW1PreflightRows(rawRows);
+  assert.equal(rows.length, 4);
+  assert.equal(isCompleteW1Preflight(rows, 4, W1_START_MS, Date.parse(W1_END_AT)), true);
+  assert.equal(isCompleteW1Preflight(rows, 5, W1_START_MS, Date.parse(W1_END_AT)), false);
+  assert.equal(
+    isCompleteW1Preflight(rows, 4, W1_START_MS, Date.parse(W1_END_AT) + HALF_HOUR_MS),
+    false
+  );
+
+  const withGap = [...rawRows];
+  withGap[2] = { ...withGap[2], result: 'MISSING' };
+  assert.equal(
+    isCompleteW1Preflight(normalizeW1PreflightRows(withGap), 4, W1_START_MS, Date.parse(W1_END_AT)),
+    false
+  );
+
+  const withWrongKey = [...rawRows];
+  withWrongKey[2] = { ...withWrongKey[2], slot_ms: withWrongKey[2].slot_ms + 1 };
+  assert.equal(
+    isCompleteW1Preflight(
+      normalizeW1PreflightRows(withWrongKey),
+      4,
+      W1_START_MS,
+      Date.parse(W1_END_AT)
+    ),
+    false
+  );
+});
+
+test('W1 preflight SQL returns only four expected keys and uses the slot primary key', async () => {
+  const client = createClient({ url: 'file::memory:' });
+  try {
+    await client.execute(
+      'CREATE TABLE snapshot_slots (slot_ms INTEGER PRIMARY KEY, canonical_payload TEXT NOT NULL)'
+    );
+    for (let n = 0; n < 4; n += 1) {
+      await client.execute({
+        sql: 'INSERT INTO snapshot_slots (slot_ms, canonical_payload) VALUES (?, ?)',
+        args: [W1_START_MS + n * HALF_HOUR_MS, 'local-test-payload'],
+      });
+    }
+
+    const statement = buildPreflightQuery(W1_START_MS, Date.parse(W1_END_AT));
+    const result = await client.execute(statement);
+    assert.equal(result.rows.length, 4);
+    assert.deepEqual(
+      result.rows.map((row) => [Number(row.n), Number(row.slot_ms), String(row.result)]),
+      Array.from({ length: 4 }, (_, n) => [n, W1_START_MS + n * HALF_HOUR_MS, 'present'])
+    );
+    assert.deepEqual(Object.keys(result.rows[0] ?? {}).sort(), [
+      'n',
+      'result',
+      'slot_ms',
+      'slots_in_window',
+    ]);
+    assert.equal(Number(result.rows[0]?.slots_in_window), 4);
+
+    const plan = await client.execute({
+      sql: `EXPLAIN QUERY PLAN ${statement.sql}`,
+      args: statement.args,
+    });
+    const details = plan.rows.map((row) => String(row.detail)).join('\n');
+    assert.match(details, /SEARCH snapshot_slots USING INTEGER PRIMARY KEY/);
+  } finally {
+    await client.close();
+  }
 });
 
 test('reconcile query generates exactly 48 keys and bounds the database range', () => {

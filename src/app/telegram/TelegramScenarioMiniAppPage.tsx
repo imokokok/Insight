@@ -90,18 +90,28 @@ const PERP_VENUES = [
     id: 'hyperliquid-perps-mainnet',
     label: 'Hyperliquid · Mainnet',
     margin: 'USDC',
+    dex: undefined,
     assets: ['BTC', 'ETH'],
+  },
+  {
+    id: 'hyperliquid-hip3-perps-mainnet',
+    label: 'Hyperliquid · HIP-3 · XYZ',
+    margin: 'USDC',
+    dex: 'xyz',
+    assets: ['AAPL', 'AMZN', 'TSLA', 'GOOGL', 'NVDA', 'COIN'],
   },
   {
     id: 'synthetix-perps-v3-base',
     label: 'Synthetix · Base',
     margin: 'USDC',
+    dex: undefined,
     assets: ['BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'PEPE'],
   },
   {
     id: 'aster-perps-bnb-mainnet',
     label: 'Aster · BNB Chain',
     margin: 'USDT',
+    dex: undefined,
     assets: ['BTC', 'ETH'],
   },
 ] as const;
@@ -177,6 +187,8 @@ const copy = {
       'Enter an asset symbol or choose an example. Availability is checked against the selected protocol.',
     perpHint:
       'Position size and margin are checked against venue rules and oracle data. You may opt in to a public account read for Hyperliquid or Aster; other venues use your estimates. No order is placed.',
+    hip3Scope:
+      'HIP-3 currently assesses only XYZ markets AAPL, AMZN, TSLA, GOOGL, NVDA, and COIN. It uses BNB Chain independent oracle coverage, a reviewed 3× cap, and a $250,000 notional ceiling. Missing deployer margin tiers or shallow books result in CAUTION. Other HIP-3 markets remain unavailable for assessment.',
     swapHint:
       'Quote-only reads the reviewed pool and TWAP. Guarded mode is available on selected Base and BNB routes and checks the exact recipient-bound calls against two oracle legs.',
     solanaQuoteLimit:
@@ -266,6 +278,8 @@ const copy = {
     assetHint: '输入资产代码或选择常见示例。系统会根据所选协议检查该资产是否可用。',
     perpHint:
       '评估会结合平台规则和预言机数据检查仓位与保证金。Hyperliquid 和 Aster 可选读取公开账户；其他平台使用你填写的估值。不会提交订单。',
+    hip3Scope:
+      '目前 HIP-3 仅评估 XYZ 的 AAPL、AMZN、TSLA、GOOGL、NVDA 和 COIN；使用 BNB Chain 独立预言机覆盖，最高 3 倍杠杆，单笔名义金额上限 25 万美元。缺少部署方保证金阶梯或订单簿深度不足时会给出 CAUTION。其他 HIP-3 市场暂不支持评估。',
     swapHint:
       '只读报价模式读取经过审查的池和 TWAP。部分 Base、BNB 路线可选 Guard 模式，按收款地址绑定调用并核验两侧预言机。',
     solanaQuoteLimit:
@@ -545,7 +559,8 @@ export function TelegramScenarioMiniAppPage() {
     } else {
       const size = positive(sizeUsd);
       const margin = positive(marginValueUsd);
-      if (size === null || margin === null) {
+      const hip3 = perpVenueId === 'hyperliquid-hip3-perps-mainnet';
+      if (size === null || margin === null || (hip3 && (size > 250_000 || margin > 250_000))) {
         setNotice(t.amountHint);
         return;
       }
@@ -559,6 +574,7 @@ export function TelegramScenarioMiniAppPage() {
         scenario,
         input: {
           protocolId: perpVenueId,
+          ...(selectedPerpVenue.dex ? { dex: selectedPerpVenue.dex } : {}),
           action: perpAction,
           assetSymbol,
           marginAssetSymbol: selectedPerpVenue.margin,
@@ -578,7 +594,11 @@ export function TelegramScenarioMiniAppPage() {
         ? includeAccountRead && canReadLendingAccount
         : scenario === 'hyperliquid_perps' &&
           includeAccountRead &&
-          ['hyperliquid-perps-mainnet', 'aster-perps-bnb-mainnet'].includes(perpVenueId);
+          [
+            'hyperliquid-perps-mainnet',
+            'hyperliquid-hip3-perps-mainnet',
+            'aster-perps-bnb-mainnet',
+          ].includes(perpVenueId);
     if (accountReadRequested) payload.accountReadRequested = true;
     miniApp.sendData(JSON.stringify({ type: 'insight_telegram_scenario_v1', ...payload }));
     setNotice(t.sent);
@@ -862,6 +882,11 @@ export function TelegramScenarioMiniAppPage() {
                 <>
                   <h2>{t.perp}</h2>
                   <p className="telegram-field-help">{t.perpHint}</p>
+                  {selectedPerpVenue.dex && (
+                    <p className="telegram-field-help" role="note">
+                      {t.hip3Scope}
+                    </p>
+                  )}
                   <div className="lending-form-grid">
                     <label>
                       {t.venue}
@@ -891,7 +916,9 @@ export function TelegramScenarioMiniAppPage() {
                       >
                         {selectedPerpVenue.assets.map((asset) => (
                           <option value={asset} key={asset}>
-                            {asset}-PERP
+                            {selectedPerpVenue.dex
+                              ? `${selectedPerpVenue.dex}:${asset}-PERP`
+                              : `${asset}-PERP`}
                           </option>
                         ))}
                       </select>

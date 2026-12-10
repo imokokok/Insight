@@ -1,4 +1,7 @@
-import { listHyperliquidOutcomeCatalog } from '../hyperliquidOutcomeCatalog';
+import {
+  getHyperliquidOutcomeChoices,
+  listHyperliquidOutcomeCatalog,
+} from '../hyperliquidOutcomeCatalog';
 
 function fetcher(calls: string[] = []): typeof fetch {
   return async (url, init) => {
@@ -110,5 +113,104 @@ describe('Hyperliquid HIP-4 outcome catalog', () => {
     expect(result.pagination).toMatchObject({ total: 1, hasMore: false });
     expect(result.outcomes[0].outcomeId).toBe(9);
     expect(result.outcomes[0].supportClass).toBe('TEMPLATE_REVIEW_REQUIRED');
+  });
+
+  it('pages a HIP-4 question into actual binary contracts and preserves the fallback label', async () => {
+    const fetcher: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          questions: [
+            { question: 22, name: 'Tournament winner', namedOutcomes: [7, 8], fallbackOutcome: 9 },
+          ],
+          outcomes: [7, 8, 9].map((outcome) => ({
+            outcome,
+            name: 'template:teamOutcome',
+            description: `team:Team ${outcome}`,
+            sideSpecs: [{ name: 'Yes' }, { name: 'No' }],
+          })),
+        }),
+        { status: 200 }
+      );
+    const page = await getHyperliquidOutcomeChoices({
+      protocolId: 'hyperliquid-hip4-outcomes-mainnet',
+      kind: 'question',
+      id: 22,
+      offset: 1,
+      limit: 1,
+      fetcher,
+    });
+    expect(page).toMatchObject({
+      title: 'Tournament winner',
+      total: 3,
+      unavailableCount: 0,
+      choices: [{ outcomeId: 8, name: 'Team 8', sideNames: ['Yes', 'No'], fallback: false }],
+    });
+    const fallback = await getHyperliquidOutcomeChoices({
+      protocolId: 'hyperliquid-hip4-outcomes-mainnet',
+      kind: 'question',
+      id: 22,
+      offset: 2,
+      limit: 8,
+      fetcher,
+    });
+    expect(fallback.choices[0]).toMatchObject({
+      outcomeId: 9,
+      name: 'Other / fallback',
+      fallback: true,
+    });
+    expect(fallback.unavailableCount).toBe(0);
+  });
+
+  it('reports question outcomes that cannot be shown because their metadata is missing', async () => {
+    const fetcher: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          questions: [
+            { question: 22, name: 'Tournament winner', namedOutcomes: [7, 8], fallbackOutcome: 9 },
+          ],
+          outcomes: [7, 9].map((outcome) => ({
+            outcome,
+            name: 'template:teamOutcome',
+            description: `team:Team ${outcome}`,
+            sideSpecs: [{ name: 'Yes' }, { name: 'No' }],
+          })),
+        }),
+        { status: 200 }
+      );
+    const result = await getHyperliquidOutcomeChoices({
+      protocolId: 'hyperliquid-hip4-outcomes-mainnet',
+      kind: 'question',
+      id: 22,
+      fetcher,
+    });
+    expect(result).toMatchObject({ total: 2, unavailableCount: 1 });
+  });
+
+  it('returns a standalone outcome with custom side names, without assuming Yes/No', async () => {
+    const fetcher: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          outcomes: [
+            {
+              outcome: 77,
+              name: 'template:eventOutcome',
+              description: 'event:Final|winner:Team A',
+              sideSpecs: [{ name: 'Team A wins' }, { name: 'Team B wins' }],
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    const result = await getHyperliquidOutcomeChoices({
+      protocolId: 'hyperliquid-hip4-outcomes-testnet',
+      kind: 'outcome',
+      id: 77,
+      fetcher,
+    });
+    expect(result.choices[0]).toMatchObject({
+      outcomeId: 77,
+      sideNames: ['Team A wins', 'Team B wins'],
+      fallback: false,
+    });
   });
 });

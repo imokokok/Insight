@@ -1,4 +1,9 @@
 import {
+  HYPERLIQUID_HIP3_MAX_NOTIONAL_USD,
+  HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID,
+  hyperliquidHip3MarketProfile,
+} from '../../src/lib/dex/hyperliquidHip3Profiles.ts';
+import {
   TELEGRAM_DEX_PROFILES,
   TELEGRAM_DEX_PROFILE_IDS,
   type TelegramDexProfileId,
@@ -171,6 +176,7 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
   if (parsed.scenario === 'hyperliquid_perps') {
     const expectedPerpKeys = [
       'protocolId',
+      ...(input.protocolId === HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID ? ['dex'] : []),
       'action',
       'assetSymbol',
       'marginAssetSymbol',
@@ -182,18 +188,31 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
       !hasOnlyKeys(input, expectedPerpKeys) ||
       (callerPolicy !== null && callerPolicy.scenario !== 'hyperliquid_perps') ||
       (accountReadRequested &&
-        !['hyperliquid-perps-mainnet', 'aster-perps-bnb-mainnet'].includes(
-          String(input.protocolId)
-        )) ||
-      !['hyperliquid-perps-mainnet', 'synthetix-perps-v3-base', 'aster-perps-bnb-mainnet'].includes(
-        String(input.protocolId)
-      ) ||
+        ![
+          'hyperliquid-perps-mainnet',
+          HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID,
+          'aster-perps-bnb-mainnet',
+        ].includes(String(input.protocolId))) ||
+      ![
+        'hyperliquid-perps-mainnet',
+        HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID,
+        'synthetix-perps-v3-base',
+        'aster-perps-bnb-mainnet',
+      ].includes(String(input.protocolId)) ||
       !['open_long', 'open_short'].includes(String(input.action)) ||
       !/^[A-Z][A-Z0-9.-]{0,15}$/.test(String(input.assetSymbol)) ||
       !['USDC', 'USDT'].includes(String(input.marginAssetSymbol)) ||
       (input.protocolId === 'hyperliquid-perps-mainnet' &&
         (!['BTC', 'ETH'].includes(String(input.assetSymbol)) ||
           input.marginAssetSymbol !== 'USDC')) ||
+      (input.protocolId === HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID &&
+        (typeof input.dex !== 'string' ||
+          hyperliquidHip3MarketProfile(input.dex, String(input.assetSymbol)) === null ||
+          input.marginAssetSymbol !== 'USDC' ||
+          !boundedAmount(input.sizeUsd) ||
+          input.sizeUsd > HYPERLIQUID_HIP3_MAX_NOTIONAL_USD ||
+          !boundedAmount(input.marginValueUsd) ||
+          input.marginValueUsd > HYPERLIQUID_HIP3_MAX_NOTIONAL_USD)) ||
       (input.protocolId === 'synthetix-perps-v3-base' &&
         (!['BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'PEPE'].includes(String(input.assetSymbol)) ||
           input.marginAssetSymbol !== 'USDC')) ||
