@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -51,6 +51,9 @@ async function withContext(run: (context: TestContext) => Promise<void>): Promis
   const journalPath = join(directory, 'journal.json');
   const ledger = createMockAttemptLedger();
   try {
+    // The runner only reads an already bootstrapped plan. Seed this in-memory
+    // fixture explicitly so tests do not rely on runtime initialization writes.
+    await ledger.initializePlan({ planId: S6_PLAN_ID, policyFingerprint: S6_POLICY_FINGERPRINT });
     await initializeS6BaseChecks({ journalPath, attemptLedger: ledger, now: NOW });
     await run({
       journalPath,
@@ -323,6 +326,145 @@ test('runs exactly six asset-keyed requests and checks each asset-specific parti
       reservedAtomicUsdc: '120000',
     });
     assert.equal((await context.ledger.readPlan(S6_PLAN_ID))?.attempts.length, 6);
+  });
+});
+
+test('normalizes mixed-case transaction hashes across receipt lookup, ledger outcome and journal readback', async () => {
+  await withContext(async (context) => {
+    const mixedCaseHash = `0x${'aB'.repeat(32)}`;
+    const normalizedHash = mixedCaseHash.toLowerCase();
+    const recordedTransactions: string[] = [];
+    let receiptLookupHash: string | undefined;
+    const ledger: S6ExternalAttemptLedger = {
+      contract: context.ledger.contract,
+      providerId: context.ledger.providerId,
+      initializePlan: (input) => context.ledger.initializePlan(input),
+      readPlan: (planId) => context.ledger.readPlan(planId),
+      reserveAttempt: (input) => context.ledger.reserveAttempt(input),
+      recordAttemptOutcome: async (input) => {
+        if (input.transaction) recordedTransactions.push(input.transaction);
+        return context.ledger.recordAttemptOutcome(input);
+      },
+    };
+
+    await expectRunnerCode(
+      runS6BaseChecksForTesting(
+        runnerOptions(context, {
+          attemptLedger: ledger,
+          requestQuote: async (request) =>
+            request.asset === 'BTC' ? quoteReply(request) : { httpStatus: 500 },
+          submitSinglePaymentAttempt: async (request) =>
+            paymentReply(request.expectedParticipants, { transaction: mixedCaseHash }),
+          lookupBaseReceipt: async (hash) => {
+            receiptLookupHash = hash;
+            return receiptEvidence(mixedCaseHash);
+          },
+        })
+      ),
+      'quote_http_status'
+    );
+
+    assert.equal(receiptLookupHash, normalizedHash);
+    assert.deepEqual(recordedTransactions, [normalizedHash]);
+
+    const ledgerSnapshot = await context.ledger.readPlan(S6_PLAN_ID);
+    assert.equal(ledgerSnapshot?.attempts[0]?.status, 'confirmed');
+    assert.equal(ledgerSnapshot?.attempts[0]?.transaction, normalizedHash);
+
+    const journal = JSON.parse(await readFile(context.journalPath, 'utf8')) as {
+      entries: Array<{ status: string; transaction?: string }>;
+    };
+    assert.equal(journal.entries[0]?.status, 'confirmed');
+    assert.equal(journal.entries[0]?.transaction, normalizedHash);
+  });
+});
+
+test('matches a legacy mixed-case journal to lowercase ledger readback without replaying completed requests', async () => {
+  await withContext(async (context) => {
+    for (const [index, request] of S6_ASSET_REQUESTS.entries()) {
+      const suffix = String.fromCharCode(97 + index);
+      const transaction = `0x${suffix.repeat(64)}`;
+      await context.ledger.reserveAttempt({
+        planId: S6_PLAN_ID,
+        asset: request.asset,
+        requestChainId: request.requestChainId,
+        expectedParticipants: request.expectedParticipants,
+        amountAtomicUsdc: S6_ITEM_CAP_ATOMIC_USDC,
+        totalCapAtomicUsdc: S6_TOTAL_CAP_ATOMIC_USDC,
+      });
+      await context.ledger.recordAttemptOutcome({
+        planId: S6_PLAN_ID,
+        asset: request.asset,
+        status: 'confirmed',
+        transaction,
+      });
+    }
+
+    const journal = JSON.parse(await readFile(context.journalPath, 'utf8')) as {
+      entries: Array<Record<string, unknown>>;
+      [key: string]: unknown;
+    };
+    journal.entries = S6_ASSET_REQUESTS.map((request, index) => {
+      const suffix = String.fromCharCode(97 + index);
+      const normalizedHash = `0x${suffix.repeat(64)}`;
+      return {
+        asset: request.asset,
+        requestChainId: request.requestChainId,
+        action: request.action,
+        tradeAmountUsd: request.tradeAmountUsd,
+        expectedParticipants: [...request.expectedParticipants],
+        amountAtomicUsdc: S6_ITEM_CAP_ATOMIC_USDC,
+        status: 'confirmed',
+        startedAt: NOW().toISOString(),
+        finishedAt: NOW().toISOString(),
+        transaction: index === 0 ? `0x${'A' + 'a'.repeat(62) + 'A'}` : normalizedHash,
+      };
+    });
+    await writeFile(context.journalPath, `${JSON.stringify(journal, null, 2)}\n`);
+
+    const markerPath = `${context.journalPath}.init.json`;
+    const marker = JSON.parse(await readFile(markerPath, 'utf8')) as {
+      journalSha256: string;
+      [key: string]: unknown;
+    };
+    marker.journalSha256 = createHash('sha256')
+      .update(`${JSON.stringify(journal)}\n`)
+      .digest('hex');
+    await writeFile(markerPath, `${JSON.stringify(marker, null, 2)}\n`);
+
+    let quoteCalls = 0;
+    let paymentCalls = 0;
+    let receiptLookupCalls = 0;
+    const summary = await runS6BaseChecksForTesting(
+      runnerOptions(context, {
+        requestQuote: async () => {
+          quoteCalls += 1;
+          return { httpStatus: 500 };
+        },
+        submitSinglePaymentAttempt: async () => {
+          paymentCalls += 1;
+          throw new Error('completed attempts must not be paid again');
+        },
+        lookupBaseReceipt: async () => {
+          receiptLookupCalls += 1;
+          throw new Error('completed attempts must not be rechecked for payment');
+        },
+      })
+    );
+
+    assert.deepEqual(summary, {
+      completed: true,
+      confirmedCount: 6,
+      paidAttemptCount: 6,
+      reservedAtomicUsdc: '120000',
+    });
+    assert.equal(quoteCalls, 0);
+    assert.equal(paymentCalls, 0);
+    assert.equal(receiptLookupCalls, 0);
+    assert.equal(
+      (await context.ledger.readPlan(S6_PLAN_ID))?.attempts[0]?.transaction,
+      `0x${'a'.repeat(64)}`
+    );
   });
 });
 

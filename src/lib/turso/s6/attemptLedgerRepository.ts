@@ -126,7 +126,12 @@ export function readS6TursoAttemptLedgerConfig(
   return { url, authToken };
 }
 
-/** Creates a Turso adapter using a dedicated, table-scoped runtime token. */
+/**
+ * @deprecated Historical compatibility adapter. The production S6 runner now
+ * uses Supabase; do not add new production reservations to this Turso ledger.
+ * Keep the existing schema and rows intact until an approved, verified
+ * cutover and reconciliation is complete.
+ */
 export function createS6TursoAttemptLedger(
   env: Readonly<Record<string, string | undefined>> = process.env
 ): S6TursoAttemptLedgerHandle {
