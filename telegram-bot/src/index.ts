@@ -703,9 +703,16 @@ function scenarioInputSummary(
         : locale === 'zh'
           ? '无法计算'
           : 'not available';
+    const isHip3 = input.protocolId === 'hyperliquid-hip3-perps-mainnet';
+    const venueName = isHip3
+      ? `Hyperliquid HIP-3 · ${String(input.dex).toUpperCase()}`
+      : String(input.protocolId);
+    const marketName = isHip3
+      ? `${String(input.dex).toLowerCase()}:${String(input.assetSymbol).toUpperCase()}-PERP`
+      : `${String(input.assetSymbol)} perpetual`;
     return locale === 'zh'
-      ? `交易场所：${String(input.protocolId)}；市场：${String(input.assetSymbol)} 永续；方向：${input.action === 'open_short' ? '做空' : '做多'}；名义仓位（由你填写）：$${String(input.sizeUsd)}；保证金（由你填写）：$${String(input.marginValueUsd)}；估算杠杆：${leverage}×${accountReadRequested ? '；确认后读取该场所公开账户状态' : ''}`
-      : `Venue: ${String(input.protocolId)}; market: ${String(input.assetSymbol)} perpetual; direction: ${input.action === 'open_short' ? 'short' : 'long'}; notional (you entered): $${String(input.sizeUsd)}; margin (you entered): $${String(input.marginValueUsd)}; estimated leverage: ${leverage}×${accountReadRequested ? '; read this venue public account state after confirmation' : ''}`;
+      ? `交易场所：${venueName}；市场：${marketName}；方向：${input.action === 'open_short' ? '做空' : '做多'}；名义仓位（由你填写）：$${String(input.sizeUsd)}；保证金（由你填写，USDC）：$${String(input.marginValueUsd)}；估算杠杆：${leverage}×${isHip3 ? '；HIP-3 审查范围上限为 3× 与 $250,000 名义金额；缺少保证金阶梯时至少为 CAUTION' : ''}${accountReadRequested ? '；确认后仅读取该交易场所的公开账户状态' : ''}`
+      : `Venue: ${venueName}; market: ${marketName}; direction: ${input.action === 'open_short' ? 'short' : 'long'}; notional (you entered): $${String(input.sizeUsd)}; margin (you entered, USDC): $${String(input.marginValueUsd)}; estimated leverage: ${leverage}×${isHip3 ? '; reviewed HIP-3 scope is capped at 3× and $250,000 notional; missing margin tiers produce at least CAUTION' : ''}${accountReadRequested ? '; read this venue public account state after confirmation' : ''}`;
   }
   const dexProfile =
     typeof input.profileId === 'string' && Object.hasOwn(TELEGRAM_DEX_PROFILES, input.profileId)
@@ -2013,7 +2020,14 @@ async function assessLinkedScenario(
           .slice(0, limit)
           .map((item) => safeField(item, 220))
       : [];
-  const notes = detail(assessment.reasons, 3);
+  const notes = detail(
+    assessment.reasons,
+    scenario === 'hyperliquid_perps' &&
+      isRecord(request.input) &&
+      request.input.protocolId === 'hyperliquid-hip3-perps-mainnet'
+      ? 5
+      : 3
+  );
   const limitations = detail(assessment.limitations, 3);
   const requestInput = isRecord(request.input) ? request.input : null;
   const scope = isRecord(assessment.scope) ? assessment.scope : null;
@@ -2028,11 +2042,22 @@ async function assessLinkedScenario(
     isRecord(request.input) && typeof request.input.accountAddress === 'string'
       ? keccak256(toBytes(request.input.accountAddress.toLowerCase())).toLowerCase()
       : null;
+  const expectedHip3Dex =
+    isRecord(request.input) &&
+    request.input.protocolId === 'hyperliquid-hip3-perps-mainnet' &&
+    typeof request.input.dex === 'string'
+      ? request.input.dex
+      : null;
   if (
     (expectedAddressHash !== null && accountRead?.addressHash !== expectedAddressHash) ||
     (expectedAddressHash === null && accountRead !== null) ||
     (Number(data.schemaVersion) === 2 &&
-      !accountReadMatchesEvidence(expectedAddressHash, accountRead, evidenceContract))
+      !accountReadMatchesEvidence(
+        expectedAddressHash,
+        accountRead,
+        evidenceContract,
+        expectedHip3Dex
+      ))
   ) {
     throw new Error('SCENARIO_ACCOUNT_BINDING_INVALID');
   }
@@ -2105,6 +2130,13 @@ async function assessLinkedScenario(
   const exactCallsPrepared =
     exactCalls !== null && isRecord(exactCalls.approval) && isRecord(exactCalls.swap);
   const routeLabel = market && typeof market.market === 'string' ? market.market : null;
+  const isHip3Scenario =
+    scenario === 'hyperliquid_perps' &&
+    requestInput?.protocolId === 'hyperliquid-hip3-perps-mainnet';
+  const hip3Market = isHip3Scenario && isRecord(assessment.market) ? assessment.market : null;
+  const hip3Venue = isHip3Scenario && isRecord(assessment.venue) ? assessment.venue : null;
+  const formatMetric = (value: unknown, digits = 6) =>
+    typeof value === 'number' && Number.isFinite(value) ? value.toPrecision(digits) : 'n/a';
   const assetPair =
     market && typeof market.sourceAsset === 'string' && typeof market.destinationAsset === 'string'
       ? `${market.sourceAsset} → ${market.destinationAsset}`
@@ -2134,6 +2166,23 @@ async function assessLinkedScenario(
     `${locale === 'zh' ? '评估完成时间（UTC）' : 'Assessment completed (UTC)'}: ${evidenceTimestamp(assessment.evaluatedAt) ?? 'n/a'}`,
     ...(typeof scope?.protocolId === 'string'
       ? [`${locale === 'zh' ? '协议' : 'Protocol'}: ${safeField(scope.protocolId, 100)}`]
+      : []),
+    ...(hip3Market
+      ? [
+          locale === 'zh'
+            ? `HIP-3 市场参数: ${safeField(hip3Market.qualifiedCoin, 64)} · deployer ${safeField(hip3Market.deployerAddress ?? '未提供', 44)} · oracle updater ${safeField(hip3Market.oracleUpdaterAddress ?? '未提供', 44)} · 抵押 USDC token index ${safeField(hip3Market.collateralToken, 12)} · 保证金模式 ${safeField(hip3Market.marginMode ?? '未提供', 32)}${hip3Market.onlyIsolated === true ? '（仅逐仓）' : ''} · 评估杠杆上限 ${formatMetric(hip3Market.maxLeverage, 4)}× · 保证金表 ID ${safeField(hip3Market.marginTableId ?? '未提供', 12)}，完整阶梯${hip3Market.marginTierDetailsAvailable === true ? '已提供' : '未提供'} · 停牌状态未独立核验`
+            : `HIP-3 market parameters: ${safeField(hip3Market.qualifiedCoin, 64)} · deployer ${safeField(hip3Market.deployerAddress ?? 'not reported', 44)} · oracle updater ${safeField(hip3Market.oracleUpdaterAddress ?? 'not reported', 44)} · USDC collateral token index ${safeField(hip3Market.collateralToken, 12)} · margin mode ${safeField(hip3Market.marginMode ?? 'not reported', 32)}${hip3Market.onlyIsolated === true ? ' (isolated only)' : ''} · assessed leverage cap ${formatMetric(hip3Market.maxLeverage, 4)}× · margin table ID ${safeField(hip3Market.marginTableId ?? 'not reported', 12)}, full tiers ${hip3Market.marginTierDetailsAvailable === true ? 'available' : 'unavailable'} · halt status not independently verified`,
+        ]
+      : []),
+    ...(hip3Venue
+      ? [
+          locale === 'zh'
+            ? `HIP-3 实时市场证据: ${hip3Venue.status === 'observed' ? '已读取' : '不可用'} · ${evidenceTimestamp(hip3Venue.observedAt) ?? '时间未提供'} UTC · mark/oracle ${formatMetric(hip3Venue.markPrice)} / ${formatMetric(hip3Venue.oraclePrice)} · 偏差 ${formatMetric(hip3Venue.markOracleDeviationBps, 4)} bps · spread ${formatMetric(hip3Venue.spreadBps, 4)} bps · 本方向 20 档可见深度 $${formatMetric(hip3Venue.visibleSideDepthUsd, 5)}`
+            : `HIP-3 live market evidence: ${hip3Venue.status === 'observed' ? 'observed' : 'unavailable'} · ${evidenceTimestamp(hip3Venue.observedAt) ?? 'time not reported'} UTC · mark/oracle ${formatMetric(hip3Venue.markPrice)} / ${formatMetric(hip3Venue.oraclePrice)} · deviation ${formatMetric(hip3Venue.markOracleDeviationBps, 4)} bps · spread ${formatMetric(hip3Venue.spreadBps, 4)} bps · visible 20-level depth on this side $${formatMetric(hip3Venue.visibleSideDepthUsd, 5)}`,
+          locale === 'zh'
+            ? `市场背景（仅披露，不改变本次判断）: funding ${formatMetric(hip3Venue.fundingRate, 6)} · open interest ${formatMetric(hip3Venue.openInterest, 5)} · 24 小时名义成交额 $${formatMetric(hip3Venue.dayNotionalVolume, 5)}`
+            : `Market context (disclosed only; does not change this verdict): funding ${formatMetric(hip3Venue.fundingRate, 6)} · open interest ${formatMetric(hip3Venue.openInterest, 5)} · 24h notional volume $${formatMetric(hip3Venue.dayNotionalVolume, 5)}`,
+        ]
       : []),
     ...(routeLabel
       ? [

@@ -64,3 +64,24 @@ test('account read payload and signed evidence status must agree', () => {
     false
   );
 });
+
+test('HIP-3 public account reads must match the DEX in the confirmed request', () => {
+  assert.equal(
+    accountReadMatchesEvidence(
+      addressHash,
+      { status: 'observed', addressHash, dex: 'xyz' },
+      { accountState: 'public_read' },
+      'xyz'
+    ),
+    true
+  );
+  assert.equal(
+    accountReadMatchesEvidence(
+      addressHash,
+      { status: 'observed', addressHash, dex: 'para' },
+      { accountState: 'public_read' },
+      'xyz'
+    ),
+    false
+  );
+});
