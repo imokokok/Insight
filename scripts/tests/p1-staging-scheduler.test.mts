@@ -1,127 +1,93 @@
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import test from 'node:test';
-import { resolveStagingScheduleSlot } from '../p1-staging-scheduler.mts';
+import { fileURLToPath } from 'node:url';
 
-const activeWindow = {
-  startAt: '2026-12-08T07:00:00.000Z',
-  endAt: '2026-12-09T07:00:00.000Z',
-};
+const root = fileURLToPath(new URL('../../', import.meta.url));
+const workflowsDir = join(root, '.github', 'workflows');
+const snapshotPath = join(workflowsDir, 'snapshot-collect.yml');
+const retiredWorkflowPath = join(workflowsDir, 'p1-staging-scheduler.yml');
+const snapshotWorkflow = readFileSync(snapshotPath, 'utf8');
+const cronDispatcher = readFileSync(
+  join(root, 'scripts', 'staging', 'p1-staging-w2-dispatch.mts'),
+  'utf8'
+);
 
-function resolve(overrides: Partial<Parameters<typeof resolveStagingScheduleSlot>[0]> = {}) {
-  return resolveStagingScheduleSlot({
-    eventName: 'schedule',
-    eventSchedule: '7 * * * *',
-    runCreatedAt: '2026-12-08T07:07:30.000Z',
-    runStartedAt: '2026-12-08T07:07:30.000Z',
-    refName: 'main',
-    now: new Date('2026-12-08T07:07:30.000Z'),
-    ...activeWindow,
-    ...overrides,
-  });
+function workflowSources(): Array<{ file: string; source: string }> {
+  return readdirSync(workflowsDir)
+    .filter((file) => file.endsWith('.yml') || file.endsWith('.yaml'))
+    .map((file) => ({
+      file,
+      source: readFileSync(join(workflowsDir, file), 'utf8'),
+    }));
 }
 
-test('maps the :07 schedule to the preceding :00 half-hour slot', () => {
-  assert.deepEqual(resolve(), {
-    capture: true,
-    reason: 'inside-window',
-    scheduledFor: '2026-12-08T07:00:00.000Z',
-  });
+function isNativeW2Schedule(source: string): boolean {
+  if (!/^\s+schedule:/m.test(source)) return false;
+
+  const hasW2WindowVariable = /P1_STAGING_W2_(?:START|END)_AT/.test(source);
+  const hasW2DispatchInputs =
+    /inputs\[staging_validation\]\s*=\s*true/.test(source) &&
+    /inputs\[turso_only_manual_validation\]\s*=\s*true/.test(source);
+  const hasW2RunName = /run-name:\s*[^\n]*\b(?:P1\s+)?Staging\s+W2\b/i.test(source);
+
+  return hasW2WindowVariable || hasW2DispatchInputs || hasW2RunName;
+}
+
+test('W2 schedule detection ignores unrelated manual snapshot dispatches and catches renamed W2 clocks', () => {
+  const unrelatedManualSnapshotDispatch = `
+name: Manual staging snapshot probe
+on:
+  workflow_dispatch:
+run-name: One-off staging snapshot
+jobs:
+  dispatch:
+    steps:
+      - run: gh api repos/imokokok/Insight/actions/workflows/snapshot-collect.yml/dispatches
+        -F inputs[staging_validation]=true
+`;
+  assert.equal(isNativeW2Schedule(unrelatedManualSnapshotDispatch), false);
+
+  const renamedW2Schedule = `
+name: Snapshot clock v2
+on:
+  schedule:
+    - cron: '7 * * * *'
+run-name: P1 Staging W2 / slot
+vars: P1_STAGING_W2_START_AT
+steps:
+  - run: gh api repos/imokokok/Insight/actions/workflows/snapshot-collect.yml/dispatches
+    -F inputs[staging_validation]=true
+    -F inputs[turso_only_manual_validation]=true
+`;
+  assert.equal(isNativeW2Schedule(renamedW2Schedule), true);
 });
 
-test('maps the :37 schedule to the preceding :30 half-hour slot', () => {
+test('the retired native W2 schedule remains absent from repository workflows', () => {
+  assert.equal(existsSync(retiredWorkflowPath), false);
+
+  const scheduledW2Workflows = workflowSources()
+    .filter(({ source }) => isNativeW2Schedule(source))
+    .map(({ file }) => file);
   assert.deepEqual(
-    resolve({
-      eventSchedule: '37 * * * *',
-      runCreatedAt: '2026-12-08T07:37:30.000Z',
-      runStartedAt: '2026-12-08T07:37:30.000Z',
-      now: new Date('2026-12-08T07:37:30.000Z'),
-    }),
-    {
-      capture: true,
-      reason: 'inside-window',
-      scheduledFor: '2026-12-08T07:30:00.000Z',
-    }
+    scheduledW2Workflows,
+    [],
+    'no GitHub Actions schedule may own a W2 Staging clock'
   );
+
+  const triggerBlock = snapshotWorkflow.split('\nrun-name:')[0] ?? '';
+  assert.match(triggerBlock, /^on:\s*\n\s+workflow_dispatch:/m);
+  assert.doesNotMatch(triggerBlock, /^\s+schedule:/m);
 });
 
-test('skips the pre-window slot and the end boundary', () => {
-  assert.deepEqual(
-    resolve({
-      runCreatedAt: '2026-12-08T06:07:30.000Z',
-      runStartedAt: '2026-12-08T06:07:30.000Z',
-      now: new Date('2026-12-08T06:07:30.000Z'),
-      startAt: '2026-12-08T06:30:00.000Z',
-      endAt: '2026-12-09T06:30:00.000Z',
-    }),
-    { capture: false, reason: 'outside-window', scheduledFor: null }
+test('the Staging pg_cron dispatcher is explicitly activated and bounded to one 24-hour window', () => {
+  assert.match(
+    cronDispatcher,
+    /CREATE OR REPLACE FUNCTION p1_staging_w2\.activate[\s\S]*?SELECT cron\.schedule\(\s*'p1-staging-w2-dispatch',\s*'7,37 \* \* \* \*'/
   );
-  assert.deepEqual(
-    resolve({
-      eventSchedule: '37 * * * *',
-      runCreatedAt: '2026-12-09T07:37:30.000Z',
-      runStartedAt: '2026-12-09T07:37:30.000Z',
-      now: new Date('2026-12-09T07:37:30.000Z'),
-    }),
-    { capture: false, reason: 'outside-window', scheduledFor: null }
-  );
-});
-
-test('does not dispatch when no W2 window is configured', () => {
-  assert.deepEqual(resolve({ startAt: '', endAt: '' }), {
-    capture: false,
-    reason: 'outside-window',
-    scheduledFor: null,
-  });
-});
-
-test('rejects partial, malformed, or non-24-hour windows', () => {
-  assert.throws(() => resolve({ endAt: '' }), /Both P1_STAGING_W2_START_AT/);
-  assert.throws(() => resolve({ startAt: '2026-12-08T07:15:00Z' }), /:00 or :30 boundary/);
-  assert.throws(() => resolve({ endAt: '2026-12-09T06:30:00Z' }), /exactly 24 hours/);
-});
-
-test('fails closed for unsupported events, refs, schedules, and delayed starts', () => {
-  assert.throws(() => resolve({ eventName: 'workflow_dispatch' }), /scheduled events only/);
-  assert.throws(() => resolve({ refName: 'feature-branch' }), /main branch/);
-  assert.throws(() => resolve({ eventSchedule: '0 * * * *' }), /Unexpected scheduled event/);
-  assert.throws(
-    () =>
-      resolve({
-        runCreatedAt: '2026-12-08T07:17:00.001Z',
-        runStartedAt: '2026-12-08T07:17:00.001Z',
-        now: new Date('2026-12-08T07:17:00.001Z'),
-      }),
-    /created more than 10 minutes late/
-  );
-  assert.throws(
-    () =>
-      resolve({
-        runStartedAt: '2026-12-08T07:17:30.001Z',
-        now: new Date('2026-12-08T07:17:30.001Z'),
-      }),
-    /runner started more than 10 minutes/
-  );
-});
-
-test('accepts a run that starts exactly 10 minutes after the schedule tick', () => {
-  assert.equal(
-    resolve({
-      runCreatedAt: '2026-12-08T07:07:00.000Z',
-      runStartedAt: '2026-12-08T07:17:00.000Z',
-      now: new Date('2026-12-08T07:17:00.000Z'),
-    }).scheduledFor,
-    '2026-12-08T07:00:00.000Z'
-  );
-});
-
-test('rejects a scheduler resolution after the 10-minute slot boundary', () => {
-  assert.throws(
-    () =>
-      resolve({
-        runCreatedAt: '2026-12-08T07:07:00.000Z',
-        runStartedAt: '2026-12-08T07:16:30.000Z',
-        now: new Date('2026-12-08T07:17:00.001Z'),
-      }),
-    /scheduler exceeded the 10-minute slot window/
-  );
+  assert.match(cronDispatcher, /'staging_validation', 'true'/);
+  assert.match(cronDispatcher, /'turso_only_manual_validation', 'true'/);
+  assert.match(cronDispatcher, /'scheduled_for'/);
+  assert.match(cronDispatcher, /p_end_at[\s\S]*?interval '24 hours'/);
 });
