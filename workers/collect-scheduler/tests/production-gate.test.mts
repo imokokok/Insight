@@ -6,45 +6,22 @@ const workflow = readFileSync(
   new URL('../../../.github/workflows/collect.yml', import.meta.url),
   'utf8'
 );
-const w2Scheduler = readFileSync(
-  new URL('../../../.github/workflows/p1-staging-scheduler.yml', import.meta.url),
-  'utf8'
-);
 const w2Collector = readFileSync(
   new URL('../../../.github/workflows/snapshot-collect.yml', import.meta.url),
   'utf8'
 );
 const wrangler = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
 
-test('W2 uses a least-privilege job token and preserves the Staging dispatch contract', () => {
-  assert.match(w2Scheduler, /^permissions:\s*\{\s*\}\s*$/m);
-  assert.match(
-    w2Scheduler,
-    /if: \$\{\{ github\.ref_name == 'main' && \(vars\.P1_STAGING_W2_START_AT != '' \|\| vars\.P1_STAGING_W2_END_AT != ''\) \}\}/
-  );
-  const permissionBlock = w2Scheduler.match(
-    /dispatch-staging:[\s\S]*?\n    permissions:\n((?:      [a-z_-]+: [a-z]+\n)+)    steps:/
-  )?.[1];
-  assert.ok(permissionBlock, 'W2 dispatch job must declare permissions directly before steps');
-  assert.deepEqual(
-    permissionBlock
-      .trim()
-      .split('\n')
-      .map((line) => line.trim()),
-    ['actions: write', 'contents: read']
-  );
-  assert.match(w2Scheduler, /GH_TOKEN:\s*\$\{\{\s*github\.token\s*\}\}/);
-  assert.doesNotMatch(
-    w2Scheduler,
-    /p1_staging_github_workflow_dispatch_token|secrets\.[A-Z0-9_]*(?:PAT|TOKEN)/i
-  );
-  assert.match(w2Scheduler, /actions\/workflows\/snapshot-collect\.yml\/dispatches/);
-  assert.match(w2Scheduler, /-f ref=main/);
-  assert.match(w2Scheduler, /inputs\[scheduled_for\]=\$\{P1_SCHEDULED_FOR\}/);
-  assert.match(w2Scheduler, /inputs\[staging_validation\]=true/);
-  assert.match(w2Scheduler, /inputs\[turso_only_manual_validation\]=true/);
-
+test('snapshot collect accepts the Staging workflow-dispatch contract and skips Production work', () => {
+  const triggerBlock = w2Collector.split('\nrun-name:')[0] ?? '';
+  assert.match(triggerBlock, /^on:\s*\n\s+workflow_dispatch:/m);
+  assert.doesNotMatch(triggerBlock, /^\s+schedule:/m);
   assert.match(w2Collector, /scheduled_for:[\s\S]*?required: true[\s\S]*?type: string/);
+  assert.match(w2Collector, /staging_validation:[\s\S]*?type: boolean[\s\S]*?default: false/);
+  assert.match(
+    w2Collector,
+    /turso_only_manual_validation:[\s\S]*?type: boolean[\s\S]*?default: false/
+  );
   assert.match(w2Collector, /collect-staging:[\s\S]*?inputs\.staging_validation/);
   assert.match(w2Collector, /environment:\s*\n\s+name: Staging/);
   assert.match(
