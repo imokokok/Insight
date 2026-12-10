@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import { privateKeyToAccount } from 'viem/accounts';
 
-import { createS6TursoAttemptLedger } from '../../src/lib/turso/s6/attemptLedgerRepository.ts';
+import { createS6SupabaseAttemptLedger } from '../../src/lib/supabase/s6/attemptLedgerRepository.ts';
 import {
   S6_ASSETS,
   S6_ASSET_REQUESTS,
@@ -323,19 +323,15 @@ async function runS6BaseChecksWithProductionLedger(
   rpcUrl: string,
   env: Readonly<Record<string, string | undefined>>
 ): Promise<S6RunSummary> {
-  const ledgerHandle = createS6TursoAttemptLedger(env);
-  try {
-    const { createS6BaseReceiptLookup } = await import('./s6-base-receipt-verifier.mts');
-    const lookupBaseReceipt = createS6BaseReceiptLookup({ rpcUrl });
-    return await runS6BaseChecksCore({
-      ...options,
-      journalPath: DEFAULT_JOURNAL_PATH,
-      attemptLedger: ledgerHandle.attemptLedger,
-      lookupBaseReceipt,
-    });
-  } finally {
-    ledgerHandle.close();
-  }
+  const attemptLedger = createS6SupabaseAttemptLedger(env);
+  const { createS6BaseReceiptLookup } = await import('./s6-base-receipt-verifier.mts');
+  const lookupBaseReceipt = createS6BaseReceiptLookup({ rpcUrl });
+  return runS6BaseChecksCore({
+    ...options,
+    journalPath: DEFAULT_JOURNAL_PATH,
+    attemptLedger,
+    lookupBaseReceipt,
+  });
 }
 
 function getS6ProductionSigner(env: Readonly<Record<string, string | undefined>>) {
@@ -354,15 +350,11 @@ export async function initializeS6BaseChecksFromEnvironment(): Promise<S6Journal
   const env = process.env;
   const argv = process.argv.slice(2);
   assertS6ProductionDispatchEnabled(argv, env, 'initialize');
-  const ledgerHandle = createS6TursoAttemptLedger(env);
-  try {
-    return await initializeS6BaseChecks({
-      journalPath: DEFAULT_JOURNAL_PATH,
-      attemptLedger: ledgerHandle.attemptLedger,
-    });
-  } finally {
-    ledgerHandle.close();
-  }
+  const attemptLedger = createS6SupabaseAttemptLedger(env);
+  return initializeS6BaseChecks({
+    journalPath: DEFAULT_JOURNAL_PATH,
+    attemptLedger,
+  });
 }
 
 export async function initializeS6BaseChecks(
@@ -379,7 +371,7 @@ export async function initializeS6BaseChecks(
     const markerPath = initializationMarkerPath(journalPath);
     let marker = await readInitializationMarker(markerPath);
     let journal = await readJournal(journalPath);
-    const ledger = await initializeExternalPlan(options.attemptLedger);
+    const ledger = await readExternalPlan(options.attemptLedger, S6_TIMEOUT_MS);
 
     if (marker === null && journal === null) {
       if (ledger.legacyReservedAtomicUsdc !== '0' || ledger.attempts.length > 0) {
@@ -458,7 +450,7 @@ export async function initializeS6BaseChecks(
 
 /**
  * Test-only seam for dependency-injected ledgers and callback mocks. Live use
- * must go through runS6BaseChecksFromEnvironment, which owns its Turso ledger
+ * must go through runS6BaseChecksFromEnvironment, which owns its Supabase ledger
  * and Base receipt verifier.
  */
 export async function runS6BaseChecksForTesting(
@@ -716,6 +708,9 @@ async function runS6BaseChecksCore(options: RunS6BaseChecksOptions): Promise<S6R
         throw new S6RunnerError(paymentFailure);
       }
 
+      // Keep every downstream record of the same Base transaction canonical.
+      const transactionHash = reply.transaction.toLowerCase();
+
       if (!quorumParticipantsMatch(reply.participantsAfter, assetRequest.expectedParticipants)) {
         const finished = await finishEntry(
           journalPath,
@@ -726,7 +721,7 @@ async function runS6BaseChecksCore(options: RunS6BaseChecksOptions): Promise<S6R
           options.attemptLedger,
           'failed',
           'quorum_participants_mismatch',
-          reply.transaction,
+          transactionHash,
           options.now,
           timeoutMs
         );
@@ -738,7 +733,7 @@ async function runS6BaseChecksCore(options: RunS6BaseChecksOptions): Promise<S6R
       let receipt: S6BaseReceiptEvidence;
       try {
         receipt = await callWithTimeout(
-          (signal) => options.lookupBaseReceipt(reply.transaction, signal),
+          (signal) => options.lookupBaseReceipt(transactionHash, signal),
           timeoutMs
         );
       } catch {
@@ -751,7 +746,7 @@ async function runS6BaseChecksCore(options: RunS6BaseChecksOptions): Promise<S6R
           options.attemptLedger,
           'unknown',
           'base_receipt_unavailable',
-          reply.transaction,
+          transactionHash,
           options.now,
           timeoutMs
         );
@@ -760,7 +755,7 @@ async function runS6BaseChecksCore(options: RunS6BaseChecksOptions): Promise<S6R
         throw new S6RunnerError('base_receipt_unknown');
       }
 
-      if (!validateBaseReceiptEvidence(receipt, reply.transaction, options.expectedPayerAddress)) {
+      if (!validateBaseReceiptEvidence(receipt, transactionHash, options.expectedPayerAddress)) {
         const finished = await finishEntry(
           journalPath,
           initializationMarkerPath(journalPath),
@@ -770,7 +765,7 @@ async function runS6BaseChecksCore(options: RunS6BaseChecksOptions): Promise<S6R
           options.attemptLedger,
           'unknown',
           'base_receipt_mismatch',
-          reply.transaction,
+          transactionHash,
           options.now,
           timeoutMs
         );
@@ -788,7 +783,7 @@ async function runS6BaseChecksCore(options: RunS6BaseChecksOptions): Promise<S6R
         options.attemptLedger,
         'confirmed',
         undefined,
-        reply.transaction,
+        transactionHash,
         options.now,
         timeoutMs
       );
@@ -841,7 +836,6 @@ function assertExternalAttemptLedger(value: unknown): asserts value is S6Externa
     value.contract !== 's6-append-only-asset-attempt-ledger-v2' ||
     typeof value.providerId !== 'string' ||
     value.providerId.trim().length === 0 ||
-    typeof value.initializePlan !== 'function' ||
     typeof value.readPlan !== 'function' ||
     typeof value.reserveAttempt !== 'function' ||
     typeof value.recordAttemptOutcome !== 'function'
@@ -854,26 +848,6 @@ function assertBaseReceiptVerifier(value: unknown): asserts value is S6LookupBas
   if (typeof value !== 'function') {
     throw new S6RunnerError('base_receipt_verifier_required');
   }
-}
-
-async function initializeExternalPlan(
-  ledger: S6ExternalAttemptLedger
-): Promise<S6AttemptLedgerSnapshot> {
-  let snapshot: S6AttemptLedgerSnapshot;
-  try {
-    snapshot = await callWithTimeout(
-      () =>
-        ledger.initializePlan({
-          planId: S6_PLAN_ID,
-          policyFingerprint: currentPolicyFingerprint(),
-        }),
-      S6_TIMEOUT_MS
-    );
-  } catch {
-    throw new S6RunnerError('external_attempt_ledger_unavailable');
-  }
-  validateAttemptLedgerSnapshot(snapshot);
-  return snapshot;
 }
 
 async function readExternalPlan(
@@ -963,7 +937,7 @@ function assertLedgerMatchesJournal(journal: S6Journal, ledger: S6AttemptLedgerS
       !sameExactStrings(entry.expectedParticipants, attempt.expectedParticipants) ||
       entry.amountAtomicUsdc !== attempt.amountAtomicUsdc ||
       expectedStatus !== attempt.status ||
-      entry.transaction !== attempt.transaction
+      !sameTransactionHash(entry.transaction, attempt.transaction)
     ) {
       throw new S6RunnerError('external_ledger_journal_mismatch');
     }
@@ -994,7 +968,7 @@ function assertLedgerReservationAdded(
       !sameExactStrings(attempt.expectedParticipants, nextAttempt.expectedParticipants) ||
       attempt.amountAtomicUsdc !== nextAttempt.amountAtomicUsdc ||
       attempt.status !== nextAttempt.status ||
-      attempt.transaction !== nextAttempt.transaction
+      !sameTransactionHash(attempt.transaction, nextAttempt.transaction)
     ) {
       throw new S6RunnerError('external_ledger_reservation_invalid');
     }
@@ -1020,6 +994,8 @@ async function recordExternalAttemptOutcome(
   timeoutMs: number
 ): Promise<S6AttemptLedgerSnapshot> {
   let snapshot: S6AttemptLedgerSnapshot;
+  const normalizedTransaction =
+    transaction && isTransactionHash(transaction) ? transaction.toLowerCase() : undefined;
   try {
     snapshot = await callWithTimeout(
       () =>
@@ -1027,7 +1003,7 @@ async function recordExternalAttemptOutcome(
           planId: S6_PLAN_ID,
           asset,
           status,
-          ...(transaction ? { transaction } : {}),
+          ...(normalizedTransaction ? { transaction: normalizedTransaction } : {}),
         }),
       timeoutMs
     );
@@ -1265,14 +1241,16 @@ async function finishEntry(
   entry.status = status;
   entry.finishedAt = timestamp(now);
   if (failureCode) entry.failureCode = failureCode;
-  if (transaction && isTransactionHash(transaction)) entry.transaction = transaction;
+  const normalizedTransaction =
+    transaction && isTransactionHash(transaction) ? transaction.toLowerCase() : undefined;
+  if (normalizedTransaction) entry.transaction = normalizedTransaction;
 
   const ledgerStatus = status === 'preflight_failed' ? 'failed' : status;
   const updatedLedger = await recordExternalAttemptOutcome(
     ledger,
     entry.asset,
     ledgerStatus,
-    transaction && isTransactionHash(transaction) ? transaction : undefined,
+    normalizedTransaction,
     timeoutMs
   );
   assertLedgerMatchesJournal(journal, updatedLedger);
@@ -1467,6 +1445,11 @@ function sameExactStrings(left: unknown, right: readonly string[]): boolean {
     left.length === right.length &&
     left.every((item, index) => item === right[index])
   );
+}
+
+function sameTransactionHash(left: string | undefined, right: string | undefined): boolean {
+  if (left === undefined || right === undefined) return left === right;
+  return left.toLowerCase() === right.toLowerCase();
 }
 
 function sameAssetRequests(value: unknown): boolean {
