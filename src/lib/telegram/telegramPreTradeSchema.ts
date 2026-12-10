@@ -6,7 +6,7 @@ import {
   getTelegramDexCallerPolicyFields,
   TELEGRAM_DEX_PROFILE_IDS,
   type TelegramDexCallerPolicyField,
-} from './scenario-profiles';
+} from './scenario-profiles.ts';
 
 /** User-owned limits stay separate from oracle evidence and Insight's guard verdict. */
 export const TelegramPreTradeCallerPolicySchema = z.discriminatedUnion('scenario', [
