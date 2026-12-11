@@ -6,6 +6,29 @@ import {
   latencyReserveMs,
   MAX_FIVE_MINUTE_MARKET_RESERVE_MS,
 } from './assessment-window.js';
+import {
+  deleteExpiredTelegramAssessmentHistoryFromSql,
+  deleteExpiredTelegramAssessmentRemindersFromSql,
+  claimDueTelegramAssessmentRemindersFromSql,
+  initializeTelegramAssessmentHistoryTables,
+  cancelTelegramAssessmentReminderInSql,
+  createTelegramAssessmentReminderInSql,
+  deliverTelegramAssessmentReminderToTelegram,
+  getTelegramAssessmentHistoryFromSql,
+  listTelegramAssessmentHistoryFromSql,
+  listTelegramAssessmentRemindersFromSql,
+  nextTelegramAssessmentReminderAlarmAtFromSql,
+  recordTelegramAssessmentHistoryInSql,
+  recordTelegramStartAttributionInSql,
+  type GetTelegramAssessmentHistoryInput,
+  type ListTelegramAssessmentHistoryInput,
+  type ListTelegramAssessmentRemindersInput,
+  type CreateTelegramAssessmentReminderInput,
+  type CancelTelegramAssessmentReminderInput,
+  type TelegramAssessmentReminderItem,
+  type RecordTelegramAssessmentHistoryInput,
+  type RecordTelegramStartAttributionInput,
+} from './telegram-assessment-history.ts';
 import { decideUpdateReservation } from './update-reservation.js';
 
 type CheckCommand = 'check' | 'other';
@@ -268,22 +291,7 @@ export class TelegramBotState extends DurableObject<Env> {
         link_expires_at INTEGER NOT NULL,
         retention_expires_at INTEGER NOT NULL
       )`);
-      ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS scenario_assessments (
-        record_id INTEGER PRIMARY KEY,
-        telegram_user_id TEXT NOT NULL,
-        scenario TEXT NOT NULL,
-        request_json TEXT NOT NULL,
-        decision_json TEXT NOT NULL,
-        valid_until INTEGER NOT NULL,
-        created_at INTEGER NOT NULL,
-        retention_expires_at INTEGER NOT NULL
-      )`);
-      ctx.storage.sql.exec(
-        'CREATE INDEX IF NOT EXISTS scenario_assessments_user_time ON scenario_assessments(telegram_user_id, created_at)'
-      );
-      ctx.storage.sql.exec(
-        'CREATE INDEX IF NOT EXISTS scenario_assessments_expiry ON scenario_assessments(valid_until, retention_expires_at)'
-      );
+      initializeTelegramAssessmentHistoryTables(ctx.storage.sql);
       const actionColumns = ctx.storage.sql
         .exec<{ name: string }>('PRAGMA table_info(action_handoffs)')
         .toArray();
@@ -311,7 +319,7 @@ export class TelegramBotState extends DurableObject<Env> {
         .exec<{
           expires_at: number;
         }>(
-          'SELECT MIN(expires_at) AS expires_at FROM (SELECT expires_at FROM source_evidence UNION ALL SELECT expires_at FROM scenario_quotes UNION ALL SELECT expires_at FROM assessment_quotes UNION ALL SELECT expires_at FROM multi_outcome_selections UNION ALL SELECT expires_at FROM prediction_market_search_context UNION ALL SELECT expires_at FROM prediction_market_event_selections UNION ALL SELECT expires_at FROM event_market_selections UNION ALL SELECT link_expires_at AS expires_at FROM action_handoffs WHERE token IS NOT NULL UNION ALL SELECT retention_expires_at AS expires_at FROM action_handoffs UNION ALL SELECT retention_expires_at AS expires_at FROM scenario_assessments)'
+          "SELECT MIN(expires_at) AS expires_at FROM (SELECT expires_at FROM source_evidence UNION ALL SELECT expires_at FROM scenario_quotes UNION ALL SELECT expires_at FROM assessment_quotes UNION ALL SELECT expires_at FROM multi_outcome_selections UNION ALL SELECT expires_at FROM prediction_market_search_context UNION ALL SELECT expires_at FROM prediction_market_event_selections UNION ALL SELECT expires_at FROM event_market_selections UNION ALL SELECT link_expires_at AS expires_at FROM action_handoffs WHERE token IS NOT NULL UNION ALL SELECT retention_expires_at AS expires_at FROM action_handoffs UNION ALL SELECT retention_expires_at AS expires_at FROM scenario_assessments UNION ALL SELECT retention_expires_at AS expires_at FROM telegram_assessment_reminders UNION ALL SELECT next_attempt_at AS expires_at FROM telegram_assessment_reminders WHERE status IN ('PENDING', 'DELIVERING'))"
         )
         .toArray()[0]?.expires_at;
       if (typeof nextExpiry === 'number') await ctx.storage.setAlarm(nextExpiry * 1000);
@@ -387,6 +395,47 @@ export class TelegramBotState extends DurableObject<Env> {
       )
       .toArray()[0];
     return row?.locale === 'zh' ? 'zh' : 'en';
+  }
+
+  async recordScenarioAssessmentHistory(
+    input: RecordTelegramAssessmentHistoryInput
+  ): Promise<void> {
+    recordTelegramAssessmentHistoryInSql(this.ctx.storage.sql, input);
+    await this.scheduleExpiryAlarm();
+  }
+
+  async createTelegramAssessmentReminder(
+    input: CreateTelegramAssessmentReminderInput
+  ): Promise<{ created: boolean }> {
+    const result = createTelegramAssessmentReminderInSql(this.ctx.storage.sql, input);
+    if (result.created) await this.scheduleExpiryAlarm();
+    return result;
+  }
+
+  listTelegramAssessmentReminders(input: ListTelegramAssessmentRemindersInput): {
+    items: TelegramAssessmentReminderItem[];
+  } {
+    return listTelegramAssessmentRemindersFromSql(this.ctx.storage.sql, input);
+  }
+
+  async cancelTelegramAssessmentReminder(
+    input: CancelTelegramAssessmentReminderInput
+  ): Promise<{ cancelled: boolean }> {
+    const result = cancelTelegramAssessmentReminderInSql(this.ctx.storage.sql, input);
+    if (result.cancelled) await this.scheduleExpiryAlarm();
+    return result;
+  }
+
+  listScenarioAssessmentHistory(input: ListTelegramAssessmentHistoryInput) {
+    return listTelegramAssessmentHistoryFromSql(this.ctx.storage.sql, input);
+  }
+
+  getScenarioAssessmentHistory(input: GetTelegramAssessmentHistoryInput) {
+    return getTelegramAssessmentHistoryFromSql(this.ctx.storage.sql, input);
+  }
+
+  recordTelegramStartAttribution(input: RecordTelegramStartAttributionInput) {
+    return recordTelegramStartAttributionInSql(this.ctx.storage.sql, input);
   }
 
   async setPredictionMarketSearchContext(
@@ -695,10 +744,7 @@ export class TelegramBotState extends DurableObject<Env> {
       'DELETE FROM prediction_market_event_selections WHERE expires_at <= ?',
       now
     );
-    this.ctx.storage.sql.exec(
-      'DELETE FROM scenario_assessments WHERE retention_expires_at <= ?',
-      now
-    );
+    deleteExpiredTelegramAssessmentHistoryFromSql(this.ctx.storage.sql, now);
     this.ctx.storage.sql.exec(
       "UPDATE action_handoffs SET status='EXPIRED', token=NULL, request_json=NULL, insight_assessment_json=NULL, updated_at=? WHERE status='PENDING' AND (expires_at <= ? OR link_expires_at <= ?)",
       now,
@@ -710,6 +756,12 @@ export class TelegramBotState extends DurableObject<Env> {
       now
     );
     this.ctx.storage.sql.exec('DELETE FROM action_handoffs WHERE retention_expires_at <= ?', now);
+    deleteExpiredTelegramAssessmentRemindersFromSql(this.ctx.storage.sql, now);
+    const dueReminders = claimDueTelegramAssessmentRemindersFromSql(this.ctx.storage.sql, now);
+    const token = (this.env as typeof this.env & { TELEGRAM_BOT_TOKEN?: string })
+      .TELEGRAM_BOT_TOKEN;
+    for (const reminder of dueReminders)
+      await deliverTelegramAssessmentReminderToTelegram(this.ctx.storage.sql, reminder, token);
     await this.scheduleExpiryAlarm();
   }
 
@@ -718,11 +770,20 @@ export class TelegramBotState extends DurableObject<Env> {
       .exec<{
         expires_at: number;
       }>(
-        'SELECT MIN(expires_at) AS expires_at FROM (SELECT expires_at FROM source_evidence UNION ALL SELECT expires_at FROM scenario_quotes UNION ALL SELECT expires_at FROM assessment_quotes UNION ALL SELECT expires_at FROM multi_outcome_selections UNION ALL SELECT expires_at FROM prediction_market_search_context UNION ALL SELECT expires_at FROM prediction_market_event_selections UNION ALL SELECT expires_at FROM event_market_selections UNION ALL SELECT link_expires_at AS expires_at FROM action_handoffs WHERE token IS NOT NULL UNION ALL SELECT retention_expires_at AS expires_at FROM action_handoffs UNION ALL SELECT retention_expires_at AS expires_at FROM scenario_assessments)'
+        "SELECT MIN(expires_at) AS expires_at FROM (SELECT expires_at FROM source_evidence UNION ALL SELECT expires_at FROM scenario_quotes UNION ALL SELECT expires_at FROM assessment_quotes UNION ALL SELECT expires_at FROM multi_outcome_selections UNION ALL SELECT expires_at FROM prediction_market_search_context UNION ALL SELECT expires_at FROM prediction_market_event_selections UNION ALL SELECT expires_at FROM event_market_selections UNION ALL SELECT link_expires_at AS expires_at FROM action_handoffs WHERE token IS NOT NULL UNION ALL SELECT retention_expires_at AS expires_at FROM action_handoffs UNION ALL SELECT retention_expires_at AS expires_at FROM scenario_assessments UNION ALL SELECT retention_expires_at AS expires_at FROM telegram_assessment_reminders UNION ALL SELECT next_attempt_at AS expires_at FROM telegram_assessment_reminders WHERE status IN ('PENDING', 'DELIVERING'))"
       )
       .toArray()[0]?.expires_at;
-    if (typeof nextExpiry === 'number') await this.ctx.storage.setAlarm(nextExpiry * 1000);
-    else await this.ctx.storage.deleteAlarm();
+    const reminderAlarmAt = nextTelegramAssessmentReminderAlarmAtFromSql(
+      this.ctx.storage.sql,
+      Math.floor(Date.now() / 1000)
+    );
+    const nextAlarmAt = [nextExpiry, reminderAlarmAt]
+      .filter((value): value is number => typeof value === 'number')
+      .reduce((earliest, value) => Math.min(earliest, value), Number.POSITIVE_INFINITY);
+    if (Number.isFinite(nextAlarmAt)) {
+      const now = Math.floor(Date.now() / 1000);
+      await this.ctx.storage.setAlarm(Math.max(now + 1, nextAlarmAt) * 1000);
+    } else await this.ctx.storage.deleteAlarm();
   }
 
   reserveLendingAssessment(now: number): boolean {

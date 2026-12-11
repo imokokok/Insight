@@ -13,6 +13,7 @@ import {
   MULTI_OUTCOME_ASSESSMENT_TYPES,
 } from '../../../telegram-bot/src/multi-outcome-assessment';
 
+import { insightTelegramShareStartUrl, type TelegramShareScenario } from './botLink';
 import {
   INSIGHT_POLYMARKET_GUARD_DOMAIN,
   INSIGHT_POLYMARKET_GUARD_TYPES,
@@ -462,19 +463,24 @@ function scenarioLabel(scenario: string, locale: 'en' | 'zh'): string {
 function receiptText(receipt: TelegramShareReceipt, locale: 'en' | 'zh'): string {
   const attestation = receipt.attestation;
   const verdict = ['ALLOW', 'CAUTION', 'BLOCK'][Number(attestation.data.verdict)] ?? 'UNKNOWN';
+  const scenario: TelegramShareScenario =
+    receipt.schema === SCENARIO_SHARE_SCHEMA
+      ? receipt.attestation.data.scenario
+      : 'prediction_market';
+  const botUrl = insightTelegramShareStartUrl(scenario);
   if (receipt.schema === SCENARIO_SHARE_SCHEMA) {
     const scenario = scenarioLabel(receipt.attestation.data.scenario, locale);
     return locale === 'zh'
-      ? `Insight ${scenario} 已签名评估：${verdict}。可验证签名和报告摘要。`
-      : `Insight ${scenario} signed assessment: ${verdict}. Verify the signature and report hash.`;
+      ? `Insight ${scenario} 已签名评估：${verdict}。可验证签名和报告摘要。\n打开 Bot 评估你的场景：${botUrl}`
+      : `Insight ${scenario} signed assessment: ${verdict}. Verify the signature and report hash.\nOpen the bot to assess your scenario: ${botUrl}`;
   }
   const config = MARKET_FAMILY_CONFIG[receipt.family];
   return locale === 'zh'
-    ? `Insight ${config.label.zh}：${verdict}。仅为市场结构与报价快照，不预测结果或判断结算。`
-    : `Insight ${config.label.en}: ${verdict}. A market-structure and quote snapshot, not an outcome or settlement decision.`;
+    ? `Insight ${config.label.zh}：${verdict}。仅为市场结构与报价快照，不预测结果或判断结算。\n打开 Bot 查看市场结构与报价：${botUrl}`
+    : `Insight ${config.label.en}: ${verdict}. A market-structure and quote snapshot, not an outcome or settlement decision.\nOpen the bot for market structure and quote checks: ${botUrl}`;
 }
 
-export function buildTelegramShareUrl(
+export function buildTelegramVerifyUrl(
   value: unknown,
   verifyBaseUrl: string,
   locale: 'en' | 'zh'
@@ -487,8 +493,23 @@ export function buildTelegramShareUrl(
     const verifyUrl = new URL('/verify', base);
     verifyUrl.searchParams.set('telegramReceipt', base64UrlEncode(JSON.stringify(receipt)));
     verifyUrl.searchParams.set('lang', locale);
+    return verifyUrl.toString().length <= 8_192 ? verifyUrl.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function buildTelegramShareUrl(
+  value: unknown,
+  verifyBaseUrl: string,
+  locale: 'en' | 'zh'
+): string | null {
+  const receipt = receiptFromValue(value);
+  const verifyUrl = buildTelegramVerifyUrl(value, verifyBaseUrl, locale);
+  if (!receipt || !verifyUrl) return null;
+  try {
     const shareUrl = new URL('https://t.me/share/url');
-    shareUrl.searchParams.set('url', verifyUrl.toString());
+    shareUrl.searchParams.set('url', verifyUrl);
     shareUrl.searchParams.set('text', receiptText(receipt, locale));
     return shareUrl.toString().length <= 4_096 ? shareUrl.toString() : null;
   } catch {

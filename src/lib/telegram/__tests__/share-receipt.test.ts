@@ -22,6 +22,7 @@ import {
   INSIGHT_POLYMARKET_MARKET_ASSESSMENT_TYPES,
 } from '../polymarket-market-verification';
 import {
+  buildTelegramVerifyUrl,
   buildTelegramShareUrl,
   decodeTelegramShareReceipt,
   encodeTelegramScenarioShareReceipt,
@@ -339,13 +340,20 @@ describe('Telegram scenario share receipt', () => {
   it('builds a Telegram share link to the local verifier without including report inputs', async () => {
     const decision = await signedDecision();
     const share = buildTelegramShareUrl(decision, 'https://www.oracleinsight.xyz/', 'zh');
+    const directVerify = buildTelegramVerifyUrl(decision, 'https://www.oracleinsight.xyz/', 'zh');
 
     expect(share).toBeTruthy();
+    expect(directVerify).toBeTruthy();
     const shareUrl = new URL(share!);
     expect(shareUrl.origin).toBe('https://t.me');
     const verifyUrl = new URL(shareUrl.searchParams.get('url')!);
+    expect(verifyUrl.toString()).toBe(directVerify);
     expect(verifyUrl.pathname).toBe('/verify');
     expect(verifyUrl.searchParams.get('lang')).toBe('zh');
+    const shareText = shareUrl.searchParams.get('text') ?? '';
+    expect(shareText).toContain('https://t.me/InsightMarketCheckBot?start=share_hyperliquid_perps');
+    expect(shareText).not.toContain('accountAddressHash');
+    expect(shareText).not.toContain('secretPositionAmount');
     const receipt = decodeTelegramShareReceipt(verifyUrl.searchParams.get('telegramReceipt')!);
     expect(JSON.stringify(receipt)).not.toContain('secretPositionAmount');
     expect(buildTelegramShareUrl(decision, 'http://localhost:3000', 'en')).toBeNull();
@@ -411,8 +419,10 @@ describe('Telegram scenario share receipt', () => {
         expired: false,
         family,
       });
-      expect(buildTelegramShareUrl({ decision }, 'https://www.oracleinsight.xyz/', 'zh')).toContain(
-        'https://t.me/share/url?'
+      const share = buildTelegramShareUrl({ decision }, 'https://www.oracleinsight.xyz/', 'zh');
+      expect(share).toContain('https://t.me/share/url?');
+      expect(new URL(share!).searchParams.get('text')).toContain(
+        'https://t.me/InsightMarketCheckBot?start=share_prediction_market'
       );
     }
   });
