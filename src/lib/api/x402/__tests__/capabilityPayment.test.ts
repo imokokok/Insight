@@ -258,17 +258,14 @@ describe('x402 capability payment bindings', () => {
       .map((tool) => tool.name)
       .filter((name) => !entitlementCoveredTools.includes(name))
       .sort();
-    // Only the exposed catalog needs a per-call realm. Deprecated aliases are
-    // canonicalized onto their product tool before pricing, so they inherit
-    // that realm without their own declaration; legacy names remain callable
-    // for 60 days and already carry their original declarations.
+    // Every advertised product tool must have a per-call payment realm. The
+    // explicit legacy profile retains its own direct declarations.
     const boundNames = [...Object.keys(X402_MCP_PAYMENT_SCOPE_BY_TOOL), ...dynamicTools]
       .filter((name) => catalogNames.includes(name))
       .sort();
 
     expect(boundNames).toEqual(catalogNames);
-    // The four canonical products are all paid per call; the entitlement-
-    // covered aliases dropped out of the advertised catalog with them.
+    // All advertised product tools are paid per call; none is entitlement-covered.
     expect(entitlementCoveredTools).toEqual([]);
   });
 

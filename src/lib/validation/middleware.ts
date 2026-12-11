@@ -61,7 +61,6 @@ function formatZodError(
     return {
       field: field || 'root',
       message: issue.message,
-      ...(/^RWA_[A-Z0-9_]+$/.test(issue.message) ? { code: issue.message, retryable: false } : {}),
     };
   });
 }

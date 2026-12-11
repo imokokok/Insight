@@ -112,7 +112,7 @@ beforeEach(() => {
 
 describe('numeric chain_id on chain-name branches', () => {
   it.each([
-    ['get_price_analytics', { assets: ['BTC'], chain_id: 999 }],
+    ['trade_guard', { op: 'price_analytics', assets: ['BTC'], chain_id: 999 }],
     ['position_lifecycle', { op: 'begin', symbol: 'BTC', chain_id: 999 }],
   ])('%s rejects chain_id with a structured error instead of dropping it', async (name, args) => {
     const result = await executeTool(name, args);
@@ -142,7 +142,7 @@ describe('numeric chain_id on chain-name branches', () => {
 });
 
 describe('chain 999 (hyperevm) data-plane behaviour', () => {
-  it('get_price_analytics reports participantCount for chain 999 without widening to all chains', async () => {
+  it('trade_guard price_analytics reports participantCount for chain 999 without widening to all chains', async () => {
     mockGetConsensusPrice.mockResolvedValue(
       makeResponse({
         participantCount: 2,
@@ -151,7 +151,11 @@ describe('chain 999 (hyperevm) data-plane behaviour', () => {
       })
     );
 
-    const result = await executeTool('get_price_analytics', { assets: ['BTC'], chain: 'hyperevm' });
+    const result = await executeTool('trade_guard', {
+      op: 'price_analytics',
+      assets: ['BTC'],
+      chain: 'hyperevm',
+    });
 
     expect(result.isError).toBeFalsy();
     const text = textOf(result);
@@ -165,7 +169,11 @@ describe('chain 999 (hyperevm) data-plane behaviour', () => {
   it.each(['swap', 'vault_deposit', 'repay'] as const)(
     'check_trade_safety action=%s is not integrated on chain 999',
     async (action) => {
-      const result = await executeTool('check_trade_safety', { chain_id: 999, action });
+      const result = await executeTool('trade_guard', {
+        op: 'check_safety',
+        chain_id: 999,
+        action,
+      });
 
       expect(result.isError).toBe(true);
       const text = textOf(result);
@@ -178,7 +186,11 @@ describe('chain 999 (hyperevm) data-plane behaviour', () => {
   it.each(['open_perp', 'close_perp'] as const)(
     'check_trade_safety action=%s stays ecosystem_absent on chain 999 (perps execute on HyperCore)',
     async (action) => {
-      const result = await executeTool('check_trade_safety', { chain_id: 999, action });
+      const result = await executeTool('trade_guard', {
+        op: 'check_safety',
+        chain_id: 999,
+        action,
+      });
 
       expect(result.isError).toBe(true);
       const text = textOf(result);
@@ -191,7 +203,11 @@ describe('chain 999 (hyperevm) data-plane behaviour', () => {
   it.each(['check_position', 'check_liquidation'] as const)(
     'check_trade_safety action=%s stays ecosystem_absent on chain 999 (no position surface)',
     async (action) => {
-      const result = await executeTool('check_trade_safety', { chain_id: 999, action });
+      const result = await executeTool('trade_guard', {
+        op: 'check_safety',
+        chain_id: 999,
+        action,
+      });
 
       expect(result.isError).toBe(true);
       const text = textOf(result);
@@ -203,7 +219,11 @@ describe('chain 999 (hyperevm) data-plane behaviour', () => {
   it.each(['lend', 'borrow'] as const)(
     'check_trade_safety action=%s reaches the HyperLend guard on chain 999 and demands protocol_id',
     async (action) => {
-      const result = await executeTool('check_trade_safety', { chain_id: 999, action });
+      const result = await executeTool('trade_guard', {
+        op: 'check_safety',
+        chain_id: 999,
+        action,
+      });
 
       expect(result.isError).toBe(true);
       const text = textOf(result);
@@ -214,31 +234,31 @@ describe('chain 999 (hyperevm) data-plane behaviour', () => {
 });
 
 describe('trade_proof begin_evidence route quotes', () => {
-  it.each([
-    ['trade_proof', { op: 'begin_evidence' }],
-    ['begin_trade_evidence', {}],
-  ])('%s refuses a non-mainnet chain as unavailable before billing', async (name, extra) => {
-    const result = await executeTool(name, {
-      ...extra,
-      asset: 'ETH',
-      destination_asset: 'USDC',
-      chain_id: 8453,
-      action: 'swap',
-      amount_usd: 1000,
-      max_slippage_bps: 50,
-      decision_input: {},
-    });
+  it.each([['trade_proof', { op: 'begin_evidence' }]])(
+    '%s refuses a non-mainnet chain as unavailable before billing',
+    async (name, extra) => {
+      const result = await executeTool(name, {
+        ...extra,
+        asset: 'ETH',
+        destination_asset: 'USDC',
+        chain_id: 8453,
+        action: 'swap',
+        amount_usd: 1000,
+        max_slippage_bps: 50,
+        decision_input: {},
+      });
 
-    expect(result.isError).toBe(true);
-    const text = textOf(result);
-    expect(text).toContain('[unavailable:unsupported_chain]');
-    expect(text).toContain('chain_id 8453');
-    expect(text).toContain('chain_id 1');
+      expect(result.isError).toBe(true);
+      const text = textOf(result);
+      expect(text).toContain('[unavailable:unsupported_chain]');
+      expect(text).toContain('chain_id 8453');
+      expect(text).toContain('chain_id 1');
 
-    const assessment = assessProductOutcome(text);
-    expect(assessment.outcome).toBe('unavailable');
-    expect(assessment.downgradedFromRejected).toBe(false);
-    // The guard runs before the handler, so no provider or quote work happened.
-    expect(mockGetConsensusPrice).not.toHaveBeenCalled();
-  });
+      const assessment = assessProductOutcome(text);
+      expect(assessment.outcome).toBe('unavailable');
+      expect(assessment.downgradedFromRejected).toBe(false);
+      // The guard runs before the handler, so no provider or quote work happened.
+      expect(mockGetConsensusPrice).not.toHaveBeenCalled();
+    }
+  );
 });

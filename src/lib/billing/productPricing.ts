@@ -14,8 +14,6 @@
  * product registry in here keeps the module graph acyclic.
  */
 
-import { canonicalizeAlias } from '@/mcp/tools/unified/aliases';
-
 import { BILLING_ZERO_REASONS } from './exemptions';
 import { isFreeVerifyCall } from './freeVerify';
 import {
@@ -84,9 +82,9 @@ const C4 = getToolCreditCost('begin_trade_evidence');
 /**
  * Per-op credit cost for the consolidated product tools. The op branch keeps
  * the class each op had before consolidation, except the trade-safety ops,
- * which are priced at C4 (40 credits). Deprecated alias spellings canonicalize
- * onto the same product op, so they charge the same price. Product purchases
- * keep their product credit price; covered in-window ops are 0.
+ * which are priced at C4 (40 credits). The explicit legacy profile retains its
+ * original tool prices; the default profile uses product operation prices.
+ * Product purchases keep their product credit price; covered in-window ops are 0.
  */
 const PRODUCT_MCP_TOOL_OP_CREDIT_COSTS: Readonly<Record<string, Readonly<Record<string, number>>>> =
   {
@@ -139,19 +137,16 @@ const PRODUCT_MCP_TOOL_OP_USD_PRICES: Readonly<Record<string, number>> = {
   'position_lifecycle:begin': POSITION_LIFECYCLE_PLAN.priceUsd,
 };
 
-/** A call canonicalized once, before any price lookup. */
+/** A product call resolved once, before any price lookup. */
 interface CanonicalCall {
-  /** Product tool name after alias resolution; the input name when not an alias. */
+  /** Product tool name or explicit legacy tool name. */
   name: string;
   /** Effective op, explicit or the product's representative default. */
   op: string | undefined;
 }
 
 function canonicalCall(toolName: string, args?: unknown): CanonicalCall {
-  const canonical = canonicalizeAlias(toolName, args);
-  const name = canonical?.name ?? toolName;
-  const op = callOp(canonical?.args ?? args) ?? DEFAULT_PRODUCT_OP[name];
-  return { name, op };
+  return { name: toolName, op: callOp(args) ?? DEFAULT_PRODUCT_OP[toolName] };
 }
 
 function lookupProductUsd(toolName: string, call: CanonicalCall): number | undefined {
@@ -164,22 +159,19 @@ function lookupProductCredits(toolName: string, call: CanonicalCall): number | u
   const opCost =
     call.op === undefined ? undefined : PRODUCT_MCP_TOOL_OP_CREDIT_COSTS[call.name]?.[call.op];
   if (opCost !== undefined) return opCost;
-  // Control/step aliases may omit an op; their product-level price covers them.
+  // Product-level prices cover operations that do not have a per-op amount.
   return PRODUCT_MCP_TOOL_CREDIT_COSTS[toolName];
 }
 
 /**
- * USD list price for a call, if the tool is product-priced. Deprecated names,
- * canonical product names and raw op arguments all resolve to the same entry.
+ * USD list price for a call, if the tool is product-priced.
  */
 export function getMcpToolUsdPrice(toolName: string, args?: unknown): number | undefined {
   return lookupProductUsd(toolName, canonicalCall(toolName, args));
 }
 
 /**
- * Resolve a product call to its op cost. Deprecated aliases canonicalize onto
- * their product tool and injected op first, so alias and canonical spellings
- * of the same op always charge the same price.
+ * Resolve a product call to its op cost.
  */
 function productOpCreditCost(toolName: string, args?: unknown): number | undefined {
   return lookupProductCredits(toolName, canonicalCall(toolName, args));
@@ -202,8 +194,8 @@ export function getMcpToolCreditCost(toolName: string, args?: unknown): number {
  * Price of one MCP call, resolved in a single pass. Callers that need both the
  * x402 USD quote and the credit figure (the payment quote and the settlement
  * ledger) must use this instead of calling {@link getMcpToolUsdPrice} and
- * {@link getMcpToolCreditCostForCall} in turn: each of those canonicalizes the
- * alias independently, so composing them prices the same call twice.
+ * {@link getMcpToolCreditCostForCall} in turn: composing separate lookups
+ * would price the same call twice.
  */
 export interface McpCallPrice {
   /** Credits charged for a per-call call; 0 when free or covered by a purchase. */

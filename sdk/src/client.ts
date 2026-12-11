@@ -2,9 +2,6 @@ import { type SignedCoverageReport } from './coverage';
 import { InsightApiError } from './errors';
 import { stripTrailingSlashes } from './url';
 
-import type { RwaInput, RwaPolicy, RwaReport } from './rwa';
-import type { RwaInstrumentAdmission } from './rwa-instrument-registry';
-import type { RobinhoodRwaContext } from './rwa-robinhood';
 import type {
   CoverageRequest,
   CoverageResult,
@@ -24,13 +21,6 @@ interface ApiEnvelope<T> {
   error?: { code?: string; message?: string; retryable?: boolean };
   meta?: { requestId?: string; insightDoesNotEnforce?: true };
 }
-
-type RwaDiagnosticResult = {
-  mode: 'diagnostic';
-  mayAuthorizeExecution: false;
-  evidenceProvenance: 'caller-supplied-unverified';
-  report: RwaReport;
-};
 
 const DEFAULT_BASE_URL = 'https://www.oracleinsight.xyz';
 
@@ -107,69 +97,6 @@ export class InsightClient {
       return invalidApiResponse('decision-input assessment was requested but not returned');
     }
     return data;
-  }
-
-  /** Unsigned evaluation of caller-supplied data; never sufficient to authorize execution. */
-  async rwaAssessment(
-    input: RwaInput,
-    policy: RwaPolicy,
-    signal?: AbortSignal
-  ): Promise<RwaDiagnosticResult> {
-    const result = await this.request<unknown>('POST', '/api/v1/rwa/assessment', {
-      body: { input, policy },
-      signal,
-    });
-    const diagnostic = record(result);
-    if (
-      diagnostic.mode !== 'diagnostic' ||
-      diagnostic.mayAuthorizeExecution !== false ||
-      diagnostic.evidenceProvenance !== 'caller-supplied-unverified'
-    ) {
-      return invalidApiResponse('RWA assessment is not an unsigned diagnostic');
-    }
-    const report = record(diagnostic.report);
-    if (report.schema !== 'insight.rwa-report.v1') {
-      return invalidApiResponse('RWA assessment report is malformed');
-    }
-    return diagnostic as RwaDiagnosticResult;
-  }
-
-  /**
-   * First-party issuer context for one Robinhood Stock Token. This is not an
-   * independent oracle observation and never counts toward oracle quorum.
-   */
-  async robinhoodRwaContext(
-    symbol: string,
-    options: { verifyOnchain?: boolean } = {},
-    signal?: AbortSignal
-  ): Promise<RobinhoodRwaContext> {
-    return this.request('GET', '/api/v1/rwa/robinhood/context', {
-      query: {
-        symbol,
-        verifyOnchain:
-          options.verifyOnchain === undefined ? undefined : String(options.verifyOnchain),
-      },
-      signal,
-    });
-  }
-
-  /**
-   * Pinned MIC/FIGI identity cross-checked against the current issuer UID,
-   * ISIN and token deployment. This is admission evidence, not a price vote.
-   */
-  async robinhoodRwaInstrument(
-    symbol: string,
-    options: { verifyOnchain?: boolean } = {},
-    signal?: AbortSignal
-  ): Promise<RwaInstrumentAdmission> {
-    return this.request('GET', '/api/v1/rwa/robinhood/instrument', {
-      query: {
-        symbol,
-        verifyOnchain:
-          options.verifyOnchain === undefined ? undefined : String(options.verifyOnchain),
-      },
-      signal,
-    });
   }
 
   /** Coverage is diagnostic metadata, never a signed safety decision. */
