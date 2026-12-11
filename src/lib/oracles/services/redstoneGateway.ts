@@ -23,6 +23,36 @@ export interface RedStoneFeedSnapshot {
   timestampMilliseconds: number;
 }
 
+export type RedStoneFeedRejectionReason =
+  | 'missing-signed-packages'
+  | 'missing-price-values'
+  | 'invalid-price'
+  | 'non-positive-price'
+  | 'invalid-timestamp'
+  | 'stale-timestamp'
+  | 'invalid-signed-package';
+
+export interface RedStoneFeedRejection {
+  dataFeedId: string;
+  reason: RedStoneFeedRejectionReason;
+}
+
+/**
+ * Classification of every feed ID returned by this SDK response. This is not
+ * proof that RedStone returned its full upstream catalogue: the request asks
+ * for `returnAllPackages`, but the response has no independent total or cursor.
+ */
+export interface RedStoneFeedCataloguePartitionResult {
+  partitionReconciles: boolean;
+  candidateCount: number;
+  candidateFeedIds: string[];
+  acceptedCount: number;
+  acceptedFeedIds: string[];
+  snapshots: RedStoneFeedSnapshot[];
+  rejectedCount: number;
+  rejectedFeeds: RedStoneFeedRejection[];
+}
+
 function getGatewayApiKey(environmentVariable: string): string {
   const apiKey = process.env[environmentVariable]?.trim();
   if (!apiKey) {
@@ -50,6 +80,68 @@ function createRequestParams(apiKey: string, enforceFreshness: boolean) {
     singleGatewayTimeoutMs: REDSTONE_GATEWAY_TIMEOUT_MS,
     authenticatedGateways: [{ url: REDSTONE_AUTHENTICATED_GATEWAY_URL, apiKey }],
   };
+}
+
+function inspectSnapshot(
+  dataFeedId: string,
+  response: DataPackagesResponse
+):
+  | { snapshot: RedStoneFeedSnapshot; rejection: null }
+  | { snapshot: null; rejection: RedStoneFeedRejection } {
+  try {
+    const packagesOnlyResponse = Object.fromEntries(
+      Object.entries(response).filter((entry): entry is [string, SignedDataPackage[]] =>
+        Array.isArray(entry[1])
+      )
+    ) as DataPackagesResponse;
+    const signedPackages = extractSignedDataPackagesForFeedId(packagesOnlyResponse, dataFeedId);
+    if (!signedPackages?.length) {
+      return {
+        snapshot: null,
+        rejection: { dataFeedId, reason: 'missing-signed-packages' },
+      };
+    }
+
+    const dataPoints = signedPackages.flatMap((signedPackage: SignedDataPackage) =>
+      signedPackage.dataPackage.dataPoints
+        .filter((dataPoint) => dataPoint.dataFeedId === dataFeedId)
+        .map((dataPoint) => dataPoint.toObj().value)
+    );
+
+    if (!dataPoints.length) {
+      return { snapshot: null, rejection: { dataFeedId, reason: 'missing-price-values' } };
+    }
+    if (dataPoints.some((value) => typeof value !== 'number' || !Number.isFinite(value))) {
+      return { snapshot: null, rejection: { dataFeedId, reason: 'invalid-price' } };
+    }
+    const values = dataPoints as number[];
+    if (values.some((value) => value <= 0)) {
+      return { snapshot: null, rejection: { dataFeedId, reason: 'non-positive-price' } };
+    }
+
+    const timestampMilliseconds = getDataPackagesTimestamp(response, dataFeedId);
+    if (!Number.isSafeInteger(timestampMilliseconds) || timestampMilliseconds <= 0) {
+      return { snapshot: null, rejection: { dataFeedId, reason: 'invalid-timestamp' } };
+    }
+
+    if (
+      Date.now() - timestampMilliseconds > REDSTONE_MAX_PACKAGE_AGE_MS ||
+      timestampMilliseconds - Date.now() > 30_000
+    ) {
+      return { snapshot: null, rejection: { dataFeedId, reason: 'stale-timestamp' } };
+    }
+
+    return {
+      snapshot: {
+        dataFeedId,
+        value: aggregateValues(values, 'median'),
+        timestampMilliseconds,
+      },
+      rejection: null,
+    };
+  } catch {
+    return { snapshot: null, rejection: { dataFeedId, reason: 'invalid-signed-package' } };
+  }
 }
 
 function extractSnapshot(
@@ -158,6 +250,11 @@ async function requestCatalogueWithRetry(apiKey: string): Promise<DataPackagesRe
   );
 }
 
+async function requestRedStoneCatalogueResponse(): Promise<DataPackagesResponse> {
+  const apiKey = getGatewayApiKey('REDSTONE_GATEWAY_ADMIN_API_KEY');
+  return requestCatalogueWithRetry(apiKey);
+}
+
 /** Fetch one feed from the authenticated production gateway and require 3 verified signers. */
 export async function fetchRedStoneFeedSnapshot(
   dataFeedId: string
@@ -170,10 +267,45 @@ export async function fetchRedStoneFeedSnapshot(
   return extractSnapshot(dataFeedId, response);
 }
 
-/** Fetch the full catalogue; RedStone requires an admin API key for this operation. */
+/**
+ * Fetch and classify the feed IDs returned by one RedStone response. The SDK's
+ * `returnAllPackages` option controls request behavior; it does not establish
+ * upstream catalogue completeness because no source total or cursor is given.
+ */
+export async function fetchRedStoneFeedCatalogueWithPartition(): Promise<RedStoneFeedCataloguePartitionResult> {
+  const response = await requestRedStoneCatalogueResponse();
+  const candidateFeedIds = getResponseFeedIds(response);
+  const inspections = candidateFeedIds.map((dataFeedId) => inspectSnapshot(dataFeedId, response));
+  const snapshots = inspections.flatMap(({ snapshot }) => (snapshot ? [snapshot] : []));
+  const rejectedFeeds = inspections.flatMap(({ rejection }) => (rejection ? [rejection] : []));
+  const acceptedFeedIds = snapshots.map(({ dataFeedId }) => dataFeedId);
+  const classifiedFeedIds = [
+    ...acceptedFeedIds,
+    ...rejectedFeeds.map(({ dataFeedId }) => dataFeedId),
+  ];
+  const uniqueClassifiedFeedIds = new Set(classifiedFeedIds);
+  const candidateIds = new Set(candidateFeedIds);
+  const partitionReconciles =
+    candidateFeedIds.length === classifiedFeedIds.length &&
+    candidateIds.size === candidateFeedIds.length &&
+    uniqueClassifiedFeedIds.size === candidateFeedIds.length &&
+    candidateFeedIds.every((dataFeedId) => uniqueClassifiedFeedIds.has(dataFeedId));
+
+  return {
+    partitionReconciles,
+    candidateCount: candidateFeedIds.length,
+    candidateFeedIds,
+    acceptedCount: snapshots.length,
+    acceptedFeedIds,
+    snapshots,
+    rejectedCount: rejectedFeeds.length,
+    rejectedFeeds,
+  };
+}
+
+/** Legacy array API. It preserves the historical filtered snapshot result. */
 export async function fetchRedStoneFeedCatalogue(): Promise<RedStoneFeedSnapshot[]> {
-  const apiKey = getGatewayApiKey('REDSTONE_GATEWAY_ADMIN_API_KEY');
-  const response = await requestCatalogueWithRetry(apiKey);
+  const response = await requestRedStoneCatalogueResponse();
   return getResponseFeedIds(response)
     .map((dataFeedId) => extractSnapshot(dataFeedId, response))
     .filter((snapshot): snapshot is RedStoneFeedSnapshot => snapshot !== null);

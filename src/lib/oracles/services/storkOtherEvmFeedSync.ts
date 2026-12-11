@@ -13,6 +13,11 @@ import { storkOtherEvmOnChainService } from './storkOtherEvmOnChainService';
 
 const logger = createLogger('StorkOtherEvmFeedSync');
 
+export interface StorkOtherEvmFeedSyncOptions {
+  writeFeeds?: (feeds: OracleFeedInsert[]) => Promise<number>;
+  reconcileRetired?: boolean;
+}
+
 export interface StorkOtherEvmSyncResult {
   provider: 'stork';
   discovered: number;
@@ -88,7 +93,9 @@ async function retireRemovedFeeds(chain: Blockchain, catalogSymbols: readonly st
 }
 
 /** Seeds Stork's reviewed EVM feeds only after a fresh contract read. */
-export async function seedStorkOtherEvmPushedFeeds(): Promise<StorkOtherEvmSyncResult> {
+export async function seedStorkOtherEvmPushedFeeds(
+  options: StorkOtherEvmFeedSyncOptions = {}
+): Promise<StorkOtherEvmSyncResult> {
   const result: StorkOtherEvmSyncResult = {
     provider: 'stork',
     discovered: STORK_OTHER_EVM_PUSHED_FEEDS.length,
@@ -130,15 +137,17 @@ export async function seedStorkOtherEvmPushedFeeds(): Promise<StorkOtherEvmSyncR
       },
     };
   });
-  result.upserted = await upsertFeeds(rows);
+  result.upserted = await (options.writeFeeds ?? upsertFeeds)(rows);
 
-  for (const chain of [Blockchain.BNB_CHAIN, Blockchain.BASE, Blockchain.HYPEREVM] as const) {
-    const feedsOnChain = STORK_OTHER_EVM_PUSHED_FEEDS.filter((feed) => feed.chain === chain);
-    if (!readings.some((reading) => reading.feed.chain === chain)) continue;
-    result.deactivated += await retireRemovedFeeds(
-      chain,
-      feedsOnChain.map((feed) => feed.alias)
-    );
+  if (options.reconcileRetired !== false) {
+    for (const chain of [Blockchain.BNB_CHAIN, Blockchain.BASE, Blockchain.HYPEREVM] as const) {
+      const feedsOnChain = STORK_OTHER_EVM_PUSHED_FEEDS.filter((feed) => feed.chain === chain);
+      if (!readings.some((reading) => reading.feed.chain === chain)) continue;
+      result.deactivated += await retireRemovedFeeds(
+        chain,
+        feedsOnChain.map((feed) => feed.alias)
+      );
+    }
   }
   return result;
 }
