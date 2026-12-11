@@ -1,0 +1,64 @@
+name: P1 Staging W2 Readback
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Verify four W1 Staging keys or reconcile the completed W2 window
+        required: true
+        type: choice
+        options:
+          - preflight
+          - reconcile
+      start_at:
+        description: UTC half-hour start boundary (required; two-hour W1 interval for preflight)
+        required: false
+        type: string
+      end_at:
+        description: UTC half-hour end boundary (required; two-hour W1 interval for preflight)
+        required: false
+        type: string
+
+run-name: P1 Staging W2 readback / ${{ inputs.mode }}
+
+concurrency:
+  group: p1-staging-w2-readback
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  readback:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref_name == 'main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment:
+      name: Staging
+    permissions:
+      contents: read
+    env:
+      TURSO_PRICE_DATABASE_URL: ${{ vars.TURSO_PRICE_DATABASE_URL }}
+      STAGING_TURSO_READONLY_PRICE_AUTH_TOKEN: ${{ secrets.STAGING_TURSO_PRICE_READONLY_AUTH_TOKEN }}
+      STAGING_TURSO_READONLY_TOKEN_EVIDENCE: ${{ vars.STAGING_TURSO_READONLY_TOKEN_EVIDENCE }}
+      P1_W2_READBACK_MODE: ${{ inputs.mode }}
+      P1_STAGING_W2_START_AT: ${{ inputs.start_at }}
+      P1_STAGING_W2_END_AT: ${{ inputs.end_at }}
+      P1_W2_ACTIVE_START_AT: ${{ vars.P1_STAGING_W2_START_AT }}
+      P1_W2_ACTIVE_END_AT: ${{ vars.P1_STAGING_W2_END_AT }}
+      GITHUB_EVENT_NAME: ${{ github.event_name }}
+      GITHUB_REF_NAME: ${{ github.ref_name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22.23.2
+
+      - name: Install direct runner dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Query bounded Staging Turso rows
+        run: node --import tsx scripts/maintenance/p1-staging-readback.mts

@@ -34,6 +34,46 @@ describe('Telegram read-only scenario contract', () => {
     ).toBe(true);
   });
 
+  it('accepts only the bounded reviewed HIP-3 XYZ markets and USDC collateral', () => {
+    const base = {
+      scenario: 'hyperliquid_perps',
+      input: {
+        protocolId: 'hyperliquid-hip3-perps-mainnet',
+        dex: 'xyz',
+        action: 'open_long',
+        assetSymbol: 'AAPL',
+        marginAssetSymbol: 'USDC',
+        sizeUsd: 25_000,
+        marginValueUsd: 10_000,
+      },
+    };
+    expect(TelegramScenarioInputSchema.safeParse(base).success).toBe(true);
+    expect(
+      TelegramScenarioInputSchema.safeParse({
+        ...base,
+        input: { ...base.input, assetSymbol: 'MSFT' },
+      }).success
+    ).toBe(false);
+    expect(
+      TelegramScenarioInputSchema.safeParse({
+        ...base,
+        input: { ...base.input, dex: 'para' },
+      }).success
+    ).toBe(false);
+    expect(
+      TelegramScenarioInputSchema.safeParse({
+        ...base,
+        input: { ...base.input, sizeUsd: 250_001 },
+      }).success
+    ).toBe(false);
+    expect(
+      TelegramScenarioInputSchema.safeParse({
+        ...base,
+        input: { ...base.input, marginValueUsd: 250_001 },
+      }).success
+    ).toBe(false);
+  });
+
   it('accepts only read-only reviewed DEX inputs', () => {
     const valid = {
       scenario: 'dex_swap',
@@ -41,11 +81,16 @@ describe('Telegram read-only scenario contract', () => {
         profileId: 'base-aerodrome-slipstream-weth-usdc-cl100',
         direction: 'token0-to-token1',
         amountIn: '0.01',
-        maxSlippageBps: 50,
         deadlineUnixSeconds: Math.floor(Date.now() / 1_000) + 600,
       },
     };
     expect(TelegramScenarioInputSchema.safeParse(valid).success).toBe(true);
+    expect(
+      TelegramScenarioInputSchema.safeParse({
+        ...valid,
+        input: { ...valid.input, maxSlippageBps: 50 },
+      }).success
+    ).toBe(false);
     expect(
       TelegramScenarioInputSchema.safeParse({
         ...valid,

@@ -16,7 +16,10 @@ function fetcher(): typeof fetch {
     if (request.type === 'metaAndAssetCtxs')
       return new Response(
         JSON.stringify([
-          { universe: [{ name: 'ABC', szDecimals: 2, maxLeverage: 5 }] },
+          {
+            collateralToken: 0,
+            universe: [{ name: 'ABC', szDecimals: 2, maxLeverage: 5, marginTableId: 20 }],
+          },
           [
             {
               markPx: '101',
@@ -67,6 +70,9 @@ describe('Hyperliquid HIP-3 market evidence', () => {
       marketIndex: 0,
       sizeDecimals: 2,
       maxLeverage: 5,
+      marginTableId: 20,
+      collateralToken: 0,
+      marginTierDetailsAvailable: false,
     });
     expect(result.book).toMatchObject({
       bestBid: 100,
@@ -91,7 +97,7 @@ describe('Hyperliquid HIP-3 market evidence', () => {
       if (request.type === 'metaAndAssetCtxs')
         return new Response(
           JSON.stringify([
-            { universe: [{ name: 'ABC', szDecimals: 2, maxLeverage: 5 }] },
+            { collateralToken: 0, universe: [{ name: 'ABC', szDecimals: 2, maxLeverage: 5 }] },
             [
               {
                 markPx: '101',
@@ -131,7 +137,7 @@ describe('Hyperliquid HIP-3 market evidence', () => {
       if (request.type === 'metaAndAssetCtxs')
         return new Response(
           JSON.stringify([
-            { universe: [{ name: 'ABC', szDecimals: 2, maxLeverage: 5 }] },
+            { collateralToken: 0, universe: [{ name: 'ABC', szDecimals: 2, maxLeverage: 5 }] },
             [
               {
                 markPx: '101',

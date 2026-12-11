@@ -28,11 +28,19 @@ test('maintenance plan cannot report ready without live source and restore evide
   assert.equal(report.status, 'blocked');
   assert.match(report.blockers.join('\n'), /report-only/i);
   assert.match(report.blockers.join('\n'), /SUPABASE_NEW_DATABASE_URL/);
-  assert.match(report.blockers.join('\n'), /R2_SECRET_ACCESS_KEY/);
+  assert.match(report.blockers.join('\n'), /NEON_API_AUDIT_DATABASE_URL/);
   assert.match(report.sourceCounts, /unknown/);
   assert.match(report.targetCounts, /unknown/);
   assert.match(report.hashes, /not measured/);
-  assert.equal(report.backupScopes.length, 3);
+  assert.equal(report.backupScopes.length, 4);
+  assert.equal(report.storageTargets.length, 5);
+  assert.match(
+    report.storageTargets.find((target) => target.kind === 'minimal-per-request-audit-events')
+      ?.retentionBasis ?? '',
+    /proposed only/i
+  );
+  assert.match(report.blockers.join('\n'), /legacy raw api_key_usage schema has no confirmed TTL/i);
+  assert.equal(report.apiAuditCapacity.status, 'unknown');
   assert.equal(report.retentionReference.length, 17);
   assert.ok(report.retentionReference.every((entry) => entry.liveMapping === 'unverified'));
   assert.ok(
@@ -47,6 +55,8 @@ test('maintenance plan cannot report ready without live source and restore evide
   );
   const markdown = renderMaintenancePlan(report, 'markdown');
   assert.match(markdown, /Planned backup objects/);
+  assert.match(markdown, /Neon API audit capacity/);
+  assert.match(markdown, /Evidence sources/);
   assert.match(markdown, /Retention reference \(not a live table inventory\)/);
   assert.match(markdown, />=10000 \(truncated\)/);
 });
@@ -56,12 +66,11 @@ test('maintenance plan stays blocked even when every credential name is present'
     [
       'SUPABASE_NEW_DATABASE_URL',
       'NEON_DATABASE_URL',
+      'NEON_API_AUDIT_DATABASE_URL',
+      'NEON_TURSO_ARCHIVE_DATABASE_URL',
       'TURSO_OPS_DATABASE_URL',
       'TURSO_OPS_AUTH_TOKEN',
-      'R2_ACCOUNT_ID',
-      'R2_BUCKET',
-      'R2_ACCESS_KEY_ID',
-      'R2_SECRET_ACCESS_KEY',
+      'TURSO_BACKUP_WRITE_AUTH_TOKEN',
       'BACKUP_ENCRYPTION_KEY_B64',
     ].map((name) => [name, 'present-but-not-verified'])
   ) as NodeJS.ProcessEnv;
@@ -75,12 +84,11 @@ test('maintenance plan reads boolean presence flags without receiving credential
   const names = [
     'SUPABASE_NEW_DATABASE_URL',
     'NEON_DATABASE_URL',
+    'NEON_API_AUDIT_DATABASE_URL',
+    'NEON_TURSO_ARCHIVE_DATABASE_URL',
     'TURSO_OPS_DATABASE_URL',
     'TURSO_OPS_AUTH_TOKEN',
-    'R2_ACCOUNT_ID',
-    'R2_BUCKET',
-    'R2_ACCESS_KEY_ID',
-    'R2_SECRET_ACCESS_KEY',
+    'TURSO_BACKUP_WRITE_AUTH_TOKEN',
     'BACKUP_ENCRYPTION_KEY_B64',
   ];
   const env = Object.fromEntries(
@@ -102,10 +110,9 @@ test('maintenance plan reports only names of configurations that are absent', ()
     MAINTENANCE_HAS_NEON_DATABASE_URL: 'false',
     MAINTENANCE_HAS_TURSO_OPS_DATABASE_URL: 'true',
     MAINTENANCE_HAS_TURSO_OPS_AUTH_TOKEN: 'true',
-    MAINTENANCE_HAS_R2_ACCOUNT_ID: 'true',
-    MAINTENANCE_HAS_R2_BUCKET: 'true',
-    MAINTENANCE_HAS_R2_ACCESS_KEY_ID: 'true',
-    MAINTENANCE_HAS_R2_SECRET_ACCESS_KEY: 'true',
+    MAINTENANCE_HAS_NEON_API_AUDIT_DATABASE_URL: 'true',
+    MAINTENANCE_HAS_NEON_TURSO_ARCHIVE_DATABASE_URL: 'true',
+    MAINTENANCE_HAS_TURSO_BACKUP_WRITE_AUTH_TOKEN: 'true',
     MAINTENANCE_HAS_BACKUP_ENCRYPTION_KEY_B64: 'true',
   });
   const missing = report.blockers.find((blocker) =>
@@ -114,7 +121,7 @@ test('maintenance plan reports only names of configurations that are absent', ()
   assert.equal(missing, 'Missing required secrets or configuration: NEON_DATABASE_URL.');
 });
 
-test('maintenance workflow maps configured Neon and Cloudflare values to boolean readiness flags', () => {
+test('maintenance workflow passes only credential-presence flags and sourced no-cost capacity snapshots', () => {
   const workflow = readFileSync(
     new URL('../../.github/workflows/maintenance.yml', import.meta.url),
     'utf8'
@@ -124,8 +131,17 @@ test('maintenance workflow maps configured Neon and Cloudflare values to boolean
     workflow,
     /MAINTENANCE_HAS_NEON_DATABASE_URL:[^\n]*secrets\.NEON_SETTLEMENT_DATABASE_URL != ''/
   );
-  assert.match(workflow, /MAINTENANCE_HAS_R2_ACCOUNT_ID:[^\n]*vars\.CLOUDFLARE_ACCOUNT_ID != ''/);
-  assert.match(workflow, /MAINTENANCE_HAS_R2_BUCKET:[^\n]*vars\.R2_BUCKET != ''/);
+  assert.match(
+    workflow,
+    /MAINTENANCE_HAS_NEON_API_AUDIT_DATABASE_URL:[^\n]*secrets\.NEON_API_AUDIT_DATABASE_URL != ''/
+  );
+  assert.match(workflow, /P4_AUDIT_EVIDENCE_SOURCE:[^\n]*vars\.P4_AUDIT_EVIDENCE_SOURCE/);
+  assert.match(
+    workflow,
+    /P4_NEON_CU_MILLI_HOURS_BASELINE_REMAINING:[^\n]*vars\.P4_NEON_CU_MILLI_HOURS_BASELINE_REMAINING/
+  );
+  assert.match(workflow, /P4_TURSO_OVERAGES_ENABLED:[^\n]*vars\.P4_TURSO_OVERAGES_ENABLED/);
+  assert.doesNotMatch(workflow, /R2_/);
 });
 
 test('P4 report workflows serialize runs, use read-only defaults, and bound every job', () => {

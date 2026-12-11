@@ -6,7 +6,11 @@ import {
   publishTursoFeedRegistry,
   readTursoFeedRegistry,
 } from '../controlPlaneRepository';
-import { DEFAULT_TURSO_PRICE_POLICIES, ensureTursoPriceSchema } from '../schema';
+import {
+  DEFAULT_TURSO_PRICE_POLICIES,
+  ensureTursoPriceSchema,
+  TURSO_PRICE_SCHEMA_VERSION,
+} from '../schema';
 import {
   acknowledgeTursoPriceSlot,
   captureTursoPriceSlot,
@@ -162,7 +166,7 @@ describe('Turso price-slot repository', () => {
         price_change_bps: 25,
         deviation_change_bps: 10,
       });
-      expect(Number(version.rows[0]?.version)).toBe(10);
+      expect(Number(version.rows[0]?.version)).toBe(TURSO_PRICE_SCHEMA_VERSION);
 
       const fresh = await client.execute(
         `SELECT resolution,count(*) AS count FROM persistence_policies GROUP BY resolution`

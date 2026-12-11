@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-
 import {
   MAX_RELATIONS_PER_SCHEMA,
+  P4_STORAGE_TARGETS,
   parsePostgresBackupManifestJson,
   validatePostgresBackupManifest,
 } from '../maintenance/backup-manifest.mjs';
@@ -173,4 +173,20 @@ test('backup manifest rejects missing, duplicated, and unsafe primary-key identi
   };
   unsafeSchema.sources[0]!.schemas[0]!.name = 'pg_catalog';
   assert.throws(() => validatePostgresBackupManifest(unsafeSchema), /approved backup schemas/i);
+});
+
+test('P4 no-R2 map keeps backup targets cross-database and raw audit retention explicitly proposed', () => {
+  for (const target of P4_STORAGE_TARGETS) {
+    assert.notEqual(target.source, target.target, `${target.source} must not back up into itself`);
+    assert.equal(target.requiresApproval, true);
+  }
+  const audit = P4_STORAGE_TARGETS.find(
+    (target) => target.kind === 'minimal-per-request-audit-events'
+  );
+  assert.ok(audit);
+  assert.equal(audit?.retentionDays, 90);
+  assert.match(audit?.retentionBasis ?? '', /legacy raw schema has no confirmed TTL/i);
+  assert.ok(audit?.fields.includes('event_id'));
+  assert.ok(audit?.excludedFields.includes('ip_address'));
+  assert.ok(audit?.excludedFields.includes('user_agent'));
 });

@@ -19,7 +19,16 @@ export type PolymarketEventChoice = {
   slug: string;
   title: string;
   markets: PolymarketEventMarketChoice[];
+  negativeRisk: boolean;
   singleMarketChoice?: PolymarketMarketChoice;
+};
+
+export type KalshiEventMarketChoice = { ticker: string; title: string };
+export type KalshiEventChoice = {
+  eventTicker: string;
+  title: string;
+  mutuallyExclusive: boolean | null;
+  markets: KalshiEventMarketChoice[];
 };
 
 export type MarketReference = { price: number; tickSize: number };
@@ -135,6 +144,64 @@ export async function fetchKalshiMarketReference(
     noAsk,
     chosenSidePrice,
     tickSize: 0.01,
+  };
+}
+
+/** Fetch one bounded Kalshi event page for event-first contract selection in Telegram. */
+export async function fetchKalshiEventChoice(
+  reference: string,
+  fetcher: typeof fetch = fetch
+): Promise<KalshiEventChoice> {
+  const eventTicker = reference.trim().toUpperCase();
+  if (!/^[A-Z0-9][A-Z0-9._:-]{0,255}$/.test(eventTicker)) throw new Error('KALSHI_EVENT_INVALID');
+  const url = new URL(
+    `https://external-api.kalshi.com/trade-api/v2/events/${encodeURIComponent(eventTicker)}?with_nested_markets=true`
+  );
+  const body = await getJson(url, 'KALSHI', 1_048_576, fetcher);
+  if (!record(body) || !record(body.event)) throw new Error('KALSHI_EVENT_INVALID');
+  const event = body.event;
+  const responseTicker = typeof event.event_ticker === 'string' ? event.event_ticker : '';
+  const title = typeof event.title === 'string' ? event.title.trim() : '';
+  const rawMarkets = Array.isArray(event.markets)
+    ? event.markets
+    : Array.isArray(body.markets)
+      ? body.markets
+      : null;
+  if (
+    responseTicker.toUpperCase() !== eventTicker ||
+    !title ||
+    title.length > 2_000 ||
+    !rawMarkets ||
+    rawMarkets.length > 1_000
+  )
+    throw new Error('KALSHI_EVENT_INVALID');
+  const markets = rawMarkets
+    .flatMap((value): KalshiEventMarketChoice[] => {
+      if (
+        !record(value) ||
+        typeof value.market_type !== 'string' ||
+        value.market_type.toLowerCase() !== 'binary' ||
+        typeof value.status !== 'string' ||
+        value.status.toLowerCase() !== 'active'
+      )
+        return [];
+      const ticker = typeof value.ticker === 'string' ? value.ticker.toUpperCase() : '';
+      const marketTitle =
+        (typeof value.title === 'string' ? value.title.trim() : '') ||
+        (typeof value.yes_sub_title === 'string' ? value.yes_sub_title.trim() : '') ||
+        ticker;
+      return /^[A-Z0-9][A-Z0-9._:-]{0,255}$/.test(ticker) && marketTitle.length <= 2_000
+        ? [{ ticker, title: marketTitle }]
+        : [];
+    })
+    .slice(0, 500);
+  if (!markets.length) throw new Error('KALSHI_EVENT_NO_OPEN_MARKETS');
+  return {
+    eventTicker,
+    title,
+    mutuallyExclusive:
+      typeof event.mutually_exclusive === 'boolean' ? event.mutually_exclusive : null,
+    markets,
   };
 }
 
@@ -353,6 +420,7 @@ export async function fetchPolymarketEventChoice(
     slug: eventSlug,
     title,
     markets,
+    negativeRisk: rawEvent.negRisk === true || rawEvent.neg_risk === true,
     ...(markets.length === 1 && singleMarketChoice ? { singleMarketChoice } : {}),
   };
 }

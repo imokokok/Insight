@@ -6,19 +6,99 @@ import {
   latencyReserveMs,
   MAX_FIVE_MINUTE_MARKET_RESERVE_MS,
 } from './assessment-window.js';
+import {
+  deleteExpiredTelegramAssessmentHistoryFromSql,
+  deleteExpiredTelegramAssessmentRemindersFromSql,
+  claimDueTelegramAssessmentRemindersFromSql,
+  initializeTelegramAssessmentHistoryTables,
+  cancelTelegramAssessmentReminderInSql,
+  createTelegramAssessmentReminderInSql,
+  deliverTelegramAssessmentReminderToTelegram,
+  getTelegramAssessmentHistoryFromSql,
+  listTelegramAssessmentHistoryFromSql,
+  listTelegramAssessmentRemindersFromSql,
+  nextTelegramAssessmentReminderAlarmAtFromSql,
+  recordTelegramAssessmentHistoryInSql,
+  recordTelegramStartAttributionInSql,
+  type GetTelegramAssessmentHistoryInput,
+  type ListTelegramAssessmentHistoryInput,
+  type ListTelegramAssessmentRemindersInput,
+  type CreateTelegramAssessmentReminderInput,
+  type CancelTelegramAssessmentReminderInput,
+  type TelegramAssessmentReminderItem,
+  type RecordTelegramAssessmentHistoryInput,
+  type RecordTelegramStartAttributionInput,
+} from './telegram-assessment-history.ts';
 import { decideUpdateReservation } from './update-reservation.js';
 
 type CheckCommand = 'check' | 'other';
 type Reservation = 'reserved' | 'duplicate' | 'in_progress' | 'rate_limited';
 type ScenarioRequestValue = string | number | boolean | null;
 type ScenarioRequest = { scenario: string; input: Record<string, ScenarioRequestValue> };
+type MultiOutcomeVenue = 'polymarket' | 'kalshi' | 'hyperliquid_hip4';
+type MultiOutcomeNetwork = 'mainnet' | 'testnet';
+type PredictionMarketVenue = MultiOutcomeVenue;
+type PredictionMarketRelationship =
+  | 'single_market'
+  | 'mutually_exclusive'
+  | 'related_markets'
+  | 'unknown';
+type PredictionMarketEventSelectionInput = {
+  token: string;
+  venue: PredictionMarketVenue;
+  network: MultiOutcomeNetwork;
+  eventId: string;
+  title: string;
+  relationship: PredictionMarketRelationship;
+  candidateCount: number | null;
+  expiresAt: number;
+};
+type MultiOutcomeSelectionInput = {
+  token: string;
+  venue: MultiOutcomeVenue;
+  network: MultiOutcomeNetwork;
+  groupId: string;
+  title: string;
+  candidateCount: number | null;
+  expiresAt: number;
+};
 const EVIDENCE_RETENTION_SECONDS = 30 * 86_400;
 const MAX_SOURCE_EVIDENCE_RECORDS = 100;
 const EVENT_MARKET_PAGE_SIZE = 8;
 type EventMarketOption = { id: string; slug: string; question: string; label: string };
+type EventMarketVenue = 'polymarket' | 'kalshi';
 export const SPONSORED_TRIAL_MONTHLY_CREDIT_CAP = 200;
 export const MAX_SCENARIO_REQUESTS_PER_HOUR = 60;
 export const MAX_SCENARIO_REQUESTS_PER_DAY = 500;
+
+function validEventSelectionId(venue: EventMarketVenue, value: string): boolean {
+  return venue === 'polymarket'
+    ? /^[a-z0-9][a-z0-9_-]{1,199}$/i.test(value)
+    : /^[A-Za-z0-9._:-]{1,256}$/.test(value);
+}
+
+function validEventMarketOption(
+  value: unknown,
+  venue: EventMarketVenue
+): value is EventMarketOption {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const item = value as Record<string, unknown>;
+  if (
+    typeof item.id !== 'string' ||
+    typeof item.slug !== 'string' ||
+    typeof item.question !== 'string' ||
+    !item.question.trim() ||
+    item.question.length > 2_000 ||
+    typeof item.label !== 'string' ||
+    !item.label.trim() ||
+    item.label.length > 240
+  )
+    return false;
+  return venue === 'polymarket'
+    ? /^[0-9]{1,100}$/.test(item.id as string) &&
+        /^[a-z0-9][a-z0-9_-]{1,199}$/i.test(item.slug as string)
+    : /^[A-Z0-9][A-Z0-9._:-]{0,255}$/.test(item.id as string) && item.slug === item.id;
+}
 
 /** Per-chat durable update deduplication and rolling usage limits. */
 export class TelegramBotState extends DurableObject<Env> {
@@ -87,6 +167,12 @@ export class TelegramBotState extends DurableObject<Env> {
       ctx.storage.sql.exec(
         'CREATE INDEX IF NOT EXISTS assessment_quotes_expiry ON assessment_quotes(expires_at)'
       );
+      ctx.storage.sql.exec(
+        "CREATE TABLE IF NOT EXISTS multi_outcome_selections (token TEXT PRIMARY KEY, telegram_user_id TEXT NOT NULL, venue TEXT NOT NULL CHECK (venue IN ('polymarket', 'kalshi', 'hyperliquid_hip4')), network TEXT NOT NULL CHECK (network IN ('mainnet', 'testnet')), group_id TEXT NOT NULL, title TEXT NOT NULL, candidate_count INTEGER, stage TEXT NOT NULL CHECK (stage IN ('selection', 'quoted', 'consumed', 'page')), quoted_cost INTEGER, expires_at INTEGER NOT NULL)"
+      );
+      ctx.storage.sql.exec(
+        'CREATE INDEX IF NOT EXISTS multi_outcome_selections_expiry ON multi_outcome_selections(expires_at)'
+      );
       ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS market_selections (
         token TEXT PRIMARY KEY, telegram_user_id TEXT NOT NULL, market_id TEXT NOT NULL,
         market_slug TEXT NOT NULL, question TEXT NOT NULL, outcomes_json TEXT NOT NULL,
@@ -105,10 +191,43 @@ export class TelegramBotState extends DurableObject<Env> {
       ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS event_market_selections (
         token TEXT PRIMARY KEY, telegram_user_id TEXT NOT NULL, event_slug TEXT NOT NULL,
         event_title TEXT NOT NULL, markets_json TEXT NOT NULL, expires_at INTEGER NOT NULL,
+        venue TEXT NOT NULL DEFAULT 'polymarket' CHECK (venue IN ('polymarket', 'kalshi')),
         consumed INTEGER NOT NULL DEFAULT 0
       )`);
       ctx.storage.sql.exec(
         'CREATE INDEX IF NOT EXISTS event_market_selections_expiry ON event_market_selections(expires_at)'
+      );
+      const eventMarketColumns = ctx.storage.sql
+        .exec<{ name: string }>('PRAGMA table_info(event_market_selections)')
+        .toArray();
+      if (!eventMarketColumns.some((column) => column.name === 'venue')) {
+        ctx.storage.sql.exec(
+          "ALTER TABLE event_market_selections ADD COLUMN venue TEXT NOT NULL DEFAULT 'polymarket' CHECK (venue IN ('polymarket', 'kalshi'))"
+        );
+      }
+      ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS prediction_market_event_selections (
+        token TEXT PRIMARY KEY,
+        telegram_user_id TEXT NOT NULL,
+        venue TEXT NOT NULL CHECK (venue IN ('polymarket', 'kalshi', 'hyperliquid_hip4')),
+        network TEXT NOT NULL CHECK (network IN ('mainnet', 'testnet')),
+        event_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        relationship TEXT NOT NULL CHECK (relationship IN ('single_market', 'mutually_exclusive', 'related_markets', 'unknown')),
+        candidate_count INTEGER,
+        expires_at INTEGER NOT NULL,
+        consumed INTEGER NOT NULL DEFAULT 0
+      )`);
+      ctx.storage.sql.exec(
+        'CREATE INDEX IF NOT EXISTS prediction_market_event_selections_expiry ON prediction_market_event_selections(expires_at)'
+      );
+      ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS prediction_market_search_context (
+        telegram_user_id TEXT PRIMARY KEY,
+        venue TEXT NOT NULL CHECK (venue IN ('polymarket', 'kalshi', 'hyperliquid_hip4')),
+        network TEXT NOT NULL CHECK (network IN ('mainnet', 'testnet')),
+        expires_at INTEGER NOT NULL
+      )`);
+      ctx.storage.sql.exec(
+        'CREATE INDEX IF NOT EXISTS prediction_market_search_context_expiry ON prediction_market_search_context(expires_at)'
       );
       ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS scenario_quotes (
         token TEXT PRIMARY KEY, telegram_user_id TEXT NOT NULL, scenario TEXT NOT NULL,
@@ -172,22 +291,7 @@ export class TelegramBotState extends DurableObject<Env> {
         link_expires_at INTEGER NOT NULL,
         retention_expires_at INTEGER NOT NULL
       )`);
-      ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS scenario_assessments (
-        record_id INTEGER PRIMARY KEY,
-        telegram_user_id TEXT NOT NULL,
-        scenario TEXT NOT NULL,
-        request_json TEXT NOT NULL,
-        decision_json TEXT NOT NULL,
-        valid_until INTEGER NOT NULL,
-        created_at INTEGER NOT NULL,
-        retention_expires_at INTEGER NOT NULL
-      )`);
-      ctx.storage.sql.exec(
-        'CREATE INDEX IF NOT EXISTS scenario_assessments_user_time ON scenario_assessments(telegram_user_id, created_at)'
-      );
-      ctx.storage.sql.exec(
-        'CREATE INDEX IF NOT EXISTS scenario_assessments_expiry ON scenario_assessments(valid_until, retention_expires_at)'
-      );
+      initializeTelegramAssessmentHistoryTables(ctx.storage.sql);
       const actionColumns = ctx.storage.sql
         .exec<{ name: string }>('PRAGMA table_info(action_handoffs)')
         .toArray();
@@ -215,7 +319,7 @@ export class TelegramBotState extends DurableObject<Env> {
         .exec<{
           expires_at: number;
         }>(
-          'SELECT MIN(expires_at) AS expires_at FROM (SELECT expires_at FROM source_evidence UNION ALL SELECT expires_at FROM scenario_quotes UNION ALL SELECT link_expires_at AS expires_at FROM action_handoffs WHERE token IS NOT NULL UNION ALL SELECT retention_expires_at AS expires_at FROM action_handoffs UNION ALL SELECT retention_expires_at AS expires_at FROM scenario_assessments)'
+          "SELECT MIN(expires_at) AS expires_at FROM (SELECT expires_at FROM source_evidence UNION ALL SELECT expires_at FROM scenario_quotes UNION ALL SELECT expires_at FROM assessment_quotes UNION ALL SELECT expires_at FROM multi_outcome_selections UNION ALL SELECT expires_at FROM prediction_market_search_context UNION ALL SELECT expires_at FROM prediction_market_event_selections UNION ALL SELECT expires_at FROM event_market_selections UNION ALL SELECT link_expires_at AS expires_at FROM action_handoffs WHERE token IS NOT NULL UNION ALL SELECT retention_expires_at AS expires_at FROM action_handoffs UNION ALL SELECT retention_expires_at AS expires_at FROM scenario_assessments UNION ALL SELECT retention_expires_at AS expires_at FROM telegram_assessment_reminders UNION ALL SELECT next_attempt_at AS expires_at FROM telegram_assessment_reminders WHERE status IN ('PENDING', 'DELIVERING'))"
         )
         .toArray()[0]?.expires_at;
       if (typeof nextExpiry === 'number') await ctx.storage.setAlarm(nextExpiry * 1000);
@@ -291,6 +395,232 @@ export class TelegramBotState extends DurableObject<Env> {
       )
       .toArray()[0];
     return row?.locale === 'zh' ? 'zh' : 'en';
+  }
+
+  async recordScenarioAssessmentHistory(
+    input: RecordTelegramAssessmentHistoryInput
+  ): Promise<void> {
+    recordTelegramAssessmentHistoryInSql(this.ctx.storage.sql, input);
+    await this.scheduleExpiryAlarm();
+  }
+
+  async createTelegramAssessmentReminder(
+    input: CreateTelegramAssessmentReminderInput
+  ): Promise<{ created: boolean }> {
+    const result = createTelegramAssessmentReminderInSql(this.ctx.storage.sql, input);
+    if (result.created) await this.scheduleExpiryAlarm();
+    return result;
+  }
+
+  listTelegramAssessmentReminders(input: ListTelegramAssessmentRemindersInput): {
+    items: TelegramAssessmentReminderItem[];
+  } {
+    return listTelegramAssessmentRemindersFromSql(this.ctx.storage.sql, input);
+  }
+
+  async cancelTelegramAssessmentReminder(
+    input: CancelTelegramAssessmentReminderInput
+  ): Promise<{ cancelled: boolean }> {
+    const result = cancelTelegramAssessmentReminderInSql(this.ctx.storage.sql, input);
+    if (result.cancelled) await this.scheduleExpiryAlarm();
+    return result;
+  }
+
+  listScenarioAssessmentHistory(input: ListTelegramAssessmentHistoryInput) {
+    return listTelegramAssessmentHistoryFromSql(this.ctx.storage.sql, input);
+  }
+
+  getScenarioAssessmentHistory(input: GetTelegramAssessmentHistoryInput) {
+    return getTelegramAssessmentHistoryFromSql(this.ctx.storage.sql, input);
+  }
+
+  recordTelegramStartAttribution(input: RecordTelegramStartAttributionInput) {
+    return recordTelegramStartAttributionInSql(this.ctx.storage.sql, input);
+  }
+
+  async setPredictionMarketSearchContext(
+    telegramUserId: number,
+    venue: PredictionMarketVenue,
+    network: MultiOutcomeNetwork,
+    expiresAt: number,
+    now: number
+  ): Promise<void> {
+    if (
+      !Number.isSafeInteger(telegramUserId) ||
+      telegramUserId <= 0 ||
+      !['polymarket', 'kalshi', 'hyperliquid_hip4'].includes(venue) ||
+      !['mainnet', 'testnet'].includes(network) ||
+      (network === 'testnet' && venue !== 'hyperliquid_hip4') ||
+      !Number.isSafeInteger(now) ||
+      now < 0 ||
+      !Number.isSafeInteger(expiresAt) ||
+      expiresAt <= now ||
+      expiresAt > now + 600
+    ) {
+      throw new TypeError('Invalid prediction market search context');
+    }
+    this.ctx.storage.sql.exec(
+      'INSERT INTO prediction_market_search_context(telegram_user_id, venue, network, expires_at) VALUES (?, ?, ?, ?) ON CONFLICT(telegram_user_id) DO UPDATE SET venue = excluded.venue, network = excluded.network, expires_at = excluded.expires_at',
+      String(telegramUserId),
+      venue,
+      network,
+      expiresAt
+    );
+    await this.scheduleExpiryAlarm();
+  }
+
+  async consumePredictionMarketSearchContext(
+    telegramUserId: number,
+    now: number
+  ): Promise<{ venue: PredictionMarketVenue; network: MultiOutcomeNetwork } | null> {
+    if (!Number.isSafeInteger(telegramUserId) || telegramUserId <= 0 || !Number.isSafeInteger(now))
+      return null;
+    const sql = this.ctx.storage.sql;
+    const row = sql
+      .exec<{
+        venue: string;
+        network: string;
+        expires_at: number;
+      }>(
+        'SELECT venue, network, expires_at FROM prediction_market_search_context WHERE telegram_user_id = ? LIMIT 1',
+        String(telegramUserId)
+      )
+      .toArray()[0];
+    sql.exec(
+      'DELETE FROM prediction_market_search_context WHERE telegram_user_id = ?',
+      String(telegramUserId)
+    );
+    await this.scheduleExpiryAlarm();
+    if (
+      !row ||
+      row.expires_at <= now ||
+      !['polymarket', 'kalshi', 'hyperliquid_hip4'].includes(row.venue) ||
+      !['mainnet', 'testnet'].includes(row.network) ||
+      (row.network === 'testnet' && row.venue !== 'hyperliquid_hip4')
+    )
+      return null;
+    return {
+      venue: row.venue as PredictionMarketVenue,
+      network: row.network as MultiOutcomeNetwork,
+    };
+  }
+
+  async createPredictionMarketEventSelections(
+    telegramUserId: number,
+    selections: PredictionMarketEventSelectionInput[],
+    now: number
+  ): Promise<void> {
+    if (
+      !Number.isSafeInteger(telegramUserId) ||
+      telegramUserId <= 0 ||
+      !Number.isSafeInteger(now) ||
+      now < 0 ||
+      selections.length > 12
+    )
+      throw new TypeError('Invalid prediction market event selections');
+    const tokens = new Set<string>();
+    for (const selection of selections) {
+      const validEventId =
+        selection.venue === 'polymarket'
+          ? /^[a-z0-9][a-z0-9_-]{1,199}$/i.test(selection.eventId)
+          : selection.venue === 'kalshi'
+            ? /^[A-Za-z0-9._:-]{1,256}$/.test(selection.eventId)
+            : /^(0|[1-9][0-9]{0,11})$/.test(selection.eventId);
+      if (
+        !/^[a-f0-9]{24}$/.test(selection.token) ||
+        tokens.has(selection.token) ||
+        !['polymarket', 'kalshi', 'hyperliquid_hip4'].includes(selection.venue) ||
+        !['mainnet', 'testnet'].includes(selection.network) ||
+        (selection.network === 'testnet' && selection.venue !== 'hyperliquid_hip4') ||
+        !validEventId ||
+        !selection.title.trim() ||
+        selection.title.length > 2_000 ||
+        !['single_market', 'mutually_exclusive', 'related_markets', 'unknown'].includes(
+          selection.relationship
+        ) ||
+        (selection.candidateCount !== null &&
+          (!Number.isSafeInteger(selection.candidateCount) ||
+            selection.candidateCount < 1 ||
+            selection.candidateCount > 100_000)) ||
+        !Number.isSafeInteger(selection.expiresAt) ||
+        selection.expiresAt <= now ||
+        selection.expiresAt > now + 300
+      )
+        throw new TypeError('Invalid prediction market event selection');
+      tokens.add(selection.token);
+    }
+    const sql = this.ctx.storage.sql;
+    const userId = String(telegramUserId);
+    sql.exec('DELETE FROM prediction_market_event_selections WHERE expires_at <= ?', now);
+    sql.exec('DELETE FROM prediction_market_event_selections WHERE telegram_user_id = ?', userId);
+    for (const selection of selections) {
+      sql.exec(
+        'INSERT INTO prediction_market_event_selections(token, telegram_user_id, venue, network, event_id, title, relationship, candidate_count, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        selection.token,
+        userId,
+        selection.venue,
+        selection.network,
+        selection.eventId,
+        selection.title,
+        selection.relationship,
+        selection.candidateCount,
+        selection.expiresAt
+      );
+    }
+    await this.scheduleExpiryAlarm();
+  }
+
+  consumePredictionMarketEventSelection(
+    token: string,
+    telegramUserId: number,
+    now: number
+  ): Omit<PredictionMarketEventSelectionInput, 'token' | 'expiresAt'> | null {
+    if (
+      !/^[a-f0-9]{24}$/.test(token) ||
+      !Number.isSafeInteger(telegramUserId) ||
+      telegramUserId <= 0 ||
+      !Number.isSafeInteger(now) ||
+      now < 0
+    )
+      return null;
+    const sql = this.ctx.storage.sql;
+    const row = sql
+      .exec<{
+        venue: string;
+        network: string;
+        event_id: string;
+        title: string;
+        relationship: string;
+        candidate_count: number | null;
+        expires_at: number;
+        consumed: number;
+      }>(
+        'SELECT venue, network, event_id, title, relationship, candidate_count, expires_at, consumed FROM prediction_market_event_selections WHERE token = ? AND telegram_user_id = ? LIMIT 1',
+        token,
+        String(telegramUserId)
+      )
+      .toArray()[0];
+    if (!row || row.expires_at <= now || row.consumed !== 0) return null;
+    sql.exec(
+      'UPDATE prediction_market_event_selections SET consumed = 1 WHERE token = ? AND consumed = 0',
+      token
+    );
+    if (
+      !['polymarket', 'kalshi', 'hyperliquid_hip4'].includes(row.venue) ||
+      !['mainnet', 'testnet'].includes(row.network) ||
+      !['single_market', 'mutually_exclusive', 'related_markets', 'unknown'].includes(
+        row.relationship
+      )
+    )
+      return null;
+    return {
+      venue: row.venue as PredictionMarketVenue,
+      network: row.network as MultiOutcomeNetwork,
+      eventId: row.event_id,
+      title: row.title,
+      relationship: row.relationship as PredictionMarketRelationship,
+      candidateCount: row.candidate_count,
+    };
   }
 
   setLocale(telegramUserId: number, locale: 'en' | 'zh'): void {
@@ -403,10 +733,18 @@ export class TelegramBotState extends DurableObject<Env> {
     const now = Math.floor(Date.now() / 1000);
     this.ctx.storage.sql.exec('DELETE FROM source_evidence WHERE expires_at <= ?', now);
     this.ctx.storage.sql.exec('DELETE FROM scenario_quotes WHERE expires_at <= ?', now);
+    this.ctx.storage.sql.exec('DELETE FROM assessment_quotes WHERE expires_at <= ?', now);
+    this.ctx.storage.sql.exec('DELETE FROM multi_outcome_selections WHERE expires_at <= ?', now);
+    this.ctx.storage.sql.exec('DELETE FROM event_market_selections WHERE expires_at <= ?', now);
     this.ctx.storage.sql.exec(
-      'DELETE FROM scenario_assessments WHERE retention_expires_at <= ?',
+      'DELETE FROM prediction_market_search_context WHERE expires_at <= ?',
       now
     );
+    this.ctx.storage.sql.exec(
+      'DELETE FROM prediction_market_event_selections WHERE expires_at <= ?',
+      now
+    );
+    deleteExpiredTelegramAssessmentHistoryFromSql(this.ctx.storage.sql, now);
     this.ctx.storage.sql.exec(
       "UPDATE action_handoffs SET status='EXPIRED', token=NULL, request_json=NULL, insight_assessment_json=NULL, updated_at=? WHERE status='PENDING' AND (expires_at <= ? OR link_expires_at <= ?)",
       now,
@@ -418,6 +756,12 @@ export class TelegramBotState extends DurableObject<Env> {
       now
     );
     this.ctx.storage.sql.exec('DELETE FROM action_handoffs WHERE retention_expires_at <= ?', now);
+    deleteExpiredTelegramAssessmentRemindersFromSql(this.ctx.storage.sql, now);
+    const dueReminders = claimDueTelegramAssessmentRemindersFromSql(this.ctx.storage.sql, now);
+    const token = (this.env as typeof this.env & { TELEGRAM_BOT_TOKEN?: string })
+      .TELEGRAM_BOT_TOKEN;
+    for (const reminder of dueReminders)
+      await deliverTelegramAssessmentReminderToTelegram(this.ctx.storage.sql, reminder, token);
     await this.scheduleExpiryAlarm();
   }
 
@@ -426,11 +770,20 @@ export class TelegramBotState extends DurableObject<Env> {
       .exec<{
         expires_at: number;
       }>(
-        'SELECT MIN(expires_at) AS expires_at FROM (SELECT expires_at FROM source_evidence UNION ALL SELECT expires_at FROM scenario_quotes UNION ALL SELECT link_expires_at AS expires_at FROM action_handoffs WHERE token IS NOT NULL UNION ALL SELECT retention_expires_at AS expires_at FROM action_handoffs UNION ALL SELECT retention_expires_at AS expires_at FROM scenario_assessments)'
+        "SELECT MIN(expires_at) AS expires_at FROM (SELECT expires_at FROM source_evidence UNION ALL SELECT expires_at FROM scenario_quotes UNION ALL SELECT expires_at FROM assessment_quotes UNION ALL SELECT expires_at FROM multi_outcome_selections UNION ALL SELECT expires_at FROM prediction_market_search_context UNION ALL SELECT expires_at FROM prediction_market_event_selections UNION ALL SELECT expires_at FROM event_market_selections UNION ALL SELECT link_expires_at AS expires_at FROM action_handoffs WHERE token IS NOT NULL UNION ALL SELECT retention_expires_at AS expires_at FROM action_handoffs UNION ALL SELECT retention_expires_at AS expires_at FROM scenario_assessments UNION ALL SELECT retention_expires_at AS expires_at FROM telegram_assessment_reminders UNION ALL SELECT next_attempt_at AS expires_at FROM telegram_assessment_reminders WHERE status IN ('PENDING', 'DELIVERING'))"
       )
       .toArray()[0]?.expires_at;
-    if (typeof nextExpiry === 'number') await this.ctx.storage.setAlarm(nextExpiry * 1000);
-    else await this.ctx.storage.deleteAlarm();
+    const reminderAlarmAt = nextTelegramAssessmentReminderAlarmAtFromSql(
+      this.ctx.storage.sql,
+      Math.floor(Date.now() / 1000)
+    );
+    const nextAlarmAt = [nextExpiry, reminderAlarmAt]
+      .filter((value): value is number => typeof value === 'number')
+      .reduce((earliest, value) => Math.min(earliest, value), Number.POSITIVE_INFINITY);
+    if (Number.isFinite(nextAlarmAt)) {
+      const now = Math.floor(Date.now() / 1000);
+      await this.ctx.storage.setAlarm(Math.max(now + 1, nextAlarmAt) * 1000);
+    } else await this.ctx.storage.deleteAlarm();
   }
 
   reserveLendingAssessment(now: number): boolean {
@@ -527,7 +880,7 @@ export class TelegramBotState extends DurableObject<Env> {
     );
   }
 
-  createAssessmentQuote(
+  async createAssessmentQuote(
     token: string,
     telegramUserId: number,
     slug: string,
@@ -537,7 +890,7 @@ export class TelegramBotState extends DurableObject<Env> {
     tickSize: number,
     expiresAt: number,
     now: number
-  ): void {
+  ): Promise<void> {
     if (
       !/^[a-f0-9]{24}$/.test(token) ||
       !Number.isSafeInteger(telegramUserId) ||
@@ -574,6 +927,7 @@ export class TelegramBotState extends DurableObject<Env> {
       tickSize,
       expiresAt
     );
+    await this.scheduleExpiryAlarm();
   }
 
   consumeAssessmentQuote(
@@ -801,26 +1155,19 @@ export class TelegramBotState extends DurableObject<Env> {
     eventTitle: string,
     markets: EventMarketOption[],
     expiresAt: number,
-    now: number
+    now: number,
+    venue: EventMarketVenue = 'polymarket'
   ): void {
     if (
       !/^[a-f0-9]{24}$/.test(token) ||
       !Number.isSafeInteger(telegramUserId) ||
       telegramUserId <= 0 ||
-      !/^[a-z0-9][a-z0-9_-]{1,199}$/i.test(eventSlug) ||
+      !validEventSelectionId(venue, eventSlug) ||
       !eventTitle.trim() ||
       eventTitle.length > 2_000 ||
-      markets.length < 2 ||
+      markets.length < (venue === 'polymarket' ? 2 : 1) ||
       markets.length > 500 ||
-      markets.some(
-        (market) =>
-          !/^[0-9]{1,100}$/.test(market.id) ||
-          !/^[a-z0-9][a-z0-9_-]{1,199}$/i.test(market.slug) ||
-          !market.question.trim() ||
-          market.question.length > 2_000 ||
-          !market.label.trim() ||
-          market.label.length > 240
-      ) ||
+      markets.some((market) => !validEventMarketOption(market, venue)) ||
       new TextEncoder().encode(JSON.stringify(markets)).byteLength > 256 * 1024 ||
       !Number.isSafeInteger(now) ||
       now < 0 ||
@@ -828,18 +1175,19 @@ export class TelegramBotState extends DurableObject<Env> {
       expiresAt <= now ||
       expiresAt > now + 600
     ) {
-      throw new TypeError('Invalid Polymarket event selection');
+      throw new TypeError('Invalid event market selection');
     }
     const sql = this.ctx.storage.sql;
     sql.exec('DELETE FROM event_market_selections WHERE expires_at <= ?', now);
     sql.exec(
-      'INSERT INTO event_market_selections(token, telegram_user_id, event_slug, event_title, markets_json, expires_at) VALUES (?, ?, ?, ?, ?, ?)',
+      'INSERT INTO event_market_selections(token, telegram_user_id, event_slug, event_title, markets_json, expires_at, venue) VALUES (?, ?, ?, ?, ?, ?, ?)',
       token,
       String(telegramUserId),
       eventSlug,
       eventTitle,
       JSON.stringify(markets),
-      expiresAt
+      expiresAt,
+      venue
     );
   }
 
@@ -851,6 +1199,7 @@ export class TelegramBotState extends DurableObject<Env> {
   ): {
     eventSlug: string;
     eventTitle: string;
+    venue: EventMarketVenue;
     page: number;
     pageCount: number;
     markets: EventMarketOption[];
@@ -860,11 +1209,12 @@ export class TelegramBotState extends DurableObject<Env> {
       .exec<{
         event_slug: string;
         event_title: string;
+        venue: string;
         markets_json: string;
         expires_at: number;
         consumed: number;
       }>(
-        'SELECT event_slug, event_title, markets_json, expires_at, consumed FROM event_market_selections WHERE token = ? AND telegram_user_id = ? LIMIT 1',
+        'SELECT event_slug, event_title, venue, markets_json, expires_at, consumed FROM event_market_selections WHERE token = ? AND telegram_user_id = ? LIMIT 1',
         token,
         String(telegramUserId)
       )
@@ -877,25 +1227,11 @@ export class TelegramBotState extends DurableObject<Env> {
       return null;
     }
     if (
+      !['polymarket', 'kalshi'].includes(row.venue) ||
       !Array.isArray(parsed) ||
-      parsed.length < 2 ||
+      parsed.length < (row.venue === 'polymarket' ? 2 : 1) ||
       parsed.length > 500 ||
-      parsed.some(
-        (item) =>
-          !item ||
-          typeof item !== 'object' ||
-          Array.isArray(item) ||
-          typeof item.id !== 'string' ||
-          !/^[0-9]{1,100}$/.test(item.id) ||
-          typeof item.slug !== 'string' ||
-          !/^[a-z0-9][a-z0-9_-]{1,199}$/i.test(item.slug) ||
-          typeof item.question !== 'string' ||
-          !item.question.trim() ||
-          item.question.length > 2_000 ||
-          typeof item.label !== 'string' ||
-          !item.label.trim() ||
-          item.label.length > 240
-      )
+      parsed.some((item) => !validEventMarketOption(item, row.venue as EventMarketVenue))
     )
       return null;
     const options = parsed as EventMarketOption[];
@@ -904,6 +1240,7 @@ export class TelegramBotState extends DurableObject<Env> {
     return {
       eventSlug: row.event_slug,
       eventTitle: row.event_title,
+      venue: row.venue as EventMarketVenue,
       page,
       pageCount,
       markets: options.slice(page * EVENT_MARKET_PAGE_SIZE, (page + 1) * EVENT_MARKET_PAGE_SIZE),
@@ -916,7 +1253,7 @@ export class TelegramBotState extends DurableObject<Env> {
     page: number,
     index: number,
     now: number
-  ): EventMarketOption | null {
+  ): (EventMarketOption & { venue: EventMarketVenue }) | null {
     if (
       !Number.isSafeInteger(page) ||
       page < 0 ||
@@ -927,11 +1264,12 @@ export class TelegramBotState extends DurableObject<Env> {
       return null;
     const row = this.ctx.storage.sql
       .exec<{
+        venue: string;
         markets_json: string;
         expires_at: number;
         consumed: number;
       }>(
-        'SELECT markets_json, expires_at, consumed FROM event_market_selections WHERE token = ? AND telegram_user_id = ? LIMIT 1',
+        'SELECT venue, markets_json, expires_at, consumed FROM event_market_selections WHERE token = ? AND telegram_user_id = ? LIMIT 1',
         token,
         String(telegramUserId)
       )
@@ -943,29 +1281,20 @@ export class TelegramBotState extends DurableObject<Env> {
     } catch {
       return null;
     }
-    if (!Array.isArray(parsed) || parsed.length < 2 || parsed.length > 500) return null;
-    const option = parsed[page * EVENT_MARKET_PAGE_SIZE + index];
     if (
-      !option ||
-      typeof option !== 'object' ||
-      Array.isArray(option) ||
-      typeof option.id !== 'string' ||
-      !/^[0-9]{1,100}$/.test(option.id) ||
-      typeof option.slug !== 'string' ||
-      !/^[a-z0-9][a-z0-9_-]{1,199}$/i.test(option.slug) ||
-      typeof option.question !== 'string' ||
-      !option.question.trim() ||
-      option.question.length > 2_000 ||
-      typeof option.label !== 'string' ||
-      !option.label.trim() ||
-      option.label.length > 240
+      !['polymarket', 'kalshi'].includes(row.venue) ||
+      !Array.isArray(parsed) ||
+      parsed.length < (row.venue === 'polymarket' ? 2 : 1) ||
+      parsed.length > 500
     )
       return null;
+    const option = parsed[page * EVENT_MARKET_PAGE_SIZE + index];
+    if (!validEventMarketOption(option, row.venue as EventMarketVenue)) return null;
     this.ctx.storage.sql.exec(
       'UPDATE event_market_selections SET consumed = 1 WHERE token = ? AND consumed = 0',
       token
     );
-    return option as EventMarketOption;
+    return { ...option, venue: row.venue as EventMarketVenue };
   }
 
   async createScenarioQuote(
@@ -1193,10 +1522,290 @@ export class TelegramBotState extends DurableObject<Env> {
       'event_market_selections',
       'scenario_quotes',
       'evidence_quotes',
+      'multi_outcome_selections',
     ]) {
       sql.exec(`DELETE FROM ${table} WHERE telegram_user_id = ?`, userId);
     }
+    sql.exec('DELETE FROM prediction_market_search_context WHERE telegram_user_id = ?', userId);
+    sql.exec('DELETE FROM prediction_market_event_selections WHERE telegram_user_id = ?', userId);
     await this.scheduleExpiryAlarm();
+  }
+
+  async createMultiOutcomeSelections(
+    telegramUserId: number,
+    selections: MultiOutcomeSelectionInput[],
+    now: number
+  ): Promise<void> {
+    if (
+      !Number.isSafeInteger(telegramUserId) ||
+      telegramUserId <= 0 ||
+      !Number.isSafeInteger(now) ||
+      now < 0 ||
+      selections.length > 12
+    ) {
+      throw new TypeError('Invalid multi-outcome selection list');
+    }
+    const tokens = new Set<string>();
+    for (const selection of selections) {
+      const validGroupId =
+        selection.venue === 'polymarket'
+          ? /^[a-z0-9][a-z0-9_-]{1,199}$/i.test(selection.groupId)
+          : selection.venue === 'kalshi'
+            ? /^[A-Za-z0-9._:-]{1,256}$/.test(selection.groupId)
+            : selection.venue === 'hyperliquid_hip4'
+              ? /^(0|[1-9][0-9]{0,11})$/.test(selection.groupId)
+              : false;
+      if (
+        !/^[a-f0-9]{24}$/.test(selection.token) ||
+        tokens.has(selection.token) ||
+        !validGroupId ||
+        !['polymarket', 'kalshi', 'hyperliquid_hip4'].includes(selection.venue) ||
+        !['mainnet', 'testnet'].includes(selection.network) ||
+        (selection.network === 'testnet' && selection.venue !== 'hyperliquid_hip4') ||
+        !selection.title.trim() ||
+        selection.title.length > 2_000 ||
+        (selection.candidateCount !== null &&
+          (!Number.isSafeInteger(selection.candidateCount) ||
+            selection.candidateCount < 2 ||
+            selection.candidateCount > 100_000)) ||
+        !Number.isSafeInteger(selection.expiresAt) ||
+        selection.expiresAt <= now ||
+        selection.expiresAt > now + 300
+      ) {
+        throw new TypeError('Invalid multi-outcome selection');
+      }
+      tokens.add(selection.token);
+    }
+    const sql = this.ctx.storage.sql;
+    const userId = String(telegramUserId);
+    sql.exec('DELETE FROM multi_outcome_selections WHERE expires_at <= ?', now);
+    sql.exec(
+      "DELETE FROM multi_outcome_selections WHERE telegram_user_id = ? AND stage IN ('selection', 'quoted', 'page')",
+      userId
+    );
+    for (const selection of selections) {
+      sql.exec(
+        'INSERT INTO multi_outcome_selections(token, telegram_user_id, venue, network, group_id, title, candidate_count, stage, quoted_cost, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)',
+        selection.token,
+        userId,
+        selection.venue,
+        selection.network,
+        selection.groupId,
+        selection.title,
+        selection.candidateCount,
+        'selection',
+        selection.expiresAt
+      );
+    }
+    await this.scheduleExpiryAlarm();
+  }
+
+  async createMultiOutcomeSearchPage(
+    telegramUserId: number,
+    page: {
+      token: string;
+      venue: MultiOutcomeVenue;
+      network: MultiOutcomeNetwork;
+      query: string;
+      cursor: string;
+      expiresAt: number;
+    },
+    now: number
+  ): Promise<void> {
+    if (
+      !Number.isSafeInteger(telegramUserId) ||
+      telegramUserId <= 0 ||
+      !/^[a-f0-9]{24}$/.test(page.token) ||
+      !['polymarket', 'kalshi', 'hyperliquid_hip4'].includes(page.venue) ||
+      !['mainnet', 'testnet'].includes(page.network) ||
+      (page.network === 'testnet' && page.venue !== 'hyperliquid_hip4') ||
+      !page.query.trim() ||
+      page.query.length > 120 ||
+      page.cursor.length < 1 ||
+      page.cursor.length > 4_096 ||
+      !Number.isSafeInteger(now) ||
+      now < 0 ||
+      !Number.isSafeInteger(page.expiresAt) ||
+      page.expiresAt <= now ||
+      page.expiresAt > now + 300
+    ) {
+      throw new TypeError('Invalid multi-outcome search cursor');
+    }
+    const sql = this.ctx.storage.sql;
+    sql.exec('DELETE FROM multi_outcome_selections WHERE expires_at <= ?', now);
+    sql.exec(
+      "DELETE FROM multi_outcome_selections WHERE telegram_user_id = ? AND stage = 'page'",
+      String(telegramUserId)
+    );
+    sql.exec(
+      "INSERT INTO multi_outcome_selections(token, telegram_user_id, venue, network, group_id, title, candidate_count, stage, quoted_cost, expires_at) VALUES (?, ?, ?, ?, ?, ?, NULL, 'page', NULL, ?)",
+      page.token,
+      String(telegramUserId),
+      page.venue,
+      page.network,
+      page.query,
+      page.cursor,
+      page.expiresAt
+    );
+    await this.scheduleExpiryAlarm();
+  }
+
+  consumeMultiOutcomeSearchPage(
+    token: string,
+    telegramUserId: number,
+    now: number
+  ): {
+    venue: MultiOutcomeVenue;
+    network: MultiOutcomeNetwork;
+    query: string;
+    cursor: string;
+  } | null {
+    if (
+      !/^[a-f0-9]{24}$/.test(token) ||
+      !Number.isSafeInteger(telegramUserId) ||
+      telegramUserId <= 0 ||
+      !Number.isSafeInteger(now) ||
+      now < 0
+    ) {
+      return null;
+    }
+    const sql = this.ctx.storage.sql;
+    const row = sql
+      .exec<{
+        venue: string;
+        network: string;
+        group_id: string;
+        title: string;
+        expires_at: number;
+      }>(
+        "SELECT venue, network, group_id, title, expires_at FROM multi_outcome_selections WHERE token = ? AND telegram_user_id = ? AND stage = 'page' LIMIT 1",
+        token,
+        String(telegramUserId)
+      )
+      .toArray()[0];
+    if (!row || row.expires_at <= now) return null;
+    sql.exec(
+      "UPDATE multi_outcome_selections SET stage = 'consumed' WHERE token = ? AND telegram_user_id = ? AND stage = 'page'",
+      token,
+      String(telegramUserId)
+    );
+    return {
+      venue: row.venue as MultiOutcomeVenue,
+      network: row.network as MultiOutcomeNetwork,
+      query: row.group_id,
+      cursor: row.title,
+    };
+  }
+
+  prepareMultiOutcomeQuote(
+    token: string,
+    telegramUserId: number,
+    cost: number,
+    now: number
+  ):
+    | (Omit<MultiOutcomeSelectionInput, 'token' | 'expiresAt'> & {
+        cost: number;
+        expiresAt: number;
+      })
+    | null {
+    if (
+      !/^[a-f0-9]{24}$/.test(token) ||
+      !Number.isSafeInteger(telegramUserId) ||
+      telegramUserId <= 0 ||
+      !Number.isSafeInteger(cost) ||
+      cost <= 0 ||
+      !Number.isSafeInteger(now) ||
+      now < 0
+    ) {
+      return null;
+    }
+    const sql = this.ctx.storage.sql;
+    const row = sql
+      .exec<{
+        venue: string;
+        network: string;
+        group_id: string;
+        title: string;
+        candidate_count: number | null;
+        expires_at: number;
+      }>(
+        "SELECT venue, network, group_id, title, candidate_count, expires_at FROM multi_outcome_selections WHERE token = ? AND telegram_user_id = ? AND stage = 'selection' LIMIT 1",
+        token,
+        String(telegramUserId)
+      )
+      .toArray()[0];
+    if (!row || row.expires_at <= now) return null;
+    const expiresAt = now + 120;
+    sql.exec(
+      "UPDATE multi_outcome_selections SET stage = 'quoted', quoted_cost = ?, expires_at = ? WHERE token = ? AND telegram_user_id = ? AND stage = 'selection'",
+      cost,
+      expiresAt,
+      token,
+      String(telegramUserId)
+    );
+    return {
+      venue: row.venue as MultiOutcomeVenue,
+      network: row.network as MultiOutcomeNetwork,
+      groupId: row.group_id,
+      title: row.title,
+      candidateCount: row.candidate_count,
+      cost,
+      expiresAt,
+    };
+  }
+
+  consumeMultiOutcomeQuote(
+    token: string,
+    telegramUserId: number,
+    now: number
+  ): (Omit<MultiOutcomeSelectionInput, 'token'> & { cost: number }) | null {
+    if (
+      !/^[a-f0-9]{24}$/.test(token) ||
+      !Number.isSafeInteger(telegramUserId) ||
+      telegramUserId <= 0 ||
+      !Number.isSafeInteger(now) ||
+      now < 0
+    ) {
+      return null;
+    }
+    const sql = this.ctx.storage.sql;
+    const row = sql
+      .exec<{
+        venue: string;
+        network: string;
+        group_id: string;
+        title: string;
+        candidate_count: number | null;
+        quoted_cost: number | null;
+        expires_at: number;
+      }>(
+        "SELECT venue, network, group_id, title, candidate_count, quoted_cost, expires_at FROM multi_outcome_selections WHERE token = ? AND telegram_user_id = ? AND stage = 'quoted' LIMIT 1",
+        token,
+        String(telegramUserId)
+      )
+      .toArray()[0];
+    if (
+      !row ||
+      row.expires_at <= now ||
+      row.quoted_cost === null ||
+      !Number.isSafeInteger(row.quoted_cost)
+    ) {
+      return null;
+    }
+    sql.exec(
+      "UPDATE multi_outcome_selections SET stage = 'consumed' WHERE token = ? AND telegram_user_id = ? AND stage = 'quoted'",
+      token,
+      String(telegramUserId)
+    );
+    return {
+      venue: row.venue as MultiOutcomeVenue,
+      network: row.network as MultiOutcomeNetwork,
+      groupId: row.group_id,
+      title: row.title,
+      candidateCount: row.candidate_count,
+      expiresAt: row.expires_at,
+      cost: row.quoted_cost,
+    };
   }
 
   createEvidenceQuote(

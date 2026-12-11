@@ -116,7 +116,7 @@ describe('readTursoCoverageSummary', () => {
       client,
       sample({
         targetId: 'SOL:1:cov-v2',
-        slot: base + 900,
+        slot: base + 1800,
         status: 'UNAVAILABLE',
         signedReady: false,
         reasons: ['PROBE_UNAVAILABLE'],
@@ -132,7 +132,7 @@ describe('readTursoCoverageSummary', () => {
     expect(row!.unavailable).toBe(1);
     expect(row!.expected).toBeGreaterThan(2);
     expect(row!.missing).toBe(row!.expected - 2);
-    expect(row!.latest).toMatchObject({ slot: base + 900, status: 'UNAVAILABLE' });
+    expect(row!.latest).toMatchObject({ slot: base + 1800, status: 'UNAVAILABLE' });
     expect(row!.latest!.reasons).toEqual(['PROBE_UNAVAILABLE']);
   });
 

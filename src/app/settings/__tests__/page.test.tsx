@@ -38,6 +38,10 @@ jest.mock('@/components/settings', () => ({
   DataManagementPanel: () => <div data-testid="data-panel">Data Panel</div>,
 }));
 
+jest.mock('@/components/settings/TelegramConnectionCard', () => ({
+  TelegramConnectionCard: () => <div data-testid="telegram-connection-card" />,
+}));
+
 const mockUseUser = useUser as jest.Mock;
 const mockUseAuthLoading = useAuthLoading as jest.Mock;
 const mockUseAuthInitialized = useAuthInitialized as jest.Mock;

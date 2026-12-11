@@ -129,7 +129,10 @@ test('the ingest path uses the strict scheduler slot resolver', async () => {
     new URL('../../src/lib/reports/snapshotIngest.ts', import.meta.url),
     'utf8'
   );
-  assert.match(ingest, /resolveRequiredSnapshotSlot\(scheduledFor\)/);
+  assert.match(
+    ingest,
+    /resolveRequiredSnapshotSlot\(scheduledFor,\s*new Date\(\),\s*options\.slotIntervalMs\)/
+  );
   assert.doesNotMatch(ingest, /resolveSnapshotSlot\(scheduledFor\)/);
 });
 

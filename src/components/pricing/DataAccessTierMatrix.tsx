@@ -54,7 +54,7 @@ const accessRows: AccessRow[] = [
     api: true,
   },
   {
-    label: 'Historical snapshots (90-day archive, 15-min grain)',
+    label: 'Historical snapshots (90-day archive, 30-min grain)',
     web: false,
     api: true,
   },

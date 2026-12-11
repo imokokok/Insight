@@ -1,6 +1,9 @@
 import { keccak256, toBytes } from 'viem';
 
-import { createTelegramAssessmentEvidenceContract } from '../evidence-contract';
+import {
+  createTelegramAssessmentEvidenceContract,
+  isValidInsightScenarioEvidenceContract,
+} from '../evidence-contract';
 
 describe('Telegram assessment evidence contract', () => {
   it('points each declared input source at a value in the signed request', () => {
@@ -136,6 +139,71 @@ describe('Telegram assessment evidence contract', () => {
     );
     expect(JSON.stringify(observed)).not.toContain(`0x${'1'.repeat(40)}`);
     expect(observed.requestHash).toMatch(/^0x[\da-f]{64}$/i);
+  });
+
+  it('binds DEX caller policy into the signed request and input sources', () => {
+    const callerPolicy = {
+      scenario: 'dex_swap',
+      owner: 'user',
+      profileId: 'base-weth-usdc',
+      executionMode: 'quote_only',
+      maxPriceImpactBps: 100,
+      maxTwapDeviationBps: 150,
+      maxQuoteAgeSeconds: 30,
+    };
+    const request = {
+      scenario: 'dex_swap',
+      input: {
+        profileId: 'base-weth-usdc',
+        direction: 'token0-to-token1',
+        amountIn: '1',
+        deadlineUnixSeconds: 1_800_000_000,
+      },
+      callerPolicy,
+    };
+    const contract = createTelegramAssessmentEvidenceContract({
+      scenario: 'dex_swap',
+      input: request.input,
+      callerPolicy,
+      assessment: {
+        evaluatedAt: new Date().toISOString(),
+        market: { profileId: 'base-weth-usdc' },
+        scope: { chainId: 8453, venue: 'aerodrome' },
+        quote: { observedAt: new Date().toISOString(), sourceFreshnessSeconds: 1 },
+      },
+    });
+
+    expect(contract.request).toEqual(request);
+    expect(contract.inputSources).toContainEqual({
+      path: '/callerPolicy',
+      kind: 'user_declared',
+    });
+    expect(isValidInsightScenarioEvidenceContract(contract, request)).toBe(true);
+  });
+
+  it('records Kalshi local snapshot retrieval without claiming a source quote time', () => {
+    const request = {
+      protocolId: 'kalshi-prediction-mainnet',
+      marketTicker: 'KXTEST-26NOV18-T12',
+      action: 'buy_yes',
+    };
+    const contract = createTelegramAssessmentEvidenceContract({
+      scenario: 'kalshi',
+      input: request,
+      assessment: {
+        evaluatedAt: '2026-12-10T12:00:00.000Z',
+        timing: { quoteRetrievedAt: '2026-12-10T12:00:02.000Z' },
+        market: { ticker: request.marketTicker },
+      },
+    });
+
+    expect(contract.observations[0]).toMatchObject({
+      provider: 'kalshi-public-api',
+      status: 'observed',
+      retrievedAt: '2026-12-10T12:00:02.000Z',
+      observedAt: null,
+      freshnessSeconds: null,
+    });
   });
 
   it('marks attempted but unavailable account reads explicitly', () => {
