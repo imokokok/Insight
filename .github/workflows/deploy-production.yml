@@ -90,7 +90,7 @@ jobs:
           if ! git cat-file -e "${CHANGE_BASE_SHA}^{commit}" 2>/dev/null; then
             git fetch --no-tags --depth=1 origin "$CHANGE_BASE_SHA"
           fi
-          if git diff --name-only "$CHANGE_BASE_SHA" "$GITHUB_SHA" | grep -Eq '^(telegram-bot/|src/app/telegram/|src/lib/telegram/)'; then
+          if git diff --name-only "$CHANGE_BASE_SHA" "$GITHUB_SHA" | grep -Eq '^(telegram-bot/|src/app/telegram/|src/lib/telegram/|src/lib/dex/)'; then
             echo "telegram_bot=true" >> "$GITHUB_OUTPUT"
           else
             echo "telegram_bot=false" >> "$GITHUB_OUTPUT"

@@ -12,9 +12,10 @@ name: Snapshot Collect
 #
 # Standard GitHub-hosted runner minutes are currently non-billable for this
 # public repository, but Actions queues still have platform limits. Production
-# Production collection remains dispatched by Supabase pg_cron. P1 W2 uses a
-# separate, native GitHub Actions schedule to dispatch this workflow's isolated
-# Staging job; it does not change the Production scheduler.
+# collection remains dispatched by its Supabase pg_cron job. P1 W2 has one
+# Staging clock: the explicitly activated Staging pg_cron + pg_net dispatcher,
+# which calls this workflow through workflow_dispatch with Staging-only inputs.
+# This workflow has no native schedule trigger.
 # 120 days of 15-min data is retained by the price-snapshots-cleanup pg_cron
 # job (migration 0043). This run also keeps Supabase active (free tier pauses
 # after 1 week of inactivity), which is why the former weekly keep-alive ping
@@ -78,6 +79,9 @@ env:
   TURSO_MANIP_COST_MODE: ${{ vars.TURSO_MANIP_COST_MODE || 'supabase' }}
   TURSO_PRICE_READ_CUTOVER_AT: ${{ vars.TURSO_PRICE_READ_CUTOVER_AT || '' }}
   SNAPSHOT_TRIGGER_SOURCE: github_actions
+  # Preserve this workflow's existing 15-minute slot contract until the new
+  # 30-minute collect workflow has passed the P1 cutover gate.
+  SNAPSHOT_SLOT_INTERVAL_MS: '900000'
   SNAPSHOT_TURSO_ONLY_MANUAL_VALIDATION: ${{ github.event_name == 'workflow_dispatch' && inputs.turso_only_manual_validation }}
   CRON_WORKFLOW: snapshot-collect.yml
   CRON_DISPATCH_ID: ${{ inputs.dispatch_id || '' }}

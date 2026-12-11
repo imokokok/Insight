@@ -87,7 +87,7 @@ STALE_DIVERGENCE_PCT = 2.0
 # Label specification version. Bump (and mirror in safetyOutcomeService) every
 # time the label definition changes so mined and flywheel labels stay
 # comparable — the version is exported with the model.
-LABEL_SPEC_VERSION = 2  # v2 = Track A (price/dev) OR Track B (market divergence)
+LABEL_SPEC_VERSION = 3  # v3 uses the 30-minute fine-observation grid
 OUTCOME_METHOD_VERSION = 2  # corrected dual-spine, quorum, and complete-negative backfill
 EVALUATION_SPEC_VERSION = 4  # v4 = walk-forward selection + separate calibration/threshold windows
 FEATURE_SCHEMA_VERSION = 5  # mirrors ML_FEATURE_SCHEMA_VERSION in inference.ts
@@ -412,7 +412,7 @@ def fetch_rows(base_url: str, service_key: str) -> pd.DataFrame:
 
 
 def fetch_fine_rows(base_url: str, service_key: str) -> pd.DataFrame:
-    """Fetch the existing 15-minute spine for higher-resolution future labels.
+    """Fetch the existing 30-minute spine for higher-resolution future labels.
 
     Fine rows are NOT multiplied into four training examples per hour. They are
     used only to observe incidents that begin and recover between two hourly
@@ -829,7 +829,7 @@ def build_hourly_frame(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def build_fine_event_frame(df: pd.DataFrame) -> pd.DataFrame:
-    """Collapse raw 15-minute feed rows into incident observations.
+    """Collapse raw 30-minute feed rows into incident observations.
 
     Only fields required for future Track-A labels are retained. Chain
     duplicates are collapsed to one provider vote exactly like the hourly
@@ -839,7 +839,7 @@ def build_fine_event_frame(df: pd.DataFrame) -> pd.DataFrame:
     if df.empty:
         return pd.DataFrame()
     rows = df.copy()
-    rows["snapshot_hour"] = rows["snapshot_ts"].dt.floor("15min")
+    rows["snapshot_hour"] = rows["snapshot_ts"].dt.floor("30min")
     rows["_age_sort"] = rows["data_age_seconds"].fillna(np.inf)
     rows = (
         rows.sort_values(["symbol", "snapshot_hour", "provider", "_age_sort"])
@@ -916,7 +916,7 @@ def label_from_fine_events(hourly: pd.DataFrame, fine: pd.DataFrame, hours: int)
 def label_for_horizon(hourly: pd.DataFrame, hours: int):
     """Compute the abnormal-event label for a given prediction horizon.
 
-    Label spec v2 (LABEL_SPEC_VERSION = 2): abnormal = Track A (consensus
+    Label spec v3 (LABEL_SPEC_VERSION = 3): abnormal = Track A (consensus
     moves >= PRICE_MOVE_PCT OR cross-oracle max deviation spikes >=
     DEVIATION_PCT) OR Track B (oracle-vs-market divergence >=
     MARKET_DIVERGENCE_PCT) within the next `hours` hours. Mirrors
@@ -1913,12 +1913,12 @@ def main() -> int:
         ]
         ref_df = pd.concat([ref_df, exported_market], ignore_index=True)
         ref_df = ref_df.drop_duplicates(["symbol", "snapshot_hour"], keep="last")
-    # The 15-minute spine is part of the label definition. Falling back to
+    # The 30-minute spine is part of the label definition. Falling back to
     # hourly-only labels would silently change the target while keeping the
     # same labelSpecVersion, so a missing source must stop this retrain.
     exported_fine = read_exported_rows("fine")
     if exported_fine.empty:
-        raise RuntimeError("Turso and Archive B returned no 15-minute rows; refusing comparable-label training")
+        raise RuntimeError("Turso and Archive B returned no 30-minute rows; refusing comparable-label training")
     try:
         supabase_fine = fetch_fine_rows(base_url, service_key)
     except Exception as exc:  # noqa: BLE001 - Turso and Archive B are authoritative fallbacks
@@ -1931,7 +1931,7 @@ def main() -> int:
     fine_event_df = build_fine_event_frame(fine_rows)
     log(
         f"Fetched {len(fine_rows)} fine rows -> {len(fine_event_df)} "
-        "15-minute future-event observations."
+        "30-minute future-event observations."
     )
     try:
         flywheel_rows = fetch_flywheel_rows(base_url, service_key)

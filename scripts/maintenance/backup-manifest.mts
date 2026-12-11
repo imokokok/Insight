@@ -4,6 +4,69 @@ const NEON_PROJECT_REF_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
 export const MAX_RELATIONS_PER_SCHEMA = 200;
 
+export const P4_STORAGE_TARGETS = [
+  {
+    source: 'supabase-new',
+    target: 'turso-insight',
+    kind: 'encrypted-database-backup',
+    cadence: 'daily',
+    retentionDays: 21,
+    retentionBasis: 'proposed; requires approval',
+    requiresApproval: true,
+  },
+  {
+    source: 'neon-settlement',
+    target: 'turso-insight',
+    kind: 'encrypted-database-backup',
+    cadence: 'daily',
+    retentionDays: 21,
+    retentionBasis: 'proposed; requires approval',
+    requiresApproval: true,
+  },
+  {
+    source: 'turso-insight',
+    target: 'neon-settlement',
+    kind: 'compressed-database-backup',
+    cadence: 'weekly',
+    retentionDays: 28,
+    retentionBasis: 'proposed; requires approval',
+    requiresApproval: true,
+  },
+  {
+    source: 'archive-b-snapshot-archives',
+    target: 'turso-insight',
+    kind: 'one-time-encrypted-history-export',
+    cadence: 'one-time',
+    retentionDays: 90,
+    retentionBasis: 'proposed; retain through migration and restore acceptance',
+    requiresApproval: true,
+  },
+  {
+    source: 'api-key-usage-event-stream',
+    target: 'neon-settlement',
+    kind: 'minimal-per-request-audit-events',
+    cadence: 'batched-continuous',
+    retentionDays: 90,
+    retentionBasis: 'proposed only; legacy raw schema has no confirmed TTL',
+    fields: [
+      'occurred_at',
+      'api_key_hash',
+      'endpoint_template',
+      'method',
+      'status_code',
+      'response_time_ms',
+      'event_id',
+    ],
+    excludedFields: [
+      'raw query/path parameters',
+      'request/response payload',
+      'ip_address',
+      'user_agent',
+    ],
+    requiresApproval: true,
+  },
+] as const;
+
 export type PostgresBackupProvider = 'supabase-new' | 'neon';
 
 export interface BackupTableManifest {

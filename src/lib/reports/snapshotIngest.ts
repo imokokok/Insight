@@ -32,6 +32,10 @@ export interface SnapshotIngestResult {
 export interface SnapshotIngestOptions {
   /** Manual P0 validation writes only the durable Turso slot and skips legacy side effects. */
   tursoOnlyManualValidation?: boolean;
+  /** Allows the existing 15-minute workflow to coexist until the 30-minute cutover. */
+  slotIntervalMs?: number;
+  /** Keeps the 30-minute collector read-only against the retired Supabase project. */
+  skipLegacySideEffects?: boolean;
 }
 
 async function settleNonCritical(name: string, operation: Promise<unknown>): Promise<void> {
@@ -58,7 +62,7 @@ async function settleNonCritical(name: string, operation: Promise<unknown>): Pro
 }
 
 /**
- * Capture one idempotent 15-minute slot. In Turso-primary mode this acquires a
+ * Capture one idempotent scheduled slot. In Turso-primary mode this acquires a
  * Turso lease before touching upstreams, so independent schedulers and GitHub
  * fallback runs cannot create incompatible payloads for the same slot.
  */
@@ -82,7 +86,7 @@ export async function runSnapshotIngest(
   // failure rather than a silent clock-drift fallback.
   let snapshotTs: Date;
   try {
-    snapshotTs = resolveRequiredSnapshotSlot(scheduledFor);
+    snapshotTs = resolveRequiredSnapshotSlot(scheduledFor, new Date(), options.slotIntervalMs);
   } catch (error) {
     const stage = error instanceof SnapshotCollectionError ? error.stage : 'unknown';
     logger.error(
@@ -141,8 +145,8 @@ export async function runSnapshotIngest(
       await completeTursoPriceIngestLease(client, slotMs, leaseId);
     }
 
-    if (tursoOnlyManualValidation) {
-      logger.info('Turso-only manual validation skipped price-cache and feed-health side effects');
+    if (tursoOnlyManualValidation || options.skipLegacySideEffects) {
+      logger.info('Turso-primary capture skipped legacy Supabase cache and feed-health writes');
     } else {
       // Both writes are deliberately after the durable slot commit. They retain
       // their analytical/lifecycle value while no longer consume the intake

@@ -2,9 +2,19 @@ import { NextResponse } from 'next/server';
 
 import { getWalletBalance } from '@/lib/billing/creditWallet';
 import { getEndpointCreditCost } from '@/lib/billing/productPricing';
+import {
+  HyperliquidOutcomeGuardInputSchema,
+  assessHyperliquidOutcomeGuard,
+} from '@/lib/prediction/hyperliquidOutcomeGuard';
+import { attestHyperliquidOutcomeGuardResult } from '@/lib/prediction/hyperliquidOutcomeGuardAttestation';
 import { KALSHI_GUARD_PROTOCOL_ID } from '@/lib/prediction/kalshi';
 import type { KalshiGuardResult } from '@/lib/prediction/kalshiGuard';
 import { attestKalshiGuardResult } from '@/lib/prediction/kalshiGuardAttestation';
+import {
+  MultiOutcomeAssessmentInputSchema,
+  assessMultiOutcomeMarket,
+} from '@/lib/prediction/multiOutcomeAssessment';
+import { attestMultiOutcomeAssessment } from '@/lib/prediction/multiOutcomeAssessmentAttestation';
 import type { PolymarketGuardResult } from '@/lib/prediction/polymarketGuard';
 import { attestPolymarketGuardResult } from '@/lib/prediction/polymarketGuardAttestation';
 import { attestPolymarketMarketAssessment } from '@/lib/prediction/polymarketMarketAssessmentAttestation';
@@ -30,6 +40,20 @@ export const runtime = 'nodejs';
 export const maxDuration = 30;
 const ASSESSMENT_COST = getEndpointCreditCost('/api/v1/safety/prediction-guard/attestation');
 
+type TelegramPredictionVenue = 'polymarket' | 'kalshi' | 'hyperliquid_hip4';
+
+function telegramPredictionBillingProduct(input: {
+  isHip4Outcome: boolean;
+  multiOutcomeVenue?: TelegramPredictionVenue;
+  protocolId?: string;
+}): string {
+  if (input.isHip4Outcome || input.multiOutcomeVenue === 'hyperliquid_hip4')
+    return 'hyperliquid_hip4';
+  if (input.multiOutcomeVenue === 'kalshi' || input.protocolId === KALSHI_GUARD_PROTOCOL_ID)
+    return 'kalshi';
+  return 'polymarket_assessment';
+}
+
 export async function POST(request: Request) {
   if (!(await isTelegramServiceRequest(request))) {
     return NextResponse.json({ success: false, message: 'Unauthorized' }, { status: 401 });
@@ -49,7 +73,14 @@ export async function POST(request: Request) {
   }
   const guardInput = PredictionGuardInputSchema.safeParse(body.input);
   const marketInput = PolymarketAssessmentInputSchema.safeParse(body.input);
-  if (!guardInput.success && !marketInput.success) {
+  const multiOutcomeInput = MultiOutcomeAssessmentInputSchema.safeParse(body.input);
+  const hip4OutcomeInput = HyperliquidOutcomeGuardInputSchema.safeParse(body.input);
+  if (
+    !guardInput.success &&
+    !marketInput.success &&
+    !multiOutcomeInput.success &&
+    !hip4OutcomeInput.success
+  ) {
     return NextResponse.json(
       { success: false, message: 'Invalid prediction-market assessment input' },
       { status: 400 }
@@ -134,6 +165,31 @@ export async function POST(request: Request) {
       const attestation = await attestPolymarketMarketAssessment(assessment);
       decision = attestation ? { assessment, attestation } : null;
       verdict = assessment.verdict;
+    } else if (multiOutcomeInput.success) {
+      const rawAssessment = await assessMultiOutcomeMarket(multiOutcomeInput.data);
+      const assessment = {
+        ...rawAssessment,
+        evidenceContract: createTelegramAssessmentEvidenceContract({
+          scenario: 'multi_outcome_market',
+          input: multiOutcomeInput.data,
+          assessment: rawAssessment,
+        }),
+      };
+      const attestation = await attestMultiOutcomeAssessment(assessment);
+      decision = attestation ? { assessment, attestation } : null;
+      verdict = assessment.verdict;
+    } else if (hip4OutcomeInput.success) {
+      const rawGuard = await assessHyperliquidOutcomeGuard(hip4OutcomeInput.data);
+      const guard = {
+        ...rawGuard,
+        evidenceContract: createTelegramAssessmentEvidenceContract({
+          scenario: 'hyperliquid_outcome',
+          input: hip4OutcomeInput.data,
+          assessment: rawGuard as unknown as Record<string, unknown>,
+        }),
+      };
+      decision = await attestHyperliquidOutcomeGuardResult(guard);
+      verdict = guard.verdict;
     }
   } catch {
     decision = null;
@@ -155,6 +211,11 @@ export async function POST(request: Request) {
   const updateHash = await sha256Hex(String(body.updateId));
   const requestId = `tg-${updateHash.slice(0, 20)}`;
   const meteringKey = await telegramAssessmentMeteringKey(body.telegramUserId, body.updateId);
+  const billingProduct = telegramPredictionBillingProduct({
+    isHip4Outcome: hip4OutcomeInput.success,
+    multiOutcomeVenue: multiOutcomeInput.success ? multiOutcomeInput.data.venue : undefined,
+    protocolId: guardInput.success ? guardInput.data.protocolId : undefined,
+  });
   const { data: charge, error: chargeError } = await client.rpc('consume_telegram_credits', {
     p_telegram_user_id: body.telegramUserId,
     p_cost: ASSESSMENT_COST,
@@ -162,13 +223,38 @@ export async function POST(request: Request) {
     p_request_id: requestId,
     p_meta: {
       channel: 'telegram',
-      product: guardInput.success
-        ? guardInput.data.protocolId === KALSHI_GUARD_PROTOCOL_ID
-          ? 'kalshi'
-          : 'polymarket_assessment'
-        : 'polymarket_assessment',
+      product: billingProduct,
+      ...(multiOutcomeInput.success
+        ? {
+            assessmentKind: 'multi_outcome_market',
+            marketVenue: multiOutcomeInput.data.venue,
+            marketGroupId: multiOutcomeInput.data.groupId,
+            marketNetwork: multiOutcomeInput.data.network,
+          }
+        : {}),
+      ...(hip4OutcomeInput.success
+        ? {
+            assessmentKind: 'hyperliquid_hip4_outcome',
+            marketVenue: 'hyperliquid_hip4',
+            marketOutcomeId: hip4OutcomeInput.data.outcomeId,
+            marketNetwork:
+              hip4OutcomeInput.data.protocolId === 'hyperliquid-hip4-outcomes-testnet'
+                ? 'testnet'
+                : 'mainnet',
+          }
+        : {}),
       requestHash: await sha256Hex(
-        JSON.stringify(guardInput.success ? guardInput.data : marketInput.data)
+        JSON.stringify(
+          guardInput.success
+            ? guardInput.data
+            : marketInput.success
+              ? marketInput.data
+              : multiOutcomeInput.success
+                ? multiOutcomeInput.data
+                : hip4OutcomeInput.success
+                  ? hip4OutcomeInput.data
+                  : null
+        )
       ),
       ...(verdict ? { verdict } : {}),
       ...(marketInput.success

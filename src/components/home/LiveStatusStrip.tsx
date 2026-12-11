@@ -71,7 +71,7 @@ export function LiveStatusStrip({
   updateInterval = '30s',
 }: LiveStatusStripProps) {
   const spreadTone = avgSpread > 1 ? 'amber' : avgSpread > 0 ? 'emerald' : 'slate';
-  const isCurrent = lastObservedAt > 0 && now - lastObservedAt <= 20 * 60_000;
+  const isCurrent = lastObservedAt > 0 && now - lastObservedAt <= 35 * 60_000;
   const state = lastObservedAt === 0 ? 'awaiting' : isCurrent ? 'current' : 'delayed';
 
   return (
@@ -120,7 +120,7 @@ export function LiveStatusStrip({
       </div>
       {state === 'delayed' && (
         <p className="live-evidence-caution">
-          Source timestamps are older than 20 minutes. Check the observation time before using a
+          Source timestamps are older than 35 minutes. Check the observation time before using a
           price.
         </p>
       )}

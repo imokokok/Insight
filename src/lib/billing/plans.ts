@@ -31,10 +31,10 @@
  *     only API-key calls are metered.
  *
  * Positioning: Insight is NOT a real-time oracle tracker. It is a
- * reliability-assessment platform — price snapshots are polled every 15
+ * reliability-assessment platform — price snapshots are polled every 30
  * minutes, reputation scores are recalculated hourly, and all data is
  * aggregated into daily reports. The allowances below are sized to that
- * cadence: polling faster than 15 minutes yields no fresher snapshot data, so
+ * cadence: polling faster than 30 minutes yields no fresher snapshot data, so
  * clients should cache on their side.
  *
  * Pricing model (2026-11-07 audit v2.1; 1 credit = $0.001):
@@ -73,7 +73,7 @@ export const PLANS = {
       '120 requests / minute',
       '2 API keys',
       'Full platform access — every endpoint & MCP tool',
-      'Historical 15-minute snapshots (90-day archive)',
+      'Historical 30-minute snapshots (90-day archive)',
       'Protocol risk parameters & position stress tests',
       'Credits can be topped up at any time',
     ],

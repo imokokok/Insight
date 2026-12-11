@@ -1,4 +1,14 @@
-import { TELEGRAM_DEX_PROFILE_IDS } from '../../src/lib/telegram/scenario-profiles.ts';
+import {
+  HYPERLIQUID_HIP3_MAX_NOTIONAL_USD,
+  HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID,
+  hyperliquidHip3MarketProfile,
+} from '../../src/lib/dex/hyperliquidHip3Profiles.ts';
+import {
+  TELEGRAM_DEX_PROFILES,
+  TELEGRAM_DEX_PROFILE_IDS,
+  type TelegramDexProfileId,
+} from '../../src/lib/telegram/scenario-profiles.ts';
+import { TelegramPreTradeCallerPolicySchema } from '../../src/lib/telegram/telegramPreTradeSchema.ts';
 
 type ScenarioPayload = {
   scenario: 'base_lending' | 'hyperliquid_perps' | 'dex_swap';
@@ -86,11 +96,18 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
     return null;
   const input = parsed.input;
   const accountReadRequested = parsed.accountReadRequested === true;
+  const policyResult =
+    parsed.callerPolicy === undefined
+      ? null
+      : TelegramPreTradeCallerPolicySchema.safeParse(parsed.callerPolicy);
+  if (parsed.callerPolicy !== undefined && !policyResult?.success) return null;
+  const callerPolicy = policyResult?.success ? policyResult.data : null;
   const envelopeKeys = [
     'type',
     'scenario',
     'input',
     ...(parsed.accountReadRequested !== undefined ? ['accountReadRequested'] : []),
+    ...(parsed.callerPolicy !== undefined ? ['callerPolicy'] : []),
   ];
 
   if (parsed.scenario === 'base_lending') {
@@ -118,6 +135,7 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
     if (
       !hasOnlyKeys(parsed, envelopeKeys) ||
       !hasOnlyKeys(input, expectedKeys) ||
+      (callerPolicy !== null && callerPolicy.scenario !== 'base_lending') ||
       typeof input.protocolId !== 'string' ||
       !(protocolId in LENDING_PROTOCOL_CHAIN) ||
       input.chainId !== LENDING_PROTOCOL_CHAIN[protocolId] ||
@@ -146,7 +164,11 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
       return null;
     return {
       scenario: 'base_lending',
-      request: { scenario: 'base_lending', input },
+      request: {
+        scenario: 'base_lending',
+        input,
+        ...(callerPolicy ? { callerPolicy } : {}),
+      },
       accountReadRequested,
     };
   }
@@ -154,6 +176,7 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
   if (parsed.scenario === 'hyperliquid_perps') {
     const expectedPerpKeys = [
       'protocolId',
+      ...(input.protocolId === HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID ? ['dex'] : []),
       'action',
       'assetSymbol',
       'marginAssetSymbol',
@@ -163,19 +186,33 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
     if (
       !hasOnlyKeys(parsed, envelopeKeys) ||
       !hasOnlyKeys(input, expectedPerpKeys) ||
+      (callerPolicy !== null && callerPolicy.scenario !== 'hyperliquid_perps') ||
       (accountReadRequested &&
-        !['hyperliquid-perps-mainnet', 'aster-perps-bnb-mainnet'].includes(
-          String(input.protocolId)
-        )) ||
-      !['hyperliquid-perps-mainnet', 'synthetix-perps-v3-base', 'aster-perps-bnb-mainnet'].includes(
-        String(input.protocolId)
-      ) ||
+        ![
+          'hyperliquid-perps-mainnet',
+          HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID,
+          'aster-perps-bnb-mainnet',
+        ].includes(String(input.protocolId))) ||
+      ![
+        'hyperliquid-perps-mainnet',
+        HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID,
+        'synthetix-perps-v3-base',
+        'aster-perps-bnb-mainnet',
+      ].includes(String(input.protocolId)) ||
       !['open_long', 'open_short'].includes(String(input.action)) ||
       !/^[A-Z][A-Z0-9.-]{0,15}$/.test(String(input.assetSymbol)) ||
       !['USDC', 'USDT'].includes(String(input.marginAssetSymbol)) ||
       (input.protocolId === 'hyperliquid-perps-mainnet' &&
         (!['BTC', 'ETH'].includes(String(input.assetSymbol)) ||
           input.marginAssetSymbol !== 'USDC')) ||
+      (input.protocolId === HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID &&
+        (typeof input.dex !== 'string' ||
+          hyperliquidHip3MarketProfile(input.dex, String(input.assetSymbol)) === null ||
+          input.marginAssetSymbol !== 'USDC' ||
+          !boundedAmount(input.sizeUsd) ||
+          input.sizeUsd > HYPERLIQUID_HIP3_MAX_NOTIONAL_USD ||
+          !boundedAmount(input.marginValueUsd) ||
+          input.marginValueUsd > HYPERLIQUID_HIP3_MAX_NOTIONAL_USD)) ||
       (input.protocolId === 'synthetix-perps-v3-base' &&
         (!['BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'PEPE'].includes(String(input.assetSymbol)) ||
           input.marginAssetSymbol !== 'USDC')) ||
@@ -188,36 +225,70 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
       return null;
     return {
       scenario: 'hyperliquid_perps',
-      request: { scenario: 'hyperliquid_perps', input },
+      request: {
+        scenario: 'hyperliquid_perps',
+        input,
+        ...(callerPolicy ? { callerPolicy } : {}),
+      },
       accountReadRequested,
     };
   }
 
   if (parsed.scenario === 'dex_swap') {
+    const executionMode = input.executionMode ?? 'quote_only';
+    const profile =
+      typeof input.profileId === 'string' && DEX_PROFILES.has(input.profileId)
+        ? TELEGRAM_DEX_PROFILES[input.profileId as TelegramDexProfileId]
+        : null;
+    const slippageRequired = executionMode === 'guarded' || profile?.venue === 'jupiter';
+    const dexRequiredKeys = [
+      'profileId',
+      'direction',
+      'amountIn',
+      ...(slippageRequired ? ['maxSlippageBps'] : []),
+      'deadlineUnixSeconds',
+    ];
+    const dexOptionalKeys = [
+      'executionMode',
+      'recipient',
+      'sourceDecisionPriceUsd',
+      'destinationDecisionPriceUsd',
+    ];
+    const expectedDexKeys = [...dexRequiredKeys, ...dexOptionalKeys.filter((key) => key in input)];
+    const isGuarded = executionMode === 'guarded';
     if (
       !hasOnlyKeys(parsed, envelopeKeys) ||
+      (callerPolicy !== null && callerPolicy.scenario !== 'dex_swap') ||
+      (callerPolicy?.scenario === 'dex_swap' &&
+        (callerPolicy.profileId !== input.profileId ||
+          callerPolicy.executionMode !== executionMode)) ||
       accountReadRequested ||
-      !hasOnlyKeys(input, [
-        'profileId',
-        'direction',
-        'amountIn',
-        'maxSlippageBps',
-        'deadlineUnixSeconds',
-      ]) ||
-      !['profileId', 'direction', 'amountIn', 'maxSlippageBps', 'deadlineUnixSeconds'].every(
-        (key) => key in input
-      ) ||
+      !hasOnlyKeys(input, expectedDexKeys) ||
+      !dexRequiredKeys.every((key) => key in input) ||
+      !['quote_only', 'guarded'].includes(String(executionMode)) ||
+      (isGuarded &&
+        (!profile?.guardProfileId ||
+          callerPolicy === null ||
+          typeof input.recipient !== 'string' ||
+          !EVM_ADDRESS.test(input.recipient) ||
+          !boundedAmount(input.sourceDecisionPriceUsd) ||
+          !boundedAmount(input.destinationDecisionPriceUsd))) ||
+      (!isGuarded &&
+        (input.recipient !== undefined ||
+          input.sourceDecisionPriceUsd !== undefined ||
+          input.destinationDecisionPriceUsd !== undefined)) ||
       typeof input.profileId !== 'string' ||
       !DEX_PROFILES.has(input.profileId) ||
       !['token0-to-token1', 'token1-to-token0'].includes(String(input.direction)) ||
       typeof input.amountIn !== 'string' ||
       input.amountIn.length > 32 ||
       !/^(?:0\.(?:0*[1-9][0-9]*)|[1-9][0-9]*(?:\.[0-9]+)?)$/.test(input.amountIn) ||
-      typeof input.maxSlippageBps !== 'number' ||
-      !Number.isSafeInteger(input.maxSlippageBps) ||
-      input.maxSlippageBps < 0 ||
-      input.maxSlippageBps > 1000 ||
-      (input.profileId === 'solana-jupiter-sol-usdc' && input.maxSlippageBps < 1) ||
+      (slippageRequired &&
+        (typeof input.maxSlippageBps !== 'number' ||
+          !Number.isSafeInteger(input.maxSlippageBps) ||
+          input.maxSlippageBps < (profile?.venue === 'jupiter' ? 1 : 0) ||
+          input.maxSlippageBps > 1000)) ||
+      (!slippageRequired && input.maxSlippageBps !== undefined) ||
       typeof input.deadlineUnixSeconds !== 'number' ||
       !Number.isSafeInteger(input.deadlineUnixSeconds) ||
       input.deadlineUnixSeconds <= Math.floor(Date.now() / 1000) ||
@@ -226,7 +297,11 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
       return null;
     return {
       scenario: 'dex_swap',
-      request: { scenario: 'dex_swap', input },
+      request: {
+        scenario: 'dex_swap',
+        input,
+        ...(callerPolicy ? { callerPolicy } : {}),
+      },
       accountReadRequested: false,
     };
   }

@@ -71,7 +71,7 @@ const tables = [
   },
   {
     name: 'price_snapshots',
-    purpose: '15-min-grain snapshots for ML / anomaly detection (120-day retention)',
+    purpose: '30-min-grain snapshots for ML / anomaly detection (120-day retention)',
   },
   { name: 'reputation_history', purpose: 'Per-fetch samples for scoring' },
   { name: 'oracle_reputation', purpose: 'Aggregated 7-day provider scores' },
@@ -82,12 +82,13 @@ const tables = [
 const cronJobs = [
   {
     name: 'snapshot-collect',
-    schedule: '15 min',
-    purpose: 'Collect price snapshots from all oracle feeds (dual-writes hourly + 15-min tables)',
+    schedule: '30 min',
+    purpose:
+      'Collect price snapshots from all oracle feeds (30-min slots, with hourly projections)',
   },
   {
     name: 'feed-health-snapshot-collect',
-    schedule: 'Hourly',
+    schedule: '30 min (in collect)',
     purpose: 'Persist feed-health snapshots used by shared ML training',
   },
   {
@@ -237,7 +238,7 @@ export default function ArchitectureSection() {
             </h2>
           </div>
           <p className="text-slate-600 leading-relaxed max-w-3xl">
-            Insight is a full-stack oracle analytics platform built for reliability, 15-minute
+            Insight is a full-stack oracle analytics platform built for reliability, 30-minute
             assessment, and multi-provider comparison across blockchains.
           </p>
         </motion.div>

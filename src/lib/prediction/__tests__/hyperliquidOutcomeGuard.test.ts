@@ -109,6 +109,57 @@ describe('Hyperliquid HIP-4 outcome guard', () => {
     expect(result.quotes.noAsk).not.toBe(1 - result.quotes.yesBid!);
   });
 
+  it('reads custom two-sided outcomes by actual side index and keeps them review-only', async () => {
+    const result = await assessHyperliquidOutcomeGuard(
+      { protocolId: 'hyperliquid-hip4-outcomes-testnet', outcomeId: 7, action: 'buy_side_0' },
+      {
+        fetcher: fetcher({
+          sideNames: ['Team A', 'Team B'],
+          name: 'template:eventBinary',
+          description: 'class:eventBinary|event:championship',
+        }),
+        now: () => now,
+      }
+    );
+    expect(result.verdict).toBe('CAUTION');
+    expect(result.market).toMatchObject({
+      sideNames: ['Team A', 'Team B'],
+      supportedSettlementProfile: false,
+      yesAssetId: null,
+      noAssetId: null,
+    });
+    expect(result.quotes).toMatchObject({
+      selectedSideIndex: 0,
+      selectedSideName: 'Team A',
+      selectedSideAsk: 0.41,
+      selectedSideAssetId: 100_000_070,
+      yesAsk: null,
+      noAsk: null,
+    });
+    const preflight = await prepareHyperliquidOutcomeIoc(
+      {
+        ...orderInput(),
+        guard: {
+          protocolId: 'hyperliquid-hip4-outcomes-testnet',
+          outcomeId: 7,
+          action: 'buy_side_0',
+        },
+      },
+      {
+        fetcher: fetcher({
+          sideNames: ['Team A', 'Team B'],
+          name: 'template:eventBinary',
+          description: 'class:eventBinary|event:championship',
+        }),
+        now: () => now,
+      }
+    );
+    expect(preflight.verdict).toBe('BLOCK');
+    expect(preflight.blockingReasons).toContain(
+      'The settlement template is not in the reviewed profile.'
+    );
+  });
+
   it('prepares an exact sell IOC against the selected side bid', async () => {
     const urls: string[] = [];
     const result = await prepareHyperliquidOutcomeIoc(
@@ -243,8 +294,9 @@ describe('Hyperliquid HIP-4 outcome guard', () => {
         now: () => now,
       }
     );
-    expect(unsupported.verdict).toBe('BLOCK');
-    expect(unsupported.quotes.source).toBeNull();
+    expect(unsupported.verdict).toBe('CAUTION');
+    expect(unsupported.market.supportedSettlementProfile).toBe(false);
+    expect(unsupported.quotes.source).toBe('hyperliquid-info-l2Book');
   });
 
   it('blocks an IOC when the bounded visible levels cannot cover its exact requested size', async () => {

@@ -45,8 +45,8 @@ const highlights = [
   },
   {
     icon: Clock,
-    label: '15-Min',
-    description: '15-minute snapshots with on-demand price verification',
+    label: '30-Min',
+    description: '30-minute snapshots with on-demand price verification',
   },
   {
     icon: ShieldCheck,

@@ -112,8 +112,8 @@ describe('gradeEvidence', () => {
 
 describe('selectAlignedOracleObservation', () => {
   const observations = [
-    { slotMs: WINDOW_END_MS - 15 * 60 * 1000, consensusPrice: 100 },
-    { slotMs: WINDOW_END_MS - 5 * 60 * 1000, consensusPrice: 110 },
+    { slotMs: WINDOW_END_MS - 30 * 60 * 1000, consensusPrice: 100 },
+    { slotMs: WINDOW_END_MS - 15 * 60 * 1000, consensusPrice: 110 },
   ];
 
   it('picks the nearest observation within tolerance', () => {

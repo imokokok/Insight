@@ -1,6 +1,9 @@
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 
+import { buildApiAuditCapacityReport, type ApiAuditCapacityReport } from './api-audit-capacity.mjs';
+import { P4_STORAGE_TARGETS } from './backup-manifest.mjs';
+
 export const BACKUP_SCOPES = [
   {
     provider: 'supabase-new',
@@ -16,7 +19,7 @@ export const BACKUP_SCOPES = [
       'auth.one_time_tokens',
       'schema, indexes, functions, triggers, and grants required to restore the selected tables',
     ],
-    destination: 'R2: insight-maintenance/supabase-new/<UTC-date>/database.dump.enc',
+    destination: 'Existing Turso database archive (candidate; approval required)',
   },
   {
     provider: 'neon',
@@ -25,13 +28,19 @@ export const BACKUP_SCOPES = [
       'public settlement-evidence tables (exact live table list must be captured with the P3 cutover manifest)',
       'schema, indexes, constraints, functions, and grants required to restore the selected tables',
     ],
-    destination: 'R2: insight-maintenance/neon/<UTC-date>/database.dump.enc',
+    destination: 'Existing Turso database archive (candidate; approval required)',
   },
   {
     provider: 'turso-insight',
     cadence: 'weekly',
     objects: ['all tables and schema objects discovered by scripts/turso/dump-ops.ts'],
-    destination: 'R2: insight-maintenance/turso-insight/<UTC-date>/database.sql.gz.enc',
+    destination: 'Existing Neon database archive (candidate; approval required)',
+  },
+  {
+    provider: 'archive-b-snapshot-archives',
+    cadence: 'one-time',
+    objects: ['existing verified snapshot_archives export artifact; no recurring live transfer'],
+    destination: 'Existing Turso database archive (candidate; approval required)',
   },
 ] as const;
 
@@ -127,12 +136,11 @@ export const RETENTION_REFERENCE = [
 const REQUIRED_ENV = [
   'SUPABASE_NEW_DATABASE_URL',
   'NEON_DATABASE_URL',
+  'NEON_API_AUDIT_DATABASE_URL',
+  'NEON_TURSO_ARCHIVE_DATABASE_URL',
   'TURSO_OPS_DATABASE_URL',
   'TURSO_OPS_AUTH_TOKEN',
-  'R2_ACCOUNT_ID',
-  'R2_BUCKET',
-  'R2_ACCESS_KEY_ID',
-  'R2_SECRET_ACCESS_KEY',
+  'TURSO_BACKUP_WRITE_AUTH_TOKEN',
   'BACKUP_ENCRYPTION_KEY_B64',
 ] as const;
 
@@ -145,6 +153,8 @@ export interface MaintenancePlanReport {
   targetCounts: 'unknown until restore into an isolated target is verified';
   hashes: 'not measured; no artifact has been created or read';
   backupScopes: typeof BACKUP_SCOPES;
+  storageTargets: typeof P4_STORAGE_TARGETS;
+  apiAuditCapacity: ApiAuditCapacityReport;
   retentionReference: Array<{
     table: string;
     retentionDays: number | null;
@@ -167,13 +177,29 @@ export function buildMaintenancePlanReport(
     if (presenceFlag !== undefined) return presenceFlag !== 'true';
     return !env[name];
   });
+  const apiAuditCapacity = buildApiAuditCapacityReport(env, now);
   const blockers = [
-    'Report-only phase: no database dump, R2 upload, cleanup, or restore was executed.',
+    'Report-only phase: no database dump, database write, cleanup, or restore was executed.',
     'P3 production source and table manifest are not verified; only the new production Supabase project may be backed up.',
     'Source and restored-target row counts are unknown. A source-vs-restore count and primary-key-ordered content fingerprint is required per table.',
-    'Artifact presence and SHA-256 are unknown. A later approved run must list the R2 object, download it, verify its checksum, decrypt it, and validate its database archive.',
+    'Artifact presence and SHA-256 are unknown. A later approved run must list the database manifest, read back every chunk, verify checksums, decrypt, and validate the archive in isolation.',
     'Retention targets are historical migration references only: live table mappings and eligible-row counts are unverified; no bounded retention inventory was run.',
+    'The 90-day per-request audit retention is a proposal; the legacy raw api_key_usage schema has no confirmed TTL, and existing raw rows must remain until migration equivalence and restore acceptance.',
   ];
+  if (env.MAINTENANCE_BACKUP_TOPOLOGY_APPROVED !== 'true') {
+    blockers.push('Cross-database backup target map is a candidate and lacks explicit approval.');
+  }
+  if (env.MAINTENANCE_NEON_API_AUDIT_APPROVED !== 'true') {
+    blockers.push('Neon per-request API audit retention lacks explicit approval.');
+  }
+  if (apiAuditCapacity.status !== 'within-budget') {
+    blockers.push(
+      'Neon per-request audit capacity is ' +
+        apiAuditCapacity.status +
+        ': ' +
+        apiAuditCapacity.blockers.join(' ')
+    );
+  }
   if (missing.length > 0)
     blockers.push(`Missing required secrets or configuration: ${missing.join(', ')}.`);
 
@@ -186,6 +212,8 @@ export function buildMaintenancePlanReport(
     targetCounts: 'unknown until restore into an isolated target is verified',
     hashes: 'not measured; no artifact has been created or read',
     backupScopes: BACKUP_SCOPES,
+    storageTargets: P4_STORAGE_TARGETS,
+    apiAuditCapacity,
     retentionReference: RETENTION_REFERENCE.map((entry) => ({
       ...entry,
       liveMapping: 'unverified' as const,
@@ -197,18 +225,21 @@ export function buildMaintenancePlanReport(
     acceptance: [
       'Freeze the exact source project IDs and table manifest after P3 production cutover; exclude the retired Supabase project and its user data.',
       'Record per-table source row counts and primary-key-ordered content fingerprints; cap catalog enumeration and use indexed/keyset reads for row data.',
-      'Stream each dump through AES-256-GCM encryption; store the encryption key outside the repository and use bucket-scoped R2 credentials.',
-      'Record the encrypted object key, byte length, SHA-256, encryption format version, and source snapshot timestamp in the run report.',
-      'Download the R2 object into an isolated restore target, verify SHA-256 before decrypting, validate the archive, and compare every table count and fingerprint.',
+      'Compress before AES-256-GCM encryption; store the key outside the repository and use database-scoped least-privilege credentials.',
+      'Record the source ID, generation, chunk count, byte length, ciphertext SHA-256, format version, and snapshot timestamp in the manifest.',
+      'Read back all chunks, verify the full ciphertext SHA-256 before decrypting, restore to an isolated target, and compare every table count and fingerprint.',
       'Do not enable cleanup or mark backup acceptance passed until the one-week report-only review and isolated restore drill are approved.',
+      'Do not delete legacy raw api_key_usage rows until event migration, per-event reconciliation, retention policy approval, and isolated restore validation pass.',
     ],
     resourceBounds: [
-      'This report performs no database or object-storage requests and scans no rows.',
+      'This report performs no database requests or writes and scans no business rows.',
       'The current Turso exporter streams bounded pages and validates a local replay; future runs must preserve its per-page row cap.',
       'PostgreSQL table inventory must be capped at 200 relations per schema; overflow is an error requiring a reviewed manifest update.',
       'Do not use whole-table COUNT(*) scans on unbounded production tables; derive counts during the backup stream or use a bounded indexed primary-key traversal.',
       'For a later retention preview, require an index-backed cutoff predicate, keyset pagination, a 250-row page size, a 10-second query timeout, and a 10,000-key per-table ceiling; report `>=10000 (truncated)` at the ceiling, never an exact count.',
-      'Include Supabase database egress from pg_dump and R2 upload bytes in the provider usage review before enabling scheduled exports.',
+      'Include Supabase and Neon egress, Neon CU-hours, Turso row usage, and database archive peak bytes in the usage review before enabling any scheduled write.',
+      'Compute projection uses integer milli-CU-hours: month-to-date usage + forecast baseline consumption for the remaining current month + incremental audit and backup writes.',
+      'Capacity status requires fresh (at most 26-hour-old) sourced observations for request volume, measured row bytes, provider usage, artifact bytes, incremental projections, and billing policy.',
     ],
   };
 }
@@ -230,9 +261,31 @@ function renderMarkdown(report: MaintenancePlanReport): string {
     '',
     '## Planned backup objects',
     '',
-    '| Source | Cadence | Objects | R2 destination |',
+    '| Source | Cadence | Objects | Database target (candidate) |',
     '|---|---|---|---|',
     ...rows,
+    '',
+    '## Cross-database target map (candidate; approval required)',
+    '',
+    '| Source | Target | Data class | Cadence | Retention | Basis | Requires approval |',
+    '|---|---|---|---|---:|---|---|',
+    ...report.storageTargets.map(
+      (target) =>
+        `| ${target.source} | ${target.target} | ${target.kind} | ${target.cadence} | ${target.retentionDays} days | ${target.retentionBasis} | ${target.requiresApproval} |`
+    ),
+    '',
+    '## Neon API audit capacity',
+    '',
+    `- Status: **${report.apiAuditCapacity.status}**`,
+    `- Projected storage: ${report.apiAuditCapacity.projectedStorageBytes ?? 'unknown'} / ${report.apiAuditCapacity.storageLimitBytes ?? 'unknown'} bytes`,
+    `- Projected compute: ${report.apiAuditCapacity.projectedCuMilliHours ?? 'unknown'} / ${report.apiAuditCapacity.cuMilliHoursLimit ?? 'unknown'} milli-CU-hours`,
+    '- Compute projection includes month-to-date usage plus forecast baseline consumption for the remainder of this billing month and incremental audit/backup writes.',
+    `- Projected egress: ${report.apiAuditCapacity.projectedEgressBytes ?? 'unknown'} / ${report.apiAuditCapacity.egressLimitBytes ?? 'unknown'} bytes`,
+    `- 90-day request events: ${report.apiAuditCapacity.auditEvents90d ?? 'unknown'}`,
+    `- Measured bytes per event: ${report.apiAuditCapacity.measuredBytesPerEvent ?? 'unknown'}`,
+    `- Retained backup generations including rotation staging: ${report.apiAuditCapacity.retainedBackupGenerations ?? 'unknown'}`,
+    `- Evidence sources: audit=${report.apiAuditCapacity.observation.auditSource ?? 'unknown'}; Neon=${report.apiAuditCapacity.observation.neonSource ?? 'unknown'}; backup=${report.apiAuditCapacity.observation.backupSource ?? 'unknown'}; projection=${report.apiAuditCapacity.observation.projectionSource ?? 'unknown'}; billing=${report.apiAuditCapacity.observation.costPolicySource ?? 'unknown'}`,
+    ...report.apiAuditCapacity.blockers.map((blocker) => `- ${blocker}`),
     '',
     '## Retention reference (not a live table inventory)',
     '',
