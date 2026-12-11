@@ -111,7 +111,7 @@ describe('databaseOperations', () => {
   });
 
   describe('feed identity and error semantics', () => {
-    it('does not write through live request results unless persistence is explicitly requested', async () => {
+    it('does not write rich price records from live request results', async () => {
       const livePrice = createMockPriceData();
       mockGetPriceFromDatabase.mockResolvedValue(null);
       mockClientGetPrice.mockResolvedValue(livePrice);
@@ -120,18 +120,7 @@ describe('databaseOperations', () => {
 
       expect(mockSavePriceToDatabase).not.toHaveBeenCalled();
 
-      await fetchPriceWithDatabase(
-        mockProvider,
-        mockSymbol,
-        mockChain,
-        true,
-        false,
-        undefined,
-        undefined,
-        { persist: true }
-      );
-
-      expect(mockSavePriceToDatabase).toHaveBeenCalledWith(livePrice);
+      expect(mockSavePriceToDatabase).not.toHaveBeenCalled();
     });
 
     it('records feed health by default for a matching live feed', async () => {
@@ -296,7 +285,7 @@ describe('databaseOperations', () => {
       const staleRecord = createMockPriceData({
         timestamp: staleTimestamp,
         ingestionTimestamp: staleTimestamp,
-        source: 'price_records',
+        source: 'price_snapshots',
       });
       const snapshot = createMockPriceData({
         timestamp: snapshotTimestamp,

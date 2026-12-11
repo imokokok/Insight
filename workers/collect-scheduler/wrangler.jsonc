@@ -1,0 +1,23 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "insight-collect-scheduler",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-08",
+  "workers_dev": false,
+  "vars": {
+    "GITHUB_REPOSITORY": "imokokok/Insight",
+    "GITHUB_REF": "main",
+    "SCHEDULER_MODE": "dry-run",
+    "STAGING_COLLECTION_ENABLED": "false",
+    "PRODUCTION_COLLECTION_ENABLED": "false",
+    "T2_ROUTING_ENABLED": "false",
+  },
+  "triggers": {
+    "crons": ["*/30 * * * *", "7 * * * *"],
+  },
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "logs": { "enabled": true, "head_sampling_rate": 1 },
+  },
+}

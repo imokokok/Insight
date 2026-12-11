@@ -15,9 +15,6 @@ import { getTursoOpsClient, readTursoOpsConfig } from '@/lib/turso/ops/client';
  *
  * What this script adds (checked nightly, after the backup export):
  *   - snapshot_ingest_leases: ephemeral coordination records, never pruned.
- *   - price_records: ttl-driven 24h cache; cleanup only exists in the
- *     Supabase copy, so the Turso mirror would grow unbounded once
- *     TURSO_PRICE_RECORDS_MODE=turso switches the cache over.
  *   - settlement_window_candles: evidence-derived candles grow with watched
  *     markets; packs themselves (settlement_evidence_packs) are permanent.
  * Historical dex_market_swap_events and their sync cursors are retained.
@@ -43,7 +40,6 @@ interface PrunePolicy {
 
 const PRUNE_POLICIES: readonly PrunePolicy[] = [
   { table: 'snapshot_ingest_leases', column: 'slot_ms', days: 14, note: 'ephemeral leases' },
-  { table: 'price_records', column: 'ttl_ms', days: 0, note: 'ttl-driven 24h cache' },
   {
     table: 'settlement_window_candles',
     column: 'collected_at_ms',

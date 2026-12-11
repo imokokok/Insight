@@ -1,0 +1,178 @@
+name: Collect
+
+# Cloudflare Cron dispatches this workflow with an exact UTC half-hour slot.
+# Keep this workflow_dispatch-only until the P1 staging and cutover gates pass.
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Staging is the default validation target; Production requires both activation gates
+        required: true
+        type: choice
+        options:
+          - staging
+          - production
+        default: staging
+      scheduled_for:
+        description: Exact UTC half-hour slot supplied by the scheduler
+        required: true
+        type: string
+      activate_production:
+        description: Production collection remains disabled until W1 Staging validation and cutover approval
+        required: false
+        type: boolean
+        default: false
+
+run-name: Collect ${{ inputs.target }} / ${{ inputs.scheduled_for }}
+
+concurrency:
+  group: collect
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CRON_SCHEDULED_FOR: ${{ inputs.scheduled_for }}
+
+jobs:
+  collect-staging:
+    if: ${{ inputs.target == 'staging' }}
+    environment:
+      name: Staging
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      TURSO_PRICE_DATABASE_URL: ${{ vars.TURSO_PRICE_DATABASE_URL }}
+      TURSO_PRICE_AUTH_TOKEN: ${{ secrets.STAGING_TURSO_PRICE_AUTH_TOKEN }}
+      TURSO_PRICE_PARTITION_KEY: staging-p1-w1
+      TURSO_PRICE_WRITE_MODE: primary
+      TURSO_PRICE_READ_CUTOVER_AT: ${{ vars.TURSO_PRICE_READ_CUTOVER_AT || '' }}
+      SNAPSHOT_TRIGGER_SOURCE: manual
+      SNAPSHOT_SLOT_INTERVAL_MS: '1800000'
+      SNAPSHOT_SKIP_LEGACY_SIDE_EFFECTS: 'true'
+      SNAPSHOT_TURSO_ONLY_MANUAL_VALIDATION: 'true'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Verify isolated Staging target and deterministic slot
+        run: |
+          set -eu
+          node -e 'const raw=process.env.CRON_SCHEDULED_FOR; const date=new Date(raw); if(!raw || !Number.isFinite(date.getTime()) || !raw.endsWith("Z") || date.toISOString()!==raw || date.getUTCSeconds()!==0 || date.getUTCMilliseconds()!==0 || date.getUTCMinutes()%30!==0) { console.error("::error title=Invalid scheduled_for::Expected an exact UTC ISO-8601 half-hour boundary."); process.exit(1); }'
+          if [ -z "${TURSO_PRICE_AUTH_TOKEN}" ]; then
+            echo "::error::TURSO_PRICE_AUTH_TOKEN is required."
+            exit 1
+          fi
+          if [ "${TURSO_PRICE_DATABASE_URL}" != "libsql://insight-staging-imokokok.aws-ap-southeast-1.turso.io" ]; then
+            echo "::error::TURSO_PRICE_DATABASE_URL does not match the isolated Staging database."
+            exit 1
+          fi
+          if [ "${TURSO_PRICE_WRITE_MODE}" != "primary" ] || [ "${SNAPSHOT_TURSO_ONLY_MANUAL_VALIDATION}" != "true" ]; then
+            echo "::error::Staging validation must write only to Turso primary mode."
+            exit 1
+          fi
+
+      - name: Capture and verify one Staging slot
+        run: node .github/cron-dist/collect-snapshot.mjs
+
+  collect-production:
+    if: ${{ github.ref_name == 'main' && inputs.target == 'production' && inputs.activate_production == true && vars.P1_COLLECT_PRODUCTION_ACTIVATED == 'true' }}
+    environment: Production
+    permissions:
+      contents: read
+      issues: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      TURSO_PRICE_DATABASE_URL: libsql://insight-imokokok.aws-ap-southeast-1.turso.io
+      TURSO_PRICE_AUTH_TOKEN: ${{ secrets.TURSO_PRICE_AUTH_TOKEN }}
+      TURSO_PRICE_PARTITION_KEY: ${{ vars.TURSO_PRICE_PARTITION_KEY || 'bootstrap' }}
+      TURSO_PRICE_WRITE_MODE: primary
+      TURSO_PRICE_PROJECTION_MODE: turso
+      TURSO_PRICE_PROJECTION_MAX_LAG_SECONDS: '3600'
+      TURSO_PRICE_PROJECTION_BATCH_SIZE: '16'
+      TURSO_PRICE_PROJECTION_MAX_BATCHES: '4'
+      TURSO_PRICE_RAW_RETENTION_DAYS: ${{ vars.TURSO_PRICE_RAW_RETENTION_DAYS || '30' }}
+      TURSO_PRICE_ACKED_PAYLOAD_RETENTION_DAYS: ${{ vars.TURSO_PRICE_ACKED_PAYLOAD_RETENTION_DAYS || '30' }}
+      TURSO_FEED_HEALTH_MODE: turso
+      TURSO_COVERAGE_SLO_MODE: turso
+      TURSO_MARKET_REF_MODE: turso
+      TURSO_MANIP_COST_MODE: turso
+      TURSO_PRICE_READ_CUTOVER_AT: ${{ vars.TURSO_PRICE_READ_CUTOVER_AT || '' }}
+      SNAPSHOT_TRIGGER_SOURCE: github_actions
+      SNAPSHOT_SLOT_INTERVAL_MS: '1800000'
+      SNAPSHOT_SKIP_LEGACY_SIDE_EFFECTS: 'true'
+      SNAPSHOT_TURSO_ONLY_MANUAL_VALIDATION: 'false'
+      COVERAGE_SLOT_CADENCE_SECONDS: '1800'
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      NEON_SETTLEMENT_DATABASE_URL: ${{ secrets.NEON_SETTLEMENT_DATABASE_URL }}
+      ATTESTATION_SIGNER_PRIVATE_KEY: ${{ secrets.ATTESTATION_SIGNER_PRIVATE_KEY }}
+      POLYMARKET_GAMMA_BASE_URL: ${{ vars.POLYMARKET_GAMMA_BASE_URL || '' }}
+      SETTLEMENT_ALERT_WEBHOOK_URL: ${{ secrets.SETTLEMENT_ALERT_WEBHOOK_URL || '' }}
+      COVERAGE_SIGNER_PRIVATE_KEY: ${{ secrets.COVERAGE_SIGNER_PRIVATE_KEY }}
+      ALCHEMY_ETHEREUM_RPC: ${{ secrets.ALCHEMY_ETHEREUM_RPC }}
+      ALCHEMY_ARBITRUM_RPC: ${{ secrets.ALCHEMY_ARBITRUM_RPC }}
+      ALCHEMY_OPTIMISM_RPC: ${{ secrets.ALCHEMY_OPTIMISM_RPC }}
+      ALCHEMY_POLYGON_RPC: ${{ secrets.ALCHEMY_POLYGON_RPC }}
+      ALCHEMY_BASE_RPC: ${{ secrets.ALCHEMY_BASE_RPC }}
+      ALCHEMY_BNB_RPC: ${{ secrets.ALCHEMY_BNB_RPC }}
+      ALCHEMY_AVALANCHE_RPC: ${{ secrets.ALCHEMY_AVALANCHE_RPC }}
+      ALCHEMY_ZKSYNC_RPC: ${{ secrets.ALCHEMY_ZKSYNC_RPC }}
+      ALCHEMY_SCROLL_RPC: ${{ secrets.ALCHEMY_SCROLL_RPC }}
+      ALCHEMY_MANTLE_RPC: ${{ secrets.ALCHEMY_MANTLE_RPC }}
+      ALCHEMY_LINEA_RPC: ${{ secrets.ALCHEMY_LINEA_RPC }}
+      ALCHEMY_SOLANA_RPC: ${{ secrets.ALCHEMY_SOLANA_RPC }}
+      TRON_RPC_URL: ${{ secrets.TRON_RPC_URL }}
+      TRON_SOLIDITY_RPC: ${{ secrets.TRON_SOLIDITY_RPC }}
+      TRON_FULLNODE_RPC: ${{ secrets.TRON_FULLNODE_RPC }}
+      TRONGRID_API_KEY: ${{ secrets.TRONGRID_API_KEY }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Validate deterministic slot and required destinations
+        run: |
+          set -eu
+          node -e 'const raw=process.env.CRON_SCHEDULED_FOR; const date=new Date(raw); if(!raw || !Number.isFinite(date.getTime()) || !raw.endsWith("Z") || date.toISOString()!==raw || date.getUTCSeconds()!==0 || date.getUTCMilliseconds()!==0 || date.getUTCMinutes()%30!==0) { console.error("::error title=Invalid scheduled_for::Expected an exact UTC ISO-8601 half-hour boundary."); process.exit(1); }'
+          if [ -z "${TURSO_PRICE_AUTH_TOKEN}" ]; then
+            echo "::error::TURSO_PRICE_AUTH_TOKEN is required."
+            exit 1
+          fi
+          if [ -z "${NEON_SETTLEMENT_DATABASE_URL}" ]; then
+            echo "::error::NEON_SETTLEMENT_DATABASE_URL is required for settlement evidence."
+            exit 1
+          fi
+
+      - name: Check previous Turso slots and open one gap issue if needed
+        run: node .github/cron-dist/check-collect-continuity.mjs
+
+      - name: Repair earlier pending price projections
+        run: node .github/cron-dist/project-turso-price.mjs
+
+      - name: Collect price snapshots into Turso
+        run: node .github/cron-dist/collect-snapshot.mjs
+
+      - name: Project the current slot and bounded backlog
+        run: node .github/cron-dist/project-turso-price.mjs
+
+      - name: Collect feed-health snapshots into Turso
+        run: node .github/cron-dist/collect-feed-health.mjs
+
+      - name: Collect market reference
+        run: node .github/cron-dist/collect-market-reference.mjs
+
+      - name: Collect manipulation cost
+        id: manipulation_cost
+        continue-on-error: true
+        run: node .github/cron-dist/collect-manip-cost.mjs
+
+      - name: Report deferred manipulation-cost evidence
+        if: steps.manipulation_cost.outcome == 'failure'
+        run: echo "::warning title=Manipulation-cost evidence deferred::The optional layer failed; the raw Turso slot remains durable."
+
+      - name: Collect settlement evidence to Neon
+        run: node .github/cron-dist/collect-settlement-evidence.mjs
+
+      - name: Collect coverage sample and SLO summary
+        run: node .github/cron-dist/coverage-slo.mjs

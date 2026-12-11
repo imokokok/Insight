@@ -42,7 +42,7 @@ export default async function CoveragePage({
         index="06"
         context="Coverage readiness"
         title="Coverage readiness"
-        subtitle="每 15 分钟记录一次证据覆盖状态；只有数据足够且完成采样，才计为达标。"
+        subtitle="每 30 分钟记录一次证据覆盖状态；只有数据足够且完成采样，才计为达标。"
         updatedAt={summary?.measuredAt}
         actions={<RefreshControl />}
       />
@@ -190,7 +190,7 @@ export default async function CoveragePage({
           />
           <Card>
             <div className="ops-coverage-method-grid">
-              <p>15 分钟采样可能漏掉短时故障，不能代表连续在线率。</p>
+              <p>30 分钟采样可能漏掉短时故障，不能代表连续在线率。</p>
               <p>来源组来自策略中的运营方分类，不等于已证明底层数据完全独立。</p>
               <p>历史达标率不决定当前交易能否执行；交易风险和执行授权需单独检查。</p>
             </div>

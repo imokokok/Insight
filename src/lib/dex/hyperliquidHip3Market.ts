@@ -27,6 +27,12 @@ export interface HyperliquidHip3MarketEvidence {
     marketIndex: number;
     sizeDecimals: number;
     maxLeverage: number;
+    marginTableId: number | null;
+    collateralToken: number | null;
+    marginMode: 'strictIsolated' | 'noCross' | null;
+    onlyIsolated: boolean | null;
+    isDelisted: boolean;
+    marginTierDetailsAvailable: boolean;
   };
   oracleAndPerpetual: {
     markPrice: number;
@@ -110,7 +116,44 @@ async function info(body: JsonRecord, fetcher: Fetcher, signal?: AbortSignal): P
     });
     if (!response.ok)
       throw new HyperliquidHip3MarketError('Hyperliquid HIP-3 market evidence is unavailable.');
-    return await response.json();
+    if (!response.body)
+      throw new HyperliquidHip3MarketError('Hyperliquid returned an empty HIP-3 response.');
+    if (typeof response.body.getReader !== 'function') {
+      // Compatibility for test/runtime Response implementations without a
+      // streaming body; production Workers take the bounded stream path below.
+      const text = await response.text();
+      if (text.length > 4_000_000)
+        throw new HyperliquidHip3MarketError('Hyperliquid HIP-3 response is too large.');
+      try {
+        return JSON.parse(text) as unknown;
+      } catch {
+        throw new HyperliquidHip3MarketError('Hyperliquid returned invalid HIP-3 JSON.');
+      }
+    }
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let byteLength = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      byteLength += value.byteLength;
+      if (byteLength > 4_000_000) {
+        await reader.cancel();
+        throw new HyperliquidHip3MarketError('Hyperliquid HIP-3 response is too large.');
+      }
+      chunks.push(value);
+    }
+    const bytes = new Uint8Array(byteLength);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    try {
+      return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as unknown;
+    } catch {
+      throw new HyperliquidHip3MarketError('Hyperliquid returned invalid HIP-3 JSON.');
+    }
   } catch (error) {
     if (error instanceof HyperliquidHip3MarketError) throw error;
     throw new HyperliquidHip3MarketError('Hyperliquid HIP-3 market evidence is unavailable.');
@@ -204,6 +247,8 @@ export async function getHyperliquidHip3MarketEvidence(input: {
   }
   const meta = contextValue[0];
   const universe = meta.universe as unknown[];
+  if (universe.length !== contextValue[1].length)
+    throw new HyperliquidHip3MarketError('Hyperliquid HIP-3 market contexts do not align.');
   const marketIndex = universe.findIndex((entry) => isRecord(entry) && entry.name === coin);
   const market = universe[marketIndex];
   const context = contextValue[1][marketIndex];
@@ -225,6 +270,8 @@ export async function getHyperliquidHip3MarketEvidence(input: {
       'Hyperliquid HIP-3 market or book identity does not match the requested DEX instrument.'
     );
   }
+  if (market.isDelisted === true)
+    throw new HyperliquidHip3MarketError('Requested HIP-3 market is delisted.');
   const bidDepth = parseBookSide(bookValue.levels[0], 'bid');
   const askDepth = parseBookSide(bookValue.levels[1], 'ask');
   const bid = bidDepth.top;
@@ -269,6 +316,23 @@ export async function getHyperliquidHip3MarketEvidence(input: {
       marketIndex,
       sizeDecimals: number(market.szDecimals, 'szDecimals', true),
       maxLeverage: number(market.maxLeverage, 'maxLeverage'),
+      marginTableId:
+        Number.isSafeInteger(market.marginTableId) && Number(market.marginTableId) >= 0
+          ? Number(market.marginTableId)
+          : null,
+      collateralToken:
+        Number.isSafeInteger(meta.collateralToken) && Number(meta.collateralToken) >= 0
+          ? Number(meta.collateralToken)
+          : null,
+      marginMode:
+        market.marginMode === 'strictIsolated' || market.marginMode === 'noCross'
+          ? market.marginMode
+          : null,
+      onlyIsolated: typeof market.onlyIsolated === 'boolean' ? market.onlyIsolated : null,
+      isDelisted: market.isDelisted === true,
+      // A marginTableId is only a reference; HIP-3 metadata currently does
+      // not expose a complete, validated per-market tier schedule here.
+      marginTierDetailsAvailable: false,
     },
     oracleAndPerpetual: {
       markPrice,

@@ -91,7 +91,9 @@ type Scenario =
   | 'dex_swap'
   | 'polymarket_market'
   | 'polymarket_binary'
-  | 'kalshi';
+  | 'kalshi'
+  | 'hyperliquid_outcome'
+  | 'multi_outcome_market';
 type JsonRecord = Record<string, unknown>;
 
 function isRecord(value: unknown): value is JsonRecord {
@@ -119,6 +121,67 @@ function validDate(value: unknown): string | null {
 
 function finiteAge(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+const MAX_ATTESTATION_SECONDS = 30 * 86_400;
+const MAX_CLOCK_SKEW_SECONDS = 30;
+
+export function normalizeInsightScenarioRequest(value: unknown): JsonRecord | null {
+  if (!isRecord(value) || !isRecord(value.input) || typeof value.scenario !== 'string') return null;
+  const input = { ...value.input };
+  if (typeof input.accountAddress === 'string') {
+    input.accountAddressHash = keccak256(toBytes(input.accountAddress.toLowerCase()));
+    delete input.accountAddress;
+  }
+  return { ...value, input };
+}
+
+/** Validate the bounded read-only evidence contract and bind it to the exact request. */
+export function isValidInsightScenarioEvidenceContract(
+  value: unknown,
+  requestValue: unknown,
+  nowMs = Date.now()
+): boolean {
+  const request = normalizeInsightScenarioRequest(requestValue);
+  const parsed = TelegramAssessmentEvidenceContractSchema.safeParse(value);
+  if (!request || !parsed.success) return false;
+
+  const contract = parsed.data;
+  try {
+    const requestJson = canonical(request);
+    const contractRequestJson = canonical(contract.request);
+    const requestDigest = keccak256(toBytes(contractRequestJson));
+    if (
+      requestJson !== contractRequestJson ||
+      requestDigest.toLowerCase() !== contract.requestHash.toLowerCase() ||
+      contract.transactionAuthority !== 'none'
+    )
+      return false;
+
+    const evaluatedAt = Date.parse(contract.evaluatedAt);
+    if (
+      !Number.isFinite(evaluatedAt) ||
+      evaluatedAt > nowMs + MAX_CLOCK_SKEW_SECONDS * 1_000 ||
+      evaluatedAt < nowMs - MAX_ATTESTATION_SECONDS * 1_000
+    )
+      return false;
+
+    for (const observation of contract.observations) {
+      const retrievedAt = Date.parse(observation.retrievedAt);
+      if (!Number.isFinite(retrievedAt) || retrievedAt > nowMs + MAX_CLOCK_SKEW_SECONDS * 1_000)
+        return false;
+    }
+
+    const accountRows = contract.observations.filter((row) => row.kind === 'account_state');
+    if (contract.accountState === 'not_read') return accountRows.length === 0;
+    return (
+      accountRows.length === 1 &&
+      accountRows[0]?.status ===
+        (contract.accountState === 'public_read' ? 'observed' : 'unavailable')
+    );
+  } catch {
+    return false;
+  }
 }
 
 function observedTime(value: unknown, retrievedAt: string) {
@@ -164,8 +227,16 @@ function oracleRows(value: unknown, retrievedAt: string) {
 
 function inputSources(
   scenario: Scenario,
-  input: JsonRecord
+  input: JsonRecord,
+  callerPolicy?: unknown
 ): TelegramAssessmentEvidenceContract['inputSources'] {
+  if (scenario === 'multi_outcome_market') {
+    return [
+      { path: '/input/venue', kind: 'user_selected' },
+      { path: '/input/groupId', kind: 'user_selected' },
+      { path: '/input/network', kind: 'reviewed_configuration' },
+    ];
+  }
   if (scenario === 'polymarket_market') {
     return [
       { path: '/input/marketId', kind: 'user_selected' },
@@ -186,6 +257,13 @@ function inputSources(
       { path: '/input/action', kind: 'user_declared' },
     ];
   }
+  if (scenario === 'hyperliquid_outcome') {
+    return [
+      { path: '/input/protocolId', kind: 'reviewed_configuration' },
+      { path: '/input/outcomeId', kind: 'user_selected' },
+      { path: '/input/action', kind: 'user_declared' },
+    ];
+  }
   if (scenario === 'base_lending') {
     return [
       { path: '/input/protocolId', kind: 'reviewed_configuration' },
@@ -197,6 +275,9 @@ function inputSources(
       { path: '/input/debtValueUsd', kind: 'user_declared' },
       ...(typeof input.accountAddressHash === 'string'
         ? [{ path: '/input/accountAddressHash', kind: 'user_declared' as const }]
+        : []),
+      ...(isRecord(callerPolicy)
+        ? [{ path: '/callerPolicy', kind: 'user_declared' as const }]
         : []),
     ];
   }
@@ -210,14 +291,20 @@ function inputSources(
       ...(typeof input.accountAddressHash === 'string'
         ? [{ path: '/input/accountAddressHash', kind: 'user_declared' as const }]
         : []),
+      ...(isRecord(callerPolicy)
+        ? [{ path: '/callerPolicy', kind: 'user_declared' as const }]
+        : []),
     ];
   }
   return [
     { path: '/input/profileId', kind: 'reviewed_configuration' },
     { path: '/input/direction', kind: 'user_declared' },
     { path: '/input/amountIn', kind: 'user_declared' },
-    { path: '/input/maxSlippageBps', kind: 'user_declared' },
+    ...(Object.hasOwn(input, 'maxSlippageBps')
+      ? [{ path: '/input/maxSlippageBps', kind: 'user_declared' as const }]
+      : []),
     { path: '/input/deadlineUnixSeconds', kind: 'user_declared' },
+    ...(isRecord(callerPolicy) ? [{ path: '/callerPolicy', kind: 'user_declared' as const }] : []),
   ];
 }
 
@@ -261,10 +348,14 @@ function polymarketBinaryObservations(
 
 function kalshiObservations(assessment: JsonRecord, retrievedAt: string): ObservationRows {
   const market = isRecord(assessment.market) ? assessment.market : {};
+  const timing = isRecord(assessment.timing) ? assessment.timing : {};
+  const snapshotRetrievedAt = validDate(timing.quoteRetrievedAt) ?? retrievedAt;
   return [
-    sourceRow('venue_market', 'kalshi-public-api', retrievedAt, {
+    sourceRow('venue_market', 'kalshi-public-api', snapshotRetrievedAt, {
       status:
         typeof market.ticker === 'string' && market.ticker.length > 0 ? 'observed' : 'unavailable',
+      observedAt: null,
+      freshnessSeconds: null,
     }),
   ];
 }
@@ -393,12 +484,33 @@ function sourceObservations(
   retrievedAt: string
 ): ObservationRows {
   switch (scenario) {
+    case 'multi_outcome_market': {
+      const venue = typeof assessment.venue === 'string' ? assessment.venue : 'unknown';
+      const fetchedAt = validDate(assessment.evaluatedAt) ?? retrievedAt;
+      return [sourceRow('venue_market', `prediction-market:${venue}`, fetchedAt)];
+    }
     case 'polymarket_market':
       return polymarketMarketObservations(assessment, retrievedAt);
     case 'polymarket_binary':
       return polymarketBinaryObservations(assessment, retrievedAt);
     case 'kalshi':
       return kalshiObservations(assessment, retrievedAt);
+    case 'hyperliquid_outcome': {
+      const quotes = isRecord(assessment.quotes) ? assessment.quotes : {};
+      const evaluatedAt = validDate(assessment.evaluatedAt) ?? retrievedAt;
+      const observed = validDate(quotes.observedAt);
+      return [
+        sourceRow('venue_market', 'hyperliquid-info-l2Book', evaluatedAt, {
+          status:
+            quotes.source === 'hyperliquid-info-l2Book' && observed ? 'observed' : 'unavailable',
+          observedAt: observed,
+          freshnessSeconds:
+            observed && Date.parse(evaluatedAt) >= Date.parse(observed)
+              ? (Date.parse(evaluatedAt) - Date.parse(observed)) / 1_000
+              : null,
+        }),
+      ];
+    }
     case 'base_lending':
       return lendingObservations(assessment, retrievedAt);
     case 'hyperliquid_perps':
@@ -411,18 +523,25 @@ function sourceObservations(
 export function createTelegramAssessmentEvidenceContract(args: {
   scenario: Scenario;
   input: JsonRecord;
+  callerPolicy?: unknown;
   assessment: JsonRecord;
 }): TelegramAssessmentEvidenceContract {
   const retrievedAt = new Date().toISOString();
   const evaluatedAt = validDate(args.assessment.evaluatedAt) ?? retrievedAt;
-  const request = { scenario: args.scenario, input: args.input };
+  if (args.callerPolicy !== undefined && !isRecord(args.callerPolicy))
+    throw new Error('SCENARIO_EVIDENCE_INVALID');
+  const request = {
+    scenario: args.scenario,
+    input: args.input,
+    ...(isRecord(args.callerPolicy) ? { callerPolicy: args.callerPolicy } : {}),
+  };
   const contract = {
     schema: 'insight.telegram-assessment-evidence.v2' as const,
     version: 2 as const,
     requestHash: keccak256(toBytes(canonical(request))),
     request,
     evaluatedAt,
-    inputSources: inputSources(args.scenario, args.input),
+    inputSources: inputSources(args.scenario, args.input, args.callerPolicy),
     observations: sourceObservations(args.scenario, args.assessment, retrievedAt),
     accountState:
       args.assessment.accountRead && isRecord(args.assessment.accountRead)

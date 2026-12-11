@@ -1,16 +1,40 @@
 import { type NextRequest, NextResponse } from 'next/server';
 
 import { createApiHandler } from '@/lib/api/handler';
-import {
-  getPriceRecordsD1Database,
-  getPriceRecordsFallbackOnMiss,
-  getPriceRecordsMode,
-  listD1PriceRecords,
-} from '@/lib/cloudflare/priceRecords';
 import { getBlockchainByChainId } from '@/lib/oracles/constants/chainMapping';
-import { createServiceRoleClient, createUserClient } from '@/lib/supabase/server';
-import { loadSnapshotHistoryPage } from '@/lib/supabase/snapshotHistory';
-import { loadTursoPriceRecords } from '@/lib/turso/price/recordsQuery';
+import { getTursoPriceClient } from '@/lib/turso/price/client';
+import {
+  loadTursoPriceHistoryPage,
+  type TursoPriceHistoryRecord,
+} from '@/lib/turso/price/historyRepository';
+import { ensureTursoPriceSchema } from '@/lib/turso/price/schema';
+
+function serializeSnapshot(row: TursoPriceHistoryRecord) {
+  if (
+    typeof row.provider !== 'string' ||
+    typeof row.symbol !== 'string' ||
+    typeof row.snapshot_ts !== 'string'
+  ) {
+    return null;
+  }
+  const chainId = Number(row.chain_id);
+  const price = Number(row.price);
+  if (!Number.isSafeInteger(chainId) || chainId < 0 || !Number.isFinite(price) || price <= 0) {
+    return null;
+  }
+  return {
+    provider: row.provider,
+    symbol: row.symbol,
+    chain: getBlockchainByChainId(chainId) ?? null,
+    chainId,
+    price,
+    timestamp: row.snapshot_ts,
+    confidence: row.confidence === null ? null : Number(row.confidence),
+    dataAgeSeconds: row.data_age_seconds === null ? null : Number(row.data_age_seconds),
+    source: 'price_snapshots',
+    verification: null,
+  };
+}
 
 function extractBearerToken(request: NextRequest): string | null {
   const authHeader = request.headers.get('authorization');
@@ -41,59 +65,17 @@ export const GET = createApiHandler(
     const limit =
       Number.isFinite(parsedLimit) && parsedLimit > 0 ? Math.min(parsedLimit, 10000) : 10000;
 
-    const supabase = createUserClient(accessToken);
-
-    const loadRecords = async () => {
-      const mode = await getPriceRecordsMode();
-      const fallbackOnMiss = await getPriceRecordsFallbackOnMiss();
-      if (mode === 'd1') {
-        try {
-          const records = await listD1PriceRecords(await getPriceRecordsD1Database(), { limit });
-          if (records.length > 0 || !fallbackOnMiss) return records;
-        } catch {
-          if (!fallbackOnMiss) throw new Error('D1 price_records unavailable');
-        }
-      }
-      if (mode === 'turso') {
-        const records = await loadTursoPriceRecords({ limit });
-        if (records !== null && (records.length > 0 || !fallbackOnMiss)) {
-          return records;
-        }
-        if (records === null && !fallbackOnMiss) {
-          throw new Error('Turso price_records unavailable');
-        }
-      }
-      const { data, error } = await supabase
-        .from('price_records')
-        .select('provider, symbol, chain, price, timestamp, confidence, source')
-        .order('timestamp', { ascending: false })
-        .limit(limit);
-      if (error) throw error;
-      return data ?? [];
-    };
-
-    let data;
-    let snapshotRows;
+    let snapshotRows: TursoPriceHistoryRecord[];
     try {
-      [data, snapshotRows] = await Promise.all([
-        loadRecords(),
-        loadSnapshotHistoryPage(
-          createServiceRoleClient(),
-          'price',
-          new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
-          new Date().toISOString(),
-          [
-            'snapshot_ts',
-            'provider',
-            'symbol',
-            'chain_id',
-            'price',
-            'confidence',
-            'data_age_seconds',
-          ],
-          { successOnly: true, ascending: false, limit }
-        ),
-      ]);
+      const endTime = Date.now();
+      const client = getTursoPriceClient();
+      await ensureTursoPriceSchema(client);
+      snapshotRows = await loadTursoPriceHistoryPage(
+        client,
+        endTime - 24 * 60 * 60 * 1_000,
+        endTime,
+        { successOnly: true, ascending: false, limit }
+      );
     } catch {
       return NextResponse.json(
         {
@@ -104,26 +86,20 @@ export const GET = createApiHandler(
       );
     }
 
+    // Rich `price_records` were not migrated; S5 confirmed zero rows in each
+    // source. Canonical snapshot history remains available below.
+    const data: never[] = [];
+    const snapshots = snapshotRows.flatMap((row) => {
+      const snapshot = serializeSnapshot(row);
+      return snapshot ? [snapshot] : [];
+    });
+
     return NextResponse.json({
       exportedAt: new Date().toISOString(),
       records: data,
       count: data?.length || 0,
-      // Rich records retain their existing response shape. The separate
-      // snapshot stream restores the complete 15-minute price history without
-      // pretending that each sample has hourly-only verification evidence.
-      snapshots: snapshotRows.map((row) => ({
-        provider: row.provider,
-        symbol: row.symbol,
-        chain: getBlockchainByChainId(row.chain_id) ?? null,
-        chainId: row.chain_id,
-        price: row.price,
-        timestamp: row.snapshot_ts,
-        confidence: row.confidence,
-        dataAgeSeconds: row.data_age_seconds,
-        source: 'price_snapshots',
-        verification: null,
-      })),
-      snapshotCount: snapshotRows.length,
+      snapshots,
+      snapshotCount: snapshots.length,
     });
   },
   {

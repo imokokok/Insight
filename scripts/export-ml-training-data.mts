@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
+
 import { createClient } from '@libsql/client/web';
+
+import { formatSupabaseRestFailure } from './lib/ml-archive-error.mjs';
 
 const LOOKBACK_WEEKS = Number(process.env.ML_TRAINING_LOOKBACK_WEEKS ?? '8');
 const PAGE_SIZE = 5_000;
@@ -62,7 +65,9 @@ async function readArchive(kind: 'hourly' | 'price'): Promise<Record<string, unk
       },
       signal: AbortSignal.timeout(60_000),
     });
-    if (!response.ok) throw new Error(`Archive ${kind} read failed with HTTP ${response.status}`);
+    if (!response.ok) {
+      throw new Error(`Archive ${kind} read failed: ${await formatSupabaseRestFailure(response)}`);
+    }
     const body: unknown = await response.json();
     if (!Array.isArray(body)) throw new Error(`Archive ${kind} response is not an array`);
     if (body.length === 0) break;
@@ -199,7 +204,7 @@ async function readTursoFine(): Promise<Record<string, unknown>[]> {
         typeof last.symbol !== 'string' ||
         !Number.isSafeInteger(last.chain_id)
       ) {
-        throw new Error('Invalid Turso 15-minute snapshot cursor');
+        throw new Error('Invalid Turso 30-minute snapshot cursor');
       }
       cursor = {
         slotMs: Number(last.slot_ms),

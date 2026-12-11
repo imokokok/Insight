@@ -1,4 +1,10 @@
-import { bindings, defineConfig, defineWorker, triggers } from 'cf/config';
+import {
+  bindings,
+  defineConfig,
+  defineWorker,
+  exports as workerExports,
+  triggers,
+} from 'cf/config';
 import { createWorkersCacheConfig } from '@vinext/cloudflare/cache/config';
 
 const cache = await createWorkersCacheConfig();
@@ -12,7 +18,7 @@ export default defineConfig({
       triggers.fetch({ pattern: 'www.oracleinsight.xyz/*', zone: 'oracleinsight.xyz' }),
     ],
     workersDev: false,
-    entrypoint: 'vinext/server/fetch-handler',
+    entrypoint: 'src/worker.ts',
     compatibilityDate: '2026-11-20',
     observability: {
       enabled: true,
@@ -21,6 +27,9 @@ export default defineConfig({
       logs: { enabled: true, headSamplingRate: 0.1, persist: true },
       traces: { enabled: true, headSamplingRate: 0.1, persist: true },
     },
+    exports: {
+      RateLimitDurableObject: workerExports.durableObject({ storage: 'sqlite' }),
+    },
     assets: {
       htmlHandling: 'none',
       notFoundHandling: 'none',
@@ -28,12 +37,10 @@ export default defineConfig({
     },
     env: {
       ...cache.env,
-      PRICE_RECORDS: bindings.d1({
-        id: 'c23c2775-998b-48a5-b428-7b53e25a3d24',
-        name: 'insight-price-records',
+      RATE_LIMITER: bindings.durableObject({
+        worker: 'insight-web',
+        exportName: 'RateLimitDurableObject',
       }),
-      TURSO_PRICE_RECORDS_MODE: bindings.text('d1'),
-      TURSO_PRICE_RECORDS_FALLBACK_ON_MISS: bindings.text('true'),
       INSIGHT_RUNTIME: bindings.text('cloudflare'),
       NEON_SETTLEMENT_READ_ENABLED: bindings.text(
         process.env.NEON_SETTLEMENT_READ_ENABLED === 'true' ? 'true' : 'false'

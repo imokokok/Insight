@@ -296,7 +296,6 @@ describe('Telegram scenario contract', () => {
         profileId: 'base-aerodrome-slipstream-weth-usdc-cl100',
         direction: 'token0-to-token1',
         amountIn: '0.01',
-        maxSlippageBps: 50,
         deadlineUnixSeconds: Math.floor(Date.now() / 1_000) + 600,
       },
     };
@@ -313,10 +312,7 @@ describe('Telegram scenario contract', () => {
     expect(
       TelegramScenarioInputSchema.safeParse({
         ...valid,
-        input: {
-          ...valid.input,
-          maxSlippageBps: 1_001,
-        },
+        input: { ...valid.input, maxSlippageBps: 50 },
       }).success
     ).toBe(false);
     expect(
@@ -369,7 +365,6 @@ describe('Telegram scenario contract', () => {
             profileId,
             direction: 'token1-to-token0',
             amountIn: '0.01',
-            maxSlippageBps: 50,
             deadlineUnixSeconds: Math.floor(Date.now() / 1_000) + 600,
           },
         }).success

@@ -204,6 +204,13 @@ describe('assessKalshiGuard', () => {
     expect(result.market.rulesPresent).toBe(true);
     expect(result.quotes.orderbook?.yesBids[0]?.price).toBe(0.48);
     expect(result.market.settlementSources).toHaveLength(1);
+    expect(result.timing.quoteRetrievedAt).toBe(NOW.toISOString());
+    expect(result.checks).toContainEqual(
+      expect.objectContaining({ id: 'quote-freshness', status: 'caution' })
+    );
+    expect(result.reasons).toContain(
+      'quote source timestamp unavailable; local retrieval time is not source freshness'
+    );
     expect(result.reasons).toContain('off-chain settlement is not independently recomputable');
     expect(result.checks.filter((check) => check.status === 'block')).toEqual([]);
   });

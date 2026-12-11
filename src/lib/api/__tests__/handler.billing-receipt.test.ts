@@ -7,7 +7,7 @@ import {
   restRequestFingerprint,
 } from '@/lib/billing/requestIdempotency';
 
-import { logApiKeyUsage } from '../apiKey';
+import { logApiKeyUsage } from '../apiKeyUsage';
 import { createApiHandler } from '../handler';
 import { createAuthMiddleware, createErrorMiddleware, createQuotaMiddleware } from '../middleware';
 
@@ -16,7 +16,7 @@ jest.mock('@/lib/billing/creditWallet', () => ({
   precheckCredits: jest.fn(),
   recordWaivedCredit: jest.fn().mockResolvedValue(true),
 }));
-jest.mock('../apiKey', () => ({ logApiKeyUsage: jest.fn() }));
+jest.mock('../apiKeyUsage', () => ({ logApiKeyUsage: jest.fn() }));
 jest.mock('../middleware', () => ({
   createAuthMiddleware: jest.fn(),
   createQuotaMiddleware: jest.fn(),

@@ -1,14 +1,9 @@
-import {
-  readTursoPricePayloadCompactionPolicy,
-  readTursoPriceRecordsFallbackOnMiss,
-  readTursoPriceRecordsMode,
-  readTursoPriceRetentionPolicy,
-} from '../client';
+import { readTursoPricePayloadCompactionPolicy, readTursoPriceRetentionPolicy } from '../client';
 import { readTursoPriceProjectionMaxLagSeconds } from '../projectionConfig';
 
 describe('Turso price client configuration', () => {
   it('uses the documented projection-lag default', () => {
-    expect(readTursoPriceProjectionMaxLagSeconds({})).toBe(1_800);
+    expect(readTursoPriceProjectionMaxLagSeconds({})).toBe(3_600);
   });
 
   it('accepts a bounded explicit projection-lag SLO', () => {
@@ -23,28 +18,8 @@ describe('Turso price client configuration', () => {
     ).toThrow('Invalid TURSO_PRICE_PROJECTION_MAX_LAG_SECONDS');
   });
 
-  it('defaults price_records to Supabase and keeps the legacy read path', () => {
-    expect(readTursoPriceRecordsMode(undefined)).toBe('supabase');
-    expect(readTursoPriceRecordsMode('')).toBe('supabase');
-    expect(readTursoPriceRecordsFallbackOnMiss(undefined)).toBe(true);
-  });
-
   it('defaults the high-resolution raw stream to thirty days', () => {
     expect(readTursoPriceRetentionPolicy({})).toEqual({ rawRetentionDays: 30 });
-  });
-
-  it('accepts the shadow, turso, and Cloudflare D1 modes', () => {
-    expect(readTursoPriceRecordsMode('shadow')).toBe('shadow');
-    expect(readTursoPriceRecordsMode('turso')).toBe('turso');
-    expect(readTursoPriceRecordsMode('d1-shadow')).toBe('d1-shadow');
-    expect(readTursoPriceRecordsMode('d1')).toBe('d1');
-    expect(readTursoPriceRecordsFallbackOnMiss('false')).toBe(false);
-  });
-
-  it.each(['shadow ', 'primary', 'off'])('rejects invalid price_records mode %s', (value) => {
-    expect(() => readTursoPriceRecordsMode(value)).toThrow(
-      'TURSO_PRICE_RECORDS_MODE must be supabase, shadow, turso, d1-shadow, or d1'
-    );
   });
 
   it('defaults to a 30-day ACKed payload compaction window and keeps it configurable', () => {

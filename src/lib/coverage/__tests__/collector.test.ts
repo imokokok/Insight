@@ -106,14 +106,14 @@ it('opens one incident after two bad slots and records recovery after two good s
     status,
     signed_ready: status === 'PASS',
   });
-  historyResult.mockResolvedValue({ error: null, data: [record(slot - 900, 'PASS')] });
+  historyResult.mockResolvedValue({ error: null, data: [record(slot - 1800, 'PASS')] });
   expect(
     (await getCoverageAlertChanges(sample, summary('INSUFFICIENT_COVERAGE', false))).newFailures
   ).toEqual([]);
 
   historyResult.mockResolvedValue({
     error: null,
-    data: [record(slot - 900, 'INSUFFICIENT_COVERAGE'), record(slot - 1800, 'PASS')],
+    data: [record(slot - 1800, 'INSUFFICIENT_COVERAGE'), record(slot - 3600, 'PASS')],
   });
   expect(
     (await getCoverageAlertChanges(sample, summary('INSUFFICIENT_COVERAGE', false))).newFailures
@@ -121,8 +121,8 @@ it('opens one incident after two bad slots and records recovery after two good s
   historyResult.mockResolvedValue({
     error: null,
     data: [
-      record(slot - 900, 'INSUFFICIENT_COVERAGE'),
       record(slot - 1800, 'INSUFFICIENT_COVERAGE'),
+      record(slot - 3600, 'INSUFFICIENT_COVERAGE'),
     ],
   });
   expect(
@@ -131,9 +131,9 @@ it('opens one incident after two bad slots and records recovery after two good s
   historyResult.mockResolvedValue({
     error: null,
     data: [
-      record(slot - 900, 'INSUFFICIENT_COVERAGE'),
-      record(slot - 1800, 'PASS'),
-      record(slot - 2700, 'INSUFFICIENT_COVERAGE'),
+      record(slot - 1800, 'INSUFFICIENT_COVERAGE'),
+      record(slot - 3600, 'PASS'),
+      record(slot - 5400, 'INSUFFICIENT_COVERAGE'),
     ],
   });
   expect(
@@ -146,9 +146,9 @@ it('opens one incident after two bad slots and records recovery after two good s
   historyResult.mockResolvedValue({
     error: null,
     data: [
-      record(slot - 900, 'PASS'),
-      record(slot - 1800, 'INSUFFICIENT_COVERAGE'),
-      record(slot - 2700, 'INSUFFICIENT_COVERAGE'),
+      record(slot - 1800, 'PASS'),
+      record(slot - 3600, 'INSUFFICIENT_COVERAGE'),
+      record(slot - 5400, 'INSUFFICIENT_COVERAGE'),
     ],
   });
   expect(
