@@ -28,6 +28,11 @@ jobs:
           node-version: 22.23.2
       - name: Run read-only observation safety tests
         run: node --test scripts/tests/d1-price-records-observation.test.mts
+      - name: Guard the scheduled observation window
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          D1_OBSERVATION_EVENT_SCHEDULE: ${{ github.event.schedule || '' }}
+        run: node scripts/maintenance/assert-d1-observation-window.mts
       - name: Query a bounded indexed D1 sample
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
