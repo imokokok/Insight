@@ -17,7 +17,8 @@ export type NavigationPage = {
 export function scenarioFormKeyboard(
   scenario: InsightScenario,
   url: string,
-  locale: TelegramLocale
+  locale: TelegramLocale,
+  backTarget: 'home' | 'insight' = 'insight'
 ): Record<string, unknown> {
   const labels: Record<InsightScenario, { en: string; zh: string }> = {
     base_lending: { en: 'Open lending form', zh: '打开借贷表单' },
@@ -26,7 +27,7 @@ export function scenarioFormKeyboard(
   };
   return keyboard([
     [{ text: labels[scenario][locale], web_app: { url } }],
-    [backButton(locale, 'insight')],
+    [backButton(locale, backTarget)],
   ]);
 }
 
@@ -55,13 +56,23 @@ function backButton(
 
 export function homeText(locale: TelegramLocale): string {
   return locale === 'zh'
-    ? 'Insight 市场助手\n评估借贷、永续和 DEX 场景，也可检查 Polymarket、Kalshi 和 Hyperliquid HIP-4 的预测市场结构与报价。在“账户与设置”中绑定 Insight 账户、查看积分和近期用量。\n评估只读；Bot 不连接钱包、不签署交易、不下单。'
-    : 'Insight Market Assistant\nAssess lending, perpetuals, and DEX scenarios, or check prediction-market structure and quotes on Polymarket, Kalshi, and Hyperliquid HIP-4. Link your Insight account and view credits in Account & settings.\nChecks are read-only. The bot never connects a wallet, signs transactions, or places trades.';
+    ? 'Insight 市场助手\n选择借贷、永续合约、DEX 交易或预测市场 Beta，查看结构、风险与报价评估。在“账户与设置”中绑定 Insight 账户、查看积分、评估历史并管理你主动开启的一次性重评提醒。\n评估只读；Bot 不连接钱包、不签署交易、不下单。'
+    : 'Insight Market Assistant\nChoose lending, perpetuals, DEX swaps, or prediction markets (limited beta) for structure, risk, and quote checks. In Account & settings, link Insight, view credits and assessment history, and manage one-time reassessment reminders you opt into.\nChecks are read-only. The bot never connects a wallet, signs transactions, or places trades.';
 }
 
 export function homeKeyboard(locale: TelegramLocale): Record<string, unknown> {
   return keyboard([
-    [button(locale === 'zh' ? '开始分析' : 'Start analysis', 'product:insight')],
+    [
+      button(locale === 'zh' ? '借贷风险' : 'Lending risk', 'scene:base_lending'),
+      button(locale === 'zh' ? '永续合约' : 'Perpetuals', 'scene:hyperliquid_perps'),
+    ],
+    [
+      button(locale === 'zh' ? 'DEX 交易' : 'DEX swaps', 'scene:dex_swap'),
+      button(
+        locale === 'zh' ? '预测市场 Beta' : 'Prediction markets · Beta',
+        'scenario:prediction'
+      ),
+    ],
     [button(locale === 'zh' ? '账户与设置' : 'Account & settings', 'product:account')],
     [
       button(
@@ -83,9 +94,11 @@ function insightKeyboard(
   const scene = (key: InsightScenario, label: string) =>
     button(label, available[key] === false ? `scene-unavailable:${key}` : `scene:${key}`);
   return keyboard([
-    [scene('base_lending', locale === 'zh' ? '借贷协议' : 'Lending protocols')],
+    [
+      scene('base_lending', locale === 'zh' ? '借贷协议' : 'Lending protocols'),
+      scene('hyperliquid_perps', locale === 'zh' ? '永续合约' : 'Perpetuals'),
+    ],
     [scene('dex_swap', locale === 'zh' ? 'DEX 兑换' : 'DEX swap')],
-    [scene('hyperliquid_perps', locale === 'zh' ? '永续合约' : 'Perpetuals')],
     [
       button(
         locale === 'zh' ? '预测市场结构' : 'Prediction market structure',
@@ -96,10 +109,44 @@ function insightKeyboard(
   ]);
 }
 
+function scenarioEntryPage(
+  scenario: InsightScenario,
+  locale: TelegramLocale,
+  url: string | null
+): NavigationPage {
+  const copy: Record<InsightScenario, { en: string; zh: string }> = {
+    base_lending: {
+      en: 'Lending risk assessment\nChoose a supported protocol and enter the position or action you want to check. Insight compares available protocol data with your limits and reports data time and coverage.',
+      zh: '借贷风险评估\n选择支持的协议，填写需要检查的仓位或操作。Insight 会将可用协议数据与你的风险阈值比对，并标明数据时间和覆盖范围。',
+    },
+    hyperliquid_perps: {
+      en: 'Perpetuals risk assessment\nSelect a supported venue and market, then set position and risk limits. Results use venue-specific data and clearly show its freshness and coverage.',
+      zh: '永续合约风险评估\n选择支持的交易场所和市场，再填写仓位与风险阈值。结果按交易场所数据评估，并说明数据时效和覆盖范围。',
+    },
+    dex_swap: {
+      en: 'DEX quote and route check\nChoose a supported network and route, then enter the swap amount and applicable limits. The check covers the quote and route data shown in the form.',
+      zh: 'DEX 报价与路由检查\n选择支持的网络和路由，填写兑换数量及适用阈值。检查范围以表单展示的报价和路由数据为准。',
+    },
+  };
+  return {
+    text:
+      url === null
+        ? `${copy[scenario][locale]}\n\n${
+            locale === 'zh'
+              ? '此场景入口暂不可用。当前没有启动评估；请稍后重试或返回首页。'
+              : 'This scenario is temporarily unavailable. No assessment was started; retry later or return home.'
+          }`
+        : copy[scenario][locale],
+    replyMarkup: url
+      ? scenarioFormKeyboard(scenario, url, locale, 'home')
+      : keyboard([[backButton(locale)]]),
+  };
+}
+
 function predictionText(locale: TelegramLocale): string {
   return locale === 'zh'
-    ? '预测市场结构与报价检查\n选择 Polymarket、Kalshi 或 Hyperliquid HIP-4，查看支持的市场关系、平台规则信息和报价。HIP-4 支持搜索问题组或单个 outcome，也可用 /hip4 <outcomeId> 直接选择。只有平台明确声明互斥的结果组才会整组检查；本检查不构成预言机风险评估、不预测事件结果，也不判定最终结算。'
-    : 'Prediction-market structure and quote checks\nChoose Polymarket, Kalshi, or Hyperliquid HIP-4 to review supported market relationships, venue-published rules, and quotes. Search HIP-4 Questions or individual outcomes, or use /hip4 <outcomeId>. Only venue-declared exclusive groups are checked together. These checks are not oracle-risk assessments, outcome forecasts, or settlement determinations.';
+    ? '预测市场结构与报价检查 · Limited Beta\n选择 Polymarket、Kalshi 或 Hyperliquid HIP-4，查看已接入市场的平台关系、规则信息和可用报价；各平台覆盖范围及报价源时间以评估结果为准，未提供的数据会标为未知。HIP-4 支持搜索问题组或单个 outcome，也可用 /hip4 <outcomeId> 直接选择。只有平台明确声明互斥的结果组才会整组检查；本检查不构成预言机风险评估、不预测事件结果，也不判定最终结算。'
+    : 'Prediction-market structure and quote checks · Limited Beta\nChoose Polymarket, Kalshi, or Hyperliquid HIP-4 to review connected market relationships, venue-published rules, and available quotes. Coverage and quote-source timestamps are shown per assessment; unavailable source data is marked unknown. Search HIP-4 Questions or individual outcomes, or use /hip4 <outcomeId>. Only venue-declared exclusive groups are checked together. These checks are not oracle-risk assessments, outcome forecasts, or settlement determinations.';
 }
 
 function predictionKeyboard(locale: TelegramLocale): Record<string, unknown> {
@@ -116,7 +163,7 @@ function predictionKeyboard(locale: TelegramLocale): Record<string, unknown> {
         url: 'https://www.oracleinsight.xyz/polymarket',
       },
     ],
-    [backButton(locale, 'insight')],
+    [backButton(locale)],
   ]);
 }
 
@@ -140,8 +187,8 @@ function predictionVenuePage(
 
 function accountText(locale: TelegramLocale): string {
   return locale === 'zh'
-    ? '账户与设置\nBot 与 Insight API 共用同一账户积分；API Key 月度预算是额外限制。绑定或解除账户，查看积分和近期用量，或前往网页查看完整账单。'
-    : 'Account & settings\nThe bot and Insight API share one account credit balance; API key monthly budgets are additional limits. Link or unlink your account, check credits and recent usage, or open the website for the full ledger.';
+    ? '账户与设置\nBot 与 Insight API 共用同一账户积分；API Key 月度预算是额外限制。查看积分、近期用量和评估历史；重评提醒仅在你主动开启后发送，且不会自动评估或扣积分。'
+    : 'Account & settings\nThe bot and Insight API share one account credit balance; API key monthly budgets are additional limits. Review credits, recent usage, and assessment history. Reassessment reminders are opt-in and never run an assessment or charge credits automatically.';
 }
 
 export function accountKeyboard(locale: TelegramLocale): Record<string, unknown> {
@@ -150,6 +197,10 @@ export function accountKeyboard(locale: TelegramLocale): Record<string, unknown>
     [
       button(locale === 'zh' ? '账户与积分' : 'Account & credits', 'account:status'),
       button(locale === 'zh' ? '近期用量' : 'Recent usage', 'account:usage'),
+    ],
+    [
+      button(locale === 'zh' ? '评估历史' : 'Assessment history', 'account:history'),
+      button(locale === 'zh' ? '管理提醒' : 'Reminders', 'account:reminders'),
     ],
     [
       button(locale === 'zh' ? '隐私说明' : 'Privacy', 'account:privacy'),
@@ -188,7 +239,10 @@ function languagePage(locale: TelegramLocale): NavigationPage {
 export function navigationPage(
   callbackData: string,
   locale: TelegramLocale,
-  options: { scenarioAvailability?: ScenarioAvailability } = {}
+  options: {
+    scenarioAvailability?: ScenarioAvailability;
+    scenarioUrls?: Partial<Record<InsightScenario, string | null>>;
+  } = {}
 ): NavigationPage | null {
   switch (callbackData) {
     case 'navigation:home':
@@ -200,6 +254,16 @@ export function navigationPage(
       };
     case 'scenario:prediction':
       return { text: predictionText(locale), replyMarkup: predictionKeyboard(locale) };
+    case 'scene:base_lending':
+      return scenarioEntryPage('base_lending', locale, options.scenarioUrls?.base_lending ?? null);
+    case 'scene:hyperliquid_perps':
+      return scenarioEntryPage(
+        'hyperliquid_perps',
+        locale,
+        options.scenarioUrls?.hyperliquid_perps ?? null
+      );
+    case 'scene:dex_swap':
+      return scenarioEntryPage('dex_swap', locale, options.scenarioUrls?.dex_swap ?? null);
     case 'venue:polymarket':
       return predictionVenuePage('polymarket', locale);
     case 'venue:kalshi':
