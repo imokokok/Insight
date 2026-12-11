@@ -27,7 +27,7 @@ if (typeof Response.prototype.clone !== 'function') {
 
 jest.mock('../resourceServer', () => ({
   BASE_AGENT_SWAP_GUARD_MCP_TOOL_NAME: 'prepare_base_agent_swap_guard',
-  MCP_INDEXER_QUOTE_TOOL: 'check_trade_safety',
+  MCP_INDEXER_QUOTE_TOOL: 'trade_guard',
   getMcpX402HttpServer: jest.fn(),
 }));
 
@@ -210,13 +210,13 @@ describe('handleMcpPaidToolCall settlement gating', () => {
           id: 1,
           method: 'tools/call',
           params: {
-            name: 'check_trade_safety',
-            arguments: { chain_id: 999, action: 'swap', asset: 'USDC' },
+            name: 'trade_guard',
+            arguments: { op: 'check_safety', chain_id: 999, action: 'swap', asset: 'USDC' },
           },
         }),
       }),
       cfg: flooredCfg,
-      toolName: 'check_trade_safety',
+      toolName: 'trade_guard',
       runBusiness: async () =>
         jsonRpcResult({ content: [{ type: 'text', text: 'must not execute' }] }),
     });
@@ -270,13 +270,13 @@ describe('handleMcpPaidToolCall settlement gating', () => {
           id: 1,
           method: 'tools/call',
           params: {
-            name: 'check_trade_safety',
-            arguments: { chain_id: 'solana', action: 'swap', asset: 'USDC' },
+            name: 'trade_guard',
+            arguments: { op: 'check_safety', chain_id: 'solana', action: 'swap', asset: 'USDC' },
           },
         }),
       }),
       cfg: flooredCfg,
-      toolName: 'check_trade_safety',
+      toolName: 'trade_guard',
       runBusiness: async () =>
         jsonRpcResult({ content: [{ type: 'text', text: 'must not execute' }] }),
     });
@@ -684,10 +684,10 @@ describe('unsigned MCP 402 onboarding hints', () => {
       string,
       string,
     ];
-    expect(price).toBe(priceAtomicForTool('check_trade_safety'));
-    expect(toolName).toBe('check_trade_safety');
+    expect(price).toBe(priceAtomicForTool('trade_guard', { op: 'check_safety' }));
+    expect(toolName).toBe('trade_guard');
     // The bare GET carries no arguments, so the quote must not be narrowed to
-    // the argv-derived single-chain scope of `check_trade_safety`.
+    // the argv-derived single-chain scope of `trade_guard`.
     expect(quoteConfig.evmNetworks?.slice().sort()).toEqual([
       'eip155:1',
       'eip155:56',
@@ -778,7 +778,8 @@ describe('ERC-8004 reputation opt-in extraction', () => {
   }
 
   it('anchors when the unified tool sends snake_case arguments', async () => {
-    await run('check_trade_safety', {
+    await run('trade_guard', {
+      op: 'check_safety',
       chain_id: 8453,
       action: 'swap',
       asset: 'USDC',
@@ -803,7 +804,8 @@ describe('ERC-8004 reputation opt-in extraction', () => {
   });
 
   it('prefers the unified snake_case pair when both spellings are present', async () => {
-    await run('check_trade_safety', {
+    await run('trade_guard', {
+      op: 'check_safety',
       chain_id: 8453,
       action: 'swap',
       asset: 'USDC',
@@ -818,15 +820,17 @@ describe('ERC-8004 reputation opt-in extraction', () => {
   });
 
   it('does not anchor when the opt-in is absent, false, or the agentId is invalid', async () => {
-    await run('check_trade_safety', { chain_id: 8453, action: 'swap', asset: 'USDC' });
-    await run('check_trade_safety', {
+    await run('trade_guard', { op: 'check_safety', chain_id: 8453, action: 'swap', asset: 'USDC' });
+    await run('trade_guard', {
+      op: 'check_safety',
       chain_id: 8453,
       action: 'swap',
       asset: 'USDC',
       reputation_opt_in: false,
       reputation_agent_id: 7,
     });
-    await run('check_trade_safety', {
+    await run('trade_guard', {
+      op: 'check_safety',
       chain_id: 8453,
       action: 'swap',
       asset: 'USDC',

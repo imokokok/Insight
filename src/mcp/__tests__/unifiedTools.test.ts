@@ -63,7 +63,7 @@ const OVERLAP_TOOL_NAMES = new Set(
 );
 
 describe('consolidated MCP surface', () => {
-  it('advertises only the three consolidated tools and rejects retired names in core', () => {
+  it('advertises only the three consolidated tools and rejects retired names in core', async () => {
     const previous = process.env.MCP_TOOL_PROFILE;
     try {
       delete process.env.MCP_TOOL_PROFILE;
@@ -74,7 +74,12 @@ describe('consolidated MCP surface', () => {
       const names = UNIFIED_MCP_TOOLS.map((tool) => tool.name);
       expect(names).toEqual(['trade_guard', 'trade_proof', 'position_lifecycle']);
       expect(getToolDefinitions().map((tool) => tool.name)).toEqual(names);
-      for (const name of RETIRED_ALIAS_NAMES) expect(resolveToolSource(name)).toBe('unknown');
+      for (const name of RETIRED_ALIAS_NAMES) {
+        expect(names).not.toContain(name);
+        const result = await executeTool(name, {});
+        expect(result.isError).toBe(true);
+        expect(textOf(result)).toContain(`Unknown tool: ${name}`);
+      }
       for (const tool of getToolDefinitions()) {
         expect(tool.inputSchema?.type).toBe('object');
         expect(tool.inputSchema?.properties).toBeDefined();
@@ -224,22 +229,19 @@ describe('profile-aware dispatch', () => {
 
   it('resolves each name to the registry the profile says serves it', () => {
     delete process.env.MCP_TOOL_PROFILE;
-    for (const name of [
-      'trade_guard',
-      'trade_proof',
-      'get_oracle_price',
-      'get_oracle_health',
-      'prepare_swap',
-      'position_lifecycle_step',
-      'get_symbols',
-    ]) {
-      expect(resolveToolSource(name)).toBe('unknown');
+    expect(resolveToolSource('trade_guard')).toBe('unified');
+    expect(resolveToolSource('trade_proof')).toBe('unified');
+    expect(resolveToolSource('position_lifecycle')).toBe('unified');
+    expect(resolveToolSource('get_symbols')).toBe('unknown');
+    for (const name of RETIRED_ALIAS_NAMES) {
+      expect(getToolDefinitions().map((tool) => tool.name)).not.toContain(name);
     }
 
     process.env.MCP_TOOL_PROFILE = 'legacy';
     // Rollback mode exposes its supported names, but never the retired aliases.
     expect(resolveToolSource('get_symbols')).toBe('legacy');
-    for (const name of RETIRED_ALIAS_NAMES) expect(resolveToolSource(name)).toBe('unknown');
+    const legacyNames = getToolDefinitions().map((tool) => tool.name);
+    for (const name of RETIRED_ALIAS_NAMES) expect(legacyNames).not.toContain(name);
     expect(resolveToolSource('trade_guard')).toBe('unified');
   });
 

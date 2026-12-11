@@ -161,8 +161,8 @@ describe('static discovery surfaces', () => {
   it('agent card carries current catalog names and omits standalone Oracle Watch', () => {
     const raw = readPublicFile('public/.well-known/agent-card.json');
     expect(raw).not.toMatch(/\bWARN\b/);
-    expect(raw).toContain(SUNSET);
-    for (const name of ALL_NAMES) {
+    expect(raw).not.toContain('2027-01-06');
+    for (const name of PRODUCT_NAMES) {
       expect(raw).toContain(name);
     }
     expect(raw).not.toMatch(/oracle[_-]watch/i);
@@ -201,7 +201,7 @@ describe('static discovery surfaces', () => {
     expect(description).not.toContain('C3 anchor');
     expect(description).not.toMatch(/\bALLOW\b/);
     expect(description).toContain('PASS, CAUTION, DANGER or BLOCK');
-    expect(description).toContain(SUNSET);
+    expect(description).not.toContain('2027-01-06');
     expect(description).toContain('not the MCP trade_guard safety-op price');
     // The shelf quote is the flagship check_safety op (C4, $0.040), not C3.
     expect(mcp?.accepts[0]?.amount).toBe('40000');
