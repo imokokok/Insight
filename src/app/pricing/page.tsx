@@ -73,7 +73,7 @@ const PRODUCT_PRICES = [
     unit: 'per call, op-priced',
     summary: 'Read-only checks and trade-safety checks have different rates.',
     detail:
-      'Read-only ops cost 2–4 credits ($0.002–$0.004). The trade-safety ops (check_safety, prepare_swap, prepare_perp_order) cost 40 credits ($0.040), which is both the per-call price and the product ceiling; the 13 deprecated alias spellings are callable at the same price until 2027-01-06. price_analytics batch mode is billed per asset at 2 credits each: MCP accepts at most 10 assets, so the op caps at 20 credits ($0.020). A 20-item cap applies only to get_oracle_prices_batch.queries and the REST /api/v1/prices/batch route, not to MCP price_analytics.',
+      'Read-only ops cost 2–4 credits ($0.002–$0.004). The trade-safety ops (check_safety, prepare_swap, prepare_perp_order) cost 40 credits ($0.040), which is both the per-call price and the product ceiling price_analytics batch mode is billed per asset at 2 credits each: MCP accepts at most 10 assets, so the op caps at 20 credits ($0.020). A 20-item cap applies only to get_oracle_prices_batch.queries and the REST /api/v1/prices/batch route, not to MCP price_analytics.',
     credits: '2–40 credits (40 = per trade-safety op, also the ceiling)',
   },
   {
@@ -270,8 +270,7 @@ export default function PricingPage() {
                   <code className="font-mono text-base">check_safety</code>,{' '}
                   <code className="font-mono text-base">prepare_swap</code>,{' '}
                   <code className="font-mono text-base">prepare_perp_order</code>) are $0.040 each;
-                  read-only Trade Guard ops start at $0.002, and the 13 deprecated alias spellings
-                  are charged the same as their canonical op. Humans and teams with ongoing volume
+                  read-only Trade Guard ops start at $0.002. Humans and teams with ongoing volume
                   should use the credit plans above instead.
                 </p>
               </details>

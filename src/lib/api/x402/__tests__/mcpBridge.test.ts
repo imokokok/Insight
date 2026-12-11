@@ -579,18 +579,10 @@ describe('product-priced tools (position lifecycle)', () => {
     expect(priceAtomicForTool('position_lifecycle_begin')).toBe('100000');
   });
 
-  it('quotes trade-safety ops at $0.040 for both canonical and alias spellings', async () => {
+  it('quotes the consolidated trade-safety operations at $0.040', async () => {
     const { priceAtomicForTool } = await import('../mcpBridge');
-    const pairs = [
-      ['check_safety', 'check_trade_safety'],
-      ['prepare_swap', 'prepare_swap'],
-      ['prepare_perp_order', 'prepare_perp_order'],
-    ] as const;
-    for (const [canonicalOp, alias] of pairs) {
-      // Same resolver as the charge path: the quote must never disagree with
-      // the debit for either spelling.
-      expect(priceAtomicForTool('trade_guard', { op: canonicalOp })).toBe('40000');
-      expect(priceAtomicForTool(alias, {})).toBe('40000');
+    for (const op of ['check_safety', 'prepare_swap', 'prepare_perp_order']) {
+      expect(priceAtomicForTool('trade_guard', { op })).toBe('40000');
     }
   });
 

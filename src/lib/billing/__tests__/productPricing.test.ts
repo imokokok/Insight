@@ -93,9 +93,8 @@ describe('getMcpToolCreditCost', () => {
     expect(getMcpToolCreditCost('execution_receipt')).toBe(CREDIT_COST.C4);
   });
 
-  it('charges deprecated aliases the same price as their canonical product op', () => {
-    // Aliases canonicalize onto the product tool before pricing, so they must
-    // never carry a separate tier of their own.
+  it('keeps direct prices for legacy tools in the rollback profile', () => {
+    // Legacy profile tools retain their direct metering class.
     expect(getMcpToolCreditCost('get_oracle_price', {})).toBe(CREDIT_COST.C1);
     // C2 comes from the broad get_(feed|oracle)_(health|freshness|uptime|
     // prices_batch) rule, not from a missing explicit rule.
@@ -107,52 +106,10 @@ describe('getMcpToolCreditCost', () => {
     expect(getMcpToolCreditCost('trade_guard', { op: 'price_analytics' })).toBe(CREDIT_COST.C2);
   });
 
-  it('prices trade-safety ops at C4 for both canonical and alias spellings', () => {
+  it('prices trade-safety operations on the consolidated product', () => {
     for (const op of ['check_safety', 'prepare_swap', 'prepare_perp_order']) {
       expect(getMcpToolCreditCost('trade_guard', { op })).toBe(CREDIT_COST.C4);
-      expect(getMcpToolCreditCost('trade_guard', { op })).toBe(40);
-      expect(getMcpToolCreditCharge('trade_guard', { op })).toBe(40);
-    }
-    // The other canonical trade_guard ops keep their existing tiers.
-    expect(getMcpToolCreditCost('trade_guard', { op: 'oracle_price' })).toBe(2);
-    expect(getMcpToolCreditCost('trade_guard', { op: 'market_quote' })).toBe(2);
-    expect(getMcpToolCreditCost('trade_guard', { op: 'search_registry' })).toBe(2);
-    expect(getMcpToolCreditCost('trade_guard', { op: 'price_analytics' })).toBe(4);
-    expect(getMcpToolCreditCost('trade_guard', { op: 'oracle_health' })).toBe(4);
-    // Alias spellings share the canonical op price.
-    for (const alias of ['check_trade_safety', 'prepare_swap', 'prepare_perp_order']) {
-      expect(getMcpToolCreditCost(alias, {})).toBe(CREDIT_COST.C4);
-      expect(getMcpToolCreditCost(alias, {})).toBe(40);
-    }
-    // Same op, either spelling → same tier. This guards against a reintroduced
-    // spelling-based billing branch.
-    expect(getMcpToolCreditCost('trade_guard', { op: 'check_safety' })).toBe(40);
-    expect(getMcpToolCreditCost('check_trade_safety', { op: 'check_safety' })).toBe(40);
-    expect(getMcpToolCreditCost('trade_guard', { op: 'prepare_swap' })).toBe(40);
-    expect(getMcpToolCreditCost('prepare_swap', { op: 'prepare_swap' })).toBe(40);
-    expect(getMcpToolCreditCost('trade_guard', { op: 'prepare_perp_order' })).toBe(40);
-    expect(getMcpToolCreditCost('prepare_perp_order', { op: 'prepare_perp_order' })).toBe(40);
-  });
-
-  it('checks every deprecated alias against its canonical product price', () => {
-    const aliasTiers: Record<string, number> = {
-      get_oracle_price: 2,
-      get_price_analytics: 4,
-      get_oracle_health: 4,
-      search_oracle_registry: 2,
-      get_market_quote: 2,
-      check_trade_safety: 40,
-      prepare_swap: 40,
-      prepare_perp_order: 40,
-      begin_trade_evidence: 40,
-      issue_execution_receipt: 40,
-      verify_evidence: 40,
-      position_lifecycle_begin: 100,
-      position_lifecycle_step: 0,
-    };
-    for (const [alias, credits] of Object.entries(aliasTiers)) {
-      expect(getMcpToolCreditCost(alias, {})).toBe(credits);
-      expect(getMcpToolCreditCharge(alias, {})).toBe(credits);
+      expect(getMcpToolCreditCharge('trade_guard', { op })).toBe(CREDIT_COST.C4);
     }
   });
 });

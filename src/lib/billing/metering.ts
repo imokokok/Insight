@@ -97,11 +97,8 @@ export const CREDIT_EXHAUSTED_RETRY_AFTER_SECONDS = 30 * 60;
  */
 const ENDPOINT_RULES: Array<[RegExp, MeteringClass]> = [
   // Pure caller-supplied diagnostic: no feed RPC or signing.
-  [/^\/api\/v1\/rwa\/assessment$/, 'C1'],
   // Cached first-party issuer context with optional read-only on-chain check.
-  [/^\/api\/v1\/rwa\/robinhood\/context$/, 'C1'],
   // Pinned identity registry plus the same issuer-context cross-check.
-  [/^\/api\/v1\/rwa\/robinhood\/instrument$/, 'C1'],
   // C4 — attested proofs / execution receipts: on-chain RPC + KMS signing.
   [/execution\/attestation/, 'C4'],
 
@@ -153,16 +150,11 @@ const TOOL_RULES: Array<[RegExp, MeteringClass]> = [
   [/^verify_evidence$/, 'C4'],
   [/^verify_hyperliquid_perp_execution$/, 'C4'],
 
-  // Consolidated 16-tool surface. Explicit rules keep each unified tool at its
-  // documented class regardless of later broad-regex changes. Deprecated alias
-  // spellings are intentionally absent: every priced path canonicalizes the
-  // alias onto its product op first (productPricing.ts), so a static alias rule
-  // here would only create a second, divergent price map.
+  // Consolidated product tools use op pricing in productPricing.ts. Explicit
+  // legacy names keep their class rules for the opt-in rollback profile.
   [/^get_price_analytics$/, 'C2'],
   [/^search_oracle_registry$/, 'C1'],
   [/^begin_trade_evidence$/, 'C4'],
-  [/^get_robinhood_rwa_context$/, 'C1'],
-  [/^get_robinhood_rwa_instrument$/, 'C1'],
   // Block-pinned, single-market evidence — foundational data, not a safety gate.
   [/^get_base_dex_market$/, 'C1'],
   [/^get_base_dex_venue_integrations$/, 'C1'],

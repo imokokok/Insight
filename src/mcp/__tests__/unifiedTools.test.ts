@@ -9,14 +9,12 @@ import {
   resolveToolSource,
 } from '../tools';
 import {
-  ALIAS_MCP_TOOLS,
   CORE_MCP_TOOLS,
   LEGACY_MCP_TOOLS,
   LEGACY_PRODUCT_MCP_TOOLS,
   PRODUCT_MCP_TOOLS,
   UNIFIED_MCP_TOOLS,
 } from '../tools/unified';
-import { ALIAS_TOOL_NAMES } from '../tools/unified/aliases';
 import { LEGACY_TOOL_BY_NAME, LEGACY_TOOL_REMOVAL_DATE } from '../tools/unified/runtime';
 
 jest.mock('@/lib/oracles/utils/dynamicFeedResolver', () => ({
@@ -41,47 +39,63 @@ function textOf(result: { content: Array<{ type: string; text?: string }> }): st
     .join('\n');
 }
 
-/** Names both registries implement — the only place dispatch can diverge. */
+const RETIRED_ALIAS_NAMES = [
+  'get_oracle_price',
+  'get_price_analytics',
+  'get_oracle_health',
+  'search_oracle_registry',
+  'get_market_quote',
+  'check_trade_safety',
+  'prepare_swap',
+  'prepare_perp_order',
+  'begin_trade_evidence',
+  'issue_execution_receipt',
+  'verify_evidence',
+  'position_lifecycle_begin',
+  'position_lifecycle_step',
+];
+
+/** Names implemented by both internal product handlers and the rollback registry. */
 const OVERLAP_TOOL_NAMES = new Set(
-  [...ALIAS_TOOL_NAMES].filter((name) => LEGACY_TOOL_BY_NAME.has(name))
+  [...CORE_MCP_TOOLS, ...LEGACY_PRODUCT_MCP_TOOLS]
+    .map((tool) => tool.name)
+    .filter((name) => LEGACY_TOOL_BY_NAME.has(name))
 );
 
 describe('consolidated MCP surface', () => {
-  it('advertises 3 product tools; the 13 aliases stay resolvable but unlisted', () => {
-    expect(CORE_MCP_TOOLS).toHaveLength(11);
-    expect(LEGACY_PRODUCT_MCP_TOOLS).toHaveLength(2);
-    expect(ALIAS_MCP_TOOLS).toHaveLength(13);
-    expect(PRODUCT_MCP_TOOLS).toHaveLength(3);
-    expect(UNIFIED_MCP_TOOLS).toHaveLength(3);
-
-    const names = UNIFIED_MCP_TOOLS.map((tool) => tool.name);
-    expect(names).toEqual(['trade_guard', 'trade_proof', 'position_lifecycle']);
-
-    const advertised = getToolDefinitions().map((tool) => tool.name);
-    // tools/list no longer carries the deprecated alias names.
-    expect(advertised).toEqual(names);
-    for (const alias of ALIAS_TOOL_NAMES) {
-      expect(advertised).not.toContain(alias);
-      // ...but a hardcoded old name still dispatches in the core profile.
-      expect(resolveToolSource(alias)).toBe('unified');
-    }
-    for (const tool of getToolDefinitions()) {
-      expect(tool.inputSchema?.type).toBe('object');
-      expect(tool.inputSchema?.properties).toBeDefined();
+  it('advertises only the three consolidated tools and rejects retired names in core', () => {
+    const previous = process.env.MCP_TOOL_PROFILE;
+    try {
+      delete process.env.MCP_TOOL_PROFILE;
+      expect(CORE_MCP_TOOLS).toHaveLength(11);
+      expect(LEGACY_PRODUCT_MCP_TOOLS).toHaveLength(2);
+      expect(PRODUCT_MCP_TOOLS).toHaveLength(3);
+      expect(UNIFIED_MCP_TOOLS).toHaveLength(3);
+      const names = UNIFIED_MCP_TOOLS.map((tool) => tool.name);
+      expect(names).toEqual(['trade_guard', 'trade_proof', 'position_lifecycle']);
+      expect(getToolDefinitions().map((tool) => tool.name)).toEqual(names);
+      for (const name of RETIRED_ALIAS_NAMES) expect(resolveToolSource(name)).toBe('unknown');
+      for (const tool of getToolDefinitions()) {
+        expect(tool.inputSchema?.type).toBe('object');
+        expect(tool.inputSchema?.properties).toBeDefined();
+      }
+    } finally {
+      if (previous === undefined) delete process.env.MCP_TOOL_PROFILE;
+      else process.env.MCP_TOOL_PROFILE = previous;
     }
   });
 
-  it('keeps aliases out of the legacy registry so neither gets an expiry date', () => {
-    // The registry size follows the branch baseline (main: 80, this branch:
-    // 81 after bnb_perp_guard), so pin the structural invariant rather than a
-    // branch-local number. After merging, the merged result is authoritative.
-    expect(LEGACY_TOOL_BY_NAME.size).toBe(new Set(LEGACY_MCP_TOOLS.map((tool) => tool.name)).size);
-    const aliasOnly = [...ALIAS_TOOL_NAMES].filter((name) => !LEGACY_TOOL_BY_NAME.has(name));
-    const overlap = [...ALIAS_TOOL_NAMES].filter((name) => LEGACY_TOOL_BY_NAME.has(name));
-    expect(aliasOnly).toHaveLength(10);
-    expect(overlap).toHaveLength(3);
-    const union = new Set([...LEGACY_TOOL_BY_NAME.keys(), ...ALIAS_TOOL_NAMES]);
-    expect(union.size).toBe(LEGACY_TOOL_BY_NAME.size + aliasOnly.length);
+  it('keeps the legacy registry behind its explicit rollback profile', () => {
+    const previous = process.env.MCP_TOOL_PROFILE;
+    try {
+      delete process.env.MCP_TOOL_PROFILE;
+      expect(resolveToolSource('get_symbols')).toBe('unknown');
+      process.env.MCP_TOOL_PROFILE = 'legacy';
+      expect(resolveToolSource('get_symbols')).toBe('legacy');
+    } finally {
+      if (previous === undefined) delete process.env.MCP_TOOL_PROFILE;
+      else process.env.MCP_TOOL_PROFILE = previous;
+    }
   });
 
   it('describes when to use, when not to use and what each tool returns', () => {
@@ -92,49 +106,37 @@ describe('consolidated MCP surface', () => {
     }
   });
 
-  it('names the deprecated tools each product absorbs', () => {
-    const absorbed: Record<string, string[]> = {
-      trade_guard: [
-        'get_oracle_price',
-        'get_price_analytics',
-        'get_oracle_health',
-        'search_oracle_registry',
-        'get_market_quote',
-        'check_trade_safety',
-        'prepare_swap',
-        'prepare_perp_order',
-      ],
-      trade_proof: ['begin_trade_evidence', 'issue_execution_receipt', 'verify_evidence'],
-      position_lifecycle: ['position_lifecycle_begin', 'position_lifecycle_step'],
-    };
+  it('advertises operation selectors on the product tools', () => {
     for (const tool of PRODUCT_MCP_TOOLS) {
-      const legacyNames = absorbed[tool.name];
-      expect(legacyNames).toBeDefined();
-      for (const legacy of legacyNames) {
-        expect(tool.description).toContain(legacy);
-      }
+      expect(tool.inputSchema?.properties?.op).toBeDefined();
     }
   });
 
   it('rejects invalid arguments on the unified validators', async () => {
-    const missingSymbol = await executeTool('get_oracle_price', { provider: 'chainlink' });
+    const missingSymbol = await executeTool('trade_guard', {
+      op: 'oracle_price',
+      provider: 'chainlink',
+    });
     expect(missingSymbol.isError).toBe(true);
 
-    const unknownProvider = await executeTool('get_oracle_price', {
+    const unknownProvider = await executeTool('trade_guard', {
+      op: 'oracle_price',
       provider: 'not-a-provider',
       asset: 'BTC',
     });
     expect(unknownProvider.isError).toBe(true);
 
-    const missingChain = await executeTool('check_trade_safety', { action: 'swap' });
+    const missingChain = await executeTool('trade_guard', { op: 'check_safety', action: 'swap' });
     expect(missingChain.isError).toBe(true);
 
-    const missingAmount = await executeTool('prepare_swap', {
+    const missingAmount = await executeTool('trade_guard', {
+      op: 'prepare_swap',
       venue: 'base_aerodrome_slipstream',
     });
     expect(missingAmount.isError).toBe(true);
 
-    const unknownAction = await executeTool('check_trade_safety', {
+    const unknownAction = await executeTool('trade_guard', {
+      op: 'check_safety',
       chain_id: 8453,
       action: 'teleport',
       asset: 'ETH',
@@ -142,7 +144,7 @@ describe('consolidated MCP surface', () => {
     });
     expect(unknownAction.isError).toBe(true);
 
-    const badStep = await executeTool('position_lifecycle_step', {
+    const badStep = await executeTool('position_lifecycle', {
       op: 'teleport',
       lifecycle_id: 'plc_1',
       lifecycle_token: 'plc_token',
@@ -151,41 +153,53 @@ describe('consolidated MCP surface', () => {
   });
 
   it('explains which field is missing for family-specific branches', async () => {
-    const noProtocol = await executeTool('check_trade_safety', {
+    const noProtocol = await executeTool('trade_guard', {
+      op: 'check_safety',
       chain_id: 8453,
       action: 'check_position',
     });
     expect(noProtocol.isError).toBe(true);
     expect(textOf(noProtocol)).toContain('"protocol_id" is required');
 
-    const noReceipt = await executeTool('issue_execution_receipt', { mode: 'receipt' });
+    const noReceipt = await executeTool('trade_proof', { op: 'issue_receipt', mode: 'receipt' });
     expect(noReceipt.isError).toBe(true);
     expect(textOf(noReceipt)).toContain('"receipt" is required');
 
-    const noAttestation = await executeTool('verify_evidence', { kind: 'execution_pair' });
+    const noAttestation = await executeTool('trade_proof', {
+      op: 'verify_evidence',
+      kind: 'execution_pair',
+    });
     expect(noAttestation.isError).toBe(true);
     expect(textOf(noAttestation)).toContain('"pre_trade_attestation" is required');
   });
 
-  it('routes search_oracle_registry to the legacy implementation', async () => {
-    const result = await executeTool('search_oracle_registry', { kind: 'symbols' });
+  it('routes product registry searches to the shared implementation', async () => {
+    const result = await executeTool('trade_guard', { op: 'search_registry', kind: 'symbols' });
     expect(textOf(result)).toContain('Supported symbols');
     expect(result.isError).toBeFalsy();
   });
 
-  it('keeps every legacy tool callable by its old name', async () => {
+  it('keeps rollback tools callable while retired alias spellings stay unknown', async () => {
     expect(LEGACY_TOOL_BY_NAME.size).toBe(new Set(LEGACY_MCP_TOOLS.map((tool) => tool.name)).size);
     expect(LEGACY_TOOL_BY_NAME.has('assess_rwa_evidence')).toBe(false);
+    for (const name of RETIRED_ALIAS_NAMES) expect(LEGACY_TOOL_BY_NAME.has(name)).toBe(false);
     for (const name of ['get_symbols', 'pre_trade_safety_check', 'check_liquidation_risk']) {
       expect(LEGACY_TOOL_BY_NAME.has(name)).toBe(true);
     }
 
-    const legacyResult = await executeTool('get_symbols', {});
-    expect(textOf(legacyResult)).toContain('Supported symbols');
-    expect(legacyResult.isError).toBeFalsy();
+    const previous = process.env.MCP_TOOL_PROFILE;
+    try {
+      process.env.MCP_TOOL_PROFILE = 'legacy';
+      const legacyResult = await executeTool('get_symbols', {});
+      expect(textOf(legacyResult)).toContain('Supported symbols');
+      expect(legacyResult.isError).toBeFalsy();
+    } finally {
+      if (previous === undefined) delete process.env.MCP_TOOL_PROFILE;
+      else process.env.MCP_TOOL_PROFILE = previous;
+    }
   });
 
-  it('removed assess_rwa_evidence and rejects unknown names', async () => {
+  it('rejects removed capabilities and other unknown names', async () => {
     const removed = await executeTool('assess_rwa_evidence', {});
     expect(removed.isError).toBe(true);
     expect(textOf(removed)).toContain('Unknown tool: assess_rwa_evidence');
@@ -217,25 +231,16 @@ describe('profile-aware dispatch', () => {
       'get_oracle_health',
       'prepare_swap',
       'position_lifecycle_step',
+      'get_symbols',
     ]) {
-      expect(resolveToolSource(name)).toBe('unified');
+      expect(resolveToolSource(name)).toBe('unknown');
     }
 
     process.env.MCP_TOOL_PROFILE = 'legacy';
-    // Legacy rollback must actually reach the legacy implementation.
-    for (const name of [
-      'get_oracle_price',
-      'get_oracle_health',
-      'position_lifecycle_begin',
-      'get_symbols',
-    ]) {
-      expect(resolveToolSource(name)).toBe('legacy');
-    }
-    // Aliases with no legacy implementation stay unified and canonicalize onto
-    // the product tool; canonical product names are always unified.
-    for (const name of ['prepare_swap', 'position_lifecycle_step', 'trade_guard']) {
-      expect(resolveToolSource(name)).toBe('unified');
-    }
+    // Rollback mode exposes its supported names, but never the retired aliases.
+    expect(resolveToolSource('get_symbols')).toBe('legacy');
+    for (const name of RETIRED_ALIAS_NAMES) expect(resolveToolSource(name)).toBe('unknown');
+    expect(resolveToolSource('trade_guard')).toBe('unified');
   });
 
   it('validates tools/list minimal inputs with the dispatched schema in both profiles', () => {
@@ -257,8 +262,7 @@ describe('profile-aware dispatch', () => {
           ...minimalArgsFromSchema(advertised.inputSchema),
           ...(MINIMAL_INPUT_OVERRIDES[advertised.name] ?? {}),
         };
-        // Resolve first: a deprecated alias canonicalizes onto its product tool
-        // and gains the op selector before validation.
+        // Resolve the advertised name to the validator served by this profile.
         const dispatched = resolveDispatchedTool(advertised.name, minimal);
         if (!dispatched) {
           failures.push({

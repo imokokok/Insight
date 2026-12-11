@@ -1,17 +1,6 @@
 import { getToolCreditCost, getCreditCost } from '../metering';
 
 describe('MCP tool metering', () => {
-  it('prices unsigned supplied RWA diagnostics identically without charging for signing', () => {
-    expect(getCreditCost('/api/v1/rwa/assessment')).toBe(2);
-  });
-  it('prices Robinhood issuer context as cached foundational evidence', () => {
-    expect(getToolCreditCost('get_robinhood_rwa_context')).toBe(2);
-    expect(getCreditCost('/api/v1/rwa/robinhood/context')).toBe(2);
-  });
-  it('prices MIC/FIGI admission consistently across REST and MCP', () => {
-    expect(getToolCreditCost('get_robinhood_rwa_instrument')).toBe(2);
-    expect(getCreditCost('/api/v1/rwa/robinhood/instrument')).toBe(2);
-  });
   it('charges agent_begin_trade as the two-leg attested gate', () => {
     expect(getToolCreditCost('agent_begin_trade')).toBe(40);
   });

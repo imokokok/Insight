@@ -8,8 +8,8 @@ test('returns nothing when the requested checks have no prerequisites', () => {
 });
 
 test('orders a producer before its consumer', () => {
-  const graph = { 'rwa:execution-profiles': ['sdk:build:unchecked'] };
-  assert.deepEqual(resolvePrerequisiteOrder(['lint', 'rwa:execution-profiles'], graph), [
+  const graph = { 'artifact:execution-profiles': ['sdk:build:unchecked'] };
+  assert.deepEqual(resolvePrerequisiteOrder(['lint', 'artifact:execution-profiles'], graph), [
     'sdk:build:unchecked',
   ]);
 });

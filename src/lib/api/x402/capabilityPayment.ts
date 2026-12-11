@@ -1,6 +1,5 @@
 import { isEntitlementCoveredMcpTool } from '@/lib/billing/productPricing';
 import { CHAIN_ID } from '@/lib/constants/tokenAddresses';
-import { canonicalizeAlias } from '@/mcp/tools/unified/aliases';
 
 import {
   facilitatorBearerTokenForNetwork,
@@ -18,7 +17,6 @@ import {
   X402_HYPEREVM_LENDING_GUARD_ROUTE,
   X402_BNB_PERP_GUARD_ROUTE,
   X402_PREDICTION_GUARD_ROUTE,
-  X402_TOKENIZED_STOCK_GUARD_ROUTE,
   X402_SETTLEMENT_EVIDENCE_GRADE_ROUTE,
   X402_ORACLE_CONFIG_SNAPSHOT_ROUTE,
   X402_SOLANA_LENDING_GUARD_ROUTE,
@@ -85,9 +83,6 @@ export const X402_REST_PAYMENT_SCOPE_BY_PATH: Readonly<Record<string, X402Paymen
   [X402_SOLANA_SWAP_GUARD_ROUTE]: X402_PAYMENT_SCOPE.solana,
   [X402_BNB_PERP_GUARD_ROUTE]: X402_PAYMENT_SCOPE.bnb,
   [X402_PREDICTION_GUARD_ROUTE]: X402_PAYMENT_SCOPE.configured,
-  // Tokenized stocks (B20) are Base-native assets; the guard evaluates them
-  // as such, so the quote binds to the Base mainnet rail.
-  [X402_TOKENIZED_STOCK_GUARD_ROUTE]: X402_PAYMENT_SCOPE.base,
   [X402_SETTLEMENT_EVIDENCE_GRADE_ROUTE]: X402_PAYMENT_SCOPE.configured,
   [X402_ORACLE_CONFIG_SNAPSHOT_ROUTE]: X402_PAYMENT_SCOPE.configured,
   [X402_LOOPSCALE_VAULT_DEPOSIT_ROUTE]: X402_PAYMENT_SCOPE.solana,
@@ -182,8 +177,6 @@ const X402_CHAIN_NEUTRAL_MCP_PAYMENT_SCOPE_BY_TOOL = {
   get_reputation_rankings: X402_PAYMENT_SCOPE.configured,
   get_risk_summary: X402_PAYMENT_SCOPE.configured,
   get_settlement_evidence: X402_PAYMENT_SCOPE.configured,
-  get_robinhood_rwa_context: X402_PAYMENT_SCOPE.configured,
-  get_robinhood_rwa_instrument: X402_PAYMENT_SCOPE.configured,
   get_stablecoin_list: X402_PAYMENT_SCOPE.configured,
   get_stablecoin_peg: X402_PAYMENT_SCOPE.configured,
   get_symbols: X402_PAYMENT_SCOPE.configured,
@@ -442,14 +435,6 @@ export function x402PaymentScopeForMcpTool(
   toolName: string,
   argumentsValue: unknown
 ): X402PaymentScope | null {
-  // Deprecated aliases canonicalize onto the product tool + op before any
-  // scope is resolved, so a legacy spelling can never mint an independent
-  // Bazaar resource or a conflicting rail.
-  const canonical = canonicalizeAlias(toolName, argumentsValue);
-  if (canonical) {
-    return x402PaymentScopeForMcpTool(canonical.name, canonical.args);
-  }
-
   if (toolName === 'trade_guard' && isRecord(argumentsValue)) {
     const op = argumentsValue.op;
     if (op === 'check_safety') {
