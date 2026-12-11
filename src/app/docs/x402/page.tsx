@@ -701,8 +701,7 @@ export default function X402QuickstartPage() {
                 the unified catalog for free (initialize, tools/list, ping). It exposes the
                 canonical tools <code className="font-mono text-base">trade_guard</code>,{' '}
                 <code className="font-mono text-base">trade_proof</code>, and{' '}
-                <code className="font-mono text-base">position_lifecycle</code>, plus 13 deprecated
-                aliases that remain callable at their existing prices until 2027-01-06. These are
+                <code className="font-mono text-base">position_lifecycle</code>. These tools are
                 functions inside one product listing, not separate marketplace products. Each paid{' '}
                 <code className="font-mono text-base">tools/call</code> is quoted dynamically by
                 tool, operation, and billable inputs; the live{' '}
@@ -843,7 +842,7 @@ export default function X402QuickstartPage() {
                 icon: KeyRound,
                 label: 'MCP server card',
                 href: 'https://www.oracleinsight.xyz/.well-known/mcp/server-card.json',
-                detail: 'One product, three canonical tools plus 13 deprecated aliases',
+                detail: 'One product with three consolidated MCP tools',
               },
               {
                 icon: Coins,

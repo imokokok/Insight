@@ -5,8 +5,7 @@
 /**
  * Guards every agent-facing discovery surface against drift from the live MCP
  * catalog. The failure mode this test targets is real: the tool code and
- * `tools/list` moved to the consolidated 3-name product catalog (with the 13
- * deprecated aliases resolvable but unadvertised) and the
+ * `tools/list` moved to the consolidated 3-name product catalog and the
  * PASS/CAUTION/DANGER/BLOCK verdicts, while static copy (agent card, skill
  * manual, x402 manifest, server card, 402 bazaar descriptions) kept the older
  * pre-merge names and verdicts.
@@ -31,25 +30,6 @@ const entries = catalog as CatalogEntry[];
 
 const PRODUCT_NAMES = ['trade_guard', 'trade_proof', 'position_lifecycle'];
 
-const ALIAS_NAMES = [
-  'get_oracle_price',
-  'get_price_analytics',
-  'get_oracle_health',
-  'search_oracle_registry',
-  'get_market_quote',
-  'check_trade_safety',
-  'begin_trade_evidence',
-  'prepare_swap',
-  'prepare_perp_order',
-  'issue_execution_receipt',
-  'verify_evidence',
-  'position_lifecycle_begin',
-  'position_lifecycle_step',
-];
-
-const ALL_NAMES = [...PRODUCT_NAMES, ...ALIAS_NAMES];
-const SUNSET = '2027-01-06';
-
 function readPublicFile(relativePath: string): string {
   return readFileSync(path.join(process.cwd(), relativePath), 'utf8');
 }
@@ -67,24 +47,16 @@ function expectNoStaleSafetyVerdicts(text: string, surface: string): void {
 }
 
 describe('MCP catalog shape', () => {
-  it('advertises exactly the 3 product tools; aliases are resolvable but unlisted', () => {
+  it('advertises exactly the 3 consolidated product tools', () => {
     expect(entries).toHaveLength(3);
     expect(entries.map((entry) => entry.name).sort()).toEqual([...PRODUCT_NAMES].sort());
-    // Nothing advertised is deprecated, and no alias name leaks into the list.
     expect(entries.filter((entry) => entry.deprecated)).toHaveLength(0);
-    for (const alias of ALIAS_NAMES) {
-      expect(entries.map((entry) => entry.name)).not.toContain(alias);
-    }
   });
 
-  it('still documents the alias sunset and replacements in the static agent card', () => {
-    // Aliases are hidden from tools/list but keep working until the sunset;
-    // the static surfaces remain the compatibility documentation for them.
+  it('does not document retired alias spellings as callable tools', () => {
     const raw = readPublicFile('public/.well-known/agent-card.json');
-    expect(raw).toContain(SUNSET);
-    for (const alias of ALIAS_NAMES) {
-      expect(raw).toContain(alias);
-    }
+    expect(raw).not.toContain('deprecated alias spellings');
+    expect(raw).not.toContain('callable until 2027-01-06');
   });
 
   it('prices the three MCP products without the REST C3 $0.02 price', () => {
@@ -99,9 +71,7 @@ describe('MCP catalog shape', () => {
   });
 
   it('describes check_safety with PASS/CAUTION/DANGER/BLOCK only', () => {
-    // check_trade_safety is now a hidden alias; the catalog carries the
-    // verdict vocabulary only on trade_guard, the static agent card on the
-    // pre-trade skill.
+    // The consolidated catalog describes the verdict vocabulary on trade_guard.
     const { description } = entryByName('trade_guard');
     expect(description).toContain('PASS/CAUTION/DANGER/BLOCK');
     expectNoStaleSafetyVerdicts(description, 'catalog:trade_guard');
@@ -191,8 +161,8 @@ describe('static discovery surfaces', () => {
   it('agent card carries current catalog names and omits standalone Oracle Watch', () => {
     const raw = readPublicFile('public/.well-known/agent-card.json');
     expect(raw).not.toMatch(/\bWARN\b/);
-    expect(raw).toContain(SUNSET);
-    for (const name of ALL_NAMES) {
+    expect(raw).not.toContain('2027-01-06');
+    for (const name of PRODUCT_NAMES) {
       expect(raw).toContain(name);
     }
     expect(raw).not.toMatch(/oracle[_-]watch/i);
@@ -231,7 +201,7 @@ describe('static discovery surfaces', () => {
     expect(description).not.toContain('C3 anchor');
     expect(description).not.toMatch(/\bALLOW\b/);
     expect(description).toContain('PASS, CAUTION, DANGER or BLOCK');
-    expect(description).toContain(SUNSET);
+    expect(description).not.toContain('2027-01-06');
     expect(description).toContain('not the MCP trade_guard safety-op price');
     // The shelf quote is the flagship check_safety op (C4, $0.040), not C3.
     expect(mcp?.accepts[0]?.amount).toBe('40000');

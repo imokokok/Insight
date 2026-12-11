@@ -40,7 +40,7 @@ import {
   recordMcpToolUsage,
   type McpConsumeOutcome,
 } from './middleware';
-import { executeTool, canonicalizeToolCall, getToolDefinitions } from './tools';
+import { executeTool, getToolDefinitions } from './tools';
 
 import type { McpAuthContext } from './auth';
 
@@ -248,12 +248,8 @@ export function createMcpServer(auth?: McpAuthContext, options: McpServerOptions
       isError?: boolean;
       _meta?: Record<string, unknown>;
     }> => {
-      // Canonicalize once at the JSON-RPC boundary: payment scope, audit,
-      // settlement, dispatch and pricing all use the product name and injected
-      // op. Deprecated aliases resolve to the same op, so they share its price.
-      const canonical = canonicalizeToolCall(request.params.name, request.params.arguments);
-      const name = canonical.name;
-      const args = canonical.args;
+      const name = request.params.name;
+      const args = request.params.arguments;
       const startTime = Date.now();
       logger.info(`MCP tool called: ${name}`, { args });
 

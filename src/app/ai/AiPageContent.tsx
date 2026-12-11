@@ -63,7 +63,7 @@ const CAPABILITIES = [
     icon: Terminal,
     title: 'Three MCP Product Tools',
     description:
-      'trade_guard, trade_proof and position_lifecycle cover prices, consensus, risk summaries, position stress tests, Peg Risk, RWA diagnostics, reputation rankings and feed health — all callable by any MCP-compatible client. The 13 pre-consolidation names remain as deprecated aliases until 2027-01-06.',
+      'trade_guard, trade_proof and position_lifecycle cover prices, consensus, risk summaries, position stress tests, Peg Risk, reputation rankings and feed health — all callable by any MCP-compatible client.',
     accent: 'text-blue-600 bg-blue-50',
   },
   {

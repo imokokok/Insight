@@ -27,8 +27,8 @@
     "validate": "npm run validate:generated && npm run workflow:check && npm run protocol:check && npm run lint && npm run typecheck && npm run typecheck:scripts && npm run test && npm run knip",
     "validate:generated": "node scripts/run-checks-parallel.mjs build:cron:check generate:mcp-catalog:check db:check:decision-input-assessment-migration db:check:io-budget-migration db:check:feed-health-heartbeat-migration db:check:cron-dispatch-guard-index-migration db:check:adaptive-snapshot-persistence-migration db:check:atomic-snapshot-slot-migration db:check:dispatch-ledger-write-reduction-migration db:check:atomic-feed-health-lifecycle-migration db:check:dispatcher-cadence-alignment-migration db:check:nano-io-recovery-migration db:check:nano-io-backpressure-migration db:check:turso-price-projection db:check:turso-price-projection-dispatcher db:check:github-primary-turso-scheduler db:check:receipt-gated-turso-fallback db:check:supabase-primary-turso-scheduler db:check:database-resource-security-hardening db:check:retention-evidence-metrics db:check:cron-startup-timeout-report",
     "prevalidate:ci": "npm run build --prefix verifier",
-    "validate:ci": "npm run validate:generated && npm run workflow:check && npm run rwa:parity && npm run protocol:check && npm run validate:ci:checks && npm run build",
-    "validate:ci:static": "node scripts/run-checks-parallel.mjs lint format:check typecheck typecheck:scripts knip sdk:test rwa:registry:check rwa:execution-profiles mcp:registry:check",
+    "validate:ci": "npm run validate:generated && npm run workflow:check && npm run protocol:check && npm run validate:ci:checks && npm run build",
+    "validate:ci:static": "node scripts/run-checks-parallel.mjs lint format:check typecheck typecheck:scripts knip sdk:test mcp:registry:check",
     "validate:ci:tests": "npm run test:coverage -- --maxWorkers=75% && npm run test:reliability",
     "validate:ci:checks": "npm run validate:ci:static && npm run validate:ci:tests",
     "test": "jest",
@@ -40,21 +40,12 @@
     "test:coverage": "jest --coverage",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
-    "rwa:parity": "node --import tsx scripts/check-rwa-parity.ts",
-    "rwa:registry:check": "node --import tsx scripts/verify-rwa-reference-data.ts --offline",
-    "rwa:execution-profiles": "node scripts/verify-rwa-execution-profiles.mjs",
     "oracle:test:verifier-e2e": "node --import tsx scripts/oracle-testing/verifier-testrun-e2e.mts",
-    "rwa:execution:check": "npm run sdk:build && node scripts/verify-rwa-execution-profiles.mjs",
-    "rwa:execution:check:online": "npm run sdk:build && node scripts/verify-rwa-execution-profiles.mjs --online",
-    "rwa:reference:verify": "node --import tsx scripts/verify-rwa-reference-data.ts",
     "alpaca:dev-test": "node --env-file-if-exists=.env.local --import tsx scripts/dev-test-alpaca-market-data.mts",
     "chainlink:market-reference:dev-test": "node --env-file-if-exists=.env.local --import tsx scripts/dev-test-chainlink-market-reference.mts",
     "decision-input:synthetic-e2e": "node --import tsx scripts/decision-input-synthetic-e2e.mts",
-    "rwa:preflight:readiness": "node --env-file=.env.local --import tsx scripts/rwa-action-preflight-readiness.mts",
     "dev:testnet": "node --env-file=.env.x402-testnet --import tsx scripts/dev-testnet-server.mts",
-    "rwa:pilot:sample": "node scripts/rwa-shadow-pilot.mjs sample",
-    "rwa:pilot:status": "node scripts/rwa-shadow-pilot.mjs status",
-    "sdk:build": "npm run rwa:parity && npm run sdk:build:unchecked",
+    "sdk:build": "npm run sdk:build:unchecked",
     "sdk:build:unchecked": "npm --prefix sdk run build",
     "sdk:test": "npm --prefix sdk test",
     "knip": "knip",
@@ -136,11 +127,6 @@
     "build:vinext": "vite build",
     "start:vinext": "vite preview",
     "deploy:vinext": "vinext-cloudflare deploy"
-  },
-  "checkPrerequisites": {
-    "rwa:execution-profiles": [
-      "sdk:build:unchecked"
-    ]
   },
   "dependencies": {
     "@api3/contracts": "^27.4.0",

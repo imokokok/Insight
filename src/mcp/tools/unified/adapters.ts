@@ -621,24 +621,6 @@ export async function routeSearchRegistry(
         { protocol: requireValue(query, 'query', 'for kind=protocol_params') },
         context
       );
-    case 'rwa_instrument':
-      return callLegacy(
-        'get_robinhood_rwa_instrument',
-        {
-          symbol: requireValue(query, 'query', 'for kind=rwa_instrument'),
-          verifyOnchain: args.verify_onchain,
-        },
-        context
-      );
-    case 'rwa_context':
-      return callLegacy(
-        'get_robinhood_rwa_context',
-        {
-          symbol: requireValue(query, 'query', 'for kind=rwa_context'),
-          verifyOnchain: args.verify_onchain,
-        },
-        context
-      );
     case 'settlement_evidence':
       return callLegacy('get_settlement_evidence', { slug: query, limit: args.limit }, context);
     case 'setup_recommendation':

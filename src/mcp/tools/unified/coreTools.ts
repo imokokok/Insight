@@ -84,7 +84,7 @@ export const CORE_MCP_TOOLS: McpToolDefinition[] = [
   defineTool({
     name: 'search_oracle_registry',
     description:
-      'Search Insight-reviewed registry and evidence resources: symbols, feeds, protocols, stablecoins, protocol risk parameters, RWA instruments/context, settlement-evidence packs and oracle setup recommendations. Use it to discover the exact ids a price, safety or execution tool expects. Do not use it to read live prices or health. Returns matching registry rows or one lookup record, with ids and reviewed metadata.',
+      'Search Insight-reviewed registry and evidence resources: symbols, feeds, protocols, stablecoins, protocol risk parameters, settlement-evidence packs and oracle setup recommendations. Use it to discover the exact ids a price, safety or execution tool expects. Do not use it to read live prices or health. Returns matching registry rows or one lookup record, with ids and reviewed metadata.',
     parameters: SearchOracleRegistryInputSchema,
     inputSchema: jsonSchema(SearchOracleRegistryInputSchema),
     handler: routeSearchRegistry,

@@ -134,8 +134,6 @@ jobs:
         run: npm run oracle:test:verifier-e2e
       - name: Reject mutable or bypassing workflow configuration
         run: npm run workflow:check
-      - name: Enforce pinned RWA source and frozen-vector integrity
-        run: npm run rwa:parity
       - name: Enforce main-only protocol isolation
         run: npm run protocol:check
       # ESLint's cache is content-addressed per file, so a cache published by
