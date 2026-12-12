@@ -69,6 +69,8 @@ export type KalshiGuardResult = {
   fees: KalshiMarket['feeMetadata'];
   timing: {
     evaluatedAtMs: number;
+    /** Local snapshot retrieval time; Kalshi does not expose a source quote timestamp here. */
+    quoteRetrievedAt: string | null;
     secondsToClose: number | null;
   };
   checks: KalshiGuardCheck[];
@@ -208,6 +210,8 @@ export async function assessKalshiGuard(
   } catch (error) {
     fetchFailureReason = error instanceof Error ? error.message : String(error);
   }
+  const quoteRetrievedAt =
+    market === null ? null : (dependencies.now ?? (() => new Date()))().toISOString();
 
   if (market === null) {
     escalate('block');
@@ -225,7 +229,7 @@ export async function assessKalshiGuard(
       market: emptyMarket(input.marketTicker),
       quotes: emptyQuotes(),
       fees,
-      timing: { evaluatedAtMs: nowMs, secondsToClose: null },
+      timing: { evaluatedAtMs: nowMs, quoteRetrievedAt: null, secondsToClose: null },
       checks,
       reasons,
       metadataWarnings: [],
@@ -233,6 +237,13 @@ export async function assessKalshiGuard(
   }
 
   checks.push({ id: 'market-fetch', status: 'pass', detail: 'Kalshi market metadata retrieved' });
+  checks.push({
+    id: 'quote-freshness',
+    status: 'caution',
+    detail:
+      'Kalshi snapshot retrieval time is recorded locally, but this response exposes no verifiable source quote timestamp',
+  });
+  reasons.push('quote source timestamp unavailable; local retrieval time is not source freshness');
   fees.feeType = market.feeMetadata.feeType;
   fees.feeMultiplier = market.feeMetadata.feeMultiplier;
   fees.makerFee = market.feeMetadata.makerFee;
@@ -480,7 +491,7 @@ export async function assessKalshiGuard(
     },
     quotes,
     fees,
-    timing: { evaluatedAtMs: nowMs, secondsToClose },
+    timing: { evaluatedAtMs: nowMs, quoteRetrievedAt, secondsToClose },
     checks,
     reasons,
     metadataWarnings: market.metadataWarnings,

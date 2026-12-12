@@ -5,6 +5,7 @@ import { verifyInsightTelegramScenarioAssessment } from '../../src/lib/telegram/
 import {
   INSIGHT_TELEGRAM_SUPPORT_EMAIL,
   INSIGHT_TELEGRAM_SUPPORT_URL,
+  parseInsightTelegramShareStartSource,
 } from '../../src/lib/telegram/botLink.ts';
 import { isValidInsightScenarioEvidenceContract } from '../../src/lib/telegram/evidence-contract.ts';
 import { verifyInsightPolymarketGuardDecision } from '../../src/lib/telegram/polymarket-guard-verification.ts';
@@ -13,6 +14,12 @@ import {
   TELEGRAM_DEX_PROFILES,
   type TelegramDexProfileId,
 } from '../../src/lib/telegram/scenario-profiles.ts';
+import {
+  buildTelegramShareUrl,
+  buildTelegramVerifyUrl,
+  decodeTelegramShareReceipt,
+  encodeTelegramShareReceipt,
+} from '../../src/lib/telegram/share-receipt.ts';
 
 import {
   COLD_START_MARKET_RESERVE_MS,
@@ -59,7 +66,15 @@ import {
   homeKeyboard,
   homeText,
   navigationPage,
+  scenarioFormKeyboard,
 } from './navigation.ts';
+import {
+  lendingBasisSummary,
+  multiOutcomeQuoteCaveat,
+  predictionMarketConclusion,
+  scenarioFormInvalid,
+  scenarioFormPrompt,
+} from './result-presentation.js';
 import { accountReadMatchesEvidence } from './scenario-evidence.js';
 import {
   parseScenarioAccountAddressData,
@@ -435,24 +450,38 @@ function assessmentResultPresentation(
     }
     return true;
   });
-  const sourceIndex = lines.findIndex(
+  const scopeLines = lines.filter((line) => /^(?:Scope limits|范围限制):/i.test(line));
+  const summaryLines = lines.filter((line) => !/^(?:Scope limits|范围限制):/i.test(line));
+  const sourceIndex = summaryLines.findIndex(
     (line, index) =>
       index > 0 && /(?:evidence sources?|source evidence|证据来源|来源证据)/i.test(line)
   );
-  const detailMarkerIndex = lines.findIndex(
+  const detailMarkerIndex = summaryLines.findIndex(
     (line, index) =>
       index > 0 &&
       /^(?:Insight signature|Insight 签名|Signed report verification|签名报告核验|交易权限|Transaction authority)/i.test(
         line
       )
   );
-  const fallbackIndex = Math.min(lines.length, Math.max(3, lines.length - 3));
+  const fallbackIndex = Math.min(summaryLines.length, Math.max(3, summaryLines.length - 3));
   const detailStart =
     sourceIndex >= 0 ? sourceIndex + 1 : detailMarkerIndex >= 0 ? detailMarkerIndex : fallbackIndex;
-  const visibleLines = [...lines.slice(0, detailStart), ...reportIdLines, ...billingLines].filter(
+  const visibleSummaryLines = summaryLines.slice(0, detailStart);
+  const reasonsIndex = visibleSummaryLines.findIndex((line) =>
+    /(?:Main reasons|主要原因)/i.test(line)
+  );
+  const scopedSummaryLines =
+    scopeLines.length && reasonsIndex >= 0
+      ? [
+          ...visibleSummaryLines.slice(0, reasonsIndex + 1),
+          ...scopeLines,
+          ...visibleSummaryLines.slice(reasonsIndex + 1),
+        ]
+      : [...scopeLines, ...visibleSummaryLines];
+  const visibleLines = [...scopedSummaryLines, ...reportIdLines, ...billingLines].filter(
     (line) => line.trim().length > 0
   );
-  const detailLines = lines.slice(detailStart).filter((line) => line.trim().length > 0);
+  const detailLines = summaryLines.slice(detailStart).filter((line) => line.trim().length > 0);
   const summary = visibleLines.join('\n');
   if (!detailLines.length) return { caption: text, expandableText: text, hasDetails: false };
 
@@ -518,6 +547,224 @@ function scenarioMiniAppUrl(env: Env, scenario: TelegramScenario): string | null
   } catch {
     return null;
   }
+}
+
+function scenarioNavigationOptions(env: Env) {
+  const scenarioUrls = {
+    base_lending: scenarioMiniAppUrl(env, 'base_lending'),
+    hyperliquid_perps: scenarioMiniAppUrl(env, 'hyperliquid_perps'),
+    dex_swap: scenarioMiniAppUrl(env, 'dex_swap'),
+  };
+  return {
+    scenarioAvailability: {
+      base_lending: scenarioUrls.base_lending !== null,
+      hyperliquid_perps: scenarioUrls.hyperliquid_perps !== null,
+      dex_swap: scenarioUrls.dex_swap !== null,
+    },
+    scenarioUrls,
+  };
+}
+
+function assessmentShareKeyboard(
+  env: Env,
+  value: unknown,
+  locale: 'en' | 'zh'
+): Record<string, unknown> | undefined {
+  if (!isRecord(value) || !isRecord(value.decision)) return undefined;
+  try {
+    const base = insightBase(env);
+    if (base.protocol !== 'https:') return undefined;
+    const shareUrl = buildTelegramShareUrl(value.decision, base.toString(), locale);
+    if (!shareUrl) return undefined;
+    const encoded = encodeTelegramShareReceipt(value.decision);
+    const receipt = encoded ? decodeTelegramShareReceipt(encoded) : null;
+    if (!receipt) return undefined;
+    const scenario =
+      receipt.schema === 'insight.telegram-scenario-share.v1'
+        ? receipt.attestation.data.scenario
+        : 'prediction_market';
+    return {
+      inline_keyboard: [
+        [
+          {
+            text: locale === 'zh' ? '分享可验证摘要' : 'Share verifiable summary',
+            url: shareUrl,
+          },
+        ],
+        [
+          {
+            text: locale === 'zh' ? '1 天后提醒我重评' : 'Remind me to reassess in 1 day',
+            callback_data: `reminder:create:${scenario}:86400`,
+          },
+          {
+            text: locale === 'zh' ? '7 天后提醒我重评' : 'Remind me to reassess in 7 days',
+            callback_data: `reminder:create:${scenario}:604800`,
+          },
+        ],
+      ],
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+async function recordAssessmentHistory(
+  env: Env,
+  object: TelegramBotStateStub,
+  chatId: number,
+  userId: number | undefined,
+  updateId: number,
+  value: unknown,
+  locale: 'en' | 'zh'
+): Promise<void> {
+  if (chatId <= 0 || userId !== chatId) return;
+  const encoded = encodeTelegramShareReceipt(value);
+  const receipt = encoded ? decodeTelegramShareReceipt(encoded) : null;
+  if (!receipt) return;
+  const data = receipt.attestation.data;
+  const scenario =
+    receipt.schema === 'insight.telegram-scenario-share.v1'
+      ? receipt.attestation.data.scenario
+      : 'prediction_market';
+  const verdict =
+    data.verdict === 0
+      ? 'ALLOW'
+      : data.verdict === 1
+        ? 'CAUTION'
+        : data.verdict === 2
+          ? 'BLOCK'
+          : 'UNKNOWN';
+  const receiptRef = buildTelegramVerifyUrl(value, insightBase(env).toString(), locale);
+  if (!receiptRef) return;
+  const now = Math.floor(Date.now() / 1_000);
+  await object.recordScenarioAssessmentHistory({
+    recordId: updateId,
+    telegramUserId: userId,
+    scenario,
+    verdict,
+    receiptRef,
+    createdAt: Number(data.issuedAt),
+    validUntil: Number(data.validUntil),
+    now,
+  });
+}
+
+function assessmentHistoryPage(
+  result: {
+    items: Array<{
+      recordId: number;
+      scenario: string;
+      verdict: string;
+      summary: string;
+      receiptRef: string | null;
+      createdAt: number;
+      validUntil: number;
+    }>;
+    nextCursor: { createdAt: number; recordId: number } | null;
+  },
+  locale: 'en' | 'zh'
+): { text: string; replyMarkup: Record<string, unknown> } {
+  const scenarioLabel: Record<string, { en: string; zh: string }> = {
+    base_lending: { en: 'Lending', zh: '借贷' },
+    hyperliquid_perps: { en: 'Perpetuals', zh: '永续合约' },
+    dex_swap: { en: 'DEX', zh: 'DEX 交易' },
+    prediction_market: { en: 'Prediction market', zh: '预测市场' },
+  };
+  const date = (timestamp: number) =>
+    new Intl.DateTimeFormat(locale === 'zh' ? 'zh-CN' : 'en', {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+      timeZone: 'UTC',
+    }).format(new Date(timestamp * 1_000));
+  const rows: Record<string, string>[][] = result.items.flatMap((item) => {
+    if (!item.receiptRef) return [];
+    const label = scenarioLabel[item.scenario]?.[locale] ?? item.scenario;
+    return [
+      [
+        {
+          text: `${label} · ${item.verdict} · ${date(item.createdAt)}`.slice(0, 64),
+          url: item.receiptRef,
+        },
+      ],
+    ];
+  });
+  const before = result.nextCursor;
+  if (before) {
+    rows.push([
+      {
+        text: locale === 'zh' ? '更早记录' : 'Older assessments',
+        callback_data: `history:next:${before.createdAt}:${before.recordId}`,
+      },
+    ]);
+  }
+  rows.push([
+    {
+      text: locale === 'zh' ? '返回账户与设置' : 'Back to account & settings',
+      callback_data: 'product:account',
+    },
+  ]);
+  const title =
+    locale === 'zh'
+      ? '评估历史（最多 20 条，保留 30 天）'
+      : 'Assessment history (up to 20, retained for 30 days)';
+  const content = result.items.length
+    ? result.items
+        .map((item) => {
+          const label = scenarioLabel[item.scenario]?.[locale] ?? item.scenario;
+          return `${label} · ${item.verdict} · ${date(item.createdAt)} UTC`;
+        })
+        .join('\n')
+    : locale === 'zh'
+      ? '暂无评估记录。完成的场景评估会在此显示，可重新打开并核验已签名收据。'
+      : 'No assessments yet. Completed scenario checks will appear here with links to their signed receipts.';
+  return { text: `${title}\n${content}`, replyMarkup: { inline_keyboard: rows } };
+}
+
+function assessmentRemindersPage(
+  reminders: {
+    reminderId: string;
+    scenario: string;
+    locale: 'en' | 'zh';
+    dueAt: number;
+    attempts: number;
+  }[],
+  locale: 'en' | 'zh'
+): { text: string; replyMarkup: Record<string, unknown> } {
+  const scenarioLabel: Record<string, { en: string; zh: string }> = {
+    base_lending: { en: 'Lending', zh: '借贷' },
+    hyperliquid_perps: { en: 'Perpetuals', zh: '永续合约' },
+    dex_swap: { en: 'DEX', zh: 'DEX 交易' },
+    prediction_market: { en: 'Prediction market', zh: '预测市场' },
+  };
+  const rows = reminders.map((reminder) => {
+    const label = scenarioLabel[reminder.scenario]?.[locale] ?? reminder.scenario;
+    const due = new Intl.DateTimeFormat(locale === 'zh' ? 'zh-CN' : 'en', {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+      timeZone: 'UTC',
+    }).format(new Date(reminder.dueAt * 1_000));
+    return [
+      {
+        text: `${locale === 'zh' ? '取消提醒' : 'Cancel'} · ${label} · ${due} UTC`.slice(0, 64),
+        callback_data: `reminder:cancel:${reminder.reminderId}`,
+      },
+    ];
+  });
+  rows.push([
+    {
+      text: locale === 'zh' ? '返回账户与设置' : 'Back to account & settings',
+      callback_data: 'product:account',
+    },
+  ]);
+  const text =
+    reminders.length > 0
+      ? locale === 'zh'
+        ? `待发送的一次性重评提醒（${reminders.length}/5）\n到时只提醒你重新评估，不会自动读取数据、运行评估或扣积分。点击对应按钮可取消。`
+        : `Pending one-time reassessment reminders (${reminders.length}/5)\nThey only prompt you to reassess. They do not fetch data, run an assessment, or charge credits. Select a reminder to cancel it.`
+      : locale === 'zh'
+        ? '当前没有待发送的提醒。评估结果中的 1 天或 7 天按钮可主动开启一次性重评提醒。提醒不会自动读取数据、运行评估或扣积分。'
+        : 'No pending reminders. Use the 1-day or 7-day option on an assessment result to opt in to a one-time reassessment reminder. Reminders do not fetch data, run assessments, or charge credits.';
+  return { text, replyMarkup: { inline_keyboard: rows } };
 }
 
 function localizedMenu(locale: 'en' | 'zh', env: Env): Record<string, unknown> {
@@ -703,9 +950,16 @@ function scenarioInputSummary(
         : locale === 'zh'
           ? '无法计算'
           : 'not available';
+    const isHip3 = input.protocolId === 'hyperliquid-hip3-perps-mainnet';
+    const venueName = isHip3
+      ? `Hyperliquid HIP-3 · ${String(input.dex).toUpperCase()}`
+      : String(input.protocolId);
+    const marketName = isHip3
+      ? `${String(input.dex).toLowerCase()}:${String(input.assetSymbol).toUpperCase()}-PERP`
+      : `${String(input.assetSymbol)} perpetual`;
     return locale === 'zh'
-      ? `交易场所：${String(input.protocolId)}；市场：${String(input.assetSymbol)} 永续；方向：${input.action === 'open_short' ? '做空' : '做多'}；名义仓位（由你填写）：$${String(input.sizeUsd)}；保证金（由你填写）：$${String(input.marginValueUsd)}；估算杠杆：${leverage}×${accountReadRequested ? '；确认后读取该场所公开账户状态' : ''}`
-      : `Venue: ${String(input.protocolId)}; market: ${String(input.assetSymbol)} perpetual; direction: ${input.action === 'open_short' ? 'short' : 'long'}; notional (you entered): $${String(input.sizeUsd)}; margin (you entered): $${String(input.marginValueUsd)}; estimated leverage: ${leverage}×${accountReadRequested ? '; read this venue public account state after confirmation' : ''}`;
+      ? `交易场所：${venueName}；市场：${marketName}；方向：${input.action === 'open_short' ? '做空' : '做多'}；名义仓位（由你填写）：$${String(input.sizeUsd)}；保证金（由你填写，USDC）：$${String(input.marginValueUsd)}；估算杠杆：${leverage}×${isHip3 ? '；HIP-3 审查范围上限为 3× 与 $250,000 名义金额；缺少保证金阶梯时至少为 CAUTION' : ''}${accountReadRequested ? '；确认后仅读取该交易场所的公开账户状态' : ''}`
+      : `Venue: ${venueName}; market: ${marketName}; direction: ${input.action === 'open_short' ? 'short' : 'long'}; notional (you entered): $${String(input.sizeUsd)}; margin (you entered, USDC): $${String(input.marginValueUsd)}; estimated leverage: ${leverage}×${isHip3 ? '; reviewed HIP-3 scope is capped at 3× and $250,000 notional; missing margin tiers produce at least CAUTION' : ''}${accountReadRequested ? '; read this venue public account state after confirmation' : ''}`;
   }
   const dexProfile =
     typeof input.profileId === 'string' && Object.hasOwn(TELEGRAM_DEX_PROFILES, input.profileId)
@@ -1086,7 +1340,7 @@ async function issueKalshiQuote(
           `代码：${reference.ticker} · 结果：${side.toUpperCase()} · 参考价：${quote}`,
           `YES 买价/卖价：${yesBid} / ${yesAsk} · NO 买价/卖价：${noBid} / ${noAsk}`,
           `市场收盘时间（UTC）：${close}`,
-          `报价更新时间（UTC）：${retrievedAt}`,
+          `Insight 读取报价时间（UTC）：${retrievedAt} · 场所报价源时间戳未提供`,
           `积分费用：${cost} · 可用积分：${available}`,
           `请在此时间前确认（UTC）：${reviewBy}`,
           '确认后会重新读取报价和评估数据。若报价变动超过 1¢，需要重新确认。',
@@ -1097,7 +1351,7 @@ async function issueKalshiQuote(
           `Ticker: ${reference.ticker} · outcome: ${side.toUpperCase()} · reference price: ${quote}`,
           `YES bid/ask: ${yesBid} / ${yesAsk} · NO bid/ask: ${noBid} / ${noAsk}`,
           `Market close (UTC): ${close}`,
-          `Quote updated (UTC): ${retrievedAt}`,
+          `Quote read by Insight (UTC): ${retrievedAt} · venue source timestamp not provided`,
           `Credit cost: ${cost} · available credits: ${available}`,
           `Confirm by (UTC): ${reviewBy}`,
           'The quote and assessment data are fetched again after you confirm. A move greater than 1¢ requires a new confirmation.',
@@ -1109,7 +1363,7 @@ async function issueKalshiQuote(
           `代码：${reference.ticker} · 结果：${side.toUpperCase()} · 参考价：${quote}`,
           `YES 买价/卖价：${yesBid} / ${yesAsk} · NO 买价/卖价：${noBid} / ${noAsk}`,
           `市场收盘时间（UTC）：${close}`,
-          `报价更新时间（UTC）：${retrievedAt}`,
+          `Insight 读取报价时间（UTC）：${retrievedAt} · 场所报价源时间戳未提供`,
           '你的费用：0 积分（由试用额度承担）',
           `请在此时间前确认（UTC）：${reviewBy}`,
           '每个 Telegram 账户仅一次；确认后会重新读取报价和评估数据。',
@@ -1120,7 +1374,7 @@ async function issueKalshiQuote(
           `Ticker: ${reference.ticker} · outcome: ${side.toUpperCase()} · reference price: ${quote}`,
           `YES bid/ask: ${yesBid} / ${yesAsk} · NO bid/ask: ${noBid} / ${noAsk}`,
           `Market close (UTC): ${close}`,
-          `Quote updated (UTC): ${retrievedAt}`,
+          `Quote read by Insight (UTC): ${retrievedAt} · venue source timestamp not provided`,
           'Your cost: 0 credits (covered by the trial budget)',
           `Confirm by (UTC): ${reviewBy}`,
           'One per Telegram account; the quote and assessment data are fetched again after confirmation.',
@@ -1133,7 +1387,8 @@ async function sendTelegramEvidenceRecord(
   caption: string,
   recordId: number,
   payload: unknown,
-  maxBytes = 64 * 1024
+  maxBytes = 64 * 1024,
+  replyMarkup?: Record<string, unknown>
 ): Promise<boolean> {
   if (!env.TELEGRAM_BOT_TOKEN) return false;
   let content: string;
@@ -1147,6 +1402,7 @@ async function sendTelegramEvidenceRecord(
     const form = new FormData();
     form.set('chat_id', String(chatId));
     form.set('caption', caption.slice(0, 1_024));
+    if (replyMarkup) form.set('reply_markup', JSON.stringify(replyMarkup));
     form.set(
       'document',
       new Blob([content], { type: 'application/json' }),
@@ -1919,10 +2175,7 @@ async function assessLinkedScenario(
   locale: 'en' | 'zh'
 ): Promise<{ text: string; evidence: Record<string, unknown> }> {
   const { callerPolicy, accountReadRequested, ...serviceRequest } = request;
-  const apiRequest =
-    request.scenario === 'dex_swap' && isRecord(callerPolicy)
-      ? { ...serviceRequest, callerPolicy }
-      : serviceRequest;
+  const apiRequest = isRecord(callerPolicy) ? { ...serviceRequest, callerPolicy } : serviceRequest;
   const base = insightBase(env);
   const registryUrl = new URL(env.INSIGHT_KEY_REGISTRY_URL ?? '', base);
   if (
@@ -1973,7 +2226,10 @@ async function assessLinkedScenario(
   const attestation = decision.attestation as Record<string, unknown>;
   const data = attestation.data as Record<string, unknown>;
   const committed = verified.assessmentHash;
-  const riskVerdict = assessment.verdict;
+  const riskVerdict =
+    callerPolicy && ['ALLOW', 'CAUTION', 'BLOCK'].includes(String(assessment.insightVerdict))
+      ? assessment.insightVerdict
+      : assessment.verdict;
   if (scenario === 'dex_swap') {
     const requestInput = isRecord(apiRequest.input) ? apiRequest.input : {};
     const guardSummary = isRecord(assessment.guardSummary) ? assessment.guardSummary : null;
@@ -1993,7 +2249,9 @@ async function assessLinkedScenario(
   const callerPolicyResult = callerPolicy
     ? verifyTelegramCallerPolicy(callerPolicy, scenario, assessment)
     : null;
-  const combinedVerdict = callerPolicyResult?.result.combinedVerdict ?? riskVerdict;
+  const combinedVerdict = assessment.verdict;
+  if (callerPolicyResult && callerPolicyResult.result.combinedVerdict !== combinedVerdict)
+    throw new Error('SCENARIO_CALLER_POLICY_INVALID');
   const scenarioLabel =
     scenario === 'base_lending'
       ? locale === 'zh'
@@ -2013,7 +2271,14 @@ async function assessLinkedScenario(
           .slice(0, limit)
           .map((item) => safeField(item, 220))
       : [];
-  const notes = detail(assessment.reasons, 3);
+  const notes = detail(
+    assessment.reasons,
+    scenario === 'hyperliquid_perps' &&
+      isRecord(request.input) &&
+      request.input.protocolId === 'hyperliquid-hip3-perps-mainnet'
+      ? 5
+      : 3
+  );
   const limitations = detail(assessment.limitations, 3);
   const requestInput = isRecord(request.input) ? request.input : null;
   const scope = isRecord(assessment.scope) ? assessment.scope : null;
@@ -2028,11 +2293,22 @@ async function assessLinkedScenario(
     isRecord(request.input) && typeof request.input.accountAddress === 'string'
       ? keccak256(toBytes(request.input.accountAddress.toLowerCase())).toLowerCase()
       : null;
+  const expectedHip3Dex =
+    isRecord(request.input) &&
+    request.input.protocolId === 'hyperliquid-hip3-perps-mainnet' &&
+    typeof request.input.dex === 'string'
+      ? request.input.dex
+      : null;
   if (
     (expectedAddressHash !== null && accountRead?.addressHash !== expectedAddressHash) ||
     (expectedAddressHash === null && accountRead !== null) ||
     (Number(data.schemaVersion) === 2 &&
-      !accountReadMatchesEvidence(expectedAddressHash, accountRead, evidenceContract))
+      !accountReadMatchesEvidence(
+        expectedAddressHash,
+        accountRead,
+        evidenceContract,
+        expectedHip3Dex
+      ))
   ) {
     throw new Error('SCENARIO_ACCOUNT_BINDING_INVALID');
   }
@@ -2105,12 +2381,20 @@ async function assessLinkedScenario(
   const exactCallsPrepared =
     exactCalls !== null && isRecord(exactCalls.approval) && isRecord(exactCalls.swap);
   const routeLabel = market && typeof market.market === 'string' ? market.market : null;
+  const isHip3Scenario =
+    scenario === 'hyperliquid_perps' &&
+    requestInput?.protocolId === 'hyperliquid-hip3-perps-mainnet';
+  const hip3Market = isHip3Scenario && isRecord(assessment.market) ? assessment.market : null;
+  const hip3Venue = isHip3Scenario && isRecord(assessment.venue) ? assessment.venue : null;
+  const formatMetric = (value: unknown, digits = 6) =>
+    typeof value === 'number' && Number.isFinite(value) ? value.toPrecision(digits) : 'n/a';
   const assetPair =
     market && typeof market.sourceAsset === 'string' && typeof market.destinationAsset === 'string'
       ? `${market.sourceAsset} → ${market.destinationAsset}`
       : null;
   const summary = [
     assessmentConclusion(combinedVerdict, locale),
+    ...(scenario === 'base_lending' ? [lendingBasisSummary(accountRead?.status, locale)] : []),
     ...(callerPolicyResult
       ? [
           `${locale === 'zh' ? 'Insight 原始判断' : 'Insight verdict'}: ${String(riskVerdict)} · ${locale === 'zh' ? '你的策略' : 'your policy'}: ${String(callerPolicyResult.result.policyVerdict)} · ${locale === 'zh' ? '合并判断' : 'combined'}: ${String(combinedVerdict)}`,
@@ -2134,6 +2418,23 @@ async function assessLinkedScenario(
     `${locale === 'zh' ? '评估完成时间（UTC）' : 'Assessment completed (UTC)'}: ${evidenceTimestamp(assessment.evaluatedAt) ?? 'n/a'}`,
     ...(typeof scope?.protocolId === 'string'
       ? [`${locale === 'zh' ? '协议' : 'Protocol'}: ${safeField(scope.protocolId, 100)}`]
+      : []),
+    ...(hip3Market
+      ? [
+          locale === 'zh'
+            ? `HIP-3 市场参数: ${safeField(hip3Market.qualifiedCoin, 64)} · deployer ${safeField(hip3Market.deployerAddress ?? '未提供', 44)} · oracle updater ${safeField(hip3Market.oracleUpdaterAddress ?? '未提供', 44)} · 抵押 USDC token index ${safeField(hip3Market.collateralToken, 12)} · 保证金模式 ${safeField(hip3Market.marginMode ?? '未提供', 32)}${hip3Market.onlyIsolated === true ? '（仅逐仓）' : ''} · 评估杠杆上限 ${formatMetric(hip3Market.maxLeverage, 4)}× · 保证金表 ID ${safeField(hip3Market.marginTableId ?? '未提供', 12)}，完整阶梯${hip3Market.marginTierDetailsAvailable === true ? '已提供' : '未提供'} · 停牌状态未独立核验`
+            : `HIP-3 market parameters: ${safeField(hip3Market.qualifiedCoin, 64)} · deployer ${safeField(hip3Market.deployerAddress ?? 'not reported', 44)} · oracle updater ${safeField(hip3Market.oracleUpdaterAddress ?? 'not reported', 44)} · USDC collateral token index ${safeField(hip3Market.collateralToken, 12)} · margin mode ${safeField(hip3Market.marginMode ?? 'not reported', 32)}${hip3Market.onlyIsolated === true ? ' (isolated only)' : ''} · assessed leverage cap ${formatMetric(hip3Market.maxLeverage, 4)}× · margin table ID ${safeField(hip3Market.marginTableId ?? 'not reported', 12)}, full tiers ${hip3Market.marginTierDetailsAvailable === true ? 'available' : 'unavailable'} · halt status not independently verified`,
+        ]
+      : []),
+    ...(hip3Venue
+      ? [
+          locale === 'zh'
+            ? `HIP-3 实时市场证据: ${hip3Venue.status === 'observed' ? '已读取' : '不可用'} · ${evidenceTimestamp(hip3Venue.observedAt) ?? '时间未提供'} UTC · mark/oracle ${formatMetric(hip3Venue.markPrice)} / ${formatMetric(hip3Venue.oraclePrice)} · 偏差 ${formatMetric(hip3Venue.markOracleDeviationBps, 4)} bps · spread ${formatMetric(hip3Venue.spreadBps, 4)} bps · 本方向 20 档可见深度 $${formatMetric(hip3Venue.visibleSideDepthUsd, 5)}`
+            : `HIP-3 live market evidence: ${hip3Venue.status === 'observed' ? 'observed' : 'unavailable'} · ${evidenceTimestamp(hip3Venue.observedAt) ?? 'time not reported'} UTC · mark/oracle ${formatMetric(hip3Venue.markPrice)} / ${formatMetric(hip3Venue.oraclePrice)} · deviation ${formatMetric(hip3Venue.markOracleDeviationBps, 4)} bps · spread ${formatMetric(hip3Venue.spreadBps, 4)} bps · visible 20-level depth on this side $${formatMetric(hip3Venue.visibleSideDepthUsd, 5)}`,
+          locale === 'zh'
+            ? `市场背景（仅披露，不改变本次判断）: funding ${formatMetric(hip3Venue.fundingRate, 6)} · open interest ${formatMetric(hip3Venue.openInterest, 5)} · 24 小时名义成交额 $${formatMetric(hip3Venue.dayNotionalVolume, 5)}`
+            : `Market context (disclosed only; does not change this verdict): funding ${formatMetric(hip3Venue.fundingRate, 6)} · open interest ${formatMetric(hip3Venue.openInterest, 5)} · 24h notional volume $${formatMetric(hip3Venue.dayNotionalVolume, 5)}`,
+        ]
       : []),
     ...(routeLabel
       ? [
@@ -2259,7 +2560,7 @@ async function assessLinkedScenario(
               policy: callerPolicyResult.policy,
               result: callerPolicyResult.result,
               signatureScope:
-                'The nested Insight assessment is signed. This user-owned policy and its bot calculation are separate unsigned report fields.',
+                'The selected caller policy, its result, and the combined verdict are bound by Insight’s signed assessment. The bot independently recomputes the result before display.',
             },
           }
         : {}),
@@ -2505,7 +2806,7 @@ async function checkKalshiGuard(
   linked: { telegramUserId: number; updateId: number } | undefined,
   reference: MarketReference | undefined,
   locale: 'en' | 'zh'
-): Promise<string> {
+): Promise<{ report: string; decision: unknown }> {
   if (!linked && !env.INSIGHT_API_KEY) throw new Error('BOT_CONFIGURATION_INCOMPLETE');
   const base = insightBase(env);
   const registryUrl = new URL(env.INSIGHT_KEY_REGISTRY_URL ?? '', base);
@@ -2594,7 +2895,7 @@ async function checkKalshiGuard(
   const report =
     locale === 'zh'
       ? [
-          assessmentConclusion(verdict, locale),
+          predictionMarketConclusion(verdict, locale),
           '本次检查：Kalshi · ' +
             safeField(market.title, 220) +
             ' · ' +
@@ -2633,7 +2934,7 @@ async function checkKalshiGuard(
           '报价和结算元数据由 Kalshi API 提供，未独立核验最终结算。这不是预测或交易建议；机器人不下单。',
         ].join('\n')
       : [
-          assessmentConclusion(verdict, locale),
+          predictionMarketConclusion(verdict, locale),
           'This check: Kalshi · ' +
             safeField(market.title, 220) +
             ' · ' +
@@ -2681,9 +2982,13 @@ async function checkKalshiGuard(
           typeof response.billing.chargedCredits === 'number'
         ? response.billing.chargedCredits
         : 0;
-  return chargedCredits > 0
-    ? report + (locale === 'zh' ? '\n扣除积分：' : '\nCredits charged: ') + chargedCredits
-    : report;
+  return {
+    report:
+      chargedCredits > 0
+        ? report + (locale === 'zh' ? '\n扣除积分：' : '\nCredits charged: ') + chargedCredits
+        : report,
+    decision,
+  };
 }
 
 async function checkHyperliquidOutcomeGuard(
@@ -2768,7 +3073,9 @@ async function checkHyperliquidOutcomeGuard(
   const observedAt =
     typeof quotes.observedAt === 'string' && Number.isFinite(Date.parse(quotes.observedAt))
       ? new Date(quotes.observedAt).toISOString()
-      : 'n/a';
+      : locale === 'zh'
+        ? '场所未提供'
+        : 'not provided by the venue';
   const reasonText = reasons.length
     ? reasons.join(locale === 'zh' ? '；' : '; ')
     : locale === 'zh'
@@ -2780,7 +3087,8 @@ async function checkHyperliquidOutcomeGuard(
   const report =
     locale === 'zh'
       ? [
-          `HIP-4 outcome 评估：${verdict}`,
+          `HIP-4 市场结构与报价评估：${verdict}`,
+          predictionMarketConclusion(verdict, locale),
           `${safeField(market.name, 100)} · outcome #${input.outcomeId} · ${safeField(sideName, 100)} · ${input.network}`,
           `所选 side 买价/卖价/中间价：${bid} / ${ask} / ${mid}`,
           `盘口观测时间（UTC）：${observedAt} · 评估时间（UTC）：${evaluatedAt}`,
@@ -2790,7 +3098,8 @@ async function checkHyperliquidOutcomeGuard(
           `扣除积分：${result.chargedCredits}`,
         ].join('\n')
       : [
-          `HIP-4 outcome assessment: ${verdict}`,
+          `HIP-4 market structure and quote assessment: ${verdict}`,
+          predictionMarketConclusion(verdict, locale),
           `${safeField(market.name, 100)} · outcome #${input.outcomeId} · ${safeField(sideName, 100)} · ${input.network}`,
           `Selected-side bid/ask/mid: ${bid} / ${ask} / ${mid}`,
           `Book observed (UTC): ${observedAt} · assessed (UTC): ${evaluatedAt}`,
@@ -2901,7 +3210,7 @@ function buildSummary(
   const settlement = `${safeField(market.settlementVenue)} · ${safeField(market.resolutionSourceUrl)}`;
   if (locale === 'zh')
     return [
-      assessmentConclusion(status, locale),
+      predictionMarketConclusion(status, locale),
       `本次检查：Polymarket · ${marketName} · ${displayAction}`,
       reasonText,
       `场所参考价：${quotedPrice} · 读取时市场开放：${marketActive}`,
@@ -2913,7 +3222,7 @@ function buildSummary(
       '交易权限：无。此评估不预测市场结果、不构成交易建议，也不下单。',
     ].join('\n');
   return [
-    assessmentConclusion(status, locale),
+    predictionMarketConclusion(status, locale),
     `This check: Polymarket · ${marketName} · ${displayAction}`,
     reasonText,
     `Venue reference: ${quotedPrice} · market open when read: ${marketActive}`,
@@ -2932,7 +3241,7 @@ async function checkMarket(
   linked?: { telegramUserId: number; updateId: number },
   locale: 'en' | 'zh' = 'en',
   reference?: MarketReference
-): Promise<string> {
+): Promise<{ report: string; decision: unknown }> {
   const apiKey = env.INSIGHT_API_KEY;
   const base = env.INSIGHT_BASE_URL;
   const registryAddress = env.INSIGHT_KEY_REGISTRY_URL;
@@ -3009,7 +3318,10 @@ async function checkMarket(
         : `\nInsight credits charged: ${response.chargedCredits}`
       : '';
   const sourceLine = scenarioEvidenceSummary(guard.evidenceContract, locale);
-  return `${buildSummary(slug, action, guard, locale)}${sourceLine ? `\n${sourceLine}` : ''}${billingText}`;
+  return {
+    report: `${buildSummary(slug, action, guard, locale)}${sourceLine ? `\n${sourceLine}` : ''}${billingText}`,
+    decision: unwrapped,
+  };
 }
 
 // eslint-disable-next-line complexity -- Keep market binding, signed assessment verification, and linked-account billing checks together.
@@ -3020,7 +3332,7 @@ async function checkPolymarketOutcome(
   linked?: { telegramUserId: number; updateId: number },
   locale: 'en' | 'zh' = 'en',
   reference?: MarketReference
-): Promise<string> {
+): Promise<{ report: string; decision: unknown }> {
   const apiKey = env.INSIGHT_API_KEY;
   const base = insightBase(env);
   const registryAddress = env.INSIGHT_KEY_REGISTRY_URL;
@@ -3135,7 +3447,7 @@ async function checkPolymarketOutcome(
   const details =
     locale === 'zh'
       ? [
-          assessmentConclusion(verdict, locale),
+          predictionMarketConclusion(verdict, locale),
           `本次检查：Polymarket · ${question} · 结果：${safeField(selectedOutcome.name, 120)}`,
           reasonText,
           `所选结果的场所参考价：${price} · 买/卖：${bid} / ${ask} · 价差：${spread}`,
@@ -3150,7 +3462,7 @@ async function checkPolymarketOutcome(
           '此结果不是事件预测、交易建议或交易授权。',
         ]
       : [
-          assessmentConclusion(verdict, locale),
+          predictionMarketConclusion(verdict, locale),
           `This check: Polymarket · ${question} · selected outcome: ${safeField(selectedOutcome.name, 120)}`,
           reasonText,
           `Venue reference for selected outcome: ${price} · bid/ask: ${bid} / ${ask} · spread: ${spread}`,
@@ -3172,7 +3484,7 @@ async function checkPolymarketOutcome(
         ? `本次扣除 Insight 积分：${response.chargedCredits}`
         : `Insight credits charged: ${response.chargedCredits}`
       : '';
-  return [...details, ...(billingText ? [billingText] : [])].join('\n');
+  return { report: [...details, ...(billingText ? [billingText] : [])].join('\n'), decision: root };
 }
 
 export default {
@@ -3465,13 +3777,7 @@ export default {
         );
         return new Response('ok');
       }
-      const page = navigationPage(callbackData, locale, {
-        scenarioAvailability: {
-          base_lending: scenarioMiniAppUrl(env, 'base_lending') !== null,
-          hyperliquid_perps: scenarioMiniAppUrl(env, 'hyperliquid_perps') !== null,
-          dex_swap: scenarioMiniAppUrl(env, 'dex_swap') !== null,
-        },
-      });
+      const page = navigationPage(callbackData, locale, scenarioNavigationOptions(env));
       if (page) {
         await env.STATE.getByName(String(message.chat.id)).consumePredictionMarketSearchContext(
           message.chat.id,
@@ -3479,6 +3785,177 @@ export default {
         );
         await answerTelegramCallback(env, callback.id);
         await renderNavigationMessage(env, message, page.text, page.replyMarkup);
+        return new Response('ok');
+      }
+      const historyCursorMatch = /^history:next:(\d{1,16}):(\d{1,16})$/.exec(callbackData);
+      if (callbackData === 'account:history' || historyCursorMatch) {
+        await answerTelegramCallback(env, callback.id);
+        try {
+          const now = Math.floor(Date.now() / 1_000);
+          const before = historyCursorMatch
+            ? {
+                createdAt: Number(historyCursorMatch[1]),
+                recordId: Number(historyCursorMatch[2]),
+              }
+            : undefined;
+          const history = await env.STATE.getByName(
+            String(message.chat.id)
+          ).listScenarioAssessmentHistory({
+            telegramUserId: message.chat.id,
+            now,
+            ...(before ? { before } : {}),
+          });
+          const historyPage = assessmentHistoryPage(history, locale);
+          await renderNavigationMessage(env, message, historyPage.text, historyPage.replyMarkup);
+        } catch {
+          await renderNavigationMessage(
+            env,
+            message,
+            locale === 'zh'
+              ? '暂时无法读取评估历史，请稍后重试。'
+              : 'Assessment history is temporarily unavailable. Please retry later.',
+            accountKeyboard(locale)
+          );
+        }
+        return new Response('ok');
+      }
+      if (callbackData === 'account:reminders') {
+        await answerTelegramCallback(env, callback.id);
+        try {
+          const result = await env.STATE.getByName(
+            String(message.chat.id)
+          ).listTelegramAssessmentReminders({
+            telegramUserId: message.chat.id,
+            now: Math.floor(Date.now() / 1_000),
+          });
+          const reminderPage = assessmentRemindersPage(result.items, locale);
+          await renderNavigationMessage(env, message, reminderPage.text, reminderPage.replyMarkup);
+        } catch {
+          await renderNavigationMessage(
+            env,
+            message,
+            locale === 'zh'
+              ? '暂时无法读取提醒，请稍后重试。'
+              : 'Reminders are temporarily unavailable. Please retry later.',
+            accountKeyboard(locale)
+          );
+        }
+        return new Response('ok');
+      }
+      const reminderCreateMatch =
+        /^reminder:create:(base_lending|hyperliquid_perps|dex_swap|prediction_market):(86400|604800)$/.exec(
+          callbackData
+        );
+      if (reminderCreateMatch) {
+        await answerTelegramCallback(
+          env,
+          callback.id,
+          locale === 'zh' ? '正在设置一次性提醒…' : 'Setting your one-time reminder…'
+        );
+        const reminderId = Array.from(crypto.getRandomValues(new Uint8Array(12)), (byte) =>
+          byte.toString(16).padStart(2, '0')
+        ).join('');
+        const now = Math.floor(Date.now() / 1_000);
+        const seconds = Number(reminderCreateMatch[2]);
+        const dueAt = now + seconds;
+        const scenario = reminderCreateMatch[1] as
+          | 'base_lending'
+          | 'hyperliquid_perps'
+          | 'dex_swap'
+          | 'prediction_market';
+        try {
+          const result = await env.STATE.getByName(
+            String(message.chat.id)
+          ).createTelegramAssessmentReminder({
+            reminderId,
+            telegramUserId: message.chat.id,
+            scenario,
+            locale,
+            dueAt,
+            now,
+          });
+          if (!result.created) {
+            await sendTelegramMessage(
+              env,
+              message.chat.id,
+              locale === 'zh'
+                ? '暂时无法创建提醒：你可能已有 5 条待发送提醒，或已达到 30 天记录上限。可在“账户与设置 → 管理提醒”取消待发送提醒；如果是记录上限，请等旧记录到期后再试。'
+                : 'No reminder was created. You may have five pending reminders or have reached the 30-day record limit. Cancel a pending reminder in Account & settings → Reminders, or retry after an older record expires.',
+              accountKeyboard(locale)
+            );
+          } else {
+            const due = new Intl.DateTimeFormat(locale === 'zh' ? 'zh-CN' : 'en', {
+              dateStyle: 'medium',
+              timeStyle: 'short',
+              timeZone: 'UTC',
+            }).format(new Date(dueAt * 1_000));
+            await sendTelegramMessage(
+              env,
+              message.chat.id,
+              locale === 'zh'
+                ? `已设置一次性重评提醒：${due} UTC。到时我只提醒你重新评估，不会自动读取数据、运行评估或扣积分。`
+                : `One-time reassessment reminder set for ${due} UTC. I will only prompt you to reassess; I will not fetch data, run an assessment, or charge credits automatically.`,
+              {
+                inline_keyboard: [
+                  [
+                    {
+                      text: locale === 'zh' ? '取消此提醒' : 'Cancel this reminder',
+                      callback_data: `reminder:cancel:${reminderId}`,
+                    },
+                  ],
+                  [
+                    {
+                      text: locale === 'zh' ? '管理提醒' : 'Manage reminders',
+                      callback_data: 'account:reminders',
+                    },
+                  ],
+                ],
+              }
+            );
+          }
+        } catch {
+          await sendTelegramMessage(
+            env,
+            message.chat.id,
+            locale === 'zh'
+              ? '提醒设置暂时失败，没有创建提醒。请稍后重试。'
+              : 'The reminder could not be set, so none was created. Please retry later.'
+          );
+        }
+        return new Response('ok');
+      }
+      const reminderCancelMatch = /^reminder:cancel:([a-f0-9]{24})$/.exec(callbackData);
+      if (reminderCancelMatch) {
+        await answerTelegramCallback(env, callback.id);
+        try {
+          const result = await env.STATE.getByName(
+            String(message.chat.id)
+          ).cancelTelegramAssessmentReminder({
+            reminderId: reminderCancelMatch[1],
+            telegramUserId: message.chat.id,
+            now: Math.floor(Date.now() / 1_000),
+          });
+          await sendTelegramMessage(
+            env,
+            message.chat.id,
+            result.cancelled
+              ? locale === 'zh'
+                ? '已取消此提醒。'
+                : 'Reminder cancelled.'
+              : locale === 'zh'
+                ? '该提醒已发送、已取消或已过期。'
+                : 'That reminder was already sent, cancelled, or expired.',
+            accountKeyboard(locale)
+          );
+        } catch {
+          await sendTelegramMessage(
+            env,
+            message.chat.id,
+            locale === 'zh'
+              ? '无法取消提醒，请从“账户与设置 → 管理提醒”重试。'
+              : 'The reminder could not be cancelled. Retry from Account & settings → Reminders.'
+          );
+        }
         return new Response('ok');
       }
       if (callbackData === 'venue:polymarket') callbackData = 'market:generic:menu';
@@ -3648,8 +4125,8 @@ export default {
           env,
           message.chat.id,
           locale === 'zh'
-            ? `请审核多元市场评估\n${venueLabel} · ${quote.network}\n${safeField(quote.title, 220)}\n候选结果：${quote.candidateCount ?? '由评估端核验'}\n费用：${quote.cost} 积分 · 当前可用：${available}\n确认截止（UTC）：${new Date(quote.expiresAt * 1_000).toISOString()}\n确认后才会读取评估数据并扣费；这是市场结构与报价完整性评估，不提供结果预测或交易执行。`
-            : `Review multi-outcome assessment\n${venueLabel} · ${quote.network}\n${safeField(quote.title, 220)}\nCandidate outcomes: ${quote.candidateCount ?? 'verified during assessment'}\nCost: ${quote.cost} credits · available: ${available}\nConfirm by (UTC): ${new Date(quote.expiresAt * 1_000).toISOString()}\nAssessment data are read and credits charged only after confirmation. This checks market structure and quote completeness; it does not forecast outcomes or execute trades.`,
+            ? `请审核多元市场评估\n${venueLabel} · ${quote.network}\n${safeField(quote.title, 220)}\n候选结果：${quote.candidateCount ?? '由评估端核验'}\n费用：${quote.cost} 积分 · 当前可用：${available}\n确认截止（UTC）：${new Date(quote.expiresAt * 1_000).toISOString()}\n此确认页不提供个别结果报价。确认后才读取已接入的数据并扣费；结果中的报价、覆盖范围和未知项以实际返回为准。此流程不预测结果或执行交易。`
+            : `Review multi-outcome assessment\n${venueLabel} · ${quote.network}\n${safeField(quote.title, 220)}\nCandidate outcomes: ${quote.candidateCount ?? 'verified during assessment'}\nCost: ${quote.cost} credits · available: ${available}\nConfirm by (UTC): ${new Date(quote.expiresAt * 1_000).toISOString()}\nThis confirmation page does not show individual outcome quotes. Connected data are read and credits charged only after confirmation; quote availability, coverage, and unknowns are shown from the returned assessment. This does not forecast outcomes or execute trades.`,
           {
             inline_keyboard: [
               [
@@ -4753,6 +5230,29 @@ export default {
     if (reservation === 'duplicate') return new Response('ok');
     if (reservation === 'in_progress')
       return new Response('update is still being processed', { status: 503 });
+    const shareStart =
+      command.command === 'start' ? parseInsightTelegramShareStartSource(command.args) : null;
+    if (command.command === 'start') {
+      try {
+        const attribution = await object.recordTelegramStartAttribution({
+          updateId: update.update_id,
+          telegramUserId: message.from?.id ?? message.chat.id,
+          source: shareStart?.source ?? 'direct',
+          now: Math.floor(Date.now() / 1_000),
+          isPrivateChat: message.chat.id > 0 && message.from?.id === message.chat.id,
+        });
+        if (attribution.isFirstStart && attribution.source !== 'direct') {
+          console.warn(
+            JSON.stringify({
+              event: 'telegram_share_referral_started',
+              source: attribution.source,
+            })
+          );
+        }
+      } catch {
+        console.warn(JSON.stringify({ event: 'telegram_share_referral_attribution_failed' }));
+      }
+    }
     let reply: string | null = null;
     let replyMarkup: Record<string, unknown> | undefined;
     let evidenceDocument: { recordId: number; value: unknown } | undefined;
@@ -5076,7 +5576,11 @@ export default {
                 ? `${(quotes.selectedSideMid * 100).toFixed(2)}¢`
                 : 'n/a';
             const observedAt =
-              typeof quotes.observedAt === 'string' ? quotes.observedAt : 'not provided';
+              typeof quotes.observedAt === 'string'
+                ? quotes.observedAt
+                : locale === 'zh'
+                  ? '场所未提供'
+                  : 'not provided by the venue';
             reply =
               locale === 'zh'
                 ? `HIP-4 单个 outcome 报价确认\n${safeField(market.name, 120)} · #${hip4CommandRequest.outcomeId} · ${safeField(sideName, 80)} · ${hip4CommandRequest.network}\n所选 side 买价/卖价/中间价：${bid} / ${(ask * 100).toFixed(2)}¢ / ${mid}\n盘口观测时间（UTC）：${safeField(observedAt, 40)}\n费用：${cost} 积分 · 当前可用：${available}\n确认截止（UTC）：${new Date(expiresAt * 1_000).toISOString()}\n确认时会重读盘口、校验签名和余额；卖价变动超过 1¢ 的 Insight 复核阈值时需重新确认。未知结算模板会提示复核。本流程不预测结果、不下单。`
@@ -5190,10 +5694,11 @@ export default {
                 : locale === 'zh'
                   ? '候选结果没有可展示的中间价。'
                   : 'No candidate midpoint prices were available.';
+              const quoteCaveat = multiOutcomeQuoteCaveat(assessment.venue, locale);
               const caption =
                 locale === 'zh'
-                  ? `多元市场评估：${verdict}\n${safeField(assessment.venue, 32)} · ${safeField(assessment.network, 32)}\n${title}\n候选结果：${candidates.length} · 检查：${checkCounts.pass} 通过 / ${checkCounts.caution} 提示 / ${checkCounts.block} 阻断\n${topCandidates}\n扣除 ${result.chargedCredits} 积分。完整签名评估见 JSON。\n只读结构与报价检查；不预测结果、不判断结算、不执行交易。`
-                  : `Multi-outcome assessment: ${verdict}\n${safeField(assessment.venue, 32)} · ${safeField(assessment.network, 32)}\n${title}\nCandidates: ${candidates.length} · checks: ${checkCounts.pass} pass / ${checkCounts.caution} caution / ${checkCounts.block} block\n${topCandidates}\n${result.chargedCredits} credits charged. Full signed assessment is attached as JSON.\nRead-only market structure and quote checks; no outcome forecast, settlement determination, or trade execution.`;
+                  ? `市场结构与报价检查：${verdict}\n${predictionMarketConclusion(assessment.verdict, locale)}\n${safeField(assessment.venue, 32)} · ${safeField(assessment.network, 32)}\n${title}\n候选结果：${candidates.length} · 检查：${checkCounts.pass} 通过 / ${checkCounts.caution} 提示 / ${checkCounts.block} 阻断\n${topCandidates}${quoteCaveat ? `\n${quoteCaveat}` : ''}\n扣除 ${result.chargedCredits} 积分。完整签名评估见 JSON。\n只读检查；不预测结果、不判断结算、不执行交易。`
+                  : `Market structure and quote check: ${verdict}\n${predictionMarketConclusion(assessment.verdict, locale)}\n${safeField(assessment.venue, 32)} · ${safeField(assessment.network, 32)}\n${title}\nCandidates: ${candidates.length} · checks: ${checkCounts.pass} pass / ${checkCounts.caution} caution / ${checkCounts.block} block\n${topCandidates}${quoteCaveat ? `\n${quoteCaveat}` : ''}\n${result.chargedCredits} credits charged. Full signed assessment is attached as JSON.\nRead-only checks; no outcome forecast, settlement determination, or trade execution.`;
               evidenceDocument = {
                 recordId: update.update_id,
                 value: {
@@ -5430,8 +5935,8 @@ export default {
                 : String(Math.round(quoteReference.noAsk * 100)) + '¢';
             reply =
               locale === 'zh'
-                ? `Kalshi 二元市场只读预览\n${safeField(quoteReference.title, 220)}\nTicker：${quoteReference.ticker}\nYES 买/卖：${yesBid} / ${yesAsk} · NO 买/卖：${noBid} / ${noAsk}\n预览读取时间（UTC）：${quoteRetrievedAt}\n\n请选择要评估的市场一侧。报价和费用确认前会再次核对；此预览不是评估结果。`
-                : `Kalshi binary market read-only preview\n${safeField(quoteReference.title, 220)}\nTicker: ${quoteReference.ticker}\nYES bid/ask: ${yesBid} / ${yesAsk} · NO bid/ask: ${noBid} / ${noAsk}\nPreview retrieved (UTC): ${quoteRetrievedAt}\n\nChoose a side. The quote and cost will be checked again before confirmation; this preview is not an assessment.`;
+                ? `Kalshi 二元市场只读预览\n${safeField(quoteReference.title, 220)}\nTicker：${quoteReference.ticker}\nYES 买/卖：${yesBid} / ${yesAsk} · NO 买/卖：${noBid} / ${noAsk}\nInsight 读取时间（UTC）：${quoteRetrievedAt} · 场所报价源时间戳未提供\n\n请选择要评估的市场一侧。报价和费用确认前会再次核对；此预览不是评估结果。`
+                : `Kalshi binary market read-only preview\n${safeField(quoteReference.title, 220)}\nTicker: ${quoteReference.ticker}\nYES bid/ask: ${yesBid} / ${yesAsk} · NO bid/ask: ${noBid} / ${noAsk}\nQuote read by Insight (UTC): ${quoteRetrievedAt} · venue source timestamp not provided\n\nChoose a side. The quote and cost will be checked again before confirmation; this preview is not an assessment.`;
             replyMarkup = kalshiSideKeyboard(token, locale);
           } else {
             const account = await telegramAccountStatus(env, message.chat.id);
@@ -5524,7 +6029,7 @@ export default {
                 telegramUserId: message.chat.id,
                 updateId: update.update_id,
               };
-              reply = await checkKalshiGuard(
+              const checked = await checkKalshiGuard(
                 env,
                 quoteReference.ticker,
                 selectedSide,
@@ -5535,6 +6040,14 @@ export default {
                 },
                 locale
               );
+              reply = checked.report;
+              evidenceDocument = {
+                recordId: update.update_id,
+                value: {
+                  schema: 'insight.kalshi-guard-assessment-report.v1',
+                  decision: checked.decision,
+                },
+              };
               successfulPolymarketAssessment = true;
               expandableAssessmentResult = true;
             } else {
@@ -5569,7 +6082,7 @@ export default {
                       : 'A sponsored assessment is already processing. Wait for its result before trying again.';
                 else {
                   reservedFreeTrial = true;
-                  reply = await checkKalshiGuard(
+                  const checked = await checkKalshiGuard(
                     env,
                     quoteReference.ticker,
                     selectedSide,
@@ -5580,6 +6093,14 @@ export default {
                     },
                     locale
                   );
+                  reply = checked.report;
+                  evidenceDocument = {
+                    recordId: update.update_id,
+                    value: {
+                      schema: 'insight.kalshi-guard-assessment-report.v1',
+                      decision: checked.decision,
+                    },
+                  };
                   successfulPolymarketAssessment = true;
                   expandableAssessmentResult = true;
                   reply +=
@@ -5631,16 +6152,27 @@ export default {
       command.command === 'perp' ||
       command.command === 'swap'
     ) {
+      const scenarioForForm: TelegramScenario =
+        command.command === 'lending'
+          ? 'base_lending'
+          : command.command === 'perp'
+            ? 'hyperliquid_perps'
+            : 'dex_swap';
+      const formUrl = scenarioMiniAppUrl(env, scenarioForForm);
       if (!command.args) {
-        reply =
-          locale === 'zh'
-            ? '请按上方场景提示发送参数。报价和余额会先展示；点击确认后才读取实时数据并评估。'
-            : 'Send the values shown in the scenario instructions. The cost and balance are shown first; live data is read only after you confirm.';
+        reply = formUrl
+          ? scenarioFormPrompt(locale)
+          : locale === 'zh'
+            ? '此场景的安全表单当前不可用；没有发起评估。请稍后使用 /menu 重试。'
+            : 'The secure form for this scene is unavailable. No assessment was started; try /menu again later.';
+        if (formUrl) replyMarkup = scenarioFormKeyboard(scenarioForForm, formUrl, locale);
       } else if (!scenarioCommand) {
-        reply =
-          locale === 'zh'
-            ? '参数格式或数值无效。请使用 /menu 查看该场景的格式示例；未发起评估。'
-            : 'The values or format are invalid. Use /menu to see the example for this scenario. No assessment was started.';
+        reply = formUrl
+          ? scenarioFormInvalid(locale)
+          : locale === 'zh'
+            ? '参数格式或数值无效；未发起评估，也未使用默认值。此场景表单当前不可用，请稍后使用 /menu 重试。'
+            : 'The values are invalid. No assessment was started and no defaults were applied. The secure form is unavailable; try /menu again later.';
+        if (formUrl) replyMarkup = scenarioFormKeyboard(scenarioForForm, formUrl, locale);
       } else {
         try {
           const account = await telegramAccountStatus(env, message.chat.id);
@@ -5980,6 +6512,14 @@ export default {
               : 'Telegram is disconnected from Insight. Your Insight account, credits, subscription, and completed usage history remain.';
         }
         replyMarkup = accountKeyboard(locale);
+      } else if (command.command === 'start' && shareStart) {
+        const callbackData =
+          shareStart.scenario === 'prediction_market'
+            ? 'scenario:prediction'
+            : `scene:${shareStart.scenario}`;
+        const page = navigationPage(callbackData, locale, scenarioNavigationOptions(env));
+        reply = page?.text ?? homeText(locale);
+        replyMarkup = page?.replyMarkup ?? homeKeyboard(locale);
       } else {
         reply = homeText(locale);
         replyMarkup = homeKeyboard(locale);
@@ -5987,8 +6527,8 @@ export default {
     } else if (command.command === 'privacy') {
       reply =
         locale === 'zh'
-          ? '隐私与数据说明\nBot 不连接钱包，也不收集私钥、助记词或交易所密钥。公开地址仅在你确认读取后用于本次查询，不会写入评估报价或报告。待确认的评估和来源证据按隐私政策所述期限清理。使用 /cancel 可取消待确认评估；使用 /unlink 可解除账户绑定。\n完整的数据使用、保留和删除说明：https://www.oracleinsight.xyz/privacy'
-          : 'Privacy and data use\nThe bot never connects to a wallet or collects private keys, seed phrases, or exchange credentials. A public address is used for a one-time read only after you confirm; it is not added to the assessment quote or report. Pending assessments and source evidence are cleared according to the retention periods in our privacy policy. Use /cancel to clear pending assessments or /unlink to disconnect your account.\nFull details on data use, retention, and deletion: https://www.oracleinsight.xyz/privacy';
+          ? '隐私与数据说明\nBot 不连接钱包，也不收集私钥、助记词或交易所密钥。公开地址仅在你确认读取后用于本次查询，不会写入评估报价或报告。评估历史仅保存场景、结论和签名收据链接，最多保留 30 天；提醒仅在你主动开启后保存场景与计划发送时间，最多保留 30 天，发送或取消后记录仍可能保留至到期。为统计分享引流，Bot 会记录与你的 Telegram 用户关联的首次私聊入口来源类别（直接进入或对应场景的分享链接），不记录分享者身份或原始分享消息。提醒不会自动读取数据、运行评估或扣积分。使用 /cancel 可取消待确认评估；使用 /unlink 可解除账户绑定。\n完整的数据使用、保留和删除说明：https://www.oracleinsight.xyz/privacy'
+          : 'Privacy and data use\nThe bot never connects to a wallet or collects private keys, seed phrases, or exchange credentials. A public address is used for a one-time read only after you confirm; it is not added to the assessment quote or report. Assessment history stores only the scenario, verdict, and signed receipt link for up to 30 days. After you opt in, a reminder stores its scenario and scheduled send time for up to 30 days, including after delivery or cancellation. For referral measurement, the bot records your Telegram user ID and the source category of your first private-chat start (direct or a scenario-specific share link); it does not record who shared the link or the original message. Reminders never fetch data, run assessments, or charge credits automatically. Use /cancel to clear pending assessments or /unlink to disconnect your account.\nFull details on data use, retention, and deletion: https://www.oracleinsight.xyz/privacy';
     } else if (command.command === 'usage') {
       try {
         const usage = await telegramUsage(env, message.chat.id);
@@ -6391,7 +6931,7 @@ export default {
               isSupportedPriceContractSlug(requestedSlug) &&
               ['up', 'down'].includes(requestedSide.toLowerCase());
             const linked = { telegramUserId: message.chat.id, updateId: update.update_id };
-            reply = priceMarket
+            const checked = priceMarket
               ? await checkMarket(
                   env,
                   requestedSlug,
@@ -6408,6 +6948,16 @@ export default {
                   locale,
                   confirmedReference ?? undefined
                 );
+            reply = checked.report;
+            evidenceDocument = {
+              recordId: update.update_id,
+              value: {
+                schema: priceMarket
+                  ? 'insight.polymarket-binary-market-assessment-report.v1'
+                  : 'insight.polymarket-market-assessment-report.v1',
+                decision: checked.decision,
+              },
+            };
             if (priceMarket && (priceContractEndTimeMs(requestedSlug) ?? 0) <= Date.now())
               throw new Error('MARKET_CLOSED_DURING_ASSESSMENT');
             successfulPolymarketAssessment = true;
@@ -6564,7 +7114,7 @@ export default {
             const priceMarket =
               isSupportedPriceContractSlug(requestedSlug) &&
               ['up', 'down'].includes(requestedSide.toLowerCase());
-            reply = priceMarket
+            const checked = priceMarket
               ? await checkMarket(
                   env,
                   requestedSlug,
@@ -6581,6 +7131,16 @@ export default {
                   locale,
                   confirmedReference ?? undefined
                 );
+            reply = checked.report;
+            evidenceDocument = {
+              recordId: update.update_id,
+              value: {
+                schema: priceMarket
+                  ? 'insight.polymarket-binary-market-assessment-report.v1'
+                  : 'insight.polymarket-market-assessment-report.v1',
+                decision: checked.decision,
+              },
+            };
             if (priceMarket && (priceContractEndTimeMs(requestedSlug) ?? 0) <= Date.now())
               throw new Error('MARKET_CLOSED_DURING_ASSESSMENT');
             successfulPolymarketAssessment = true;
@@ -6656,6 +7216,7 @@ export default {
         : null;
     let delivered: boolean;
     if (evidenceDocument) {
+      const shareMarkup = assessmentShareKeyboard(env, evidenceDocument.value, locale);
       const reportDelivered = await sendTelegramEvidenceRecord(
         env,
         message.chat.id,
@@ -6665,8 +7226,24 @@ export default {
         isRecord(evidenceDocument.value) &&
           evidenceDocument.value.schema === 'insight.multi-outcome-market-assessment-report.v1'
           ? MAX_RESPONSE_BYTES
-          : 64 * 1024
+          : 64 * 1024,
+        shareMarkup
       );
+      if (reportDelivered && shareMarkup) {
+        try {
+          await recordAssessmentHistory(
+            env,
+            object,
+            message.chat.id,
+            message.from?.id,
+            evidenceDocument.recordId,
+            evidenceDocument.value,
+            locale
+          );
+        } catch {
+          console.warn(JSON.stringify({ event: 'telegram_assessment_history_write_failed' }));
+        }
+      }
       if (!reportDelivered) {
         successfulPolymarketAssessment = false;
         if (linkedAssessmentForRefund) {

@@ -80,8 +80,7 @@ import {
   solanaSwapGuardTool,
   verifySolanaSwapGuardSettlementTool,
 } from './solanaSwapGuardTools';
-import { UNIFIED_MCP_TOOLS, UNIFIED_RESOLVABLE_TOOLS, UNIFIED_TOOL_BY_NAME } from './unified';
-import { ALIAS_TOOL_NAMES, canonicalizeAlias } from './unified/aliases';
+import { UNIFIED_MCP_TOOLS, UNIFIED_TOOL_BY_NAME } from './unified';
 import {
   LEGACY_MCP_TOOLS,
   LEGACY_TOOL_BY_NAME,
@@ -94,10 +93,8 @@ import type { McpToolCallContext, McpToolCallResult, McpToolDefinition } from '.
 const logger = createLogger(`mcp-tools`);
 
 /**
- * Default `core` advertises the 3 canonical product tools; the 13 deprecated
- * alias spellings stay resolvable via canonicalization but are not listed.
- * `MCP_TOOL_PROFILE=legacy` re-exposes the 81 legacy tools for rollback only
- * until LEGACY_TOOL_REMOVAL_DATE.
+ * The default profile exposes only the three consolidated product tools.
+ * `MCP_TOOL_PROFILE=legacy` enables the rollback registry until its removal date.
  */
 function toolProfile(): 'core' | 'legacy' {
   return process.env.MCP_TOOL_PROFILE === `legacy` ? `legacy` : `core`;
@@ -107,38 +104,6 @@ const JSON_SCHEMA_MAP: Record<
   string,
   { type: 'object'; properties?: Record<string, unknown>; required?: string[] }
 > = {
-  get_robinhood_rwa_context: {
-    type: 'object',
-    properties: {
-      symbol: {
-        type: 'string',
-        pattern: '^[A-Za-z][A-Za-z0-9.-]{0,15}$',
-        description: 'Robinhood Stock Token symbol, e.g. AAPL, NVDA, SPY',
-      },
-      verifyOnchain: {
-        type: 'boolean',
-        default: true,
-        description: 'Cross-check the REST multiplier and pause state on Robinhood Chain',
-      },
-    },
-    required: ['symbol'],
-  },
-  get_robinhood_rwa_instrument: {
-    type: 'object',
-    properties: {
-      symbol: {
-        type: 'string',
-        pattern: '^[A-Za-z][A-Za-z0-9.-]{0,15}$',
-        description: 'Robinhood Stock Token symbol, e.g. AAPL, NVDA, SPY',
-      },
-      verifyOnchain: {
-        type: 'boolean',
-        default: true,
-        description: 'Also collect the existing on-chain issuer-context integrity checks',
-      },
-    },
-    required: ['symbol'],
-  },
   get_oracle_price: OraclePriceJsonSchema.toJSONSchema() as {
     type: 'object';
     properties?: Record<string, unknown>;
@@ -530,7 +495,7 @@ const JSON_SCHEMA_MAP: Record<
 // Wire schemas are separate from runtime validators because Zod transforms
 // cannot always be represented in JSON Schema. Legacy tools must keep their
 // advertised schema for the compatibility window; unified tools carry theirs.
-for (const tool of UNIFIED_RESOLVABLE_TOOLS) {
+for (const tool of UNIFIED_MCP_TOOLS) {
   if (!tool.inputSchema) {
     throw new Error(
       `Unified MCP tool "${tool.name}" is missing an inputSchema. Add one in ./unified/schemas.`
@@ -549,42 +514,14 @@ for (const tool of LEGACY_MCP_TOOLS) {
   assertX402PaymentScopeDeclaredForMcpTool(tool.name);
 }
 
-/**
- * Which registry serves a tool name under the current profile.
- *
- * Order: canonical product names are always unified; a deprecated alias under
- * the legacy profile resolves to the real legacy implementation when one
- * exists; every other alias is unified (it canonicalizes onto its product) but
- * stops resolving after LEGACY_TOOL_REMOVAL_DATE — the alias names are no
- * longer advertised, so expiry only affects hardcoded legacy callers;
- * remaining unified names follow; legacy is the last fallback.
- */
+/** Product names use the consolidated registry; explicit rollback mode exposes legacy names. */
 export function resolveToolSource(name: string): 'unified' | 'legacy' | 'unknown' {
   const legacy = LEGACY_TOOL_BY_NAME.get(name);
   if (toolProfile() === 'legacy' && legacy && !legacyToolsExpired()) {
     return 'legacy';
   }
-  if (UNIFIED_TOOL_BY_NAME.has(name) && !(ALIAS_TOOL_NAMES.has(name) && legacyToolsExpired())) {
-    return 'unified';
-  }
-  if (legacy && !legacyToolsExpired()) return 'legacy';
+  if (UNIFIED_TOOL_BY_NAME.has(name)) return 'unified';
   return 'unknown';
-}
-
-export interface CanonicalToolCall {
-  name: string;
-  args: unknown;
-}
-
-/**
- * The one canonicalization used at the JSON-RPC boundary. Deprecated aliases
- * become their product tool plus the op selector; the legacy profile keeps the
- * old spelling so rollback still reaches the real legacy implementation.
- */
-export function canonicalizeToolCall(name: string, args: unknown): CanonicalToolCall {
-  if (resolveToolSource(name) === 'legacy') return { name, args };
-  const canonical = canonicalizeAlias(name, args);
-  return canonical ? { name: canonical.name, args: canonical.args } : { name, args };
 }
 
 export interface DispatchedTool {
@@ -598,11 +535,9 @@ export interface DispatchedTool {
 export function resolveDispatchedTool(name: string, args: unknown): DispatchedTool | null {
   const source = resolveToolSource(name);
   if (source === 'unified') {
-    const canonical = canonicalizeAlias(name, args);
-    const target = canonical?.name ?? name;
-    const definition = UNIFIED_TOOL_BY_NAME.get(target);
+    const definition = UNIFIED_TOOL_BY_NAME.get(name);
     if (!definition) return null;
-    return { definition, source, name: target, args: canonical?.args ?? args };
+    return { definition, source, name, args };
   }
   if (source === 'legacy') {
     const definition = LEGACY_TOOL_BY_NAME.get(name);
@@ -643,7 +578,7 @@ export async function executeTool(
   const dispatched = resolveDispatchedTool(name, args);
   if (!dispatched) {
     const removalHint =
-      (LEGACY_TOOL_BY_NAME.has(name) || ALIAS_TOOL_NAMES.has(name)) && legacyToolsExpired()
+      LEGACY_TOOL_BY_NAME.has(name) && legacyToolsExpired()
         ? ` (name removed on ${LEGACY_TOOL_REMOVAL_DATE}; use the unified product tools)`
         : ``;
     return {

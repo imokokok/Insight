@@ -97,11 +97,12 @@ describe('Telegram pre-trade caller policy', () => {
     const policy = {
       scenario: 'dex_swap',
       owner: 'user',
+      profileId: 'base-aerodrome-slipstream-weth-usdc-cl100',
+      executionMode: 'guarded',
       maxPriceImpactBps: 100,
       maxTwapDeviationBps: 200,
       maxReferenceDeviationBps: 150,
       maxQuoteAgeSeconds: 60,
-      maxRouteSteps: 3,
     } as const;
     const baseAssessment = {
       verdict: 'ALLOW',
@@ -133,10 +134,7 @@ describe('Telegram pre-trade caller policy', () => {
       observed: 40,
       status: 'within_limit',
     });
-    expect(within.checks.find(({ name }) => name === 'route_steps')).toMatchObject({
-      observed: 2,
-      status: 'within_limit',
-    });
+    expect(within.checks.some(({ name }) => name === 'route_steps')).toBe(false);
     expect(
       evaluateTelegramPreTradeCallerPolicy(policy, 'dex_swap', {
         ...baseAssessment,
@@ -162,11 +160,12 @@ describe('Telegram pre-trade caller policy', () => {
     const policy = {
       scenario: 'dex_swap',
       owner: 'user',
+      profileId: 'base-aerodrome-slipstream-weth-usdc-cl100',
+      executionMode: 'guarded',
       maxPriceImpactBps: 100,
       maxTwapDeviationBps: 200,
       maxReferenceDeviationBps: 150,
       maxQuoteAgeSeconds: 60,
-      maxRouteSteps: 3,
     } as const;
     const assessment = {
       verdict: 'ALLOW',
@@ -213,22 +212,24 @@ describe('Telegram pre-trade caller policy', () => {
       TelegramPreTradeCallerPolicySchema.safeParse({
         scenario: 'dex_swap',
         owner: 'user',
+        profileId: 'base-aerodrome-slipstream-weth-usdc-cl100',
+        executionMode: 'guarded',
         maxPriceImpactBps: 100,
         maxTwapDeviationBps: 200,
         maxReferenceDeviationBps: 150,
         maxQuoteAgeSeconds: 0,
-        maxRouteSteps: 3,
       }).success
     ).toBe(false);
     expect(
       TelegramPreTradeCallerPolicySchema.safeParse({
         scenario: 'dex_swap',
         owner: 'user',
+        profileId: 'base-aerodrome-slipstream-weth-usdc-cl100',
+        executionMode: 'guarded',
         maxPriceImpactBps: 100,
         maxTwapDeviationBps: 200,
         maxReferenceDeviationBps: 150,
         maxQuoteAgeSeconds: 61,
-        maxRouteSteps: 3,
       }).success
     ).toBe(false);
     expect(() =>

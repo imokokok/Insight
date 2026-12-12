@@ -136,6 +136,46 @@ test('Telegram Mini App accepts reviewed lending, perp, and DEX inputs', () => {
       'hyperliquid_perps'
     );
   }
+  const hip3 = parseScenarioMiniAppData(
+    envelope('hyperliquid_perps', {
+      protocolId: 'hyperliquid-hip3-perps-mainnet',
+      dex: 'xyz',
+      action: 'open_short',
+      assetSymbol: 'TSLA',
+      marginAssetSymbol: 'USDC',
+      sizeUsd: 25_000,
+      marginValueUsd: 10_000,
+    })
+  );
+  assert.equal(hip3?.scenario, 'hyperliquid_perps');
+  assert.equal(hip3?.request.input.dex, 'xyz');
+  assert.equal(
+    parseScenarioMiniAppData(
+      envelope('hyperliquid_perps', {
+        protocolId: 'hyperliquid-hip3-perps-mainnet',
+        dex: 'xyz',
+        action: 'open_long',
+        assetSymbol: 'MSFT',
+        marginAssetSymbol: 'USDC',
+        sizeUsd: 600,
+        marginValueUsd: 300,
+      })
+    ),
+    null
+  );
+  assert.equal(
+    parseScenarioMiniAppData(
+      envelope('hyperliquid_perps', {
+        protocolId: 'hyperliquid-hip3-perps-mainnet',
+        action: 'open_long',
+        assetSymbol: 'AAPL',
+        marginAssetSymbol: 'USDC',
+        sizeUsd: 600,
+        marginValueUsd: 300,
+      })
+    ),
+    null
+  );
   for (const profileId of [
     'base-aerodrome-slipstream-weth-usdc-cl100',
     'base-aerodrome-slipstream-usdc-usdt-cl1',
@@ -152,7 +192,7 @@ test('Telegram Mini App accepts reviewed lending, perp, and DEX inputs', () => {
         profileId,
         direction: 'token0-to-token1',
         amountIn: '0.01',
-        maxSlippageBps: 50,
+        ...(profileId === 'solana-jupiter-sol-usdc' ? { maxSlippageBps: 50 } : {}),
         deadlineUnixSeconds: Math.floor(Date.now() / 1000) + 600,
       })
     );
@@ -237,7 +277,7 @@ test('Telegram Mini App accepts supported multichain lending and market referenc
   );
 });
 
-test('Telegram Mini App accepts public address reads only on supported lending, Hyperliquid, and Aster lanes', () => {
+test('Telegram Mini App accepts public address reads only on supported lending and perp lanes', () => {
   const address = `0x${'1'.repeat(40)}`;
   const lending = parseScenarioMiniAppData(
     JSON.stringify({
@@ -275,6 +315,23 @@ test('Telegram Mini App accepts public address reads only on supported lending, 
   );
   assert.equal(perps?.scenario, 'hyperliquid_perps');
   assert.equal(perps?.accountReadRequested, true);
+  const hip3 = parseScenarioMiniAppData(
+    JSON.stringify({
+      type: 'insight_telegram_scenario_v1',
+      scenario: 'hyperliquid_perps',
+      accountReadRequested: true,
+      input: {
+        protocolId: 'hyperliquid-hip3-perps-mainnet',
+        dex: 'xyz',
+        action: 'open_long',
+        assetSymbol: 'AAPL',
+        marginAssetSymbol: 'USDC',
+        sizeUsd: 600,
+        marginValueUsd: 300,
+      },
+    })
+  );
+  assert.equal(hip3?.accountReadRequested, true);
   const aster = parseScenarioMiniAppData(
     JSON.stringify({
       type: 'insight_telegram_scenario_v1',
@@ -449,11 +506,12 @@ test('Telegram Mini App binds DEX caller limits and guarded-call inputs strictly
   const callerPolicy = {
     scenario: 'dex_swap',
     owner: 'user',
+    profileId: 'base-aerodrome-slipstream-weth-usdc-cl100',
+    executionMode: 'guarded',
     maxPriceImpactBps: 100,
     maxTwapDeviationBps: 200,
     maxReferenceDeviationBps: 150,
     maxQuoteAgeSeconds: 60,
-    maxRouteSteps: 3,
   };
   const payload = parseScenarioMiniAppData(
     JSON.stringify({
@@ -475,6 +533,30 @@ test('Telegram Mini App binds DEX caller limits and guarded-call inputs strictly
   );
   assert.equal(payload?.scenario, 'dex_swap');
   assert.deepEqual(payload?.request.callerPolicy, callerPolicy);
+
+  const quoteOnly = parseScenarioMiniAppData(
+    JSON.stringify({
+      type: 'insight_telegram_scenario_v1',
+      scenario: 'dex_swap',
+      input: {
+        profileId: 'base-weth-usdc',
+        direction: 'token0-to-token1',
+        amountIn: '0.1',
+        deadlineUnixSeconds: Math.floor(Date.now() / 1_000) + 600,
+        executionMode: 'quote_only',
+      },
+      callerPolicy: {
+        scenario: 'dex_swap',
+        owner: 'user',
+        profileId: 'base-weth-usdc',
+        executionMode: 'quote_only',
+        maxPriceImpactBps: 100,
+        maxTwapDeviationBps: 200,
+        maxQuoteAgeSeconds: 30,
+      },
+    })
+  );
+  assert.equal(quoteOnly?.scenario, 'dex_swap');
 
   const guardedInput = {
     profileId: 'base-aerodrome-slipstream-weth-usdc-cl100',

@@ -127,8 +127,6 @@ export const SearchOracleRegistryInputSchema = z.object({
       'protocols',
       'stablecoins',
       'protocol_params',
-      'rwa_instrument',
-      'rwa_context',
       'settlement_evidence',
       'setup_recommendation',
     ])
@@ -142,7 +140,6 @@ export const SearchOracleRegistryInputSchema = z.object({
   is_active: z.boolean().optional().describe('Feed active-state filter, default true'),
   limit: z.number().int().min(1).max(200).optional().describe('Maximum rows'),
   offset: z.number().int().min(0).optional().describe('Pagination offset'),
-  verify_onchain: z.boolean().optional().describe('For RWA lookups, cross-check on chain'),
 });
 
 /** 5. Venue market quote. */

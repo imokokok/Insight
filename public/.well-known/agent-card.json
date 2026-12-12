@@ -1,7 +1,7 @@
 {
   "protocolVersion": "0.2.9",
   "name": "Insight",
-  "description": "Decision-input integrity for onchain AI agents: is the price or action trustworthy before it is signed? Oracle-manipulation-aware PASS/CAUTION/DANGER/BLOCK verdicts, pre-signing guard families (lending, swaps, perps, prediction) across Base, BNB Chain, multichain EVM, Solana, and Hyperliquid, and Position Lifecycle evidence bundles, with verifiable EIP-712 attestations. Every guard verdict is enforced against a reviewed-profile registry with evidence-graded fail-closed semantics: a venue whose activity premise fails first-hand on-chain verification (for example a frozen AMM) is marked STALE and hard-BLOCKs by default. The MCP catalog exposes three product tools: trade_guard, trade_proof, and position_lifecycle, plus 13 deprecated alias spellings (get_oracle_price, get_price_analytics, get_oracle_health, search_oracle_registry, get_market_quote, check_trade_safety, begin_trade_evidence, prepare_swap, prepare_perp_order, issue_execution_receipt, verify_evidence, position_lifecycle_begin, position_lifecycle_step) callable until 2027-01-06. Per-operation MCP pricing and enabled settlement rails are advertised in the live 402 challenge. Pay-per-call via x402 v2 or MPP; settlement happens only after the check succeeds. Endpoint is MCP over Streamable HTTP.",
+  "description": "Decision-input integrity for onchain AI agents: is the price or action trustworthy before it is signed? Oracle-manipulation-aware PASS/CAUTION/DANGER/BLOCK verdicts, pre-signing guard families (lending, swaps, perps, prediction) across Base, BNB Chain, multichain EVM, Solana, and Hyperliquid, and Position Lifecycle evidence bundles, with verifiable EIP-712 attestations. Every guard verdict is enforced against a reviewed-profile registry with evidence-graded fail-closed semantics: a venue whose activity premise fails first-hand on-chain verification (for example a frozen AMM) is marked STALE and hard-BLOCKs by default. The MCP catalog exposes three product tools: trade_guard, trade_proof, and position_lifecycle. Per-operation MCP pricing and enabled settlement rails are advertised in the live 402 challenge. Pay-per-call via x402 v2 or MPP; settlement happens only after the check succeeds. Endpoint is MCP over Streamable HTTP.",
   "url": "https://www.oracleinsight.xyz/api/mcp",
   "provider": {
     "organization": "Insight",
@@ -60,7 +60,7 @@
       "description": "Chain-neutral ALLOW/CAUTION/BLOCK data-sufficiency decision for one declared action over the strict oracle assessment and an optional fresh venue quote. A supplied decision-input quote is required for ALLOW. $0.02 USDC via the REST x402 v2 surface, settled only after success.",
       "tags": ["defi", "safety", "preflight", "decision", "agent-safety"],
       "examples": [
-        "My agent has a swap intent and a fresh venue quote — is the decision input sufficient to proceed?",
+        "My agent has a swap intent and a fresh venue quote \u2014 is the decision input sufficient to proceed?",
         "Decide allow/caution/block for borrowing USDC against WETH on Base before signing"
       ]
     },
@@ -99,14 +99,14 @@
         "agent-safety"
       ],
       "examples": [
-        "My agent wants to open a 5x ETH long on Hyperliquid — is the price input trustworthy and is the leverage safe?",
+        "My agent wants to open a 5x ETH long on Hyperliquid \u2014 is the price input trustworthy and is the leverage safe?",
         "Check the oracle evidence for a Synthetix Perps V3 ETH long before the commitOrder call is signed"
       ]
     },
     {
       "id": "base_agent_swap_guard",
       "name": "Agent Swap Guard (Base, BNB, Solana)",
-      "description": "Pre-signing guard for one exact reviewed single-hop swap: three Base profiles (Aerodrome Slipstream WETH→USDC CL100, Aerodrome Slipstream USDC→USDT CL1, PancakeSwap V3 USDC→USDT 0.01%), two BNB Chain profiles (PancakeSwap V3 USDT→USDC and USDT→WBNB 0.01%), and two Solana Orca Whirlpool profiles (USDC/USDT and SOL/USDC 0.01%, legacy swap discriminator only). Validates decision prices, pinned venue quote, price impact, TWAP, slippage, route contracts, and byte-exact unsigned calldata; settlement closure is pinned to chain ids 8453 and 56. Returns ALLOW, CAUTION, or BLOCK; only ALLOW includes calls for human confirmation. Never signs, routes, relays, or broadcasts a trade. REST x402: $0.02 USDC per decision (C3); the MCP trade_guard prepare_swap op is $0.040.",
+      "description": "Pre-signing guard for one exact reviewed single-hop swap: three Base profiles (Aerodrome Slipstream WETH\u2192USDC CL100, Aerodrome Slipstream USDC\u2192USDT CL1, PancakeSwap V3 USDC\u2192USDT 0.01%), two BNB Chain profiles (PancakeSwap V3 USDT\u2192USDC and USDT\u2192WBNB 0.01%), and two Solana Orca Whirlpool profiles (USDC/USDT and SOL/USDC 0.01%, legacy swap discriminator only). Validates decision prices, pinned venue quote, price impact, TWAP, slippage, route contracts, and byte-exact unsigned calldata; settlement closure is pinned to chain ids 8453 and 56. Returns ALLOW, CAUTION, or BLOCK; only ALLOW includes calls for human confirmation. Never signs, routes, relays, or broadcasts a trade. REST x402: $0.02 USDC per decision (C3); the MCP trade_guard prepare_swap op is $0.040.",
       "tags": [
         "defi",
         "swap",
@@ -121,7 +121,7 @@
       ],
       "examples": [
         "Review this exact Aerodrome Slipstream swap calldata my Base agent is about to sign",
-        "Verify the quoted price impact and TWAP for a 0.25 WETH→USDC swap before signing"
+        "Verify the quoted price impact and TWAP for a 0.25 WETH\u2192USDC swap before signing"
       ]
     },
     {
@@ -137,7 +137,7 @@
     {
       "id": "position_lifecycle_bundle",
       "name": "Position Lifecycle Bundle (24h)",
-      "description": "A position-scoped 24h lifecycle covers continuous halt/proceed signal monitoring, guard assessments, execution-receipt evidence, and close. Begin returns a one-time lifecycle token and expiry; subsequent calls are bound to that position. The live 402 challenge advertises the current charge. Assessment and evidence only — no custody, no execution authority.",
+      "description": "A position-scoped 24h lifecycle covers continuous halt/proceed signal monitoring, guard assessments, execution-receipt evidence, and close. Begin returns a one-time lifecycle token and expiry; subsequent calls are bound to that position. The live 402 challenge advertises the current charge. Assessment and evidence only \u2014 no custody, no execution authority.",
       "tags": ["oracle", "monitoring", "lifecycle", "bundle", "recurring", "agent-safety"],
       "examples": [
         "Cover my new BTC perp position for 24 hours: monitoring, four guard checks, and a signed execution receipt",

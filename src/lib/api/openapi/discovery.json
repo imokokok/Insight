@@ -8,7 +8,7 @@
       "email": "imokokok123@gmail.com"
     },
     "description": "Decision-input trust for AI agents trading onchain, offered as four product functions: Oracle Evidence, Risk Intelligence, Decision Integrity, and Verify (always free, off-catalog). Pre-trade verdicts carry verifiable EIP-712 attestations. The REST pre-trade endpoint supports x402 and optional MPP; the MPP MCP pilot exposes pre_trade_safety_check on a dedicated endpoint. The full MCP tool catalog remains on /api/mcp.",
-    "x-guidance": "REST: GET /api/v1/safety/pre-trade with asset, chainId, action, and tradeAmountUsd; GET /api/v1/safety/tokenized-stock-guard for Coinbase-tokenized-stock NAV checks. The Tokenized Stock Guard uses local UTC session windows and the published 2026-2027 NYSE holiday and early-close calendar; it does not consume a signed Headless Oracle /v5/status?mic=XNYS receipt. The full MCP catalog uses POST /api/mcp (x402 or API key). The MPP MCP pilot uses POST /api/mcp/mpp and only accepts pre_trade_safety_check. MPP is shown only when enabled; its challenge is authoritative. Every paid result is settled only after the tool succeeds."
+    "x-guidance": "REST: GET /api/v1/safety/pre-trade with asset, chainId, action, and tradeAmountUsd The full MCP catalog uses POST /api/mcp (x402 or API key). The MPP MCP pilot uses POST /api/mcp/mpp and only accepts pre_trade_safety_check. MPP is shown only when enabled; its challenge is authoritative. Every paid result is settled only after the tool succeeds."
   },
   "servers": [
     {
@@ -28,7 +28,7 @@
     "/api/v1/safety/decision-input/verify": {
       "get": {
         "operationId": "decisionInputAttestationDescriptor",
-        "summary": "Verify — get the decision-input attester and EIP-712 schema",
+        "summary": "Verify \u2014 get the decision-input attester and EIP-712 schema",
         "description": "Verify function: fetch the decision-input attester identity and its EIP-712 schema so third parties can independently verify signed decision-input assessments.",
         "tags": ["Safety"],
         "responses": {
@@ -39,7 +39,7 @@
       },
       "post": {
         "operationId": "verifyDecisionInputAssessment",
-        "summary": "Verify — verify a signed decision-input assessment",
+        "summary": "Verify \u2014 verify a signed decision-input assessment",
         "description": "Verify function: cryptographically verify a signed decision-input assessment (EIP-712) against the published attester; free, no payment wall.",
         "tags": ["Safety"],
         "requestBody": {
@@ -73,7 +73,7 @@
     "/api/v1/safety/pre-trade": {
       "get": {
         "operationId": "preTradeSafetyCheck",
-        "summary": "Decision Integrity — pre-trade safety check with verifiable attestation",
+        "summary": "Decision Integrity \u2014 pre-trade safety check with verifiable attestation",
         "tags": ["Safety"],
         "parameters": [
           {
@@ -620,7 +620,7 @@
     "/api/v1/safety/preflight": {
       "get": {
         "operationId": "executionPreflight",
-        "summary": "Decision Integrity — execution preflight (chain-neutral ALLOW/CAUTION/BLOCK)",
+        "summary": "Decision Integrity \u2014 execution preflight (chain-neutral ALLOW/CAUTION/BLOCK)",
         "tags": ["Safety"],
         "description": "Returns an action-facing ALLOW, CAUTION, or BLOCK result by combining the strict oracle safety assessment with an optional caller-supplied venue quote. The result covers data sufficiency only, not contract security, custody, MEV outcome, execution, or profitability.",
         "parameters": [
@@ -799,79 +799,12 @@
         }
       }
     },
-    "/api/v1/safety/tokenized-stock-guard": {
-      "get": {
-        "operationId": "assessTokenizedStockGuard",
-        "summary": "Tokenized Stock Guard — Coinbase tokenized-stock NAV decision-input check",
-        "tags": ["Safety"],
-        "description": "Read-only, pre-signing check for one Coinbase-tokenized stock (B20) on Base using the issuer's official NAV reference. The guard applies a separate 24-hour NAV heartbeat, off-hours freeze, paused-feature, total-return-multiplier, and caller-price-deviation policy, and may return an Insight EIP-712 decision attestation. Market session comes from Insight's local UTC session windows and the published 2026-2027 NYSE holiday and early-close calendar; this endpoint does not consume a signed Headless Oracle /v5/status?mic=XNYS receipt. The local calendar may misclassify future calendar changes, unscheduled halts, and session boundaries. It never signs, submits, or authorizes an order.",
-        "parameters": [
-          {
-            "name": "asset",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "example": "TSLAc"
-            }
-          },
-          {
-            "name": "action",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "enum": ["swap", "borrow", "lend", "liquidate", "repay"]
-            }
-          },
-          {
-            "name": "tradeAmountUsd",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "number",
-              "exclusiveMinimum": 0
-            }
-          },
-          {
-            "name": "decisionPriceUsd",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "number",
-              "exclusiveMinimum": 0
-            }
-          },
-          {
-            "name": "maxDeviationBps",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 10000
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Complete ALLOW, WAIT, BLOCK, or NOT_PRICEABLE decision."
-          },
-          "400": {
-            "description": "Invalid query parameters"
-          },
-          "402": {
-            "description": "Payment Required: x402 quote for the Tokenized Stock Guard."
-          }
-        }
-      }
-    },
     "/api/mcp": {
       "post": {
         "operationId": "mcpToolCall",
-        "summary": "Unified MCP entry to the four product functions — Oracle Evidence, Risk Intelligence, Decision Integrity, Verify (x402 pay-per-call)",
+        "summary": "Unified MCP entry to the four product functions \u2014 Oracle Evidence, Risk Intelligence, Decision Integrity, Verify (x402 pay-per-call)",
         "tags": ["MCP"],
-        "description": "Pay-per-call access to the Insight oracle tool catalog (16 advertised names: the three product tools trade_guard, trade_proof and position_lifecycle, plus 13 deprecated aliases that are callable at the same price until 2027-01-06) for x402 agents without an API key. Product prices: Trade Guard $0.002-$0.040 per call (op-priced; $0.040 for check_safety / prepare_swap / prepare_perp_order), Trade Proof $0.040, Position Lifecycle $0.100. Other calls scale with the metering class (C1=$0.002, C2=$0.004, C3=$0.02, C4=$0.04). tools/list and initialize are free. Every paid response carries a verifiable EIP-712 attestation receipt.",
+        "description": "Pay-per-call access to the Insight oracle tool catalog (three product tools: trade_guard, trade_proof and position_lifecycle) for x402 agents without an API key. Product prices: Trade Guard $0.002-$0.040 per call (op-priced; $0.040 for check_safety / prepare_swap / prepare_perp_order), Trade Proof $0.040, Position Lifecycle $0.100. Other calls scale with the metering class (C1=$0.002, C2=$0.004, C3=$0.02, C4=$0.04). tools/list and initialize are free. Every paid response carries a verifiable EIP-712 attestation receipt.",
         "requestBody": {
           "required": true,
           "content": {
@@ -950,5 +883,6 @@
         }
       }
     }
-  }
+  },
+  "x-guidance": ""
 }

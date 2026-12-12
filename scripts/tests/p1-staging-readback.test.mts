@@ -116,6 +116,26 @@ test('W1 preflight requires exactly a two-hour four-slot UTC interval', () => {
   );
 });
 
+test('W1 preflight rejects any other two-hour window even when all four keys are present', () => {
+  const otherStartAt = '2026-12-07T17:00:00.000Z';
+  const otherEndAt = '2026-12-07T19:00:00.000Z';
+  const otherStartMs = Date.parse(otherStartAt);
+  const otherEndMs = Date.parse(otherEndAt);
+  const otherRows = normalizeW1PreflightRows(
+    Array.from({ length: 4 }, (_, n) => ({
+      n,
+      slot_ms: otherStartMs + n * HALF_HOUR_MS,
+      result: 'present',
+    }))
+  );
+
+  assert.throws(
+    () => validateW1PreflightWindow(otherStartAt, otherEndAt),
+    /fixed historical UTC window/
+  );
+  assert.equal(isCompleteW1Preflight(otherRows, 4, otherStartMs, otherEndMs), false);
+});
+
 test('W1 preflight query probes only four indexed slot keys without payloads', () => {
   const statement = buildPreflightQuery(W1_START_MS, Date.parse(W1_END_AT));
   assert.deepEqual(statement.args, [W1_START_MS, W1_START_MS, Date.parse(W1_END_AT)]);

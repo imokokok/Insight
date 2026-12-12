@@ -5,6 +5,10 @@ import {
   normalizeInsightScenarioRequest,
   TelegramAssessmentEvidenceContractSchema,
 } from '@/lib/telegram/evidence-contract';
+import {
+  evaluateTelegramPreTradeCallerPolicy,
+  TelegramPreTradeCallerPolicySchema,
+} from '@/lib/telegram/telegramPreTradeSchema';
 import { canonicalJsonString } from '@/lib/utils/canonicalJson';
 
 type JsonRecord = Record<string, unknown>;
@@ -177,6 +181,30 @@ export async function verifyInsightTelegramScenarioAssessment(input: {
     !/^0x[\da-f]{64}$/i.test(attestation.uid)
   )
     throw new TypeError('SCENARIO_ATTESTATION_INVALID');
+
+  if (request.callerPolicy !== undefined) {
+    const policy = TelegramPreTradeCallerPolicySchema.safeParse(request.callerPolicy);
+    if (
+      !policy.success ||
+      policy.data.scenario !== request.scenario ||
+      !['ALLOW', 'CAUTION', 'BLOCK'].includes(String(assessment.insightVerdict)) ||
+      !isRecord(assessment.callerPolicyResult)
+    )
+      throw new TypeError('SCENARIO_CALLER_POLICY_INVALID');
+    const expectedPolicyResult = evaluateTelegramPreTradeCallerPolicy(
+      policy.data,
+      policy.data.scenario,
+      { ...assessment, verdict: assessment.insightVerdict }
+    );
+    if (
+      canonicalJsonString(expectedPolicyResult) !==
+        canonicalJsonString(assessment.callerPolicyResult) ||
+      assessment.verdict !== expectedPolicyResult.combinedVerdict
+    )
+      throw new TypeError('SCENARIO_CALLER_POLICY_INVALID');
+  } else if ('insightVerdict' in assessment || 'callerPolicyResult' in assessment) {
+    throw new TypeError('SCENARIO_CALLER_POLICY_INVALID');
+  }
 
   const assessmentHash = keccak256(
     toBytes(canonicalJsonString({ scenario: decision.scenario, assessment }))

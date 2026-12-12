@@ -172,7 +172,7 @@ export function atomicFromMcpPrice(price: McpCallPrice): string {
   return String(Math.max(1, microUsd));
 }
 
-/** Quote one call; canonicalizes the alias once for both the USD and credit sides. */
+/** Quote one call using the requested product or explicit legacy tool name. */
 export function priceAtomicForTool(toolName: string, args?: unknown): string {
   return atomicFromMcpPrice(resolveMcpCallPrice(toolName, args));
 }
@@ -187,8 +187,8 @@ export function priceAtomicForTool(toolName: string, args?: unknown): string {
  * by the POST handshake, where the requested tool name is known.
  *
  * A bare GET declares no tool, so the challenge names the flagship catalog
- * tool. It must never name a legacy alias: Bazaar indexes (URL, toolName),
- * and an alias absent from `tools/list` produces an unservable listing.
+ * tool. Bazaar indexes (URL, toolName), so each marketplace resource must
+ * name a tool that the default product catalog advertises.
  */
 export async function handleMcpIndexerQuote(request: Request, cfg: X402Config): Promise<Response> {
   const requestId = newRequestId();
@@ -328,7 +328,7 @@ async function assessMcpBusinessResponse(response: Response): Promise<McpBusines
 
 /**
  * Tools whose arguments carry the ERC-8004 reputation opt-in: the unified
- * `check_trade_safety` tool and its legacy `pre_trade_safety_check` alias.
+ * legacy `pre_trade_safety_check` tool name.
  */
 const REPUTATION_OPT_IN_TOOLS: ReadonlySet<string> = new Set([
   'trade_guard',
@@ -345,7 +345,7 @@ type ReputationOptInArguments = {
 
 /**
  * Read one reputation field from either spelling. Unified tools send
- * snake_case; the legacy alias keeps its camelCase compatibility shape. When
+ * snake_case; the legacy tool keeps its camelCase compatibility shape. When
  * a caller sends both, the unified snake_case field wins so the outcome is
  * deterministic rather than order-dependent.
  */

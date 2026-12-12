@@ -16,7 +16,6 @@ import {
 } from '@/lib/billing/billingHeaders';
 import { resolveClientIdempotencyKey } from '@/lib/billing/requestIdempotency';
 import { createLogger } from '@/lib/utils/logger';
-import { canonicalizeAlias } from '@/mcp/tools/unified/aliases';
 
 import packageJson from '../../../package.json';
 import { authenticateMcpRequest, type McpAuthContext } from '../auth';
@@ -374,7 +373,7 @@ async function isBarePostProbe(request: Request): Promise<boolean> {
 const PAID_TOOLS_RATE_LIMIT = { windowMs: 60_000, maxRequests: 60 };
 
 /**
- * Extract and canonicalize a single (non-batch) `tools/call` JSON-RPC message
+ * Extract a single (non-batch) `tools/call` JSON-RPC message
  * without consuming the request. Returns null for batches, other methods, or a
  * missing/unnamed tool — the caller then falls through.
  */
@@ -396,13 +395,7 @@ async function probeToolCall(request: Request): Promise<{ name: string; args: un
     const params = (body as { params?: { name?: unknown; arguments?: unknown } }).params;
     const name = params?.name;
     if (typeof name !== 'string' || name.length === 0) return null;
-    // Canonicalize once at the JSON-RPC boundary for pricing, payment scope,
-    // Bazaar discovery and settlement; a deprecated alias shares its product
-    // op's price.
-    const canonical = canonicalizeAlias(name, params?.arguments);
-    return canonical
-      ? { name: canonical.name, args: canonical.args }
-      : { name, args: params?.arguments };
+    return { name, args: params?.arguments };
   } catch {
     return null;
   }

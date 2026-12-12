@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 
 import { verifyCronSecret } from '@/lib/api/cronAuth';
 import { createApiHandler, createOptionsHandler } from '@/lib/api/handler';
+import { MAX_SCHEDULER_AGE_MS, MAX_SNAPSHOT_AGE_MS } from '@/lib/api/health/readinessThresholds';
 import { ApiResponseBuilder } from '@/lib/api/response';
 import { CACHE_PRESETS } from '@/lib/api/utils';
 import {
@@ -22,8 +23,6 @@ import { readTursoPriceProjectionMaxLagSeconds } from '@/lib/turso/price/project
 import { ensureTursoPriceSchema } from '@/lib/turso/price/schema';
 import { getTursoPriceProjectionBacklog } from '@/lib/turso/price/slotRepository';
 
-export const MAX_SNAPSHOT_AGE_MS = 75 * 60 * 1000;
-export const MAX_SCHEDULER_AGE_MS = 55 * 60 * 1000;
 const CHECK_TIMEOUT_MS = 2500;
 
 type ProjectionCheck = 'ok' | 'catching_up' | 'lagging' | 'quarantined' | 'unknown';

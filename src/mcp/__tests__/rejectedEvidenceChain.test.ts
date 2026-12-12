@@ -29,7 +29,6 @@ import { clearMcpRequestCache } from '@/lib/billing/requestIdempotency';
 import { PerpOrderAdapterError } from '@/lib/perps/perpOrderEnvelope';
 
 import { createMcpServer } from '../server';
-import { canonicalizeToolCall } from '../tools';
 
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 
@@ -173,7 +172,6 @@ describe('trade_guard prepare_perp_order rejected-evidence chain', () => {
   it('prices the consolidated trade_guard op, so a billed rejection is visible', () => {
     // Canonicalisation must keep the product name: collapsing back to the
     // legacy free name would silently turn every billed verdict into a free call.
-    expect(canonicalizeToolCall('trade_guard', BASE_ARGS).name).toBe('trade_guard');
     expect(GUARD_PRICE).toBeGreaterThan(0);
   });
 

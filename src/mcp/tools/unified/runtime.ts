@@ -1,10 +1,6 @@
 /**
- * Legacy MCP tool registry kept for the 60-day compatibility window.
- *
- * `tools/list` advertises the three product tools only; the 13 deprecated alias
- * names stay resolvable through canonicalization until the removal date recorded
- * in `LEGACY_TOOL_REMOVAL_DATE`. Legacy calls run the original handler with the
- * original validator, so behaviour and pricing are unchanged.
+ * Legacy MCP tools remain available only in the explicit rollback profile.
+ * Calls run the original handler with the original validator.
  */
 
 import { assertX402PaymentScopeDeclaredForMcpTool } from '@/lib/api/x402/capabilityPayment';
@@ -88,7 +84,6 @@ import {
   getProtocolRiskParamsTool,
   getRiskSummaryTool,
 } from '../riskTools';
-import { robinhoodRwaContextTool, robinhoodRwaInstrumentTool } from '../rwaTools';
 import { checkPositionSafetyTool } from '../safetyTools';
 import { getSettlementEvidenceTool } from '../settlementEvidenceTools';
 import { solanaLendingGuardTool } from '../solanaLendingGuardTools';
@@ -113,15 +108,8 @@ import type { McpToolCallContext, McpToolDefinition } from '../types';
  */
 export const LEGACY_TOOL_REMOVAL_DATE = '2027-01-06';
 
-/**
- * The compatibility surface (84 tools on main; 87 on this branch after the
- * neutral Agent Swap Guard names were added). `assess_rwa_evidence` is
- * intentionally absent: it was the only unsigned diagnostic and carried no
- * evidence value, so it was removed rather than kept for compatibility.
- */
-export const LEGACY_MCP_TOOLS: McpToolDefinition[] = [
-  robinhoodRwaInstrumentTool,
-  robinhoodRwaContextTool,
+/** Internal handlers used by consolidated tools and the legacy rollback profile. */
+const LEGACY_IMPLEMENTATION_TOOLS: McpToolDefinition[] = [
   getOraclePriceTool,
   getConsensusPriceTool,
   getRiskSummaryTool,
@@ -200,11 +188,27 @@ export const LEGACY_MCP_TOOLS: McpToolDefinition[] = [
   verifyExecutionPairTool,
 ];
 
+/** These retired alias spellings are not externally callable in either profile. */
+const REMOVED_ALIAS_TOOL_NAMES = new Set([
+  'get_oracle_price',
+  'get_oracle_health',
+  'position_lifecycle_begin',
+]);
+
+/** Legacy tool names remain available only through the explicit rollback profile. */
+export const LEGACY_MCP_TOOLS: McpToolDefinition[] = LEGACY_IMPLEMENTATION_TOOLS.filter(
+  (tool) => !REMOVED_ALIAS_TOOL_NAMES.has(tool.name)
+);
+
+const INTERNAL_TOOL_BY_NAME: ReadonlyMap<string, McpToolDefinition> = new Map(
+  LEGACY_IMPLEMENTATION_TOOLS.map((tool) => [tool.name, tool])
+);
+
 export const LEGACY_TOOL_BY_NAME: ReadonlyMap<string, McpToolDefinition> = new Map(
   LEGACY_MCP_TOOLS.map((tool) => [tool.name, tool])
 );
 
-for (const tool of LEGACY_MCP_TOOLS) {
+for (const tool of LEGACY_IMPLEMENTATION_TOOLS) {
   assertX402PaymentScopeDeclaredForMcpTool(tool.name);
 }
 
@@ -223,7 +227,7 @@ export async function callLegacy<Args = unknown>(
   args: Args,
   context?: McpToolCallContext
 ): Promise<string> {
-  const tool = LEGACY_TOOL_BY_NAME.get(name);
+  const tool = INTERNAL_TOOL_BY_NAME.get(name);
   if (!tool) {
     throw new Error(`Legacy MCP tool is not registered: ${name}`);
   }

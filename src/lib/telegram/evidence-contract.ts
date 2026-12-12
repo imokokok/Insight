@@ -276,6 +276,9 @@ function inputSources(
       ...(typeof input.accountAddressHash === 'string'
         ? [{ path: '/input/accountAddressHash', kind: 'user_declared' as const }]
         : []),
+      ...(isRecord(callerPolicy)
+        ? [{ path: '/callerPolicy', kind: 'user_declared' as const }]
+        : []),
     ];
   }
   if (scenario === 'hyperliquid_perps') {
@@ -288,13 +291,18 @@ function inputSources(
       ...(typeof input.accountAddressHash === 'string'
         ? [{ path: '/input/accountAddressHash', kind: 'user_declared' as const }]
         : []),
+      ...(isRecord(callerPolicy)
+        ? [{ path: '/callerPolicy', kind: 'user_declared' as const }]
+        : []),
     ];
   }
   return [
     { path: '/input/profileId', kind: 'reviewed_configuration' },
     { path: '/input/direction', kind: 'user_declared' },
     { path: '/input/amountIn', kind: 'user_declared' },
-    { path: '/input/maxSlippageBps', kind: 'user_declared' },
+    ...(Object.hasOwn(input, 'maxSlippageBps')
+      ? [{ path: '/input/maxSlippageBps', kind: 'user_declared' as const }]
+      : []),
     { path: '/input/deadlineUnixSeconds', kind: 'user_declared' },
     ...(isRecord(callerPolicy) ? [{ path: '/callerPolicy', kind: 'user_declared' as const }] : []),
   ];
@@ -340,10 +348,14 @@ function polymarketBinaryObservations(
 
 function kalshiObservations(assessment: JsonRecord, retrievedAt: string): ObservationRows {
   const market = isRecord(assessment.market) ? assessment.market : {};
+  const timing = isRecord(assessment.timing) ? assessment.timing : {};
+  const snapshotRetrievedAt = validDate(timing.quoteRetrievedAt) ?? retrievedAt;
   return [
-    sourceRow('venue_market', 'kalshi-public-api', retrievedAt, {
+    sourceRow('venue_market', 'kalshi-public-api', snapshotRetrievedAt, {
       status:
         typeof market.ticker === 'string' && market.ticker.length > 0 ? 'observed' : 'unavailable',
+      observedAt: null,
+      freshnessSeconds: null,
     }),
   ];
 }
