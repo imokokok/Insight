@@ -46,7 +46,18 @@
     "scripts/safety-outcome.ts",
     "scripts/build-headless-h4-issuer-profile.mts",
     "scripts/sync-feeds.ts",
-    "scripts/turso/migrate-price.mts"
+    "scripts/turso/migrate-price.mts",
+    "scripts/p4-archive/archiveCleanup.mts",
+    "scripts/p4-archive/archivePersistence.mts",
+    "scripts/p4-archive/archiveProtocol.mts",
+    "scripts/p4-archive/archiveTargets.mts",
+    "scripts/p4-archive/archiveUploadCore.mts",
+    "scripts/p4-archive/resourceBudget.mts",
+    "scripts/tests/p4-archive/archivePersistence.test.mts",
+    "scripts/tests/p4-archive/archiveProtocol.test.mts",
+    "scripts/tests/p4-archive/archiveTargets.test.mts",
+    "scripts/tests/p4-archive/resourceBudget.test.mts",
+    "scripts/tests/p4-archive/worktreeLockRecovery.test.mts"
   ],
   "include": [],
   "exclude": [

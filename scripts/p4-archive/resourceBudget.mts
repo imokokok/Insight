@@ -1,3 +1,6 @@
+import { ARCHIVE_PROTOCOL_LIMITS } from './archiveProtocol.mts';
+import { ARCHIVE_UPLOAD_LIMITS } from './archiveUploadCore.mts';
+
 export type MeasuredValue = Readonly<{
   kind: 'observed';
   value: number;
@@ -55,7 +58,9 @@ export type ArchiveBudgetReport = Readonly<{
   missingEvidence: readonly string[];
   derived: {
     tursoArchivePeakBytes: number | null;
-    tursoRowsWrittenPeak: number | null;
+    tursoBillableRowsWrittenObserved: number | null;
+    tursoBillableRowsWrittenPeak: number | null;
+    tursoArchiveRowOperationsEstimate: number | null;
     supabaseEgressPeakBytes: number | null;
     neonStoragePeakBytes: number | null;
     neonCuHoursPeak: number | null;
@@ -124,8 +129,9 @@ const INTEGER_PATHS = new Set<string>([
 /**
  * Apply measured resource inputs to explicit peak-capacity formulas. Unknown
  * measurements block the report; estimates must not be supplied as observed
- * values. Archive row writes assume one row per encrypted chunk plus one
- * generation manifest row, which must match the future schema.
+ * values. P4 row mutations are reported separately as a code-derived
+ * application-level estimate; no mapping to the provider-billed rows-written
+ * metric is assumed.
  */
 export function evaluateArchiveBudget(evidence: ArchiveBudgetEvidence): ArchiveBudgetReport {
   const evaluatedAtUtc = new Date().toISOString();
@@ -161,11 +167,27 @@ export function evaluateArchiveBudget(evidence: ArchiveBudgetEvidence): ArchiveB
     m('archive.tursoIncomingEncryptedBytes'),
     reservesValid ? evidence.declaredReserves.tursoGrowthBytes : null
   );
-  const incomingTursoRows =
-    m('archive.tursoIncomingChunkCount') === null
+  const incomingTursoChunkCount = m('archive.tursoIncomingChunkCount');
+  const incomingTursoBatchCount =
+    incomingTursoChunkCount === null || incomingTursoChunkCount > ARCHIVE_PROTOCOL_LIMITS.maxChunks
       ? null
-      : m('archive.tursoIncomingChunkCount')! + 1;
-  const tursoRowsWrittenPeak = sum(m('current.tursoRowsWrittenThisMonth'), incomingTursoRows);
+      : Math.ceil(incomingTursoChunkCount / ARCHIVE_UPLOAD_LIMITS.batchChunks);
+  const tursoArchiveRowOperationsEstimate =
+    incomingTursoChunkCount === null || incomingTursoBatchCount === null
+      ? null
+      : sum(
+          incomingTursoChunkCount,
+          1, // generation insert
+          1, // worker-fence update
+          incomingTursoBatchCount, // checkpoint updates
+          incomingTursoBatchCount + 1, // per-batch and final health updates
+          1 // staging-manifest update
+        );
+  const tursoBillableRowsWrittenObserved = m('current.tursoRowsWrittenThisMonth');
+  // Application-level row mutations have no validated conversion to the
+  // provider's billable rows-written metric, so the projected billable total
+  // remains unknown and the quota check stays blocked.
+  const tursoBillableRowsWrittenPeak = null;
   const supabaseEgressPeakBytes = sum(
     m('current.supabaseEgressBytesThisMonth'),
     m('current.plannedSupabaseBackupExportEgressBytes')
@@ -189,7 +211,10 @@ export function evaluateArchiveBudget(evidence: ArchiveBudgetEvidence): ArchiveB
 
   const checks = {
     tursoStorage: makeCheck(tursoArchivePeakBytes, m('limits.tursoStorageBytes')),
-    tursoMonthlyWrites: makeCheck(tursoRowsWrittenPeak, m('limits.tursoMonthlyRowsWritten')),
+    tursoMonthlyWrites: makeCheck(
+      tursoBillableRowsWrittenPeak,
+      m('limits.tursoMonthlyRowsWritten')
+    ),
     supabaseMonthlyEgress: makeCheck(
       supabaseEgressPeakBytes,
       m('limits.supabaseMonthlyEgressBytes')
@@ -199,19 +224,20 @@ export function evaluateArchiveBudget(evidence: ArchiveBudgetEvidence): ArchiveB
     neonMonthlyEgress: makeCheck(neonEgressPeakBytes, m('limits.neonMonthlyEgressBytes')),
   };
   const statuses = Object.values(checks).map((check) => check.status);
-  const status =
-    missingEvidence.length > 0 || statuses.includes('blocked')
+  const status = statuses.includes('fail')
+    ? 'fail'
+    : missingEvidence.length > 0 || statuses.includes('blocked')
       ? 'blocked'
-      : statuses.includes('fail')
-        ? 'fail'
-        : 'pass';
+      : 'pass';
 
   return Object.freeze({
     status,
     missingEvidence: Object.freeze(missingEvidence),
     derived: Object.freeze({
       tursoArchivePeakBytes,
-      tursoRowsWrittenPeak,
+      tursoBillableRowsWrittenObserved,
+      tursoBillableRowsWrittenPeak,
+      tursoArchiveRowOperationsEstimate,
       supabaseEgressPeakBytes,
       neonStoragePeakBytes,
       neonCuHoursPeak,

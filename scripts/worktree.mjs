@@ -25,7 +25,7 @@
 // cache. Exact dependency sets share immutable, fingerprint-keyed installs.
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   chmodSync,
   copyFileSync,
@@ -47,8 +47,8 @@ import { homedir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { pushBranch } from './worktreePush.mjs';
 import { mergeLatestBase, unfinishedMerge } from './worktreePipeline.mts';
+import { pushBranch } from './worktreePush.mjs';
 
 const TYPES = ['feat', 'fix', 'chore', 'docs', 'test', 'perf', 'ops', 'refactor'];
 const VALUE_OPTIONS = [
@@ -63,6 +63,12 @@ const VALUE_OPTIONS = [
   'goal',
   'next',
   'verify',
+  'gate-token',
+  'marker-token',
+  'lock-token',
+  'gate-id',
+  'marker-id',
+  'lock-id',
 ];
 const DEFAULT_BASE = process.env.INSIGHT_WT_BASE ?? 'origin/main';
 const SKIP_DEPENDENCY_DIRS = new Set([
@@ -138,6 +144,8 @@ async function main() {
       return cleanupBranches();
     case 'claim':
       return updateClaim();
+    case 'lock-recover':
+      return recoverLockGate();
     case 'release':
       return releaseClaim();
     case 'deps':
@@ -3668,51 +3676,632 @@ async function withNamedLock(key, label, work) {
   const dir = key === 'repo' ? lockDir() : join(commonDir(), 'insight-wt-locks', `${key}.lock`);
   mkdirSync(dirname(dir), { recursive: true });
   const startedAt = Date.now();
+  const lockToken = randomUUID();
+  let lockOwnerIdentity;
   for (;;) {
-    try {
-      mkdirSync(dir);
-      writeFileSync(
-        join(dir, 'meta.json'),
-        JSON.stringify({
-          pid: process.pid,
-          command: label,
-          startedAt: Date.now(),
-          cwd: process.cwd(),
-        })
-      );
-      break;
-    } catch (error) {
-      if (error.code !== 'EEXIST') throw error;
-      const owner = readLockOwner(dir);
-      let lockAge = 0;
+    const acquired = await withLockAcquisitionGate(dir, key, label, startedAt, () => {
       try {
-        lockAge = Date.now() - statSync(dir).mtimeMs;
-      } catch {
-        continue;
+        mkdirSync(dir);
+      } catch (error) {
+        if (error.code !== 'EEXIST') throw error;
+        const lock = inspectLock(dir);
+        if (!lock.exists) {
+          mkdirSync(dir);
+        } else if (lock.stale) {
+          assertDirectoryContents(dir, ['meta.json']);
+          console.warn(
+            `worktree: clearing ${lock.ownerDead ? 'abandoned' : 'incomplete stale'} lock from ${
+              lock.owner?.command ?? label
+            } (pid ${lock.owner?.pid ?? '?'})`
+          );
+          try {
+            rmSync(dir, { recursive: true });
+          } catch (removeError) {
+            if (removeError.code !== 'ENOENT') throw removeError;
+          }
+          mkdirSync(dir);
+        } else {
+          return false;
+        }
       }
-      const ownerDead = owner?.pid && !pidAlive(owner.pid);
-      const ownerMissingStale = !owner?.pid && lockAge > LOCK_TTL_MS;
-      if (ownerDead || ownerMissingStale) {
-        console.warn(
-          `worktree: clearing ${ownerDead ? 'abandoned' : 'incomplete stale'} lock from ${
-            owner?.command ?? label
-          } (pid ${owner.pid ?? '?'})`
-        );
-        rmSync(dir, { recursive: true, force: true });
-        continue;
-      }
-      if (Date.now() - startedAt > LOCK_WAIT_MS) {
-        throw new Error(
-          `another worktree command is running (${owner?.command ?? 'unknown'}, pid ${owner?.pid ?? '?'}); retry shortly`
-        );
-      }
-      await sleep(1000);
+
+      const owner = {
+        pid: process.pid,
+        command: label,
+        startedAt: Date.now(),
+        cwd: process.cwd(),
+        token: lockToken,
+      };
+      const lockStat = lstatSync(dir);
+      writeFileSync(join(dir, 'meta.json'), JSON.stringify(owner));
+      lockOwnerIdentity = { dev: lockStat.dev, ino: lockStat.ino, ...owner };
+      return true;
+    });
+    if (acquired) break;
+    if (Date.now() - startedAt > LOCK_WAIT_MS) {
+      const owner = readLockOwner(dir);
+      throw new Error(
+        `another worktree command is running (${owner?.command ?? 'unknown'}, pid ${owner?.pid ?? '?'}); stop all worktree manager and affected task processes, inspect with '${commandPrefix()} lock-recover show ${key}', then apply only the displayed --lock-token/--lock-id with --confirm-quiesced when the target lock is manualStale`
+      );
     }
+    await sleep(1000);
   }
   try {
     return await work();
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    await withLockAcquisitionGate(dir, key, label + ' release', Date.now(), () => {
+      const current = inspectLock(dir);
+      if (
+        !lockOwnerIdentity ||
+        !current.exists ||
+        current.dev !== lockOwnerIdentity.dev ||
+        current.ino !== lockOwnerIdentity.ino ||
+        current.owner?.pid !== lockOwnerIdentity.pid ||
+        current.owner?.command !== label ||
+        current.owner?.startedAt !== lockOwnerIdentity.startedAt ||
+        current.owner?.token !== lockToken
+      ) {
+        throw new Error('worktree lock identity or owner changed before release; preserving it');
+      }
+      assertDirectoryContents(dir, ['meta.json']);
+      rmSync(dir, { recursive: true });
+    });
+  }
+}
+
+// The gate serializes every acquisition and stale-lock decision for this name.
+// Its owner token lets reapers and the release path distinguish this generation
+// from a replacement at the same path.
+async function withLockAcquisitionGate(dir, key, label, startedAt, acquire) {
+  const gateDir = `${dir}.acquire`;
+  const gateToken = randomUUID();
+  for (;;) {
+    try {
+      mkdirSync(gateDir);
+      break;
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      const gate = inspectLock(gateDir);
+      if (!gate.exists) continue;
+      if (gate.stale && recoverStaleAcquisitionGate(gateDir, gate)) continue;
+      if (Date.now() - startedAt > LOCK_WAIT_MS) {
+        const recoveryDir = join(gateDir, '.recovery');
+        throw new Error(
+          `worktree lock acquisition gate is busy (${gateDir}, pid ${gate.owner?.pid ?? '?'}, token ${gate.owner?.token ?? '?'}); stop all worktree manager and affected task processes, inspect with '${commandPrefix()} lock-recover show ${key}', then apply only the displayed --gate-token/--gate-id and --marker-token/--marker-id values with --confirm-quiesced (recovery marker: ${existsSync(recoveryDir) ? 'present' : 'absent'})`
+        );
+      }
+      await sleep(25);
+    }
+  }
+
+  try {
+    writeFileSync(
+      join(gateDir, 'meta.json'),
+      JSON.stringify({
+        pid: process.pid,
+        command: `${label} acquisition`,
+        startedAt: Date.now(),
+        cwd: process.cwd(),
+        token: gateToken,
+      })
+    );
+    return acquire();
+  } finally {
+    const owner = readLockOwner(gateDir);
+    if (owner?.token === gateToken) {
+      assertDirectoryContents(gateDir, ['meta.json']);
+      rmSync(gateDir, { recursive: true, force: true });
+    }
+  }
+}
+
+function recoverStaleAcquisitionGate(gateDir, snapshot) {
+  if (
+    !snapshot.ownerDead ||
+    typeof snapshot.owner?.token !== 'string' ||
+    typeof snapshot.owner?.startedAt !== 'number' ||
+    !Number.isFinite(snapshot.owner.startedAt)
+  ) {
+    return false;
+  }
+  const recoveryDir = join(gateDir, '.recovery');
+  try {
+    mkdirSync(recoveryDir);
+  } catch (error) {
+    if (error.code === 'EEXIST' || error.code === 'ENOENT') return false;
+    throw error;
+  }
+
+  const recoveryToken = randomUUID();
+  const recoveryIdentity = lstatSync(recoveryDir);
+  let gateRemoved = false;
+  try {
+    writeFileSync(
+      join(recoveryDir, 'meta.json'),
+      JSON.stringify({
+        pid: process.pid,
+        command: 'recover acquisition gate',
+        startedAt: Date.now(),
+        cwd: process.cwd(),
+        token: recoveryToken,
+        gateToken: snapshot.owner.token,
+      })
+    );
+
+    // Creating the recovery marker changes the directory mtime. Recheck the
+    // original age with the same token and inode so a stale snapshot can never
+    // remove a replacement gate.
+    const current = inspectLock(gateDir, { directoryMtimeMs: snapshot.mtimeMs });
+    const marker = inspectLock(recoveryDir);
+    if (
+      !current.exists ||
+      !current.stale ||
+      !current.ownerDead ||
+      current.owner?.token !== snapshot.owner.token ||
+      current.owner?.startedAt !== snapshot.owner.startedAt ||
+      current.dev !== snapshot.dev ||
+      current.ino !== snapshot.ino ||
+      !marker.exists ||
+      marker.owner?.token !== recoveryToken ||
+      marker.owner?.gateToken !== snapshot.owner.token ||
+      marker.owner?.pid !== process.pid ||
+      marker.dev !== recoveryIdentity.dev ||
+      marker.ino !== recoveryIdentity.ino
+    ) {
+      return false;
+    }
+    assertDirectoryContents(gateDir, ['.recovery', 'meta.json']);
+    assertDirectoryContents(recoveryDir, ['meta.json']);
+    rmSync(gateDir, { recursive: true });
+    gateRemoved = true;
+    console.warn(
+      `worktree: cleared abandoned acquisition gate from ${
+        current.owner?.command ?? 'unknown'
+      } (pid ${current.owner?.pid ?? '?'}, token ${current.owner.token})`
+    );
+    return true;
+  } finally {
+    if (!gateRemoved) {
+      const marker = readLockOwner(recoveryDir);
+      const currentMarkerStat = lstatOrNull(recoveryDir);
+      if (
+        currentMarkerStat?.dev === recoveryIdentity.dev &&
+        currentMarkerStat.ino === recoveryIdentity.ino &&
+        (!marker || marker.token === recoveryToken)
+      ) {
+        assertDirectoryContents(recoveryDir, ['meta.json']);
+        rmSync(recoveryDir, { recursive: true, force: true });
+      }
+    }
+  }
+}
+
+function recoverLockGate() {
+  const mode = positional(1);
+  const key = positional(2);
+  if (mode !== 'show' && mode !== 'apply') {
+    throw new Error('usage: lock-recover <show|apply> <repo|lock-key> [identity flags]');
+  }
+  if (!key || (key !== 'repo' && !/^[a-z0-9][a-z0-9._-]{0,127}$/.test(key))) {
+    throw new Error('lock-recover requires "repo" or a named lock key');
+  }
+
+  const targetDir =
+    key === 'repo' ? lockDir() : join(commonDir(), 'insight-wt-locks', key + '.lock');
+  const gateDir = targetDir + '.acquire';
+  const recoveryDir = join(gateDir, '.recovery');
+  const lock = inspectLock(targetDir);
+  const gate = inspectLock(gateDir);
+  const marker = inspectLock(recoveryDir);
+
+  if (mode === 'show') {
+    console.log(
+      JSON.stringify(
+        {
+          key,
+          lock: lockRecoverySummary(targetDir, lock),
+          gate: lockRecoverySummary(gateDir, gate),
+          marker: lockRecoverySummary(recoveryDir, marker),
+        },
+        null,
+        2
+      )
+    );
+    return;
+  }
+
+  if (!flag('confirm-quiesced')) {
+    throw new Error(
+      'lock-recover apply requires --confirm-quiesced after stopping all worktree manager and affected task processes'
+    );
+  }
+  const lockIdentity = selectManualLockIdentity('lock');
+  const gateIdentity = selectManualLockIdentity('gate');
+  const markerIdentity = selectManualLockIdentity('marker');
+  if (!lockIdentity && !gateIdentity && !markerIdentity) {
+    throw new Error(
+      'lock-recover apply requires --lock-id/--lock-token or --gate-id/--gate-token from show'
+    );
+  }
+  if (markerIdentity && !gateIdentity) {
+    throw new Error('recovery marker identity requires the matching gate identity too');
+  }
+  if (lockIdentity && gateIdentity) {
+    throw new Error('recover the target lock and acquisition gate in separate operations');
+  }
+  if (lockIdentity) {
+    if (!lock.exists) throw new Error('no target lock exists for ' + key);
+    if (gate.exists || marker.exists) {
+      throw new Error('an acquisition gate or recovery marker exists; recover it first');
+    }
+    assertOwnerStopped(lock.owner, 'lock', lock.manualStale);
+    assertManualLockIdentity(lock, 'lock', lockIdentity);
+  }
+  if (gateIdentity) {
+    if (!gate.exists) throw new Error('no acquisition gate exists for ' + key);
+    assertOwnerStopped(gate.owner, 'gate', gate.manualStale);
+    assertManualLockIdentity(gate, 'gate', gateIdentity);
+    if (marker.exists) {
+      if (!markerIdentity) {
+        throw new Error(
+          'recovery marker exists; supply its exact --marker-token or --marker-id from show'
+        );
+      }
+      assertOwnerStopped(marker.owner, 'recovery marker', marker.manualStale);
+      assertManualLockIdentity(marker, 'recovery marker', markerIdentity);
+    }
+  } else if (marker.exists) {
+    throw new Error(
+      'recovery marker exists without a selected gate; inspect the complete lock state'
+    );
+  }
+
+  if (lockIdentity) {
+    return withManualLockRecoveryGate(targetDir, key, (recoveryGate) => {
+      const currentLock = inspectLock(targetDir);
+      assertOwnerStopped(currentLock.owner, 'lock', currentLock.manualStale);
+      assertManualLockIdentity(currentLock, 'lock', lockIdentity);
+      if (
+        !sameLockIdentity(lock, currentLock) ||
+        !sameLockOwner(lock.owner, currentLock.owner) ||
+        !currentLock.manualStale
+      ) {
+        throw new Error(
+          'target lock identity or stale age changed during manual recovery; inspect it again'
+        );
+      }
+      assertNoLiveLockOwners(recoveryGate);
+      assertManualRecoveryGate(targetDir + '.acquire', recoveryGate);
+      assertDirectoryContents(
+        targetDir,
+        existsSync(join(targetDir, 'meta.json')) ? ['meta.json'] : []
+      );
+      rmSync(targetDir, { recursive: true });
+      console.warn(
+        'worktree: manual recovery cleared the matching target lock for ' +
+          key +
+          '; its owner and affected processes were confirmed stopped'
+      );
+    });
+  }
+
+  assertNoLiveLockOwners();
+  const currentGate = inspectLock(gateDir);
+  const currentMarker = inspectLock(recoveryDir);
+  if (
+    gateIdentity &&
+    (!sameLockIdentity(gate, currentGate) ||
+      !sameLockOwner(gate.owner, currentGate.owner) ||
+      !currentGate.manualStale)
+  ) {
+    throw new Error('gate identity changed during manual recovery; inspect it again');
+  }
+  if (
+    gateIdentity &&
+    marker.exists &&
+    (!sameLockIdentity(marker, currentMarker) ||
+      !sameLockOwner(marker.owner, currentMarker.owner) ||
+      !currentMarker.manualStale)
+  ) {
+    throw new Error('recovery marker identity changed during manual recovery; inspect it again');
+  }
+
+  if (gateIdentity) {
+    assertDirectoryContents(
+      gateDir,
+      marker.exists
+        ? ['.recovery', ...(existsSync(join(gateDir, 'meta.json')) ? ['meta.json'] : [])]
+        : gate.owner || existsSync(join(gateDir, 'meta.json'))
+          ? ['meta.json']
+          : []
+    );
+  }
+  if (gateIdentity && marker.exists) {
+    assertDirectoryContents(
+      recoveryDir,
+      existsSync(join(recoveryDir, 'meta.json')) ? ['meta.json'] : []
+    );
+    rmSync(recoveryDir, { recursive: true });
+  }
+  if (gateIdentity) rmSync(gateDir, { recursive: true });
+  console.warn(
+    'worktree: manual recovery cleared matching ' +
+      [
+        lockIdentity && 'target lock',
+        gateIdentity && 'acquisition gate',
+        gateIdentity && marker.exists && 'recovery marker',
+      ]
+        .filter(Boolean)
+        .join(', ') +
+      ' for ' +
+      key +
+      '; owners and affected processes were confirmed stopped'
+  );
+}
+
+function withManualLockRecoveryGate(targetDir, key, recover) {
+  const gateDir = targetDir + '.acquire';
+  const token = randomUUID();
+  const startedAt = Date.now();
+  try {
+    mkdirSync(gateDir);
+  } catch (error) {
+    if (error.code === 'EEXIST') {
+      throw new Error(
+        'acquisition gate exists for ' +
+          key +
+          '; inspect and recover that gate before the target lock'
+      );
+    }
+    throw error;
+  }
+
+  const gateStat = lstatSync(gateDir);
+  const recoveryGate = { token, startedAt, dev: gateStat.dev, ino: gateStat.ino };
+  try {
+    writeFileSync(
+      join(gateDir, 'meta.json'),
+      JSON.stringify({
+        pid: process.pid,
+        command: 'manual lock recovery acquisition',
+        startedAt,
+        cwd: process.cwd(),
+        token,
+      })
+    );
+    assertManualRecoveryGate(gateDir, recoveryGate);
+    return recover(recoveryGate);
+  } finally {
+    const current = inspectLock(gateDir);
+    if (
+      current.dev === recoveryGate.dev &&
+      current.ino === recoveryGate.ino &&
+      current.owner?.pid === process.pid &&
+      current.owner?.token === token &&
+      current.owner?.startedAt === startedAt
+    ) {
+      assertDirectoryContents(gateDir, ['meta.json']);
+      rmSync(gateDir, { recursive: true });
+    }
+  }
+}
+
+function assertManualRecoveryGate(gateDir, recoveryGate) {
+  const gate = inspectLock(gateDir);
+  if (
+    !gate.exists ||
+    gate.dev !== recoveryGate.dev ||
+    gate.ino !== recoveryGate.ino ||
+    gate.owner?.pid !== process.pid ||
+    gate.owner?.startedAt !== recoveryGate.startedAt ||
+    gate.owner?.token !== recoveryGate.token ||
+    gate.owner?.command !== 'manual lock recovery acquisition'
+  ) {
+    throw new Error('manual recovery acquisition gate identity changed; recovery stopped');
+  }
+  assertDirectoryContents(gateDir, ['meta.json']);
+}
+
+function selectManualLockIdentity(kind) {
+  const token = option(kind + '-token');
+  const id = option(kind + '-id');
+  if (token && id) throw new Error('supply only one identity form for the ' + kind);
+  return token ?? id;
+}
+
+function lockRecoverySummary(path, lock, manualStale = lock.manualStale) {
+  const now = Date.now();
+  return {
+    path,
+    exists: lock.exists,
+    stale: lock.stale,
+    manualStale: manualStale ?? false,
+    directoryMtime: typeof lock.mtimeMs === 'number' ? new Date(lock.mtimeMs).toISOString() : null,
+    directoryAgeMs: typeof lock.mtimeMs === 'number' ? Math.max(0, now - lock.mtimeMs) : null,
+    metadataMtime:
+      typeof lock.metadataMtimeMs === 'number'
+        ? new Date(lock.metadataMtimeMs).toISOString()
+        : null,
+    metadataAgeMs:
+      typeof lock.metadataMtimeMs === 'number' ? Math.max(0, now - lock.metadataMtimeMs) : null,
+    identity:
+      lock.exists && lock.dev !== undefined ? String(lock.dev) + ':' + String(lock.ino) : null,
+    owner: lock.owner
+      ? {
+          pid: lock.owner.pid,
+          command: lock.owner.command,
+          startedAt: lock.owner.startedAt,
+          token: lock.owner.token,
+          gateToken: lock.owner.gateToken,
+        }
+      : null,
+  };
+}
+
+function assertOwnerStopped(owner, label, stale) {
+  if (Number.isSafeInteger(owner?.pid) && owner.pid > 0 && pidAlive(owner.pid)) {
+    throw new Error(label + ' owner pid ' + owner.pid + ' is still alive; do not recover it');
+  }
+  if (!stale) {
+    throw new Error(
+      label + ' metadata or directory is fresh; wait for the stale threshold before recovery'
+    );
+  }
+}
+
+function assertDirectoryContents(path, expectedEntries) {
+  const actualEntries = readdirSync(path, { withFileTypes: true }).sort((left, right) =>
+    left.name.localeCompare(right.name)
+  );
+  const expected = [...expectedEntries].sort();
+  if (
+    actualEntries.length !== expected.length ||
+    actualEntries.some((entry, index) => entry.name !== expected[index])
+  ) {
+    throw new Error(
+      'unexpected files in lock state at ' + path + '; recovery stopped without deleting it'
+    );
+  }
+  for (const entry of actualEntries) {
+    const validType = entry.name === '.recovery' ? entry.isDirectory() : entry.isFile();
+    if (!validType) {
+      throw new Error(
+        'unexpected file type in lock state at ' +
+          join(path, entry.name) +
+          '; recovery stopped without deleting it'
+      );
+    }
+  }
+}
+
+function assertManualLockIdentity(lock, label, suppliedIdentity) {
+  const expected =
+    lock.owner?.token ??
+    (lock.dev !== undefined ? String(lock.dev) + ':' + String(lock.ino) : null);
+  if (!expected || suppliedIdentity !== expected) {
+    throw new Error(
+      label +
+        ' identity mismatch; run lock-recover show and supply the exact displayed token or dev:ino'
+    );
+  }
+}
+
+function sameLockIdentity(left, right) {
+  return Boolean(
+    left.exists &&
+    right.exists &&
+    left.dev !== undefined &&
+    right.dev !== undefined &&
+    left.dev === right.dev &&
+    left.ino === right.ino
+  );
+}
+
+function sameLockOwner(left, right) {
+  if (!left || !right) return left === right;
+  return (
+    left.pid === right.pid &&
+    left.startedAt === right.startedAt &&
+    left.token === right.token &&
+    left.gateToken === right.gateToken
+  );
+}
+
+function assertNoLiveLockOwners(manualRecoveryGate) {
+  const root = commonDir();
+  const lockPaths = [lockDir()];
+  const namedLockDir = join(root, 'insight-wt-locks');
+  try {
+    for (const entry of readdirSync(namedLockDir)) {
+      if (entry.endsWith('.lock')) lockPaths.push(join(namedLockDir, entry));
+    }
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+
+  for (const lockPath of lockPaths) {
+    const gateDir = lockPath + '.acquire';
+    for (const path of [lockPath, gateDir, join(gateDir, '.recovery')]) {
+      const owner = readLockOwner(path);
+      if (
+        manualRecoveryGate &&
+        owner &&
+        owner.token === manualRecoveryGate.token &&
+        owner.pid === process.pid &&
+        owner.startedAt === manualRecoveryGate.startedAt &&
+        owner.command === 'manual lock recovery acquisition'
+      ) {
+        continue;
+      }
+      if (owner) assertOwnerIsDead(owner, 'lock');
+    }
+  }
+}
+
+function assertOwnerIsDead(owner, label) {
+  if (!Number.isSafeInteger(owner.pid) || owner.pid < 1) {
+    throw new Error(label + ' metadata has no verifiable pid');
+  }
+  if (pidAlive(owner.pid)) throw new Error(label + ' owner pid ' + owner.pid + ' is still alive');
+}
+
+function inspectLock(dir, { directoryMtimeMs } = {}) {
+  let lockStat;
+  try {
+    lockStat = lstatSync(dir);
+  } catch (error) {
+    if (error.code === 'ENOENT') return { exists: false };
+    throw error;
+  }
+  if (!lockStat.isDirectory()) return { exists: true, owner: null, ownerDead: false, stale: false };
+
+  const owner = readLockOwner(dir);
+  const now = Date.now();
+  const lockFresh = now - (directoryMtimeMs ?? lockStat.mtimeMs) <= LOCK_TTL_MS;
+  const startedAtFresh =
+    typeof owner?.startedAt === 'number' && now - owner.startedAt <= LOCK_TTL_MS;
+  let metadataFileFresh = false;
+  let metadataMtimeMs;
+  let metadataInvalid = false;
+  try {
+    const metadataStat = lstatSync(join(dir, 'meta.json'));
+    metadataMtimeMs = metadataStat.mtimeMs;
+    metadataFileFresh = now - metadataStat.mtimeMs <= LOCK_TTL_MS;
+    metadataInvalid =
+      !metadataStat.isFile() ||
+      metadataStat.isSymbolicLink() ||
+      !Number.isSafeInteger(owner?.pid) ||
+      owner.pid < 1 ||
+      typeof owner?.startedAt !== 'number' ||
+      !Number.isFinite(owner.startedAt);
+  } catch (error) {
+    if (error.code === 'ENOENT') metadataInvalid = true;
+    else throw error;
+  }
+
+  const hasPid = Number.isSafeInteger(owner?.pid) && owner.pid > 0;
+  const ownerLive = hasPid && pidAlive(owner.pid);
+  const ownerDead = hasPid && !ownerLive;
+  const ageStale = !lockFresh && !startedAtFresh && !metadataFileFresh;
+  return {
+    exists: true,
+    owner,
+    ownerDead,
+    stale: !metadataInvalid && !ownerLive && ageStale,
+    manualStale: ageStale,
+    dev: lockStat.dev,
+    ino: lockStat.ino,
+    mtimeMs: lockStat.mtimeMs,
+    metadataMtimeMs,
+  };
+}
+
+function lstatOrNull(path) {
+  try {
+    return lstatSync(path);
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
   }
 }
 
@@ -3782,10 +4371,20 @@ function ghExecFileSync(ghArgs, options = {}) {
 }
 
 function readLockOwner(dir) {
+  const path = join(dir, 'meta.json');
+  let metadataStat;
   try {
-    return JSON.parse(readFileSync(join(dir, 'meta.json'), 'utf8'));
-  } catch {
-    return null;
+    metadataStat = lstatSync(path);
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
+  if (!metadataStat.isFile() || metadataStat.isSymbolicLink()) return null;
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'));
+  } catch (error) {
+    if (error instanceof SyntaxError || error.code === 'ENOENT') return null;
+    throw error;
   }
 }
 
@@ -4032,7 +4631,17 @@ function isUniquePath(path) {
 function uniqueCategory(path) {
   if (isDependencyManifest(path)) return 'dependency-manifests';
   if (globsIntersect(path, '.github/cron-dist/*')) return 'cron-bundles';
-  if (globsIntersect(path, 'supabase/migrations/*') || globsIntersect(path, 'migrations/*')) {
+  if (
+    path === 'scripts/p4-archive/migrations' ||
+    path.startsWith('scripts/p4-archive/migrations/')
+  ) {
+    return 'p4-archive-provider-migrations';
+  }
+  if (
+    globsIntersect(path, 'supabase/migrations/*') ||
+    globsIntersect(path, 'supabase-new/migrations/*') ||
+    globsIntersect(path, 'migrations/*')
+  ) {
     return 'migrations';
   }
   return null;
@@ -4246,6 +4855,8 @@ Commands:
   cleanup [--apply] [--stale-days <n>] [--report-all] [--base <ref>]
   claim <slug> [--paths "..."] [--goal "..."] [--override]
   release <slug>
+  lock-recover show <repo|lock-key>
+  lock-recover apply <repo|lock-key> --confirm-quiesced [--lock-token <token>|--lock-id <dev:ino>] [--gate-token <token>|--gate-id <dev:ino>] [--marker-token <token>|--marker-id <dev:ino>]
   deps <slug> [--isolate]
   services
   check <slug>
@@ -4275,6 +4886,8 @@ Rules:
   - ship returns after enabling auto-merge; --wait keeps one session occupied until merge
   - cost shows per-task disk, the shared dependency cache, isolated installs, and primary-deps drift
   - cache-cleanup removes only old caches that are not linked by any active worktree
+  - lock-recover show displays target-lock, gate, and marker age, PID, token, and dev:ino; before apply, stop all manager and affected task processes
+  - lock-recover apply requires a displayed identity for every selected object, refuses fresh objects and live PIDs, rechecks identities, and never accepts an arbitrary path
 
 Environment:
   INSIGHT_WORKTREE_ROOT   worktree root (default ~/Documents/insight-worktrees)
