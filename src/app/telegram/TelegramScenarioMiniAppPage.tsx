@@ -1,6 +1,13 @@
 import { useEffect, useState } from 'react';
 
 import {
+  supportsTelegramPerpAccountRead,
+  supportsTelegramLendingPositionRead,
+  TELEGRAM_LENDING_CHAINS,
+  TELEGRAM_LENDING_PROTOCOLS,
+  TELEGRAM_PERP_VENUES,
+} from '@/lib/telegram/scenario-capabilities';
+import {
   TELEGRAM_DEX_NETWORKS,
   TELEGRAM_DEX_PROFILES,
   TELEGRAM_DEX_PROFILE_IDS,
@@ -19,54 +26,6 @@ type TelegramWebApp = {
   sendData?: (data: string) => void;
 };
 
-type LendingProtocol = {
-  id: string;
-  chainId: number;
-  label: string;
-  ref?: 'marketId' | 'marketAddress' | 'dolomite';
-  supplyOnly?: boolean;
-};
-const LENDING_PROTOCOLS: readonly LendingProtocol[] = [
-  { id: 'aave-v3-base', chainId: 8453, label: 'Aave V3 · Base' },
-  { id: 'morpho-blue-base', chainId: 8453, label: 'Morpho Blue · Base', ref: 'marketId' },
-  { id: 'compound-v3-base', chainId: 8453, label: 'Compound V3 · Base' },
-  { id: 'moonwell-base', chainId: 8453, label: 'Moonwell · Base' },
-  { id: 'aave-v3-polygon', chainId: 137, label: 'Aave V3 · Polygon' },
-  { id: 'morpho-blue-polygon', chainId: 137, label: 'Morpho Blue · Polygon', ref: 'marketId' },
-  { id: 'aave-v3-arbitrum', chainId: 42161, label: 'Aave V3 · Arbitrum' },
-  { id: 'compound-v3-arbitrum', chainId: 42161, label: 'Compound V3 · Arbitrum' },
-  { id: 'morpho-blue-arbitrum', chainId: 42161, label: 'Morpho Blue · Arbitrum', ref: 'marketId' },
-  { id: 'euler-v2-arbitrum', chainId: 42161, label: 'Euler V2 · Arbitrum', ref: 'marketAddress' },
-  { id: 'dolomite-arbitrum', chainId: 42161, label: 'Dolomite · Arbitrum', ref: 'dolomite' },
-  {
-    id: 'fluid-vault-t1-arbitrum',
-    chainId: 42161,
-    label: 'Fluid T1 · Arbitrum',
-    ref: 'marketAddress',
-    supplyOnly: true,
-  },
-  { id: 'aave-v3-bnb', chainId: 56, label: 'Aave V3 · BNB Chain' },
-  { id: 'venus-core-bnb', chainId: 56, label: 'Venus Core · BNB Chain' },
-  { id: 'lista-moolah-bnb', chainId: 56, label: 'Lista Moolah · BNB Chain', ref: 'marketId' },
-  { id: 'euler-v2-base', chainId: 8453, label: 'Euler V2 · Base', ref: 'marketAddress' },
-  {
-    id: 'fluid-vault-t1-base',
-    chainId: 8453,
-    label: 'Fluid T1 · Base',
-    ref: 'marketAddress',
-    supplyOnly: true,
-  },
-  { id: 'morpho-blue-hyperevm', chainId: 999, label: 'Morpho Blue · HyperEVM', ref: 'marketId' },
-  { id: 'euler-v2-hyperevm', chainId: 999, label: 'Euler V2 · HyperEVM', ref: 'marketAddress' },
-  { id: 'hyperlend-core-hyperevm', chainId: 999, label: 'HyperLend Core · HyperEVM' },
-] as const;
-const LENDING_CHAINS = [
-  [8453, 'Base'],
-  [137, 'Polygon'],
-  [42161, 'Arbitrum'],
-  [56, 'BNB Chain'],
-  [999, 'HyperEVM'],
-] as const;
 const LENDING_ASSET_SUGGESTIONS: Record<number, string[]> = {
   8453: ['WETH', 'cbETH', 'cbBTC', 'USDC', 'USDbC', 'USDT', 'wstETH', 'weETH', 'EURC'],
   137: ['WETH', 'WBTC', 'WMATIC', 'USDC', 'USDT', 'DAI'],
@@ -86,36 +45,9 @@ const DEX_ROUTES = TELEGRAM_DEX_PROFILE_IDS.map(
 );
 const DEX_NETWORKS = TELEGRAM_DEX_NETWORKS;
 type DexNetwork = TelegramDexNetwork;
-const PERP_VENUES = [
-  {
-    id: 'hyperliquid-perps-mainnet',
-    label: 'Hyperliquid · Mainnet',
-    margin: 'USDC',
-    dex: undefined,
-    assets: ['BTC', 'ETH'],
-  },
-  {
-    id: 'hyperliquid-hip3-perps-mainnet',
-    label: 'Hyperliquid · HIP-3 · XYZ',
-    margin: 'USDC',
-    dex: 'xyz',
-    assets: ['AAPL', 'AMZN', 'TSLA', 'GOOGL', 'NVDA', 'COIN'],
-  },
-  {
-    id: 'synthetix-perps-v3-base',
-    label: 'Synthetix · Base',
-    margin: 'USDC',
-    dex: undefined,
-    assets: ['BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'PEPE'],
-  },
-  {
-    id: 'aster-perps-bnb-mainnet',
-    label: 'Aster · BNB Chain',
-    margin: 'USDT',
-    dex: undefined,
-    assets: ['BTC', 'ETH'],
-  },
-] as const;
+const LENDING_PROTOCOLS = TELEGRAM_LENDING_PROTOCOLS;
+const LENDING_CHAINS = TELEGRAM_LENDING_CHAINS;
+const PERP_VENUES = TELEGRAM_PERP_VENUES;
 const copy = {
   en: {
     eyebrow: 'INSIGHT TELEGRAM',
@@ -386,15 +318,7 @@ export function TelegramScenarioMiniAppPage() {
   const selectedProtocol =
     LENDING_PROTOCOLS.find((protocol) => protocol.id === protocolId) ?? LENDING_PROTOCOLS[0];
   const selectedPerpVenue = PERP_VENUES.find((venue) => venue.id === perpVenueId) ?? PERP_VENUES[0];
-  const canReadLendingAccount = new Set([
-    'aave-v3-base',
-    'aave-v3-polygon',
-    'aave-v3-arbitrum',
-    'compound-v3-base',
-    'compound-v3-arbitrum',
-    'morpho-blue-base',
-    'venus-core-bnb',
-  ]).has(protocolId);
+  const canReadLendingAccount = supportsTelegramLendingPositionRead(protocolId);
   const protocolsForChain = LENDING_PROTOCOLS.filter((protocol) => protocol.chainId === chainId);
   const dexRoutesForNetwork = DEX_ROUTES.filter(([, , network]) => network === dexNetwork);
   const miniApp = typeof window !== 'undefined' ? window.Telegram?.WebApp : undefined;
@@ -567,7 +491,7 @@ export function TelegramScenarioMiniAppPage() {
           ![collateralMarketId, loanMarketId, accountNumber].every((value) =>
             /^(?:0|[1-9][0-9]*)$/.test(value.trim())
           )) ||
-        (protocolId.startsWith('euler-v2-') &&
+        (selectedProtocol.collateralVaultRequiredForBorrow &&
           action === 'borrow' &&
           !/^0x[a-fA-F0-9]{40}$/.test(collateralVaultAddress.trim()))
       ) {
@@ -585,11 +509,7 @@ export function TelegramScenarioMiniAppPage() {
       };
       if (selectedProtocol.ref === 'marketId') input.marketId = marketId.trim();
       if (selectedProtocol.ref === 'marketAddress') input.marketAddress = marketAddress.trim();
-      if (
-        selectedProtocol.ref === 'marketAddress' &&
-        protocolId.startsWith('euler-v2-') &&
-        action === 'borrow'
-      )
+      if (selectedProtocol.collateralVaultRequiredForBorrow && action === 'borrow')
         input.collateralVaultAddress = collateralVaultAddress.trim();
       if (selectedProtocol.ref === 'dolomite')
         Object.assign(input, {
@@ -613,8 +533,12 @@ export function TelegramScenarioMiniAppPage() {
     } else {
       const size = positive(sizeUsd);
       const margin = positive(marginValueUsd);
-      const hip3 = perpVenueId === 'hyperliquid-hip3-perps-mainnet';
-      if (size === null || margin === null || (hip3 && (size > 250_000 || margin > 250_000))) {
+      const maxNotionalUsd = selectedPerpVenue.maxNotionalUsd;
+      if (
+        size === null ||
+        margin === null ||
+        (maxNotionalUsd !== undefined && (size > maxNotionalUsd || margin > maxNotionalUsd))
+      ) {
         setNotice(t.amountHint);
         return;
       }
@@ -639,7 +563,7 @@ export function TelegramScenarioMiniAppPage() {
           ...(selectedPerpVenue.dex ? { dex: selectedPerpVenue.dex } : {}),
           action: perpAction,
           assetSymbol,
-          marginAssetSymbol: selectedPerpVenue.margin,
+          marginAssetSymbol: selectedPerpVenue.marginAssetSymbol,
           sizeUsd: size,
           marginValueUsd: margin,
         },
@@ -660,11 +584,7 @@ export function TelegramScenarioMiniAppPage() {
         ? includeAccountRead && canReadLendingAccount
         : scenario === 'hyperliquid_perps' &&
           includeAccountRead &&
-          [
-            'hyperliquid-perps-mainnet',
-            'hyperliquid-hip3-perps-mainnet',
-            'aster-perps-bnb-mainnet',
-          ].includes(perpVenueId);
+          supportsTelegramPerpAccountRead(perpVenueId);
     if (accountReadRequested) payload.accountReadRequested = true;
     miniApp.sendData(JSON.stringify({ type: 'insight_telegram_scenario_v1', ...payload }));
     setNotice(t.sent);
@@ -969,7 +889,7 @@ export function TelegramScenarioMiniAppPage() {
                       >
                         {PERP_VENUES.map((venue) => (
                           <option value={venue.id} key={venue.id}>
-                            {venue.label} · {venue.margin}
+                            {venue.label} · {venue.marginAssetSymbol}
                           </option>
                         ))}
                       </select>
@@ -1010,7 +930,7 @@ export function TelegramScenarioMiniAppPage() {
                       />
                     </label>
                     <label>
-                      {t.margin} ({selectedPerpVenue.margin})
+                      {t.margin} ({selectedPerpVenue.marginAssetSymbol})
                       <input
                         inputMode="decimal"
                         value={marginValueUsd}
@@ -1038,9 +958,7 @@ export function TelegramScenarioMiniAppPage() {
                         onChange={(event) => setMaxOrderNotionalUsd(event.target.value)}
                       />
                     </label>
-                    {['hyperliquid-perps-mainnet', 'aster-perps-bnb-mainnet'].includes(
-                      perpVenueId
-                    ) && (
+                    {supportsTelegramPerpAccountRead(perpVenueId) && (
                       <label className="telegram-account-read-opt-in">
                         <input
                           type="checkbox"
