@@ -19,11 +19,12 @@ const request = {
   callerPolicy: {
     scenario: 'dex_swap',
     owner: 'user',
+    profileId: 'base-aerodrome-slipstream-weth-usdc-cl100',
+    executionMode: 'guarded',
     maxPriceImpactBps: 50,
     maxTwapDeviationBps: 75,
     maxReferenceDeviationBps: 100,
     maxQuoteAgeSeconds: 60,
-    maxRouteSteps: 3,
   },
 };
 
@@ -70,4 +71,18 @@ test('Telegram rejects Guard decisions with a different amount, recipient, or po
   const mismatchedPolicy = guardDecision();
   mismatchedPolicy.guard.policy.maxSlippageBps = 100;
   assert.throws(() => assertTelegramDexGuardBinding(mismatchedPolicy, request));
+});
+
+test('Telegram rejects caller policy metadata that is not bound to the guarded route', () => {
+  const mismatchedProfile = structuredClone(request);
+  mismatchedProfile.callerPolicy.profileId = 'base-pancakeswap-v3-usdc-usdt';
+  assert.throws(() => assertTelegramDexGuardBinding(guardDecision(), mismatchedProfile));
+
+  const quoteOnlyPolicy = structuredClone(request);
+  quoteOnlyPolicy.callerPolicy.executionMode = 'quote_only';
+  assert.throws(() => assertTelegramDexGuardBinding(guardDecision(), quoteOnlyPolicy));
+
+  const nonUserPolicy = structuredClone(request);
+  nonUserPolicy.callerPolicy.owner = 'admin';
+  assert.throws(() => assertTelegramDexGuardBinding(guardDecision(), nonUserPolicy));
 });

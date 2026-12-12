@@ -8,7 +8,14 @@ const dex = {
   oracleUpdater: `0x${'b'.repeat(40)}`,
 };
 
-function fetcher(): typeof fetch {
+function fetcher(
+  options: {
+    marginTableId?: number;
+    marginTables?: unknown;
+    isDelisted?: boolean;
+    bookUnavailable?: boolean;
+  } = {}
+): typeof fetch {
   return async (_url, init) => {
     const request = JSON.parse(String(init?.body)) as { type: string; dex?: string; coin?: string };
     if (request.type === 'perpDexs')
@@ -18,7 +25,16 @@ function fetcher(): typeof fetch {
         JSON.stringify([
           {
             collateralToken: 0,
-            universe: [{ name: 'ABC', szDecimals: 2, maxLeverage: 5, marginTableId: 20 }],
+            universe: [
+              {
+                name: 'ABC',
+                szDecimals: 2,
+                maxLeverage: 5,
+                marginTableId: options.marginTableId ?? 20,
+                ...(options.isDelisted === undefined ? {} : { isDelisted: options.isDelisted }),
+              },
+            ],
+            marginTables: options.marginTables ?? [],
           },
           [
             {
@@ -32,6 +48,7 @@ function fetcher(): typeof fetch {
         ]),
         { status: 200 }
       );
+    if (options.bookUnavailable) return new Response('unavailable', { status: 503 });
     return new Response(
       JSON.stringify({
         coin: request.coin,
@@ -72,7 +89,12 @@ describe('Hyperliquid HIP-3 market evidence', () => {
       maxLeverage: 5,
       marginTableId: 20,
       collateralToken: 0,
-      marginTierDetailsAvailable: false,
+      isDelisted: false,
+      tradingStatus: 'unverified',
+      tradingStatusSource: 'hyperliquid-info-metaAndAssetCtxs',
+      tradingStatusObservedAt: new Date(now).toISOString(),
+      marginTiers: [{ lowerBoundUsd: 0, maxLeverage: 20 }],
+      marginTierDetailsAvailable: true,
     });
     expect(result.book).toMatchObject({
       bestBid: 100,
@@ -87,6 +109,81 @@ describe('Hyperliquid HIP-3 market evidence', () => {
         askTruncated: false,
       },
     });
+  });
+
+  it('surfaces the venue halt/delist status instead of treating it as missing evidence', async () => {
+    await expect(
+      getHyperliquidHip3MarketEvidence({
+        dex: 'test',
+        coin: 'ABC',
+        fetcher: fetcher({ isDelisted: true, bookUnavailable: true }),
+        now: () => now,
+      })
+    ).rejects.toMatchObject({
+      tradingStatus: 'halted_or_delisted',
+      tradingStatusObservedAt: new Date(now).toISOString(),
+    });
+  });
+
+  it('resolves complete explicit margin tiers and rejects incomplete or malformed tables', async () => {
+    const explicit = await getHyperliquidHip3MarketEvidence({
+      dex: 'test',
+      coin: 'ABC',
+      fetcher: fetcher({
+        marginTableId: 60,
+        marginTables: [
+          [
+            60,
+            {
+              description: 'tiered',
+              marginTiers: [
+                { lowerBound: '0.0', maxLeverage: 10 },
+                { lowerBound: '100000.0', maxLeverage: 4 },
+              ],
+            },
+          ],
+        ],
+      }),
+      now: () => now,
+    });
+    expect(explicit.market).toMatchObject({
+      marginTiers: [
+        { lowerBoundUsd: 0, maxLeverage: 10 },
+        { lowerBoundUsd: 100_000, maxLeverage: 4 },
+      ],
+      marginTierDetailsAvailable: true,
+    });
+
+    for (const marginTables of [
+      [],
+      [[60, { description: 'invalid', marginTiers: [{ lowerBound: '1000', maxLeverage: 4 }] }]],
+      [
+        [
+          60,
+          {
+            description: 'unordered',
+            marginTiers: [
+              { lowerBound: '0', maxLeverage: 4 },
+              { lowerBound: '1000', maxLeverage: 5 },
+            ],
+          },
+        ],
+      ],
+    ]) {
+      const incomplete = await getHyperliquidHip3MarketEvidence({
+        dex: 'test',
+        coin: 'ABC',
+        fetcher: fetcher({ marginTableId: 60, marginTables }),
+        now: () => now,
+      });
+      expect(incomplete.market).toMatchObject({
+        marginTiers: null,
+        marginTierDetailsAvailable: false,
+      });
+      expect(incomplete.reviewRequirements).toContain(
+        'The complete margin tier schedule could not be resolved from the venue metadata.'
+      );
+    }
   });
 
   it('fails closed when the DEX-qualified book does not match the requested market', async () => {

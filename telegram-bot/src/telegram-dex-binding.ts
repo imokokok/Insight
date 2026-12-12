@@ -25,7 +25,13 @@ export function assertTelegramDexGuardBinding(
     request.scenario !== 'dex_swap' ||
     !input ||
     !policy ||
+    policy.scenario !== 'dex_swap' ||
+    policy.owner !== 'user' ||
+    policy.profileId !== input.profileId ||
+    policy.executionMode !== 'guarded' ||
+    policy.maxRouteSteps !== undefined ||
     !profile?.guardProfileId ||
+    input.executionMode !== 'guarded' ||
     (input.direction !== 'token0-to-token1' && input.direction !== 'token1-to-token0') ||
     typeof input.amountIn !== 'string' ||
     !/^(?:0\.(?:0*[1-9][0-9]*)|[1-9][0-9]*(?:\.[0-9]+)?)$/.test(input.amountIn) ||

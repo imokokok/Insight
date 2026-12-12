@@ -3,11 +3,7 @@ import { z } from 'zod';
 
 import { getAttesterAccount } from '@/lib/attestations/attesterAccount';
 import { buildKeyRegistryConfig, trustedAttesterEntry } from '@/lib/attestations/keyRegistryConfig';
-import {
-  HYPERLIQUID_HIP3_MAX_NOTIONAL_USD,
-  HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID,
-  HYPERLIQUID_HIP3_REVIEWED_MARKETS,
-} from '@/lib/dex/hyperliquidHip3Profiles';
+import { HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID } from '@/lib/dex/hyperliquidHip3Profiles';
 import {
   createTelegramDexAssessment,
   TelegramDexAssessmentInputSchema,
@@ -15,9 +11,7 @@ import {
 import { BaseLendingProtocolIdSchema } from '@/lib/lending/baseLendingAction';
 import { assessBaseLendingGuard } from '@/lib/lending/baseLendingGuard';
 import { assessHyperEvmLendingGuard } from '@/lib/lending/hyperEvmLendingGuard';
-import { HYPEREVM_CHAIN_ID } from '@/lib/lending/hyperEvmLendingProtocols';
 import { assessMultichainEvmLendingGuard } from '@/lib/lending/multichainEvmLendingGuard';
-import { lendingProtocolChainId } from '@/lib/lending/multichainEvmLendingProtocols';
 import {
   assessBasePerpGuard,
   SYNTHETIX_PERPS_V3_BASE_PROTOCOL_ID,
@@ -31,54 +25,29 @@ import { getBlockNumber } from '@/lib/protocols/importer/rpcClient';
 import { getProtocolById } from '@/lib/protocols/protocolRegistry';
 import { createTelegramAssessmentEvidenceContract } from '@/lib/telegram/evidence-contract';
 import {
+  getTelegramLendingProtocol,
+  getTelegramPerpVenue,
+  supportsTelegramLendingPositionRead,
+  supportsTelegramPerpAccountRead,
+  TELEGRAM_LENDING_PROTOCOL_IDS,
+  TELEGRAM_PERP_PROTOCOL_IDS,
+} from '@/lib/telegram/scenario-capabilities';
+import {
   evaluateTelegramPreTradeCallerPolicy,
   TelegramPreTradeCallerPolicySchema,
 } from '@/lib/telegram/telegramPreTradeSchema';
 
-const TELEGRAM_LENDING_PROTOCOL_IDS = [
-  'aave-v3-base',
-  'morpho-blue-base',
-  'compound-v3-base',
-  'moonwell-base',
-  'aave-v3-polygon',
-  'aave-v3-arbitrum',
-  'aave-v3-bnb',
-  'venus-core-bnb',
-  'compound-v3-arbitrum',
-  'morpho-blue-arbitrum',
-  'morpho-blue-polygon',
-  'lista-moolah-bnb',
-  'euler-v2-base',
-  'euler-v2-arbitrum',
-  'dolomite-arbitrum',
-  'fluid-vault-t1-base',
-  'fluid-vault-t1-arbitrum',
-  'morpho-blue-hyperevm',
-  'euler-v2-hyperevm',
-  'hyperlend-core-hyperevm',
-] as const;
 const BASE_LENDING_PROTOCOLS = new Set(BaseLendingProtocolIdSchema.options);
-const TELEGRAM_PUBLIC_POSITION_READ_PROTOCOLS = new Set([
-  'aave-v3-base',
-  'aave-v3-polygon',
-  'aave-v3-arbitrum',
-  'compound-v3-base',
-  'compound-v3-arbitrum',
-  'morpho-blue-base',
-  'venus-core-bnb',
-]);
 const POSITION_IMPORT_PROTOCOL_ID: Record<string, string> = { 'venus-core-bnb': 'venus-bnb-chain' };
 function expectedLendingChainId(protocolId: (typeof TELEGRAM_LENDING_PROTOCOL_IDS)[number]) {
-  if (BASE_LENDING_PROTOCOLS.has(protocolId as never)) return 8453;
-  if (protocolId === 'hyperlend-core-hyperevm') return HYPEREVM_CHAIN_ID;
-  return lendingProtocolChainId(protocolId as Parameters<typeof lendingProtocolChainId>[0]);
+  const protocol = getTelegramLendingProtocol(protocolId);
+  if (!protocol) throw new TypeError('Telegram lending protocol is not in the reviewed registry');
+  return protocol.chainId;
 }
 
 const lending = z
   .object({
-    chainId: z
-      .union([z.literal(56), z.literal(137), z.literal(42161), z.literal(8453), z.literal(999)])
-      .optional(),
+    chainId: z.number().int().optional(),
     protocolId: z.enum(TELEGRAM_LENDING_PROTOCOL_IDS),
     accountAddress: z
       .string()
@@ -131,7 +100,16 @@ const lending = z
         message: 'A chain ID is required outside Base',
       });
     }
-    if (input.accountAddress && !TELEGRAM_PUBLIC_POSITION_READ_PROTOCOLS.has(input.protocolId)) {
+    const protocol = getTelegramLendingProtocol(input.protocolId);
+    if (!protocol) {
+      context.addIssue({
+        code: 'custom',
+        path: ['protocolId'],
+        message: 'Lending protocol is not in the reviewed Telegram registry',
+      });
+      return;
+    }
+    if (input.accountAddress && !supportsTelegramLendingPositionRead(input.protocolId)) {
       context.addIssue({
         code: 'custom',
         path: ['accountAddress'],
@@ -139,21 +117,14 @@ const lending = z
           'This Telegram route has no configured public position importer for the selected deployment',
       });
     }
-    if (
-      (input.protocolId.startsWith('morpho-blue-') || input.protocolId === 'lista-moolah-bnb') &&
-      !input.marketId
-    ) {
+    if (protocol.ref === 'marketId' && !input.marketId) {
       context.addIssue({
         code: 'custom',
         path: ['marketId'],
         message: 'Select or enter a market ID',
       });
     }
-    if (
-      (input.protocolId.startsWith('euler-v2-') ||
-        input.protocolId.startsWith('fluid-vault-t1-')) &&
-      !input.marketAddress
-    ) {
+    if (protocol.ref === 'marketAddress' && !input.marketAddress) {
       context.addIssue({
         code: 'custom',
         path: ['marketAddress'],
@@ -161,7 +132,7 @@ const lending = z
       });
     }
     if (
-      input.protocolId.startsWith('euler-v2-') &&
+      protocol.collateralVaultRequiredForBorrow &&
       input.action === 'borrow' &&
       !input.collateralVaultAddress
     ) {
@@ -171,7 +142,7 @@ const lending = z
         message: 'A collateral vault address is required for this borrow scenario',
       });
     }
-    if (input.protocolId.startsWith('fluid-vault-t1-') && input.action !== 'supply') {
+    if (protocol.supplyOnly && input.action !== 'supply') {
       context.addIssue({
         code: 'custom',
         path: ['action'],
@@ -179,7 +150,7 @@ const lending = z
       });
     }
     if (
-      input.protocolId === 'dolomite-arbitrum' &&
+      protocol.ref === 'dolomite' &&
       (!input.collateralMarketId || !input.loanMarketId || input.accountNumber === undefined)
     ) {
       context.addIssue({
@@ -191,12 +162,7 @@ const lending = z
   });
 const perps = z
   .object({
-    protocolId: z.enum([
-      'hyperliquid-perps-mainnet',
-      HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID,
-      SYNTHETIX_PERPS_V3_BASE_PROTOCOL_ID,
-      BNB_PERP_GUARD_ASTER_PROTOCOL_ID,
-    ]),
+    protocolId: z.enum(TELEGRAM_PERP_PROTOCOL_IDS),
     dex: z
       .string()
       .regex(/^[a-z0-9][a-z0-9_.-]{0,31}$/)
@@ -213,37 +179,31 @@ const perps = z
   })
   .strict()
   .superRefine((input, context) => {
-    if (
-      input.accountAddress &&
-      ![
-        'hyperliquid-perps-mainnet',
-        HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID,
-        BNB_PERP_GUARD_ASTER_PROTOCOL_ID,
-      ].includes(input.protocolId)
-    ) {
+    const venue = getTelegramPerpVenue(input.protocolId);
+    if (!venue) {
+      context.addIssue({
+        code: 'custom',
+        path: ['protocolId'],
+        message: 'Perpetual venue is not in the reviewed Telegram registry',
+      });
+      return;
+    }
+    const maxNotionalUsd = venue.maxNotionalUsd;
+    if (input.accountAddress && !supportsTelegramPerpAccountRead(input.protocolId)) {
       context.addIssue({
         code: 'custom',
         path: ['accountAddress'],
-        message: 'Public account reads are supported only for Hyperliquid and Aster',
+        message: 'Public account reads are not configured for the selected venue',
       });
     }
-    const supportedAssets: Record<string, readonly string[]> = {
-      'hyperliquid-perps-mainnet': ['BTC', 'ETH'],
-      [HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID]: Object.keys(HYPERLIQUID_HIP3_REVIEWED_MARKETS).map(
-        (market) => market.split(':')[1]!
-      ),
-      [SYNTHETIX_PERPS_V3_BASE_PROTOCOL_ID]: ['BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'PEPE'],
-      [BNB_PERP_GUARD_ASTER_PROTOCOL_ID]: ['BTC', 'ETH'],
-    };
-    if (!supportedAssets[input.protocolId]?.includes(input.assetSymbol.toUpperCase())) {
+    if (!venue.assets.includes(input.assetSymbol.toUpperCase())) {
       context.addIssue({
         code: 'custom',
         path: ['assetSymbol'],
         message: 'Asset is not in the reviewed market set',
       });
     }
-    const expectedMargin = input.protocolId === BNB_PERP_GUARD_ASTER_PROTOCOL_ID ? 'USDT' : 'USDC';
-    if (input.marginAssetSymbol !== expectedMargin) {
+    if (input.marginAssetSymbol !== venue.marginAssetSymbol) {
       context.addIssue({
         code: 'custom',
         path: ['marginAssetSymbol'],
@@ -251,11 +211,12 @@ const perps = z
       });
     }
     if (
-      (input.protocolId === HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID &&
-        (input.dex !== 'xyz' ||
-          input.sizeUsd > HYPERLIQUID_HIP3_MAX_NOTIONAL_USD ||
-          input.marginValueUsd > HYPERLIQUID_HIP3_MAX_NOTIONAL_USD)) ||
-      (input.protocolId !== HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID && input.dex !== undefined)
+      (venue.dex !== undefined &&
+        (input.dex !== venue.dex ||
+          maxNotionalUsd === undefined ||
+          input.sizeUsd > maxNotionalUsd ||
+          input.marginValueUsd > maxNotionalUsd)) ||
+      (venue.dex === undefined && input.dex !== undefined)
     ) {
       context.addIssue({
         code: 'custom',
