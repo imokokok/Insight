@@ -1,13 +1,11 @@
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+
+import * as ts from 'typescript';
 
 import {
   API_USAGE_AUDIT_LIMITS,
-  ARCHIVE_UPLOAD_LIMITS,
   ArchiveTargetError,
   TransientArchiveTargetError,
   createApiUsageAuditEvent,
@@ -17,103 +15,47 @@ import {
   uploadEncryptedArchive,
   validateApiUsageAuditEvent,
   type ApiUsageAuditEvent,
-  type ArchiveHealth,
-  type ArchiveStartResult,
   type AuditPipelineHealth,
   type AuditQueueSnapshot,
   type DurableApiUsageAuditQueue,
-  type EncryptedArchiveTarget,
   type LeasedAuditBatch,
   type NeonApiUsageAuditAdapter,
 } from '../../p4-archive/archiveTargets.mts';
-import {
-  openPreparedEncryptedArchive,
-  prepareEncryptedArchive,
-} from '../../p4-archive/archiveProtocol.mts';
+import * as archiveUploadCoreExports from '../../p4-archive/archiveUploadCore.mts';
+import { withBoundedRetry } from '../../p4-archive/archiveUploadCore.mts';
 
 const NOW = '2026-12-10T00:00:00.000Z';
 const POSITION_ROUTE = declareApiUsageAuditRouteTemplate('/api/positions/[positionId]');
 
-class FakeArchiveTarget implements EncryptedArchiveTarget {
-  readonly backend: 'turso' | 'neon';
-  readonly chunks = new Map<number, string>();
-  readonly health: ArchiveHealth[] = [];
-  manifestHash = '';
-  checkpoint = 0;
-  manifestStored = false;
-  beginState: ArchiveStartResult['state'] = 'created';
-  wrongManifestHash = false;
-  failNextWrites = 0;
-  maxBatchChunksSeen = 0;
-  maxBatchBytesSeen = 0;
-  activeWrites = 0;
-  maxActiveWrites = 0;
-  transactionTimeouts: number[] = [];
-
-  constructor(backend: 'turso' | 'neon', existingCheckpoint = 0) {
-    this.backend = backend;
-    this.checkpoint = existingCheckpoint;
-    this.beginState = existingCheckpoint > 0 ? 'resumed' : 'created';
-  }
-
-  async beginArchive(input: { manifestSha256: string }): Promise<ArchiveStartResult> {
-    this.manifestHash = input.manifestSha256;
-    return {
-      state: this.beginState,
-      nextSequence: this.checkpoint,
-      manifestSha256: this.wrongManifestHash ? 'f'.repeat(64) : input.manifestSha256,
-    };
-  }
-
-  async writeChunkBatch(
-    input: {
-      archiveId: string;
-      chunks: readonly {
-        sequence: number;
-        idempotencyKey: string;
-        ciphertextSha256: string;
-        ciphertext: Buffer;
-      }[];
-      nextSequence: number;
+async function loadAuditCoordinatorForOfflineBehaviorTests() {
+  // Compile an in-memory test copy with only the capacity gate changed; the
+  // checked-in public gate is separately asserted to remain closed.
+  const source = await readFile(
+    new URL('../../p4-archive/archiveTargets.mts', import.meta.url),
+    'utf8'
+  );
+  const closedGate =
+    'function trustedApiAuditCapacityEvidenceAvailable(): boolean {\n  return false;\n}';
+  assert.equal(source.split(closedGate).length - 1, 1);
+  const testSource = source.replace(closedGate, closedGate.replace('return false', 'return true'));
+  const compiled = ts.transpileModule(testSource, {
+    compilerOptions: {
+      module: ts.ModuleKind.ESNext,
+      target: ts.ScriptTarget.ES2022,
     },
-    options: { transactionTimeoutMs: number; signal: AbortSignal }
-  ): Promise<void> {
-    this.activeWrites += 1;
-    this.maxActiveWrites = Math.max(this.maxActiveWrites, this.activeWrites);
-    this.maxBatchChunksSeen = Math.max(this.maxBatchChunksSeen, input.chunks.length);
-    this.maxBatchBytesSeen = Math.max(
-      this.maxBatchBytesSeen,
-      input.chunks.reduce((sum, chunk) => sum + chunk.ciphertext.byteLength, 0)
-    );
-    this.transactionTimeouts.push(options.transactionTimeoutMs);
-    try {
-      assert.equal(options.signal.aborted, false);
-      if (this.failNextWrites > 0) {
-        this.failNextWrites -= 1;
-        throw new TransientArchiveTargetError();
-      }
-      for (const chunk of input.chunks) {
-        assert.equal(chunk.idempotencyKey, `${input.archiveId}:${chunk.sequence}`);
-        const prior = this.chunks.get(chunk.sequence);
-        if (prior && prior !== chunk.ciphertextSha256)
-          throw new ArchiveTargetError('idempotency conflict');
-        this.chunks.set(chunk.sequence, chunk.ciphertextSha256);
-      }
-      this.checkpoint = input.nextSequence;
-    } finally {
-      this.activeWrites -= 1;
-    }
-  }
-
-  async writeStagingManifest(input: { manifestSha256: string; chunkCount: number }): Promise<void> {
-    assert.equal(input.manifestSha256, this.manifestHash);
-    assert.equal(input.chunkCount, this.checkpoint);
-    this.manifestStored = true;
-  }
-
-  async reportArchiveHealth(event: ArchiveHealth): Promise<void> {
-    this.health.push(event);
-  }
+    reportDiagnostics: true,
+  });
+  assert.equal(
+    (compiled.diagnostics ?? []).some(
+      (diagnostic) => diagnostic.category === ts.DiagnosticCategory.Error
+    ),
+    false
+  );
+  const uploadCoreUrl = new URL('../../p4-archive/archiveUploadCore.mts', import.meta.url).href;
+  const linkedSource = compiled.outputText.replaceAll('./archiveUploadCore.mts', uploadCoreUrl);
+  const moduleUrl =
+    'data:text/javascript;base64,' + Buffer.from(linkedSource, 'utf8').toString('base64');
+  return import(moduleUrl);
 }
 
 class FakeAuditQueue implements DurableApiUsageAuditQueue {
@@ -125,15 +67,23 @@ class FakeAuditQueue implements DurableApiUsageAuditQueue {
   droppedEvents = 0;
   maxEvents = Number.POSITIVE_INFINITY;
   ackFailures = 0;
+  ackResponsesLostAfterCommit = 0;
+  ackAttempts = 0;
+  now = 0;
   readonly leaseSignals: AbortSignal[] = [];
+  private readonly leases = new Map<string, { eventIds: readonly string[]; expiresAt: number }>();
+  private readonly acknowledgedByLease = new Map<string, readonly string[]>();
 
   constructor(events: ApiUsageAuditEvent[]) {
     this.events = [...events];
   }
 
   async enqueue(
-    input: ApiUsageAuditEvent
+    input: ApiUsageAuditEvent,
+    options: { timeoutMs: 1_000; signal: AbortSignal }
   ): Promise<{ state: 'queued' | 'duplicate' | 'full'; snapshot: AuditQueueSnapshot }> {
+    assert.equal(options.timeoutMs, API_USAGE_AUDIT_LIMITS.enqueueTimeoutMs);
+    assert.equal(options.signal.aborted, false);
     const valid = validateApiUsageAuditEvent(input);
     let state: 'queued' | 'duplicate' | 'full';
     if (this.events.some((existing) => existing.eventId === valid.eventId)) {
@@ -156,6 +106,7 @@ class FakeAuditQueue implements DurableApiUsageAuditQueue {
   }
 
   async leaseNextBatch(input: {
+    requestId: string;
     maxEvents: number;
     maxBytes: number;
     leaseMs: number;
@@ -167,11 +118,22 @@ class FakeAuditQueue implements DurableApiUsageAuditQueue {
     assert.equal(input.maxBytes, API_USAGE_AUDIT_LIMITS.batchBytes);
     assert.equal(input.leaseMs, API_USAGE_AUDIT_LIMITS.leaseMs);
     assert.equal(input.timeoutMs, API_USAGE_AUDIT_LIMITS.transactionTimeoutMs);
-    if (this.events.length === 0) return null;
-    const events = this.events.slice(0, input.maxEvents);
+    for (const [leaseId, lease] of this.leases) {
+      if (lease.expiresAt <= this.now) this.leases.delete(leaseId);
+    }
+    const leasedEventIds = new Set([...this.leases.values()].flatMap((lease) => lease.eventIds));
+    const events = this.events
+      .filter((event) => !leasedEventIds.has(event.eventId))
+      .slice(0, input.maxEvents);
+    if (events.length === 0) return null;
     this.batchSizes.push(events.length);
+    const leaseId = `lease-${this.leaseSignals.length}`;
+    this.leases.set(leaseId, {
+      eventIds: events.map((event) => event.eventId),
+      expiresAt: this.now + input.leaseMs,
+    });
     return {
-      leaseId: `lease-${this.leaseSignals.length}`,
+      leaseId,
       events,
       snapshot: {
         backlogEvents: this.events.length,
@@ -181,18 +143,45 @@ class FakeAuditQueue implements DurableApiUsageAuditQueue {
     };
   }
 
-  async acknowledge(leaseId: string, eventIds: readonly string[]): Promise<void> {
+  async acknowledge(
+    leaseId: string,
+    eventIds: readonly string[],
+    signal: AbortSignal
+  ): Promise<void> {
+    this.ackAttempts += 1;
+    assert.equal(signal.aborted, false);
+    const committedEventIds = this.acknowledgedByLease.get(leaseId);
+    if (committedEventIds) {
+      assert.deepEqual(eventIds, committedEventIds);
+      return;
+    }
+    const lease = this.leases.get(leaseId);
+    if (
+      !lease ||
+      lease.expiresAt <= this.now ||
+      eventIds.some((eventId) => !lease.eventIds.includes(eventId))
+    ) {
+      this.leases.delete(leaseId);
+      throw new ArchiveTargetError('Fake acknowledgement references an expired or unknown lease');
+    }
     if (this.ackFailures > 0) {
       this.ackFailures -= 1;
       throw new TransientArchiveTargetError();
     }
     this.acknowledged.push(...eventIds);
+    this.acknowledgedByLease.set(leaseId, [...eventIds]);
     const ids = new Set(eventIds);
     this.events = this.events.filter((event) => !ids.has(event.eventId));
+    this.leases.delete(leaseId);
     this.released.push(`acked:${leaseId}`);
+    if (this.ackResponsesLostAfterCommit > 0) {
+      this.ackResponsesLostAfterCommit -= 1;
+      throw new TransientArchiveTargetError();
+    }
   }
 
   async release(leaseId: string): Promise<void> {
+    this.leases.delete(leaseId);
     this.released.push(leaseId);
   }
 
@@ -217,6 +206,9 @@ class FakeNeonAudit implements NeonApiUsageAuditAdapter {
   maxActive = 0;
   failuresRemaining = 0;
   failAlways = false;
+  partialInsertOnce = false;
+  readonly results: Array<{ inserted: number; duplicates: number }> = [];
+  private readonly persistedEvents = new Map<string, ApiUsageAuditEvent>();
 
   async insertIdempotentBatch(
     events: readonly ApiUsageAuditEvent[],
@@ -233,19 +225,25 @@ class FakeNeonAudit implements NeonApiUsageAuditAdapter {
         throw new TransientArchiveTargetError();
       }
       this.batches.push([...events]);
-      return { inserted: events.length, duplicates: 0 };
+      const committedEvents =
+        this.partialInsertOnce && events.length > 1 ? events.slice(0, 1) : events;
+      this.partialInsertOnce = false;
+      let inserted = 0;
+      let duplicates = 0;
+      for (const event of committedEvents) {
+        if (this.persistedEvents.has(event.eventId)) {
+          duplicates += 1;
+        } else {
+          this.persistedEvents.set(event.eventId, event);
+          inserted += 1;
+        }
+      }
+      const result = { inserted, duplicates };
+      this.results.push(result);
+      return result;
     } finally {
       this.active -= 1;
     }
-  }
-}
-
-async function withTemporaryDirectory<T>(run: (root: string) => Promise<T>): Promise<T> {
-  const root = await mkdtemp(join(tmpdir(), 'insight-p4-target-test-'));
-  try {
-    return await run(root);
-  } finally {
-    await rm(root, { recursive: true, force: true });
   }
 }
 
@@ -262,91 +260,56 @@ function event(index: number): ApiUsageAuditEvent {
   });
 }
 
-test('archive uploader resumes from checkpoint, retries idempotently, and stays inside batch limits', async () => {
-  await withTemporaryDirectory(async (root) => {
-    const sourcePath = join(root, 'source.bin');
-    await writeFile(sourcePath, randomBytes(2 * 1024 * 1024));
-    const archiveKey = randomBytes(32);
-    const archive = await prepareEncryptedArchive({
-      archiveId: 'generation-20261210-0002',
-      keyId: 'archive-key-v1',
-      sourceId: 'supabase:account',
-      key: archiveKey,
-      sourcePath,
-      outputRoot: join(root, 'bundles'),
-      createdAt: NOW,
-    });
-    assert.ok(archive.chunkCount > ARCHIVE_UPLOAD_LIMITS.batchChunks);
-    const target = new FakeArchiveTarget('turso', 1);
-    target.chunks.set(0, archive.blocks[0].sha256);
-    target.failNextWrites = 1;
+test('public archive upload fails closed before inspecting caller arguments', async () => {
+  let bundleReads = 0;
+  let targetReads = 0;
+  let targetCalls = 0;
+  const unreadableArchive = new Proxy(
+    {},
+    {
+      get() {
+        bundleReads += 1;
+        throw new Error(
+          'prepared bundle must not be inspected before trusted capacity is available'
+        );
+      },
+    }
+  );
+  const target = new Proxy(
+    {},
+    {
+      get() {
+        targetReads += 1;
+        return () => {
+          targetCalls += 1;
+        };
+      },
+    }
+  );
+  const forgedEvidence = {
+    kind: 'measured',
+    sourceRecordId: 'capacity-record:caller-invented',
+    sampledAtUtc: new Date().toISOString(),
+    budget: { source: 'caller-invented provider read' },
+  };
 
-    await assert.rejects(openPreparedEncryptedArchive(archive.bundleDirectory, randomBytes(32)));
-    const authenticatedReopened = await openPreparedEncryptedArchive(
-      archive.bundleDirectory,
-      archiveKey
+  for (const evidence of [undefined, forgedEvidence, forgedEvidence]) {
+    await assert.rejects(
+      uploadEncryptedArchive(target, unreadableArchive, evidence),
+      (error: unknown) =>
+        error instanceof ArchiveTargetError && error.message.includes('P4_CAPACITY_UNAVAILABLE')
     );
-    const report = await uploadEncryptedArchive(target, authenticatedReopened);
-
-    assert.equal(report.state, 'staging');
-    assert.equal(report.backend, 'turso');
-    assert.equal(report.nextSequence, archive.chunkCount);
-    assert.equal(report.retries, 1);
-    assert.equal(target.maxBatchChunksSeen, ARCHIVE_UPLOAD_LIMITS.batchChunks);
-    assert.ok(target.maxBatchBytesSeen <= ARCHIVE_UPLOAD_LIMITS.batchChunks * (64 * 1024 + 16));
-    assert.equal(target.maxActiveWrites, 1);
-    assert.ok(
-      target.transactionTimeouts.every(
-        (value) => value === ARCHIVE_UPLOAD_LIMITS.transactionTimeoutMs
-      )
-    );
-    assert.equal(target.chunks.size, archive.chunkCount - 1 + 1);
-    assert.equal(target.manifestStored, true);
-    assert.equal(target.health.at(-1)?.state, 'staging');
-  });
+  }
+  assert.equal(bundleReads, 0);
+  assert.equal(targetReads, 0);
+  assert.equal(targetCalls, 0);
 });
 
-test('the same staging protocol accepts a Neon archive adapter without adding a provider client', async () => {
-  await withTemporaryDirectory(async (root) => {
-    const sourcePath = join(root, 'source.bin');
-    await writeFile(sourcePath, 'local-only source');
-    const archive = await prepareEncryptedArchive({
-      archiveId: 'generation-20261210-0003',
-      keyId: 'archive-key-v1',
-      sourceId: 'turso:insight',
-      key: randomBytes(32),
-      sourcePath,
-      outputRoot: join(root, 'bundles'),
-      createdAt: NOW,
-    });
-    const target = new FakeArchiveTarget('neon');
-    const report = await uploadEncryptedArchive(target, archive);
-    assert.equal(report.backend, 'neon');
-    assert.equal(report.state, 'staging');
-    assert.equal(target.manifestStored, true);
-  });
-});
-
-test('rejects archive ID reuse with a different manifest and reports the checkpoint backlog', async () => {
-  await withTemporaryDirectory(async (root) => {
-    const sourcePath = join(root, 'source.bin');
-    await writeFile(sourcePath, 'source');
-    const archive = await prepareEncryptedArchive({
-      archiveId: 'generation-20261210-0004',
-      keyId: 'archive-key-v1',
-      sourceId: 'source',
-      key: randomBytes(32),
-      sourcePath,
-      outputRoot: join(root, 'bundles'),
-      createdAt: NOW,
-    });
-    const target = new FakeArchiveTarget('turso');
-    target.wrongManifestHash = true;
-    await assert.rejects(uploadEncryptedArchive(target, archive), /different manifest hash/);
-    assert.equal(target.health.at(-1)?.state, 'failed');
-    assert.equal(target.health.at(-1)?.failureCode, 'target_error');
-    assert.equal(target.health.at(-1)?.backlogChunks, archive.chunkCount);
-  });
+test('production retry core does not export a raw archive uploader', () => {
+  assert.equal(
+    'uploadEncryptedArchiveAfterCapacityVerification' in archiveUploadCoreExports,
+    false
+  );
 });
 
 test('audit event keeps exactly seven approved fields and derives stable pseudonymous identifiers', () => {
@@ -409,126 +372,200 @@ test('audit event keeps exactly seven approved fields and derives stable pseudon
   );
 });
 
-test('Neon audit flush is bounded, serial, retried, idempotent, and retains the hourly evidence path', async () => {
-  const queue = new FakeAuditQueue(Array.from({ length: 30 }, (_, index) => event(index)));
-  const neon = new FakeNeonAudit();
-  neon.failuresRemaining = 1;
-  const report = await flushApiUsageAuditToNeon(queue, neon, { sleep: async () => undefined });
+test('public API audit writers fail closed before inspecting caller-supplied adapters', async () => {
+  const unreadable = <T extends object>(target: T, label: string): T =>
+    new Proxy(target, {
+      get() {
+        throw new Error(`${label} must not be inspected before trusted capacity is available`);
+      },
+      set() {
+        throw new Error(`${label} must not be mutated before trusted capacity is available`);
+      },
+    });
+  const capacityUnavailable = (error: unknown) =>
+    error instanceof ArchiveTargetError && error.message.includes('P4_CAPACITY_UNAVAILABLE');
 
-  assert.equal(report.state, 'flushed');
-  assert.equal(report.acknowledgedEvents, 30);
-  assert.equal(report.backlogEvents, 0);
-  assert.equal(report.retriedBatches, 1);
-  assert.deepEqual(queue.batchSizes, [25, 5]);
-  assert.equal(neon.maxActive, 1);
-  assert.equal(
-    neon.retentionDays.every((days) => days === 90),
-    true
+  await assert.rejects(
+    flushApiUsageAuditToNeon(
+      unreadable(new FakeAuditQueue([event(0)]), 'queue'),
+      unreadable(new FakeNeonAudit(), 'Neon adapter'),
+      unreadable({}, 'runtime')
+    ),
+    capacityUnavailable
   );
-  assert.equal(neon.batches.flat().length, 30);
-  assert.equal(queue.acknowledged.length, 30);
-  assert.equal(queue.health.at(-1)?.state, 'flushed');
+  await assert.rejects(
+    enqueueApiUsageAuditEvent(
+      unreadable(new FakeAuditQueue([]), 'queue'),
+      unreadable(event(1), 'event')
+    ),
+    capacityUnavailable
+  );
 });
 
-test('audit sink failure never acknowledges or drops request evidence and raises backlog health', async () => {
-  const queue = new FakeAuditQueue(Array.from({ length: 3 }, (_, index) => event(index)));
-  queue.droppedEvents = 2;
+test('flush coordinator does not ack a partial Neon insert and replays through idempotent rows', async () => {
+  const coordinator = await loadAuditCoordinatorForOfflineBehaviorTests();
+  const route = coordinator.declareApiUsageAuditRouteTemplate('/api/positions/[positionId]');
+  const events = [0, 1].map((index) =>
+    coordinator.createApiUsageAuditEvent({
+      requestId: `partial-insert-${index}`,
+      rawApiKey: `partial-key-${index}`,
+      pseudonymizationKey: Buffer.alloc(32, 4),
+      occurredAt: NOW,
+      endpointTemplate: route,
+      method: 'GET',
+      statusCode: 200,
+      latencyMs: 10,
+    })
+  );
+  const queue = new FakeAuditQueue(events);
   const neon = new FakeNeonAudit();
-  neon.failAlways = true;
-  const report = await flushApiUsageAuditToNeon(queue, neon, { sleep: async () => undefined });
+  neon.partialInsertOnce = true;
+  const runtime = { now: () => 0, sleep: async () => undefined };
 
-  assert.equal(report.state, 'degraded');
-  assert.equal(report.failureCode, 'neon_write');
-  assert.equal(report.failedBatches, 1);
-  assert.equal(report.acknowledgedEvents, 0);
-  assert.equal(report.backlogEvents, 3);
-  assert.equal(report.droppedEvents, 2);
+  const partial = await coordinator.flushApiUsageAuditToNeon(queue, neon, runtime);
+  assert.equal(partial.failureCode, 'neon_write');
+  assert.equal(partial.acknowledgedEvents, 0);
   assert.deepEqual(queue.acknowledged, []);
+  assert.equal(queue.events.length, events.length);
+  assert.deepEqual(neon.results[0], { inserted: 1, duplicates: 0 });
+
+  const replayed = await coordinator.flushApiUsageAuditToNeon(queue, neon, runtime);
+  assert.equal(replayed.state, 'flushed');
+  assert.equal(replayed.acknowledgedEvents, events.length);
+  assert.deepEqual(neon.results[1], { inserted: 1, duplicates: 1 });
   assert.deepEqual(
-    queue.events.map((item) => item.eventId),
-    [event(0).eventId, event(1).eventId, event(2).eventId]
+    queue.acknowledged,
+    events.map((auditEvent) => auditEvent.eventId)
   );
-  assert.equal(queue.released.length, 1);
-  assert.equal(queue.health.at(-1)?.state, 'degraded');
+  assert.equal(queue.events.length, 0);
 });
 
-test('audit queue acknowledgement retry is safe after Neon has already accepted the idempotent batch', async () => {
-  const queue = new FakeAuditQueue([event(1)]);
-  queue.ackFailures = 1;
+test('flush coordinator retries an ack whose delete committed before its response was lost', async () => {
+  const coordinator = await loadAuditCoordinatorForOfflineBehaviorTests();
+  const route = coordinator.declareApiUsageAuditRouteTemplate('/api/positions/[positionId]');
+  const events = [0, 1].map((index) =>
+    coordinator.createApiUsageAuditEvent({
+      requestId: `lost-ack-${index}`,
+      rawApiKey: `lost-ack-key-${index}`,
+      pseudonymizationKey: Buffer.alloc(32, 5),
+      occurredAt: NOW,
+      endpointTemplate: route,
+      method: 'POST',
+      statusCode: 201,
+      latencyMs: 12,
+    })
+  );
+  const queue = new FakeAuditQueue(events);
+  queue.ackResponsesLostAfterCommit = 1;
   const neon = new FakeNeonAudit();
-  const report = await flushApiUsageAuditToNeon(queue, neon, { sleep: async () => undefined });
+
+  const report = await coordinator.flushApiUsageAuditToNeon(queue, neon, {
+    now: () => 0,
+    sleep: async () => undefined,
+  });
   assert.equal(report.state, 'flushed');
-  assert.equal(report.retriedBatches, 1);
-  assert.equal(neon.batches.length, 1);
-  assert.equal(queue.acknowledged.length, 1);
+  assert.equal(report.acknowledgedEvents, events.length);
+  assert.equal(queue.ackAttempts, 2);
+  assert.deepEqual(
+    queue.acknowledged,
+    events.map((auditEvent) => auditEvent.eventId)
+  );
+  assert.equal(queue.events.length, 0);
+  assert.deepEqual(neon.results, [{ inserted: events.length, duplicates: 0 }]);
 });
 
-test('audit queue applies a 40-batch per-run cap and leaves the remainder visible', async () => {
-  const queue = new FakeAuditQueue(Array.from({ length: 1_050 }, (_, index) => event(index)));
-  const neon = new FakeNeonAudit();
-  const report = await flushApiUsageAuditToNeon(queue, neon, { sleep: async () => undefined });
-  assert.equal(report.state, 'limited');
-  assert.equal(report.acknowledgedEvents, 1_000);
-  assert.equal(report.backlogEvents, 50);
-  assert.equal(neon.batches.length, API_USAGE_AUDIT_LIMITS.maxBatchesPerRun);
-});
+test('offline queue fake keeps queue-full visible and bounds ack retries by its deadline', async () => {
+  const fullQueue = new FakeAuditQueue([]);
+  fullQueue.maxEvents = 0;
+  const full = await fullQueue.enqueue(event(20), {
+    timeoutMs: API_USAGE_AUDIT_LIMITS.enqueueTimeoutMs,
+    signal: new AbortController().signal,
+  });
+  assert.equal(full.state, 'full');
+  assert.equal(full.snapshot.backlogEvents, 0);
+  assert.equal(full.snapshot.droppedEvents, 1);
 
-test('bounded audit enqueue reports queue exhaustion instead of silently losing evidence', async () => {
-  const queue = new FakeAuditQueue([event(0)]);
-  queue.maxEvents = 1;
-  const result = await enqueueApiUsageAuditEvent(queue, event(1));
-  assert.equal(result.state, 'full');
-  assert.equal(result.snapshot.backlogEvents, 1);
-  assert.equal(result.snapshot.droppedEvents, 1);
-  assert.equal(queue.health.at(-1)?.failureCode, 'queue_full');
-  assert.equal(queue.events.length, 1);
-});
+  const leaseRequest = (requestId: string) => ({
+    requestId,
+    maxEvents: API_USAGE_AUDIT_LIMITS.batchEvents,
+    maxBytes: API_USAGE_AUDIT_LIMITS.batchBytes,
+    leaseMs: API_USAGE_AUDIT_LIMITS.leaseMs,
+    timeoutMs: API_USAGE_AUDIT_LIMITS.transactionTimeoutMs,
+    signal: new AbortController().signal,
+  });
+  const leaseQueue = new FakeAuditQueue([event(21)]);
+  const firstLease = await leaseQueue.leaseNextBatch(leaseRequest('lease-first'));
+  assert.ok(firstLease);
+  assert.equal(await leaseQueue.leaseNextBatch(leaseRequest('lease-before-expiry')), null);
+  leaseQueue.now = API_USAGE_AUDIT_LIMITS.leaseMs;
+  await assert.rejects(
+    leaseQueue.acknowledge(
+      firstLease.leaseId,
+      firstLease.events.map((leasedEvent) => leasedEvent.eventId),
+      new AbortController().signal
+    ),
+    /expired or unknown lease/
+  );
+  const reclaimedLease = await leaseQueue.leaseNextBatch(leaseRequest('lease-after-expiry'));
+  assert.ok(reclaimedLease);
+  assert.notEqual(reclaimedLease.leaseId, firstLease.leaseId);
+  assert.deepEqual(
+    reclaimedLease.events.map((leasedEvent) => leasedEvent.eventId),
+    firstLease.events.map((leasedEvent) => leasedEvent.eventId)
+  );
 
-test('audit enqueue health reporting stays within the original one-second request deadline', async () => {
-  const queue = new FakeAuditQueue([event(0)]);
-  queue.maxEvents = 1;
-  queue.reportHealth = async (_event, signal) =>
-    await new Promise<void>((_resolve, reject) => {
-      if (signal.aborted) {
-        reject(signal.reason);
-        return;
+  const acknowledgedEvent = event(22);
+  const queue = new FakeAuditQueue([acknowledgedEvent]);
+  queue.ackFailures = 1;
+  const ackLease = await queue.leaseNextBatch(leaseRequest('lease-ack-retry'));
+  assert.ok(ackLease);
+  let ackRetries = 0;
+  await withBoundedRetry(
+    (signal) =>
+      queue.acknowledge(
+        ackLease.leaseId,
+        ackLease.events.map((leasedEvent) => leasedEvent.eventId),
+        signal
+      ),
+    () => {
+      ackRetries += 1;
+    },
+    {
+      maxAttempts: API_USAGE_AUDIT_LIMITS.maxAttempts,
+      retryDelaysMs: API_USAGE_AUDIT_LIMITS.retryDelaysMs,
+      timeoutMs: API_USAGE_AUDIT_LIMITS.transactionTimeoutMs,
+      sleep: async () => undefined,
+    }
+  );
+  assert.equal(ackRetries, 1);
+  assert.deepEqual(queue.acknowledged, [acknowledgedEvent.eventId]);
+  assert.equal(queue.events.length, 0);
+
+  let fakeNow = 0;
+  let attempts = 0;
+  let deadlineRetries = 0;
+  await assert.rejects(
+    withBoundedRetry(
+      (_signal) => {
+        attempts += 1;
+        throw new TransientArchiveTargetError();
+      },
+      () => {
+        deadlineRetries += 1;
+      },
+      {
+        maxAttempts: API_USAGE_AUDIT_LIMITS.maxAttempts,
+        retryDelaysMs: API_USAGE_AUDIT_LIMITS.retryDelaysMs,
+        timeoutMs: 120,
+        deadlineAt: 120,
+        now: () => fakeNow,
+        sleep: async (milliseconds) => {
+          fakeNow += milliseconds;
+        },
       }
-      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-    });
-  const keepEventLoopAlive = setTimeout(() => undefined, 1_100);
-  const startedAt = performance.now();
-  try {
-    const result = await enqueueApiUsageAuditEvent(queue, event(1));
-    const elapsedMs = performance.now() - startedAt;
-    assert.equal(result.state, 'full');
-    assert.ok(elapsedMs < API_USAGE_AUDIT_LIMITS.enqueueTimeoutMs);
-  } finally {
-    clearTimeout(keepEventLoopAlive);
-  }
-});
-
-test('audit flush snapshot and health reporting share the remaining run deadline', async () => {
-  const queue = new FakeAuditQueue([]);
-  const waitForAbort = (signal: AbortSignal) =>
-    new Promise<never>((_resolve, reject) => {
-      if (signal.aborted) {
-        reject(signal.reason);
-        return;
-      }
-      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-    });
-  queue.snapshot = async (signal) => await waitForAbort(signal);
-  queue.reportHealth = async (_event, signal) => await waitForAbort(signal);
-  const keepEventLoopAlive = setTimeout(() => undefined, 1_100);
-  const startedAt = performance.now();
-  try {
-    const report = await flushApiUsageAuditToNeon(queue, new FakeNeonAudit(), {
-      maxRunMs: 100,
-    });
-    const elapsedMs = performance.now() - startedAt;
-    assert.equal(report.backlogEvents, null);
-    assert.ok(elapsedMs < 150);
-  } finally {
-    clearTimeout(keepEventLoopAlive);
-  }
+    ),
+    (error: unknown) => error instanceof Error && error.name === 'TimeoutError'
+  );
+  assert.equal(attempts, 2);
+  assert.equal(deadlineRetries, 1);
 });

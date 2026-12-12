@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
+import { ArchiveCleanupError } from '../../p4-archive/archiveCleanup.mts';
 import {
+  ARCHIVE_PROTOCOL_LIMITS,
   ArchiveProtocolError,
   decryptArchiveToVerifiedStage,
   discardPreparedArchive,
@@ -17,6 +19,15 @@ import {
 } from '../../p4-archive/archiveProtocol.mts';
 
 const CREATED_AT = '2026-12-10T00:00:00.000Z';
+
+test('protocol byte and chunk bounds cover the approved historical gzip baseline', () => {
+  // The 145,727,713-byte unencrypted gzip baseline appears in the approved
+  // plan's 2026-12-09 20:57 China-time addendum; no export is repeated here.
+  assert.equal(ARCHIVE_PROTOCOL_LIMITS.maxCompressedBytes, 160 * 1024 * 1024);
+  assert.equal(ARCHIVE_PROTOCOL_LIMITS.maxChunks, 2_560);
+  assert.equal(Math.ceil(145_727_713 / ARCHIVE_PROTOCOL_LIMITS.chunkBytes), 2_224);
+  assert.ok(145_727_713 < ARCHIVE_PROTOCOL_LIMITS.maxCompressedBytes);
+});
 
 async function withTemporaryDirectory<T>(run: (root: string) => Promise<T>): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'insight-p4-archive-test-'));
@@ -86,6 +97,34 @@ test('compresses first, exposes only ciphertext hashes, and returns plaintext on
   });
 });
 
+test('discardVerifiedArchive reports a residual path when filesystem removal fails', async (t) => {
+  if (typeof process.getuid === 'function' && process.getuid() === 0) {
+    t.skip('read-only directory removal requires a non-root test process');
+    return;
+  }
+  await withTemporaryDirectory(async (root) => {
+    const { archive, key } = await createBundle(root, Buffer.from('cleanup failure sample'));
+    const verified = await decryptArchiveToVerifiedStage(
+      archive.bundleDirectory,
+      key,
+      join(root, 'verified')
+    );
+    const residualPath = join(verified.path, '..');
+    await chmod(residualPath, 0o500);
+    try {
+      await assert.rejects(discardVerifiedArchive(verified), (error: unknown) => {
+        assert.ok(error instanceof ArchiveCleanupError);
+        assert.deepEqual(error.residualPaths, [residualPath]);
+        assert.ok(error.message.includes(residualPath));
+        return true;
+      });
+      assert.equal((await stat(verified.path)).isFile(), true);
+    } finally {
+      await chmod(residualPath, 0o700);
+    }
+  });
+});
+
 test('authenticates the private manifest before creating any plaintext stage', async () => {
   await withTemporaryDirectory(async (root) => {
     const { archive } = await createBundle(root, Buffer.from('opaque sample'));
@@ -118,6 +157,68 @@ test('rejects changed ciphertext and removes all partially decrypted staging out
       /ciphertext hash mismatch/
     );
     assert.deepEqual(await readdir(stagingRoot), []);
+  });
+});
+
+test('cancellation during plaintext.bin decompression removes all staging output', async () => {
+  await withTemporaryDirectory(async (root) => {
+    const { archive, key } = await createBundle(root, randomBytes(16 * 1024 * 1024));
+    const stagingRoot = join(root, 'plaintext-cancel-stage');
+    const controller = new AbortController();
+    let pollTimer: ReturnType<typeof setTimeout> | undefined;
+    let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+    let settled = false;
+    let stopObserver = () => undefined;
+    const plaintextWriteObserved = new Promise<void>((resolve, reject) => {
+      const inspectStage = async (): Promise<void> => {
+        if (settled) return;
+        try {
+          for (const directoryName of await readdir(stagingRoot)) {
+            if (!directoryName.startsWith('insight-archive-verified-')) continue;
+            const info = await stat(join(stagingRoot, directoryName, 'plaintext.bin')).catch(
+              () => null
+            );
+            if (settled) return;
+            if (info && info.size > 0) {
+              settled = true;
+              if (deadlineTimer) clearTimeout(deadlineTimer);
+              controller.abort();
+              resolve();
+              return;
+            }
+          }
+        } catch {
+          // The stage may disappear between directory enumeration and stat.
+        }
+        if (!settled) pollTimer = setTimeout(() => void inspectStage(), 1);
+      };
+      deadlineTimer = setTimeout(() => {
+        settled = true;
+        if (pollTimer) clearTimeout(pollTimer);
+        reject(new Error('Timed out waiting for a partial plaintext.bin write'));
+      }, 10_000);
+      pollTimer = setTimeout(() => void inspectStage(), 1);
+      stopObserver = () => {
+        settled = true;
+        if (pollTimer) clearTimeout(pollTimer);
+        if (deadlineTimer) clearTimeout(deadlineTimer);
+      };
+    });
+
+    try {
+      const cancelled = assert.rejects(
+        decryptArchiveToVerifiedStage(archive.bundleDirectory, key, stagingRoot, {
+          signal: controller.signal,
+        }),
+        /cancelled or timed out/
+      );
+      await Promise.all([plaintextWriteObserved, cancelled]);
+      assert.equal(controller.signal.aborted, true);
+      assert.deepEqual(await readdir(stagingRoot), []);
+    } finally {
+      stopObserver();
+      await discardPreparedArchive(archive);
+    }
   });
 });
 

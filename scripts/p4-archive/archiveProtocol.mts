@@ -7,11 +7,19 @@ import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createGunzip, createGzip } from 'node:zlib';
 
+import {
+  collectArchiveCleanupFailures,
+  throwForArchiveCleanupFailures,
+  type ArchiveCleanupFailure,
+} from './archiveCleanup.mts';
+
 export const ARCHIVE_PROTOCOL_LIMITS = Object.freeze({
   maxPlaintextBytes: 2 * 1024 * 1024 * 1024,
-  maxCompressedBytes: 64 * 1024 * 1024,
+  // 2026-12-09 20:57 China-time plan addendum records a historical gzip size
+  // of 145,727,713 bytes; this is a protocol limit, not capacity evidence.
+  maxCompressedBytes: 160 * 1024 * 1024,
   chunkBytes: 64 * 1024,
-  maxChunks: 1_024,
+  maxChunks: 2_560,
   maxManifestBytes: 1024 * 1024,
   maxProcessingMs: 15 * 60_000,
   nonceBytes: 12,
@@ -50,6 +58,10 @@ export type PreparedEncryptedArchive = Readonly<{
   archiveId: string;
   keyId: string;
   chunkCount: number;
+  compressedBytes: number;
+  ciphertextBytes: number;
+  manifestBytes: number;
+  storageBytes: number;
   manifestSha256: string;
   blocks: readonly ArchiveBlockDescriptor[];
   readonly [preparedArchiveBrand]: true;
@@ -278,11 +290,17 @@ export async function prepareEncryptedArchive(
       mode: 0o600,
     });
 
+    const ciphertextBytes = blocks.reduce((sum, block) => sum + block.ciphertextBytes, 0);
+    const storageBytes = ciphertextBytes + manifestBytes.byteLength;
     return Object.freeze({
       bundleDirectory,
       archiveId: options.archiveId,
       keyId: options.keyId,
       chunkCount: blocks.length,
+      compressedBytes,
+      ciphertextBytes,
+      manifestBytes: manifestBytes.byteLength,
+      storageBytes,
       manifestSha256: createHash('sha256').update(manifestBytes).digest('hex'),
       blocks: Object.freeze([...blocks]),
       [preparedArchiveBrand]: true as const,
@@ -291,7 +309,8 @@ export async function prepareEncryptedArchive(
     gzip.destroy();
     source.destroy();
     await pipelineDone.catch(() => undefined);
-    await rm(bundleDirectory, { recursive: true, force: true });
+    const cleanupFailures = await collectArchiveCleanupFailures([bundleDirectory]);
+    throwForArchiveCleanupFailures('Archive preparation', error, cleanupFailures);
     if (error instanceof ArchiveProtocolError) throw error;
     throw new ArchiveProtocolError('Unable to prepare the encrypted archive bundle');
   }
@@ -303,11 +322,22 @@ export async function prepareEncryptedArchive(
  * length, and plaintext hash has passed. Callers may publish/import the path
  * only after this function resolves; failed runs delete all staged plaintext.
  */
+export type DecryptArchiveOptions = Readonly<{ signal?: AbortSignal }>;
+
 export async function decryptArchiveToVerifiedStage(
   bundleDirectory: string,
   keyInput: Uint8Array,
-  stagingRoot = tmpdir()
+  stagingRoot = tmpdir(),
+  options: DecryptArchiveOptions = {}
 ): Promise<VerifiedArchive> {
+  if (options.signal && typeof options.signal.aborted !== 'boolean') {
+    throw new ArchiveProtocolError('Archive verification signal is invalid');
+  }
+  const processSignal = AbortSignal.any([
+    options.signal ?? new AbortController().signal,
+    AbortSignal.timeout(ARCHIVE_PROTOCOL_LIMITS.maxProcessingMs),
+  ]);
+  assertArchiveVerificationActive(processSignal);
   const key = normalizeKey(keyInput);
   const manifestPath = join(bundleDirectory, 'manifest.json');
   const publicManifestBytes = await readBoundedRegularFile(
@@ -315,20 +345,22 @@ export async function decryptArchiveToVerifiedStage(
     ARCHIVE_PROTOCOL_LIMITS.maxManifestBytes,
     'Archive manifest'
   );
+  assertArchiveVerificationActive(processSignal);
   const publicManifest = parsePublicManifest(publicManifestBytes);
   const privateManifest = decryptPrivateManifest(publicManifest, key);
   validatePrivateManifest(privateManifest, publicManifest);
 
   await mkdir(stagingRoot, { recursive: true, mode: 0o700 });
+  assertArchiveVerificationActive(processSignal);
   const stagingDirectory = await mkdtemp(join(stagingRoot, 'insight-archive-verified-'));
   const compressedPath = join(stagingDirectory, 'compressed.gz');
   const plaintextPath = join(stagingDirectory, 'plaintext.bin');
-  const processSignal = AbortSignal.timeout(ARCHIVE_PROTOCOL_LIMITS.maxProcessingMs);
   let compressedHandle: Awaited<ReturnType<typeof open>> | undefined;
   const compressedHash = createHash('sha256');
   let compressedBytes = 0;
 
   try {
+    assertArchiveVerificationActive(processSignal);
     compressedHandle = await open(compressedPath, 'wx', 0o600);
     for (const descriptor of privateManifest.blocks) {
       if (processSignal.aborted) {
@@ -341,6 +373,7 @@ export async function decryptArchiveToVerifiedStage(
         `Archive block ${descriptor.sequence}`,
         descriptor.ciphertextBytes
       );
+      assertArchiveVerificationActive(processSignal);
       if (createHash('sha256').update(encrypted).digest('hex') !== descriptor.sha256) {
         throw new ArchiveProtocolError(
           `Archive block ${descriptor.sequence} ciphertext hash mismatch`
@@ -382,7 +415,9 @@ export async function decryptArchiveToVerifiedStage(
         throw new ArchiveProtocolError('Compressed archive exceeds the configured byte limit');
       }
       compressedHash.update(compressedBlock);
+      assertArchiveVerificationActive(processSignal);
       await compressedHandle.writeFile(compressedBlock);
+      assertArchiveVerificationActive(processSignal);
     }
     await compressedHandle.close();
     compressedHandle = undefined;
@@ -422,10 +457,14 @@ export async function decryptArchiveToVerifiedStage(
         { signal: processSignal }
       );
     } catch (error) {
+      if (processSignal.aborted) {
+        throw new ArchiveProtocolError('Archive verification was cancelled or timed out');
+      }
       if (error instanceof ArchiveProtocolError) throw error;
       throw new ArchiveProtocolError('Decompressed archive is not a valid gzip stream');
     }
 
+    assertArchiveVerificationActive(processSignal);
     const measuredPlaintextHash = plaintextHash.digest('hex');
     if (
       plaintextBytes !== privateManifest.plaintextBytes ||
@@ -434,6 +473,7 @@ export async function decryptArchiveToVerifiedStage(
       throw new ArchiveProtocolError('Plaintext archive integrity check failed');
     }
     await rm(compressedPath, { force: true });
+    assertArchiveVerificationActive(processSignal);
     const verified = {
       archiveId: privateManifest.archiveId,
       keyId: privateManifest.keyId,
@@ -443,10 +483,31 @@ export async function decryptArchiveToVerifiedStage(
     };
     return Object.freeze(verified);
   } catch (error) {
-    await compressedHandle?.close().catch(() => undefined);
-    await rm(stagingDirectory, { recursive: true, force: true });
+    const cleanupFailures: ArchiveCleanupFailure[] = [];
+    if (compressedHandle) {
+      try {
+        await compressedHandle.close();
+      } catch (closeError) {
+        cleanupFailures.push({
+          path: compressedPath,
+          error: closeError,
+          mayContainResidualData: false,
+        });
+      }
+    }
+    cleanupFailures.push(...(await collectArchiveCleanupFailures([stagingDirectory])));
+    throwForArchiveCleanupFailures('Archive verification', error, cleanupFailures);
+    if (processSignal.aborted) {
+      throw new ArchiveProtocolError('Archive verification was cancelled or timed out');
+    }
     if (error instanceof ArchiveProtocolError) throw error;
     throw new ArchiveProtocolError('Unable to verify and decrypt the archive');
+  }
+}
+
+function assertArchiveVerificationActive(signal: AbortSignal): void {
+  if (signal.aborted) {
+    throw new ArchiveProtocolError('Archive verification was cancelled or timed out');
   }
 }
 
@@ -454,7 +515,9 @@ export async function discardVerifiedArchive(archive: VerifiedArchive): Promise<
   if (archive[verifiedArchiveBrand] !== true) {
     throw new ArchiveProtocolError('Only a verified archive stage can be discarded');
   }
-  await rm(join(archive.path, '..'), { recursive: true, force: true });
+  const stagingDirectory = join(archive.path, '..');
+  const cleanupFailures = await collectArchiveCleanupFailures([stagingDirectory]);
+  throwForArchiveCleanupFailures('Verified archive discard', undefined, cleanupFailures);
 }
 
 /** Remove a locally prepared encrypted bundle after upload/review is complete. */
@@ -511,6 +574,11 @@ export async function openPreparedEncryptedArchive(
     archiveId: manifest.archiveId,
     keyId: manifest.keyId,
     chunkCount: manifest.blocks.length,
+    compressedBytes: privateManifest.compressedBytes,
+    ciphertextBytes: manifest.blocks.reduce((sum, block) => sum + block.ciphertextBytes, 0),
+    manifestBytes: bytes.byteLength,
+    storageBytes:
+      manifest.blocks.reduce((sum, block) => sum + block.ciphertextBytes, 0) + bytes.byteLength,
     manifestSha256: createHash('sha256').update(bytes).digest('hex'),
     blocks: Object.freeze([...manifest.blocks]),
     [preparedArchiveBrand]: true as const,

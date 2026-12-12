@@ -51,7 +51,7 @@ function completeEvidence(): ArchiveBudgetEvidence {
     archive: {
       tursoArchiveBytesRetained: measured(200_000_000, 'Turso archive tables'),
       tursoIncomingEncryptedBytes: measured(50_000_000, 'local encrypted artifact'),
-      tursoIncomingChunkCount: measured(100, 'local encrypted manifest'),
+      tursoIncomingChunkCount: measured(2_560, 'local encrypted manifest'),
       neonIncomingTursoArchiveBytes: measured(50_000_000, 'local encrypted artifact'),
     },
     audit: {
@@ -65,11 +65,14 @@ function completeEvidence(): ArchiveBudgetEvidence {
   };
 }
 
-test('computes peak storage, write, CU, and egress budgets from observed values', () => {
+test('estimates archive row operations without treating them as billable rows_written', () => {
   const report = evaluateArchiveBudget(completeEvidence());
-  assert.equal(report.status, 'pass');
+  assert.equal(report.status, 'blocked');
   assert.equal(report.derived.tursoArchivePeakBytes, 1_350_000_000);
-  assert.equal(report.derived.tursoRowsWrittenPeak, 1_000_101);
+  assert.equal(report.derived.tursoBillableRowsWrittenObserved, 1_000_000);
+  assert.equal(report.derived.tursoBillableRowsWrittenPeak, null);
+  assert.equal(report.derived.tursoArchiveRowOperationsEstimate, 2_884);
+  assert.equal(report.checks.tursoMonthlyWrites.status, 'blocked');
   assert.equal(report.derived.supabaseEgressPeakBytes, 3_000_000_000);
   assert.equal(report.derived.audit90dBytes, 400_000_000);
   assert.equal(report.derived.neonStoragePeakBytes, 890_000_000);

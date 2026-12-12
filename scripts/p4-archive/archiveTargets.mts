@@ -1,21 +1,13 @@
 import { createHash, hkdfSync, randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 
-import {
-  ARCHIVE_PROTOCOL_LIMITS,
-  ArchiveProtocolError,
-  readPreparedArchiveChunk,
-  readPreparedArchiveManifest,
-  type PreparedEncryptedArchive,
-} from './archiveProtocol.mts';
+import { ArchiveTargetError, defaultSleep, withBoundedRetry } from './archiveUploadCore.mts';
 
-export const ARCHIVE_UPLOAD_LIMITS = Object.freeze({
-  batchChunks: 16,
-  transactionTimeoutMs: 10_000,
-  maxAttempts: 4,
-  retryDelaysMs: Object.freeze([50, 150, 400]),
-  maxRunMs: 15 * 60_000,
-});
+export {
+  ARCHIVE_UPLOAD_LIMITS,
+  ArchiveTargetError,
+  TransientArchiveTargetError,
+} from './archiveUploadCore.mts';
 
 export const API_USAGE_AUDIT_LIMITS = Object.freeze({
   retentionDays: 90,
@@ -35,6 +27,24 @@ export const API_USAGE_AUDIT_LIMITS = Object.freeze({
   maxRunMs: 60_000,
 });
 
+const API_AUDIT_CAPACITY_UNAVAILABLE =
+  '[P4_CAPACITY_UNAVAILABLE] No trusted provider capacity reader or independent evidence verifier is configured; production API audit writes are disabled.';
+
+/**
+ * There is currently no trusted provider capacity reader or independent
+ * evidence verifier. Keep this gate closed in source; caller-provided data or
+ * adapter objects must never be able to enable persistent audit writes.
+ */
+function trustedApiAuditCapacityEvidenceAvailable(): boolean {
+  return false;
+}
+
+function requireTrustedApiAuditCapacityEvidence(): void {
+  if (!trustedApiAuditCapacityEvidenceAvailable()) {
+    throw new ArchiveTargetError(API_AUDIT_CAPACITY_UNAVAILABLE);
+  }
+}
+
 const AUDIT_EVENT_KEYS = [
   'occurredAt',
   'apiKeyHash',
@@ -50,330 +60,15 @@ const REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{1,256}$/;
 const auditRouteTemplateBrand: unique symbol = Symbol('ApiUsageAuditRouteTemplate');
 const registeredAuditRouteTemplates = new Set<string>();
 
-export type ArchiveChunkWrite = Readonly<{
-  sequence: number;
-  idempotencyKey: string;
-  ciphertextSha256: string;
-  ciphertext: Buffer;
-}>;
-
-export type ArchiveBatchWriteOptions = Readonly<{
-  transactionTimeoutMs: typeof ARCHIVE_UPLOAD_LIMITS.transactionTimeoutMs;
-  signal: AbortSignal;
-}>;
-
-export type ArchiveStartResult = Readonly<{
-  state: 'created' | 'resumed' | 'already-committed';
-  nextSequence: number;
-  manifestSha256: string;
-}>;
-
-export type ArchiveHealth = Readonly<{
-  state: 'uploading' | 'staging' | 'failed';
-  archiveId: string;
-  backend: 'turso' | 'neon';
-  nextSequence: number;
-  totalChunks: number;
-  backlogChunks: number;
-  retries: number;
-  failureCode?: 'timeout' | 'retry_exhausted' | 'target_error' | 'manifest_error';
-}>;
-
-export type ArchiveControlOptions = Readonly<{
-  transactionTimeoutMs: typeof ARCHIVE_UPLOAD_LIMITS.transactionTimeoutMs;
-  signal: AbortSignal;
-}>;
-
 /**
- * Driver-neutral contract. Implementations must make each chunk batch and its
- * nextSequence checkpoint atomic, reject archiveId/hash conflicts, use
- * idempotencyKey for each chunk, and honor the abort signal/transaction limit.
- * This package intentionally contains no SQL, credentials, or provider client.
+ * Public upload entry point retained for callers, but it deliberately accepts
+ * no writer capability or evidence object. Until trusted capacity measurement
+ * and independent verification exist, it fails before inspecting arguments.
  */
-export interface EncryptedArchiveTarget {
-  readonly backend: 'turso' | 'neon';
-  beginArchive(
-    input: {
-      archiveId: string;
-      keyId: string;
-      manifestSha256: string;
-      chunkCount: number;
-    },
-    options: ArchiveControlOptions
-  ): Promise<ArchiveStartResult>;
-  writeChunkBatch(
-    input: {
-      archiveId: string;
-      keyId: string;
-      manifestSha256: string;
-      chunks: readonly ArchiveChunkWrite[];
-      nextSequence: number;
-    },
-    options: ArchiveBatchWriteOptions
-  ): Promise<void>;
-  writeStagingManifest(
-    input: {
-      archiveId: string;
-      keyId: string;
-      manifestSha256: string;
-      manifestBytes: Buffer;
-      chunkCount: number;
-    },
-    options: ArchiveBatchWriteOptions
-  ): Promise<void>;
-  reportArchiveHealth(event: ArchiveHealth, options: ArchiveControlOptions): Promise<void>;
-}
-
-/** Turso holds complete encrypted Supabase/Neon generations. */
-export interface TursoEncryptedArchiveAdapter extends EncryptedArchiveTarget {
-  readonly backend: 'turso';
-}
-
-/** Neon holds complete encrypted Turso generations. */
-export interface NeonEncryptedArchiveAdapter extends EncryptedArchiveTarget {
-  readonly backend: 'neon';
-}
-
-export class TransientArchiveTargetError extends Error {
-  readonly retryable = true;
-
-  constructor() {
-    super('Transient archive target failure');
-    this.name = 'TransientArchiveTargetError';
-  }
-}
-
-export class ArchiveTargetError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'ArchiveTargetError';
-  }
-}
-
-export type ArchiveUploadReport = Readonly<{
-  state: 'staging' | 'already-committed';
-  backend: 'turso' | 'neon';
-  archiveId: string;
-  chunkCount: number;
-  nextSequence: number;
-  requests: number;
-  retries: number;
-}>;
-
-/**
- * Uploads immutable ciphertext records in serial bounded transactions. A
- * retry reuses the same archive ID, sequence, ciphertext hash, and manifest
- * hash. The function stores only a staging manifest; read-back, isolated
- * restore, and the final commit/pointer swap remain a separate release gate.
- */
-export async function uploadEncryptedArchive(
-  target: EncryptedArchiveTarget,
-  archive: PreparedEncryptedArchive
-): Promise<ArchiveUploadReport> {
-  const startedAt = performance.now();
-  const manifestBytes = await readPreparedArchiveManifest(archive);
-  if (createHash('sha256').update(manifestBytes).digest('hex') !== archive.manifestSha256) {
-    throw new ArchiveTargetError('Prepared archive manifest hash changed');
-  }
-  let requests = 0;
-  let retries = 0;
-  let nextSequence = 0;
-  let begun = false;
-  const deadlineAt = startedAt + ARCHIVE_UPLOAD_LIMITS.maxRunMs;
-
-  try {
-    if (target.backend !== 'turso' && target.backend !== 'neon') {
-      throw new ArchiveTargetError('Archive target backend is not allowlisted');
-    }
-    begun = true;
-    const begin = await withBoundedRetry(
-      (signal) => {
-        requests += 1;
-        return target.beginArchive(
-          {
-            archiveId: archive.archiveId,
-            keyId: archive.keyId,
-            manifestSha256: archive.manifestSha256,
-            chunkCount: archive.chunkCount,
-          },
-          {
-            transactionTimeoutMs: ARCHIVE_UPLOAD_LIMITS.transactionTimeoutMs,
-            signal,
-          }
-        );
-      },
-      () => {
-        retries += 1;
-      },
-      { timeoutMs: ARCHIVE_UPLOAD_LIMITS.transactionTimeoutMs, deadlineAt }
-    );
-    if (!['created', 'resumed', 'already-committed'].includes(begin.state)) {
-      throw new ArchiveTargetError('Archive target returned an invalid generation state');
-    }
-    if (begin.manifestSha256 !== archive.manifestSha256) {
-      throw new ArchiveTargetError('Archive ID already exists with a different manifest hash');
-    }
-    if (
-      !Number.isSafeInteger(begin.nextSequence) ||
-      begin.nextSequence < 0 ||
-      begin.nextSequence > archive.chunkCount
-    ) {
-      throw new ArchiveTargetError('Archive target returned an invalid checkpoint');
-    }
-    if (begin.state === 'created' && begin.nextSequence !== 0) {
-      throw new ArchiveTargetError('New archive generation must start with an empty checkpoint');
-    }
-    nextSequence = begin.nextSequence;
-
-    if (begin.state === 'already-committed') {
-      if (nextSequence !== archive.chunkCount) {
-        throw new ArchiveTargetError('Committed archive has an incomplete checkpoint');
-      }
-      return {
-        state: 'already-committed',
-        backend: target.backend,
-        archiveId: archive.archiveId,
-        chunkCount: archive.chunkCount,
-        nextSequence,
-        requests,
-        retries,
-      };
-    }
-
-    while (nextSequence < archive.chunkCount) {
-      assertRunWithinLimit(startedAt);
-      const batch: ArchiveChunkWrite[] = [];
-      let batchBytes = 0;
-      const batchStart = nextSequence;
-      while (
-        nextSequence < archive.chunkCount &&
-        batch.length < ARCHIVE_UPLOAD_LIMITS.batchChunks
-      ) {
-        const descriptor = archive.blocks[nextSequence];
-        const ciphertext = await readPreparedArchiveChunk(archive, nextSequence);
-        const maximumBlockBytes =
-          ARCHIVE_PROTOCOL_LIMITS.chunkBytes + ARCHIVE_PROTOCOL_LIMITS.tagBytes;
-        if (
-          !descriptor ||
-          ciphertext.byteLength !== descriptor.ciphertextBytes ||
-          ciphertext.byteLength > maximumBlockBytes ||
-          batchBytes + ciphertext.byteLength > ARCHIVE_UPLOAD_LIMITS.batchChunks * maximumBlockBytes
-        ) {
-          throw new ArchiveTargetError('Prepared archive block violates the batch byte bound');
-        }
-        batchBytes += ciphertext.byteLength;
-        batch.push(
-          Object.freeze({
-            sequence: nextSequence,
-            idempotencyKey: `${archive.archiveId}:${nextSequence}`,
-            ciphertextSha256: descriptor.sha256,
-            ciphertext,
-          })
-        );
-        nextSequence += 1;
-      }
-      const committedNextSequence = nextSequence;
-      nextSequence = batchStart;
-      await withBoundedRetry(
-        (signal) => {
-          requests += 1;
-          return target
-            .writeChunkBatch(
-              {
-                archiveId: archive.archiveId,
-                keyId: archive.keyId,
-                manifestSha256: archive.manifestSha256,
-                chunks: Object.freeze(batch),
-                nextSequence: committedNextSequence,
-              },
-              { transactionTimeoutMs: ARCHIVE_UPLOAD_LIMITS.transactionTimeoutMs, signal }
-            )
-            .then(() => {
-              if (signal.aborted) throw new Error('target deadline exceeded');
-            });
-        },
-        () => {
-          retries += 1;
-        },
-        { deadlineAt }
-      );
-      nextSequence = committedNextSequence;
-      await reportArchiveHealth(
-        target,
-        {
-          state: 'uploading',
-          archiveId: archive.archiveId,
-          backend: target.backend,
-          nextSequence,
-          totalChunks: archive.chunkCount,
-          backlogChunks: archive.chunkCount - nextSequence,
-          retries,
-        },
-        deadlineAt
-      );
-    }
-
-    assertRunWithinLimit(startedAt);
-    await withBoundedRetry(
-      (signal) => {
-        requests += 1;
-        return target
-          .writeStagingManifest(
-            {
-              archiveId: archive.archiveId,
-              keyId: archive.keyId,
-              manifestSha256: archive.manifestSha256,
-              manifestBytes,
-              chunkCount: archive.chunkCount,
-            },
-            { transactionTimeoutMs: ARCHIVE_UPLOAD_LIMITS.transactionTimeoutMs, signal }
-          )
-          .then(() => {
-            if (signal.aborted) throw new Error('target deadline exceeded');
-          });
-      },
-      () => {
-        retries += 1;
-      },
-      { deadlineAt }
-    );
-    await reportArchiveHealth(
-      target,
-      {
-        state: 'staging',
-        archiveId: archive.archiveId,
-        backend: target.backend,
-        nextSequence,
-        totalChunks: archive.chunkCount,
-        backlogChunks: 0,
-        retries,
-      },
-      deadlineAt
-    );
-    return {
-      state: 'staging',
-      backend: target.backend,
-      archiveId: archive.archiveId,
-      chunkCount: archive.chunkCount,
-      nextSequence,
-      requests,
-      retries,
-    };
-  } catch (error) {
-    if (begun) {
-      await reportArchiveHealth(target, {
-        state: 'failed',
-        archiveId: archive.archiveId,
-        backend: target.backend,
-        nextSequence,
-        totalChunks: archive.chunkCount,
-        backlogChunks: Math.max(archive.chunkCount - nextSequence, 0),
-        retries,
-        failureCode: failureCode(error),
-      }).catch(() => undefined);
-    }
-    throw error;
-  }
+export async function uploadEncryptedArchive(..._args: readonly unknown[]): Promise<never> {
+  throw new ArchiveTargetError(
+    '[P4_CAPACITY_UNAVAILABLE] No trusted provider capacity reader or independent evidence verifier is configured; production archive uploads are disabled.'
+  );
 }
 
 export type ApiUsageAuditEvent = Readonly<{
@@ -542,6 +237,7 @@ export interface DurableApiUsageAuditQueue {
     timeoutMs: typeof API_USAGE_AUDIT_LIMITS.transactionTimeoutMs;
     signal: AbortSignal;
   }): Promise<LeasedAuditBatch | null>;
+  /** An identical retry after a committed delete must succeed despite a lost response. */
   acknowledge(leaseId: string, eventIds: readonly string[], signal: AbortSignal): Promise<void>;
   release(leaseId: string, signal: AbortSignal): Promise<void>;
   snapshot(signal: AbortSignal): Promise<AuditQueueSnapshot>;
@@ -550,7 +246,7 @@ export interface DurableApiUsageAuditQueue {
 
 export interface NeonApiUsageAuditAdapter {
   readonly backend: 'neon';
-  /** Must use eventId as a unique idempotency key and retain no more than 90 days. */
+  /** Must report exact inserted/duplicate counts, use eventId as a unique key, and retain at most 90 days. */
   insertIdempotentBatch(
     events: readonly ApiUsageAuditEvent[],
     options: {
@@ -573,9 +269,8 @@ export type AuditFlushReport = Readonly<{
 }>;
 
 /**
- * Serial, bounded DO-queue to Neon flush. Events stay leased in the queue until
- * Neon confirms the idempotent event IDs. On any failed write/ack the lease is
- * released and the event remains available for retry; health omits event data.
+ * Planned serial DO-queue to Neon flush. The capacity gate must pass before
+ * this coordinator can inspect adapters or run its bounded lease/write flow.
  */
 export async function flushApiUsageAuditToNeon(
   queue: DurableApiUsageAuditQueue,
@@ -586,6 +281,7 @@ export async function flushApiUsageAuditToNeon(
     maxRunMs?: number;
   } = {}
 ): Promise<AuditFlushReport> {
+  requireTrustedApiAuditCapacityEvidence();
   const now = runtime.now ?? (() => performance.now());
   const sleep = runtime.sleep ?? defaultSleep;
   const startedAt = now();
@@ -675,7 +371,7 @@ export async function flushApiUsageAuditToNeon(
     }
 
     try {
-      await withBoundedRetry(
+      const insertResult = await withBoundedRetry(
         (signal) =>
           neon.insertIdempotentBatch(validated, {
             transactionTimeoutMs: API_USAGE_AUDIT_LIMITS.transactionTimeoutMs,
@@ -694,6 +390,15 @@ export async function flushApiUsageAuditToNeon(
           now,
         }
       );
+      if (
+        !Number.isSafeInteger(insertResult.inserted) ||
+        insertResult.inserted < 0 ||
+        !Number.isSafeInteger(insertResult.duplicates) ||
+        insertResult.duplicates < 0 ||
+        insertResult.inserted + insertResult.duplicates !== validated.length
+      ) {
+        throw new ArchiveTargetError('Neon did not confirm every leased audit event');
+      }
     } catch {
       await releaseAuditLease(queue, lease.leaseId, deadlineAt, now).catch(() => undefined);
       failedBatches += 1;
@@ -778,11 +483,12 @@ export async function flushApiUsageAuditToNeon(
   return Object.freeze({ ...health });
 }
 
-/** Enqueue one request event without falling back to an hourly aggregate. */
+/** Enqueue is disabled until trusted API-audit capacity evidence is available. */
 export async function enqueueApiUsageAuditEvent(
   queue: DurableApiUsageAuditQueue,
   event: ApiUsageAuditEvent
 ): Promise<Awaited<ReturnType<DurableApiUsageAuditQueue['enqueue']>>> {
+  requireTrustedApiAuditCapacityEvidence();
   const validEvent = validateApiUsageAuditEvent(event);
   const now = () => performance.now();
   const deadlineAt = now() + API_USAGE_AUDIT_LIMITS.enqueueTimeoutMs;
@@ -855,89 +561,6 @@ async function reportAuditHealth(
       now: options.now,
     }
   );
-}
-
-async function withBoundedRetry<T>(
-  operation: (signal: AbortSignal) => Promise<T>,
-  onRetry: () => void,
-  options: {
-    maxAttempts?: number;
-    retryDelaysMs?: readonly number[];
-    timeoutMs?: number;
-    sleep?: (milliseconds: number) => Promise<void>;
-    deadlineAt?: number;
-    now?: () => number;
-  } = {}
-): Promise<T> {
-  const maxAttempts = options.maxAttempts ?? ARCHIVE_UPLOAD_LIMITS.maxAttempts;
-  const retryDelaysMs = options.retryDelaysMs ?? ARCHIVE_UPLOAD_LIMITS.retryDelaysMs;
-  const timeoutMs = options.timeoutMs ?? ARCHIVE_UPLOAD_LIMITS.transactionTimeoutMs;
-  const sleep = options.sleep ?? defaultSleep;
-  const now = options.now ?? (() => performance.now());
-  let lastError: unknown;
-  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    const remainingMs =
-      options.deadlineAt === undefined ? Number.POSITIVE_INFINITY : options.deadlineAt - now();
-    if (remainingMs <= 0) {
-      lastError = timeoutError();
-      break;
-    }
-    const signal = AbortSignal.timeout(Math.max(1, Math.ceil(Math.min(timeoutMs, remainingMs))));
-    try {
-      return await withAbortDeadline(operation(signal), signal);
-    } catch (error) {
-      lastError = error;
-      if (!isRetryable(error) || attempt === maxAttempts) break;
-      onRetry();
-      const delayMs = retryDelaysMs[attempt - 1] ?? retryDelaysMs.at(-1) ?? 0;
-      const afterFailureMs =
-        options.deadlineAt === undefined ? Number.POSITIVE_INFINITY : options.deadlineAt - now();
-      if (afterFailureMs <= 0) break;
-      await sleep(Math.min(delayMs, Math.max(0, afterFailureMs)));
-    }
-  }
-  if (lastError instanceof Error) throw lastError;
-  throw new ArchiveTargetError('Bounded target operation failed');
-}
-
-async function reportArchiveHealth(
-  target: EncryptedArchiveTarget,
-  event: ArchiveHealth,
-  deadlineAt?: number
-): Promise<void> {
-  await withBoundedRetry(
-    (signal) =>
-      target.reportArchiveHealth(event, {
-        transactionTimeoutMs: ARCHIVE_UPLOAD_LIMITS.transactionTimeoutMs,
-        signal,
-      }),
-    () => undefined,
-    {
-      maxAttempts: 1,
-      timeoutMs: ARCHIVE_UPLOAD_LIMITS.transactionTimeoutMs,
-      ...(deadlineAt !== undefined ? { deadlineAt } : {}),
-    }
-  );
-}
-
-async function withAbortDeadline<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) throw timeoutError();
-  let onAbort: (() => void) | undefined;
-  const aborted = new Promise<never>((_resolve, reject) => {
-    onAbort = () => reject(timeoutError());
-    signal.addEventListener('abort', onAbort, { once: true });
-  });
-  try {
-    return await Promise.race([operation, aborted]);
-  } finally {
-    if (onAbort) signal.removeEventListener('abort', onAbort);
-  }
-}
-
-function timeoutError(): Error {
-  const error = new Error('Bounded operation exceeded its deadline');
-  error.name = 'TimeoutError';
-  return error;
 }
 
 function createApiKeyPseudonym(secretKey: Uint8Array, apiKey: string): string {
@@ -1016,28 +639,4 @@ function hasExactKeys(value: Record<string, unknown>, expected: readonly string[
 
 function boundedNonnegative(value: number): number {
   return Number.isSafeInteger(value) && value >= 0 ? value : 0;
-}
-
-function isRetryable(error: unknown): boolean {
-  if (error instanceof TransientArchiveTargetError) return true;
-  if (!isRecord(error)) return false;
-  return error.retryable === true || error.name === 'TimeoutError' || error.name === 'AbortError';
-}
-
-function failureCode(error: unknown): ArchiveHealth['failureCode'] {
-  if (isRecord(error) && (error.name === 'TimeoutError' || error.name === 'AbortError'))
-    return 'timeout';
-  if (error instanceof TransientArchiveTargetError) return 'retry_exhausted';
-  if (error instanceof ArchiveProtocolError) return 'manifest_error';
-  return 'target_error';
-}
-
-function assertRunWithinLimit(startedAt: number): void {
-  if (performance.now() - startedAt >= ARCHIVE_UPLOAD_LIMITS.maxRunMs) {
-    throw new ArchiveTargetError('Archive upload exceeded the configured run time limit');
-  }
-}
-
-function defaultSleep(milliseconds: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
