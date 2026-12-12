@@ -3,6 +3,7 @@ import { getSignersForDataServiceId, requestDataPackages } from '@redstone-finan
 
 import {
   fetchRedStoneFeedCatalogue,
+  fetchRedStoneFeedCatalogueWithPartition,
   fetchRedStoneFeedSnapshot,
   REDSTONE_AUTHENTICATED_GATEWAY_URL,
   REDSTONE_DATA_SERVICE_ID,
@@ -176,5 +177,51 @@ describe('RedStone authenticated gateway service', () => {
       })
     );
     expect(mockRequestPackages.mock.calls[0][0].maxTimestampDeviationMS).toBeUndefined();
+  });
+
+  it('accounts for every full-catalogue candidate, including values filtered by validation', async () => {
+    const now = Date.now();
+    const btcPackages = PRIVATE_KEYS.map((key, index) =>
+      makeSignedPackage('BTC', 20 + index, now, key)
+    );
+    const stalePackages = PRIVATE_KEYS.map((key, index) =>
+      makeSignedPackage('OLD', 30 + index, now - REDSTONE_MAX_PACKAGE_AGE_MS - 1, key)
+    );
+    const zeroPackages = PRIVATE_KEYS.map((key) => makeSignedPackage('ZERO', 0, now, key));
+    mockGetSigners.mockReturnValue(
+      [...btcPackages, ...stalePackages, ...zeroPackages].map((signedPackage) =>
+        signedPackage.getSignerAddress()
+      )
+    );
+    mockRequestPackages.mockResolvedValue({
+      BTC: btcPackages,
+      OLD: stalePackages,
+      ZERO: zeroPackages,
+      MISSING: undefined,
+    });
+
+    const result = await fetchRedStoneFeedCatalogueWithPartition();
+
+    expect(result).toMatchObject({
+      partitionReconciles: true,
+      candidateCount: 4,
+      acceptedCount: 1,
+      acceptedFeedIds: ['BTC'],
+      rejectedCount: 3,
+      rejectedFeeds: [
+        { dataFeedId: 'OLD', reason: 'stale-timestamp' },
+        { dataFeedId: 'ZERO', reason: 'non-positive-price' },
+        { dataFeedId: 'MISSING', reason: 'missing-signed-packages' },
+      ],
+    });
+    expect(result.candidateFeedIds).toEqual(['BTC', 'OLD', 'ZERO', 'MISSING']);
+    expect(result.snapshots).toEqual([
+      { dataFeedId: 'BTC', value: 21, timestampMilliseconds: now },
+    ]);
+    expect(result.acceptedCount + result.rejectedCount).toBe(result.candidateCount);
+    expect(result).not.toHaveProperty('complete');
+    expect(mockRequestPackages).toHaveBeenCalledWith(
+      expect.objectContaining({ returnAllPackages: true })
+    );
   });
 });
