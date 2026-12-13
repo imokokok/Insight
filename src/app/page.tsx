@@ -1,60 +1,37 @@
-import { Suspense } from 'react';
-
-import { HomeLiveDashboardFallback } from '@/components/home/HomeDashboardShell';
-
-import { DashboardDataFetcher } from './DashboardDataFetcher';
-import HomeContent from './HomeContent';
+import { HomePageContent } from '@/components/marketing/HomePageContent';
 
 import type { Metadata } from 'next';
 
 export const metadata: Metadata = {
-  title: 'Insight — Decision-Input Integrity for AI Agents & Oracle Risk Intelligence',
+  title: 'Insight — Oracle Transparency & Risk Intelligence for DeFi',
   description:
-    'Before an AI agent acts on a price, verify that the price can be trusted. Multi-source assessment, signed pre-trade verdicts, and preserved evidence — decision-input integrity for onchain agents, with oracle risk as the first assessment domain.',
+    'Insight reveals the oracle sources behind a price, their agreement and freshness, then turns that evidence into an explainable assessment before a person or agent acts.',
   keywords: [
-    'decision-input integrity',
-    'pre-trade safety',
-    'agent safety',
-    'AI agents',
-    'MCP',
-    'oracle',
+    'oracle transparency',
     'oracle risk intelligence',
-    'chainlink',
-    'price data',
-    'blockchain',
-    'DeFi',
-    'risk',
-    'liquidation',
-    'transparency',
-    'DeFi agent SDK',
-    'execution receipt',
-    'uni',
+    'decision-input integrity',
+    'DeFi risk assessment',
+    'oracle evidence',
+    'onchain agents',
   ],
   openGraph: {
-    title: 'Insight — Decision-Input Integrity for AI Agents & Oracle Risk Intelligence',
+    title: 'Insight — Oracle Transparency & Risk Intelligence for DeFi',
     description:
-      'Before an agent acts on a price, verify the price. Multi-source assessment, signed pre-trade verdicts, and verifiable evidence for agents and DeFi.',
+      'Inspect the oracle evidence behind a price and assess the inputs behind an onchain decision.',
     type: 'website',
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'Insight — Decision-Input Integrity for AI Agents & Oracle Risk Intelligence',
+    title: 'Insight — Oracle Transparency & Risk Intelligence for DeFi',
     description:
-      'Before an agent acts on a price, verify the price. Multi-source assessment, signed pre-trade verdicts, and verifiable evidence for agents and DeFi.',
+      'Inspect the oracle evidence behind a price and assess the inputs behind an onchain decision.',
   },
 };
 
-// The live price grid hydrates from its separately cached JSON endpoint. Keep
-// the public marketing shell static so crawlers cannot trigger upstream oracle
-// fan-out through ISR regeneration.
+// Keep the marketing homepage static. Interactive price and risk tools load
+// their own bounded data when a visitor chooses to open them.
 export const revalidate = 3600;
 
 export default function HomePage() {
-  return (
-    <HomeContent>
-      <Suspense fallback={<HomeLiveDashboardFallback />}>
-        <DashboardDataFetcher />
-      </Suspense>
-    </HomeContent>
-  );
+  return <HomePageContent />;
 }
