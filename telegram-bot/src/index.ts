@@ -72,6 +72,7 @@ import {
   lendingBasisSummary,
   multiOutcomeQuoteCaveat,
   predictionMarketConclusion,
+  scenarioAssessmentFailureMessage,
   scenarioFormInvalid,
   scenarioFormPrompt,
 } from './result-presentation.js';
@@ -1512,7 +1513,6 @@ function encodeBase64(value: Uint8Array): string {
 
 function polymarketAssessmentFailure(error: unknown, locale: 'en' | 'zh' = 'en'): string {
   const message = error instanceof Error ? error.message : '';
-  const code = safeOperationalErrorCode(error);
   const failure =
     locale === 'zh'
       ? '当前无法生成或验证可信评估。没有发起交易，评估失败不会扣除用户积分；请稍后重试。'
@@ -1531,7 +1531,7 @@ function polymarketAssessmentFailure(error: unknown, locale: 'en' | 'zh' = 'en')
                     error,
                     'Could not return a trusted assessment right now. Please try again later.'
                   );
-  return `${failure}\n${locale === 'zh' ? '失败代码' : 'Failure code'}: ${code}`;
+  return failure;
 }
 
 type TelegramAccountStatus = {
@@ -5868,25 +5868,7 @@ export default {
           ? locale === 'zh'
             ? '这个 Telegram 更新编号已处理过，本次没有重复评估或冲正原扣费。请重新打开场景表单并生成新的确认。'
             : 'This Telegram update was already handled. No duplicate assessment was run and the earlier charge was not reversed. Reopen the scenario form to create a fresh confirmation.'
-          : refundConfirmed
-            ? code === 'SCENARIO_PRICE_CHANGED'
-              ? locale === 'zh'
-                ? '评估价格已变化，本次没有扣费。请重新打开场景表单并确认新价格。'
-                : 'The assessment price changed. Nothing was charged. Reopen the scenario form to review and confirm the new price.'
-              : code === 'CREDIT_EXHAUSTED'
-                ? locale === 'zh'
-                  ? '当前可用积分不足，本次没有扣费。使用 /account 查看余额后再试。'
-                  : 'Available credits are insufficient. Nothing was charged; check /account and try again after topping up.'
-                : code === 'TELEGRAM_ACCOUNT_NOT_LINKED'
-                  ? locale === 'zh'
-                    ? 'Insight 账户绑定已失效，本次没有扣费。使用 /link 重新绑定后再试。'
-                    : 'The Insight account link is no longer active. Nothing was charged; use /link and try again.'
-                  : locale === 'zh'
-                    ? `无法生成或验证可信评估（${code}）。系统已确认本次没有扣费或已完成冲正；请稍后重试。`
-                    : `A trusted assessment could not be produced or verified (${code}). The system confirmed that no charge remains for this attempt; please retry later.`
-            : locale === 'zh'
-              ? `无法生成或验证可信评估（${code}），系统暂时无法确认冲正。请先用 /account 查看余额，再联系支持；不要重复提交。`
-              : `A trusted assessment could not be produced or verified (${code}), and the system could not confirm the reversal. Check /account and contact support before retrying.`;
+          : scenarioAssessmentFailureMessage(code, refundConfirmed, locale);
       }
       replyMarkup = localizedMenu(locale, env);
     } else if (command.command === 'kalshi') {
@@ -7006,8 +6988,8 @@ export default {
                     : 'Your account link is not available yet. Use /link and confirm it on the official Insight website.'
                   : !refundConfirmed
                     ? locale === 'zh'
-                      ? `评估失败（${failureCode}），当前无法确认扣费冲正。请先用 /account 查看余额并联系支持；不要重新提交。`
-                      : `Assessment failed (${failureCode}) and the charge reversal is unconfirmed. Check /account and contact support before retrying; do not resubmit.`
+                      ? '评估未能完成，当前无法确认扣费冲正。请先用 /account 查看余额并联系 /support；不要重新提交。'
+                      : 'The assessment could not be completed and the charge reversal is unconfirmed. Check /account and contact /support before retrying; do not resubmit.'
                     : reason === 'POLYMARKET_PRICE_MOVED' && confirmedAssessment
                       ? await (async () => {
                           const cost = linkedAccount?.assessmentCostCredits;

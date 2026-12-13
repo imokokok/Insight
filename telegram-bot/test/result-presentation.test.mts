@@ -5,6 +5,7 @@ import {
   lendingBasisSummary,
   multiOutcomeQuoteCaveat,
   predictionMarketConclusion,
+  scenarioAssessmentFailureMessage,
   scenarioFormInvalid,
   scenarioFormPrompt,
 } from '../src/result-presentation.ts';
@@ -40,4 +41,28 @@ test('incomplete Telegram parameters fail closed and direct users to the structu
   assert.match(scenarioFormPrompt('zh'), /补齐必要参数/);
   assert.match(scenarioFormInvalid('zh'), /不会使用默认值/);
   assert.match(scenarioFormInvalid('en'), /no defaults were applied/);
+});
+
+test('scenario failures give localized next steps and never expose internal error codes', () => {
+  const unavailable = scenarioAssessmentFailureMessage('SCENARIO_SOURCE_UNAVAILABLE', true, 'zh');
+  assert.match(unavailable, /数据源或评估服务暂不可用/);
+  assert.match(unavailable, /本次未扣费或已完成冲正/);
+  assert.doesNotMatch(unavailable, /SCENARIO_SOURCE_UNAVAILABLE/);
+
+  const insufficient = scenarioAssessmentFailureMessage('CREDIT_EXHAUSTED', true, 'en');
+  assert.match(insufficient, /Use \/account/);
+  assert.match(insufficient, /no charge remains/);
+
+  const unconfirmed = scenarioAssessmentFailureMessage('UNCLASSIFIED', false, 'zh');
+  assert.match(unconfirmed, /请勿重试/);
+  assert.match(unconfirmed, /\/support/);
+
+  assert.match(
+    scenarioAssessmentFailureMessage('SCENARIO_PRICE_CHANGED', true, 'zh'),
+    /重新打开表单并核对新费用/
+  );
+  assert.match(
+    scenarioAssessmentFailureMessage('TELEGRAM_ACCOUNT_NOT_LINKED', true, 'en'),
+    /Use \/link/
+  );
 });
