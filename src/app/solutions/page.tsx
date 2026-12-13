@@ -4,9 +4,9 @@ import { MarketingContentPage } from '@/components/marketing/MarketingContentPag
 import type { Metadata } from 'next';
 
 export const metadata: Metadata = {
-  title: 'Use Cases — Insight Oracle Risk Intelligence',
+  title: 'Solutions — Insight Oracle and DeFi Risk Intelligence',
   description:
-    'Explore Insight assessment workflows for lending, perpetuals, DEX swaps, and limited-beta prediction markets.',
+    'See how Insight reviews oracle evidence and supported risk context for lending, perpetuals, DEX swaps, and limited-beta prediction markets.',
 };
 
 export default function SolutionsPage() {

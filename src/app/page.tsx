@@ -3,28 +3,29 @@ import { HomePageContent } from '@/components/marketing/HomePageContent';
 import type { Metadata } from 'next';
 
 export const metadata: Metadata = {
-  title: 'Insight — Oracle Transparency & Risk Intelligence for DeFi',
+  title: 'Insight — Oracle Evidence and Risk Context for DeFi',
   description:
-    'Insight reveals the oracle sources behind a price, their agreement and freshness, then turns that evidence into an explainable assessment before a person or agent acts.',
+    'Insight makes oracle evidence and risk context easier to inspect, then helps DeFi teams review the inputs behind lending, trading, and market decisions.',
   keywords: [
+    'oracle evidence',
     'oracle transparency',
-    'oracle risk intelligence',
+    'DeFi risk intelligence',
     'decision-input integrity',
     'DeFi risk assessment',
     'oracle evidence',
     'onchain agents',
   ],
   openGraph: {
-    title: 'Insight — Oracle Transparency & Risk Intelligence for DeFi',
+    title: 'Insight — Oracle Evidence and Risk Context for DeFi',
     description:
-      'Inspect the oracle evidence behind a price and assess the inputs behind an onchain decision.',
+      'Review oracle evidence and risk context for lending, trading, and market decisions.',
     type: 'website',
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'Insight — Oracle Transparency & Risk Intelligence for DeFi',
+    title: 'Insight — Oracle Evidence and Risk Context for DeFi',
     description:
-      'Inspect the oracle evidence behind a price and assess the inputs behind an onchain decision.',
+      'Review oracle evidence and risk context for lending, trading, and market decisions.',
   },
 };
 

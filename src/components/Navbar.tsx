@@ -11,6 +11,7 @@ import { Menu } from 'lucide-react';
 
 import { Button } from '@/components/ui/Button';
 import { useKeyboardShortcuts } from '@/hooks/ui/useKeyboardShortcuts';
+import { INSIGHT_TELEGRAM_BOT_URL } from '@/lib/telegram/botLink';
 
 import {
   DropdownMenu,
@@ -114,11 +115,10 @@ function NavbarContent({ currentSearch }: { currentSearch: string }) {
               {navItems.map((navItem) => {
                 if ('items' in navItem) {
                   const group = navItem as NavGroup;
-                  const isGroupActive = isNavigationGroupActive(
-                    group.items,
-                    currentPath,
-                    currentSearch
-                  );
+                  const isGroupActive =
+                    (group.href
+                      ? isNavigationLinkActive(group.href, currentPath, currentSearch)
+                      : false) || isNavigationGroupActive(group.items, currentPath, currentSearch);
 
                   if (group.megaMenu) {
                     return (
@@ -177,12 +177,14 @@ function NavbarContent({ currentSearch }: { currentSearch: string }) {
                   Back to website
                 </Link>
               ) : (
-                <Link
-                  href="/price-insight?stage=observe"
+                <a
+                  href={INSIGHT_TELEGRAM_BOT_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
                   className="hidden items-center justify-center border border-blue-700 bg-blue-700 px-3 py-2 text-xs font-semibold text-white transition-colors hover:border-slate-950 hover:bg-slate-950 lg:inline-flex"
                 >
-                  Open Evidence Explorer
-                </Link>
+                  Try the Telegram Bot
+                </a>
               )}
 
               <Button
@@ -212,7 +214,7 @@ function NavbarContent({ currentSearch }: { currentSearch: string }) {
           primaryAction={
             isWorkspace
               ? { href: '/', label: 'Back to website' }
-              : { href: '/price-insight?stage=observe', label: 'Open Evidence Explorer' }
+              : { href: INSIGHT_TELEGRAM_BOT_URL, label: 'Try the Telegram Bot' }
           }
           accountAction={{ href: '/login', label: 'Sign in' }}
         />
