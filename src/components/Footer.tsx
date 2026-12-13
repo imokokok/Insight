@@ -89,7 +89,7 @@ export default function Footer() {
           </Link>
           <nav aria-label="Workspace resources" className="flex flex-wrap gap-x-5 gap-y-2">
             <Link href="/" className="hover:text-blue-700">
-              Website
+              Back to website
             </Link>
             <Link href="/developers" className="hover:text-blue-700">
               Developers

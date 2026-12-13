@@ -1,4 +1,4 @@
-import { navigationConfig } from '../config';
+import { navigationConfig, workspaceNavigationConfig } from '../config';
 import { type NavGroup } from '../types';
 
 const groups = navigationConfig.filter((item): item is NavGroup => 'items' in item);
@@ -25,6 +25,13 @@ describe('navigationConfig', () => {
       '/platform/decision-integrity',
       '/platform/risk-intelligence',
     ]);
+    expect(platform?.items[1].label).toBe('Oracle Evidence overview');
+  });
+
+  it('labels the interactive evidence workspace separately from its overview', () => {
+    expect(workspaceNavigationConfig[0]).toEqual(
+      expect.objectContaining({ href: '/price-insight?stage=observe', label: 'Evidence Explorer' })
+    );
   });
 
   it('keeps the four reviewed scenarios visible and marks prediction markets limited beta', () => {

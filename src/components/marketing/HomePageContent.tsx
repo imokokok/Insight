@@ -20,7 +20,7 @@ const PLATFORM_CARDS = [
     description:
       'Inspect source coverage, freshness, agreement, and the observations behind a price.',
     href: '/platform/oracle-evidence',
-    label: 'Explore evidence',
+    label: 'View overview',
   },
   {
     eyebrow: '02 / Assess',
@@ -28,7 +28,7 @@ const PLATFORM_CARDS = [
     description:
       'Connect a proposed action to the oracle evidence and scenario checks relevant to it.',
     href: '/platform/decision-integrity',
-    label: 'Explore assessments',
+    label: 'View overview',
   },
   {
     eyebrow: '03 / Investigate',
@@ -36,7 +36,7 @@ const PLATFORM_CARDS = [
     description:
       'Choose a focused analysis for a source, position, peg, or provider-risk question.',
     href: '/platform/risk-intelligence',
-    label: 'Explore risk analysis',
+    label: 'View overview',
   },
 ];
 
@@ -176,7 +176,7 @@ export function HomePageContent() {
           title="See what sits beneath the price."
           description="Explore the source record, then choose the assessment or integration path that fits your workflow."
           actions={[
-            { href: '/platform/oracle-evidence', label: 'Explore Oracle Evidence' },
+            { href: '/platform/oracle-evidence', label: 'View Oracle Evidence overview' },
             { href: '/developers', label: 'Build with Insight' },
           ]}
         />

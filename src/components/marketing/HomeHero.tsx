@@ -41,7 +41,7 @@ export function HomeHero() {
             </p>
             <div className="home-hero-actions home-hero-reveal home-hero-reveal-4">
               <Link href="/platform/oracle-evidence" className="home-hero-primary">
-                Explore Oracle Evidence <ArrowRight aria-hidden="true" />
+                Learn about Oracle Evidence <ArrowRight aria-hidden="true" />
               </Link>
               <Link href="/platform/decision-integrity" className="home-hero-secondary">
                 See how decisions are assessed <ArrowUpRight aria-hidden="true" />
