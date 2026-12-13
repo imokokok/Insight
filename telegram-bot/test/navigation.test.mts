@@ -80,11 +80,14 @@ test('each direct home scenario opens its own scope-led entry', () => {
   ] as const) {
     const page = navigationPage(callback, 'en', { scenarioUrls: urls })!;
     assert.match(page.text, /assessment|check/i);
-    const rows = page.replyMarkup.inline_keyboard as Array<Array<Record<string, unknown>>>;
+    const rows = page.replyMarkup.keyboard as Array<Array<Record<string, unknown>>>;
     const webApp = rows[0]?.[0]?.web_app as { url?: string } | undefined;
     assert.ok(webApp?.url);
-    assert.equal(new URL(webApp.url).searchParams.get('scenario'), scenario);
-    assert.equal(rows[1]?.[0]?.callback_data, 'navigation:home');
+    const formUrl = new URL(webApp.url);
+    assert.equal(formUrl.searchParams.get('scenario'), scenario);
+    assert.equal(formUrl.searchParams.get('tgLaunch'), 'keyboard');
+    assert.equal(rows[1]?.[0]?.text, '/menu');
+    assert.equal(page.replyMarkup.one_time_keyboard, true);
   }
   const prediction = navigationPage('scenario:prediction', 'zh')!;
   assert.match(prediction.text, /市场结构与报价检查/);
@@ -199,11 +202,16 @@ test('scenario form buttons open the selected structured form without hiding its
     'https://www.oracleinsight.xyz/telegram?scenario=hyperliquid_perps',
     'zh'
   );
-  const rows = keyboard.inline_keyboard as Array<Array<Record<string, unknown>>>;
+  const rows = keyboard.keyboard as Array<Array<Record<string, unknown>>>;
 
   assert.equal(rows[0]?.[0]?.text, '打开永续合约表单');
-  assert.deepEqual(rows[0]?.[0]?.web_app, {
-    url: 'https://www.oracleinsight.xyz/telegram?scenario=hyperliquid_perps',
-  });
-  assert.equal(rows[1]?.[0]?.callback_data, 'product:insight');
+  const webAppUrl = new URL((rows[0]?.[0]?.web_app as { url: string }).url);
+  assert.equal(webAppUrl.origin, 'https://www.oracleinsight.xyz');
+  assert.equal(webAppUrl.pathname, '/telegram');
+  assert.equal(webAppUrl.searchParams.get('scenario'), 'hyperliquid_perps');
+  assert.equal(webAppUrl.searchParams.get('tgLaunch'), 'keyboard');
+  assert.equal(rows[1]?.[0]?.text, '/menu');
+  assert.equal(keyboard.resize_keyboard, true);
+  assert.equal(keyboard.one_time_keyboard, true);
+  assert.equal('inline_keyboard' in keyboard, false);
 });
