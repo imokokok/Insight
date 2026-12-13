@@ -4,53 +4,66 @@ import { type NavGroup } from '../types';
 const groups = navigationConfig.filter((item): item is NavGroup => 'items' in item);
 
 describe('navigationConfig', () => {
-  it('puts the product workflow first and keeps Pricing directly visible', () => {
-    const directItems = navigationConfig.filter((item) => !('items' in item));
+  it('puts Insight platform and user scenarios before integration details', () => {
+    expect(groups.map((group) => group.id)).toEqual([
+      'platform',
+      'use-cases',
+      'developers',
+      'trust',
+    ]);
+    expect(navigationConfig.at(-1)).toEqual(
+      expect.objectContaining({ href: '/pricing', label: 'Pricing' })
+    );
+  });
 
-    expect(directItems.slice(0, 2).map((item) => item.href)).toEqual([
-      '/decision-integrity',
-      '/pricing',
+  it('exposes the three core platform capabilities', () => {
+    const platform = groups.find((group) => group.id === 'platform');
+
+    expect(platform?.items.map((item) => item.href)).toEqual([
+      '/platform',
+      '/platform/oracle-evidence',
+      '/platform/decision-integrity',
+      '/platform/risk-intelligence',
     ]);
   });
 
-  it('groups focused assessments under Risk Tools', () => {
-    const riskGroup = groups.find((group) => group.id === 'risk-tools');
+  it('keeps the four reviewed scenarios visible and marks prediction markets limited beta', () => {
+    const useCases = groups.find((group) => group.id === 'use-cases');
 
-    expect(riskGroup).toBeDefined();
-    expect(riskGroup?.items).toEqual(
+    expect(useCases?.items).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ href: '/risk-intelligence', label: 'Risk Tools Overview' }),
-        expect.objectContaining({ href: '/safety-check', label: 'Position Stress Test' }),
+        expect.objectContaining({ href: '/solutions/lending', label: 'Lending' }),
+        expect.objectContaining({ href: '/solutions/perpetuals', label: 'Perpetuals' }),
+        expect.objectContaining({ href: '/solutions/dex-swaps', label: 'DEX Swaps' }),
         expect.objectContaining({
-          href: '/polymarket',
-          label: 'Polymarket Positions',
+          href: '/solutions/prediction-markets',
+          label: 'Prediction Markets',
+          badge: 'Limited Beta',
         }),
-        expect.objectContaining({ href: '/peg-risk', label: 'Peg Risk' }),
       ])
     );
   });
 
-  it('keeps Observe, Compare, and receipt verification in the Oracle Evidence journey', () => {
-    const oracleEvidenceGroup = groups.find((group) => group.id === 'oracle-evidence');
+  it('groups the REST API, AI / MCP, Guard SDK, and documentation under Developers', () => {
+    const developers = groups.find((group) => group.id === 'developers');
 
-    expect(oracleEvidenceGroup?.items).toEqual(
+    expect(developers?.items).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ href: '/price-insight?stage=observe', label: 'Observe' }),
-        expect.objectContaining({ href: '/price-insight?stage=compare', label: 'Compare' }),
-        expect.objectContaining({ href: '/verify', label: 'Verify a receipt' }),
-      ])
-    );
-  });
-
-  it('exposes the Build overview and all three supported integration paths', () => {
-    const buildGroup = groups.find((group) => group.id === 'build');
-
-    expect(buildGroup?.items).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ href: '/build', label: 'Build Overview' }),
         expect.objectContaining({ href: '/api', label: 'REST API' }),
         expect.objectContaining({ href: '/ai', label: 'AI / MCP' }),
         expect.objectContaining({ href: '/sdk', label: 'Guard SDK' }),
+        expect.objectContaining({ href: '/docs', label: 'Documentation' }),
+      ])
+    );
+  });
+
+  it('keeps verification and methodology under Trust', () => {
+    const trust = groups.find((group) => group.id === 'trust');
+
+    expect(trust?.items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ href: '/trust', label: 'Methodology and limits' }),
+        expect.objectContaining({ href: '/verify', label: 'Verify evidence' }),
       ])
     );
   });

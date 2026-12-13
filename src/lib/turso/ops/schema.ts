@@ -162,6 +162,31 @@ const COVERAGE_SLO_DDL = [
      ON coverage_slo_samples (recorded_at)`,
 ];
 
+// The 30-minute namespace must not share the legacy 15-minute denominator.
+// Rollout start slots are seeded once by ensureTursoCoverageCadenceSchema().
+const COVERAGE_SLO_CADENCE_DDL = [
+  `CREATE TABLE IF NOT EXISTS coverage_slo_samples_30m (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    target_id TEXT NOT NULL,
+    slot INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    signed_ready INTEGER NOT NULL CHECK (signed_ready IN (0, 1)),
+    reasons TEXT NOT NULL,
+    proof TEXT,
+    recorded_at TEXT NOT NULL,
+    CONSTRAINT coverage_slo_samples_30m_unique UNIQUE (target_id, slot)
+  )`,
+  `CREATE INDEX IF NOT EXISTS coverage_slo_samples_30m_target_slot_idx
+     ON coverage_slo_samples_30m (target_id, slot DESC)`,
+  `CREATE INDEX IF NOT EXISTS coverage_slo_samples_30m_retention_idx
+     ON coverage_slo_samples_30m (recorded_at)`,
+  `CREATE TABLE IF NOT EXISTS coverage_slo_cadence_rollout (
+    cadence_seconds INTEGER PRIMARY KEY CHECK (cadence_seconds IN (900, 1800)),
+    rollout_start_slot INTEGER NOT NULL,
+    enabled INTEGER NOT NULL CHECK (enabled IN (0, 1))
+  )`,
+];
+
 // Feed-health domain (egress retirement v6). Mirrors Supabase
 // public.feed_health_snapshots (migrations 0034 + 0035): append-only Oracle
 // Watch spine, one row per (symbol, chain, evaluated_at), 60-day retention
@@ -170,6 +195,7 @@ const COVERAGE_SLO_DDL = [
 const FEED_HEALTH_SNAPSHOTS_DDL = [
   `CREATE TABLE IF NOT EXISTS feed_health_snapshots (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    source_id TEXT,
     symbol TEXT NOT NULL,
     chain TEXT,
     evaluated_at TEXT NOT NULL,
@@ -196,6 +222,8 @@ const FEED_HEALTH_SNAPSHOTS_DDL = [
   // 60-day retention support (migration 0137, keyed on evaluated_at).
   `CREATE INDEX IF NOT EXISTS feed_health_snapshots_retention_idx
      ON feed_health_snapshots (evaluated_at)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS feed_health_snapshots_source_id_unique
+     ON feed_health_snapshots (source_id)`,
 ];
 
 // Daily-report domain (egress retirement v7). Mirrors Supabase
@@ -238,6 +266,7 @@ const OPS_SCHEMA_META_DDL = [
 const REPUTATION_HISTORY_DDL = [
   `CREATE TABLE IF NOT EXISTS reputation_history (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    source_id TEXT,
     provider TEXT NOT NULL,
     symbol TEXT NOT NULL,
     price REAL,
@@ -259,6 +288,8 @@ const REPUTATION_HISTORY_DDL = [
   // 7-day retention support (migration 0138 / cleanup_old_reputation_history).
   `CREATE INDEX IF NOT EXISTS reputation_history_retention_idx
      ON reputation_history (snapshot_time)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS reputation_history_source_id_unique
+     ON reputation_history (source_id)`,
 ];
 const ORACLE_REPUTATION_DDL = [
   `CREATE TABLE IF NOT EXISTS oracle_reputation (
@@ -331,6 +362,7 @@ const BASE_DDL: string[] = [
   ...PRICE_SLOT_PROJECTION_RUNS_DDL,
   ...MANIP_COST_POOL_SNAPSHOTS_DDL,
   ...COVERAGE_SLO_DDL,
+  ...COVERAGE_SLO_CADENCE_DDL,
   ...FEED_HEALTH_SNAPSHOTS_DDL,
   ...REPUTATION_HISTORY_DDL,
   ...ORACLE_REPUTATION_DDL,
@@ -412,6 +444,53 @@ async function ensureHourlySourceMetadata(client: Client): Promise<void> {
   }
 }
 
+/** Keep source identities stable across append-only Supabase backfill retries. */
+async function ensureFeedHealthSourceId(client: Client): Promise<void> {
+  const info = await client.execute('PRAGMA table_info(feed_health_snapshots)');
+  if (info.rows.length === 0) return;
+  if (!info.rows.some((row) => String(row.name) === 'source_id')) {
+    await client.execute('ALTER TABLE feed_health_snapshots ADD COLUMN source_id TEXT');
+  }
+  await client.execute(
+    `CREATE UNIQUE INDEX IF NOT EXISTS feed_health_snapshots_source_id_unique
+       ON feed_health_snapshots (source_id)`
+  );
+}
+
+/** Keep source identities stable across append-only Supabase backfill retries. */
+async function ensureReputationHistorySourceId(client: Client): Promise<void> {
+  const info = await client.execute('PRAGMA table_info(reputation_history)');
+  if (info.rows.length === 0) return;
+  if (!info.rows.some((row) => String(row.name) === 'source_id')) {
+    await client.execute('ALTER TABLE reputation_history ADD COLUMN source_id TEXT');
+  }
+  await client.execute(
+    `CREATE UNIQUE INDEX IF NOT EXISTS reputation_history_source_id_unique
+       ON reputation_history (source_id)`
+  );
+}
+
+/**
+ * Add cadence-scoped samples and their persisted rollout boundaries. The 15m
+ * path remains disabled until separately reviewed; 30m starts on a full slot.
+ */
+async function ensureTursoCoverageCadenceSchema(client: Client): Promise<void> {
+  for (const ddl of COVERAGE_SLO_CADENCE_DDL) await client.execute(ddl);
+  for (const [cadenceSeconds, enabled] of [
+    [900, 0],
+    [1800, 1],
+  ] as const) {
+    const rolloutStartSlot = Math.ceil(Date.now() / 1000 / cadenceSeconds) * cadenceSeconds;
+    await client.execute({
+      sql: `INSERT INTO coverage_slo_cadence_rollout
+              (cadence_seconds, rollout_start_slot, enabled)
+            VALUES (?, ?, ?)
+            ON CONFLICT (cadence_seconds) DO NOTHING`,
+      args: [cadenceSeconds, rolloutStartSlot, enabled],
+    });
+  }
+}
+
 /**
  * Idempotent schema application with the price-domain fast path: a cheap
  * version read short-circuits convergent databases, and DDL only runs when
@@ -440,6 +519,9 @@ async function applyTursoOpsSchema(client: Client): Promise<void> {
   // existed (that is exactly how production lost the enrolled_at column).
   await ensureCoverageTargetsEnrolledAt(client);
   await ensureHourlySourceMetadata(client);
+  await ensureFeedHealthSourceId(client);
+  await ensureReputationHistorySourceId(client);
+  await ensureTursoCoverageCadenceSchema(client);
 
   let current = false;
   try {

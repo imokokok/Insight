@@ -2,10 +2,10 @@
  * Migration number guard.
  *
  * Two migrations sharing a numeric prefix cannot both be applied: Supabase
- * records `version` as the four-digit prefix, so the second one is either
- * rejected or silently skipped depending on the deploy path. This has collided
- * twice (0122 and 0129), so the check is automated instead of relying on
- * whoever picks the next number.
+ * records `version` as the prefix, so the second one is either rejected or
+ * silently skipped depending on the deploy path. This has collided twice
+ * (0122 and 0129), so the check is automated instead of relying on whoever
+ * picks the next number.
  *
  * A missing number is also a defect: it hides the fact that a migration was
  * written, merged or deployed under a different number, and it makes the
@@ -18,7 +18,7 @@
  */
 
 export type DuplicateMigrationNumber = {
-  /** The repeated four-digit prefix, e.g. "0129". */
+  /** The repeated four-digit or timestamp prefix. */
   number: string;
   /** Every file carrying that prefix, in directory order. */
   files: string[];
@@ -33,12 +33,49 @@ export type MigrationNumberGap = {
   missing: string[];
 };
 
-const NUMBERED_MIGRATION = /^(\d{4})_/;
+const NUMBERED_MIGRATION = /^(\d{4}|\d{14})_/;
+
+/** Explicitly approved timestamp migrations recognized by repository ledger checks. */
+export const APPROVED_TIMESTAMP_MIGRATIONS = [
+  '20261128124037_telegram_readonly_scenarios.sql',
+  '20261129124208_telegram_polymarket_source_evidence.sql',
+  '20261130133506_telegram_kalshi_assessment.sql',
+  '20261201155050_retire_supabase_market_reference_mirror.sql',
+  '20261204080824_retire_monad_data_collection.sql',
+  '20261204122001_position_monitor_poll_reservation.sql',
+  '20261204152308_retire_oracle_watch_collection.sql',
+  '20261206103658_p3_account_domain_baseline.sql',
+  '20261206110852_p3_auth_user_profile_trigger.sql',
+  '20261206112820_p3_restore_profile_timestamp_trigger_pause.sql',
+  '20261206114941_p3_restore_profile_timestamp_trigger_resume.sql',
+  '20261206174351_revoke_handle_new_user_execute.sql',
+  '20261208162458_0159_collect_cadence_30m.sql',
+  '20261209104501_credit_ledger_user_created_cursor_idx.sql',
+  '20261209104708_telegram_link_challenges_user_created_idx.sql',
+  '20261209192651_0160_s6_attempt_ledger.sql',
+  '20261211112732_0161_s6_ledger_snapshot_integrity.sql',
+  '20261211162149_0162_credit_ledger_wallet_acl_hardening.sql',
+  '20261213230517_0163_p3_validate_credit_purchase_positive_constraints.sql',
+  '20261213234811_0164_coverage_slo_30m_namespace.sql',
+] as const;
+const APPROVED_TIMESTAMP_MIGRATION_SET = new Set<string>(APPROVED_TIMESTAMP_MIGRATIONS);
+
+export function parseMigrationVersion(file: string): string | null {
+  return NUMBERED_MIGRATION.exec(file)?.[1] ?? null;
+}
+
+/** Reject new timestamp migrations while preserving duplicate/ledger recognition for history. */
+export function findUnapprovedTimestampMigrations(files: string[]): string[] {
+  return files.filter((file) => {
+    const version = parseMigrationVersion(file);
+    return version?.length === 14 && !APPROVED_TIMESTAMP_MIGRATION_SET.has(file);
+  });
+}
 
 export function findDuplicateMigrationNumbers(files: string[]): DuplicateMigrationNumber[] {
   const byNumber = new Map<string, string[]>();
   for (const file of files) {
-    const number = NUMBERED_MIGRATION.exec(file)?.[1];
+    const number = parseMigrationVersion(file);
     if (!number) continue;
     const existing = byNumber.get(number);
     if (existing) existing.push(file);
@@ -66,8 +103,8 @@ export function findMigrationNumberGaps(files: string[]): MigrationNumberGap[] {
   const present = [
     ...new Set(
       files
-        .map((file) => NUMBERED_MIGRATION.exec(file)?.[1])
-        .filter((number): number is string => Boolean(number))
+        .map(parseMigrationVersion)
+        .filter((number): number is string => number !== null && number.length === 4)
     ),
   ]
     .map(Number)
