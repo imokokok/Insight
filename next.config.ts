@@ -49,6 +49,10 @@ const commonSecurityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  // Keep client navigation and cached assets tied to the exact release. This
+  // lets Vinext detect a browser tab that predates a deployment and reload it
+  // instead of rendering a route with stale client chunks.
+  deploymentId: process.env.NEXT_DEPLOYMENT_ID ?? process.env.GITHUB_SHA,
   // Hash framework bundles at build time so production can enforce a strict
   // CSP without turning every public, cacheable page into nonce-based SSR.
   // Nonce CSP would disable static generation across this App Router site.
