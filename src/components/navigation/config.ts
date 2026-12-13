@@ -18,55 +18,18 @@ import { type NavStructure } from './types';
 
 export const navigationConfig: NavStructure = [
   {
-    id: 'platform',
-    label: 'Platform',
-    icon: ShieldCheck,
-    href: '/platform',
-    footerHref: '/platform',
-    footerLabel: 'Explore the Insight platform',
-    megaMenu: true,
-    items: [
-      {
-        href: '/platform',
-        label: 'Platform overview',
-        icon: ShieldCheck,
-        description: 'See how evidence, assessment, and verification fit together',
-      },
-      {
-        href: '/platform/oracle-evidence',
-        label: 'Oracle Evidence overview',
-        icon: Search,
-        description: 'Inspect source coverage, freshness, agreement, and observed prices',
-      },
-      {
-        href: '/platform/decision-integrity',
-        label: 'Decision Integrity',
-        icon: BadgeCheck,
-        description: 'Assess the inputs and checks behind a proposed onchain action',
-      },
-      {
-        href: '/platform/risk-intelligence',
-        label: 'Risk Intelligence',
-        icon: BarChart3,
-        description: 'Choose a focused analysis for a source, asset, or supported position',
-      },
-    ],
+    href: '/',
+    label: 'Home',
   },
   {
-    id: 'use-cases',
-    label: 'Use Cases',
+    id: 'solutions',
+    label: 'Solutions',
     icon: Activity,
     href: '/solutions',
     footerHref: '/solutions',
-    footerLabel: 'Explore all use cases',
+    footerLabel: 'Explore all solutions',
     megaMenu: true,
     items: [
-      {
-        href: '/solutions',
-        label: 'All use cases',
-        icon: Activity,
-        description: 'Explore the shared assessment foundation and four scenarios',
-      },
       {
         href: '/solutions/lending',
         label: 'Lending',
@@ -100,15 +63,9 @@ export const navigationConfig: NavStructure = [
     icon: Code,
     href: '/developers',
     footerHref: '/developers',
-    footerLabel: 'Choose an integration path',
+    footerLabel: 'Developer overview',
     megaMenu: true,
     items: [
-      {
-        href: '/developers',
-        label: 'Developer overview',
-        icon: Code,
-        description: 'Choose the integration method for your application or agent',
-      },
       {
         href: '/api',
         label: 'REST API',
@@ -128,45 +85,16 @@ export const navigationConfig: NavStructure = [
         description: 'Add reviewed checks and supported receipt verification to TypeScript',
       },
       {
+        href: '/developers#agent-skills',
+        label: 'Agent Skills',
+        icon: Bot,
+        description: 'Add scenario-specific guidance to compatible AI agents',
+      },
+      {
         href: '/docs',
         label: 'Documentation',
         icon: BookOpen,
         description: 'Read quickstarts, API references, and integration guides',
-      },
-    ],
-  },
-  {
-    id: 'trust',
-    label: 'Trust',
-    icon: BadgeCheck,
-    href: '/trust',
-    footerHref: '/trust',
-    footerLabel: 'Read methodology and scope',
-    megaMenu: true,
-    items: [
-      {
-        href: '/trust',
-        label: 'Methodology and limits',
-        icon: ShieldCheck,
-        description: 'Understand how to interpret assessments and signed evidence',
-      },
-      {
-        href: '/reputation',
-        label: 'Provider context',
-        icon: Award,
-        description: 'Review available provider coverage and performance context',
-      },
-      {
-        href: '/verify',
-        label: 'Verify evidence',
-        icon: BadgeCheck,
-        description: 'Independently inspect supported signed evidence',
-      },
-      {
-        href: '/reports',
-        label: 'Reports',
-        icon: FileText,
-        description: 'Review dated risk and source observations',
       },
     ],
   },

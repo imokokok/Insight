@@ -44,6 +44,7 @@ export function MobileDrawer({
   };
 
   const isGroupActive = (group: NavGroup) =>
+    (group.href ? isNavigationLinkActive(group.href, currentPath, currentSearch) : false) ||
     isNavigationGroupActive(group.items, currentPath, currentSearch);
 
   const handleClose = useCallback(() => {
@@ -228,6 +229,16 @@ export function MobileDrawer({
                             </Link>
                           );
                         })}
+                        {group.footerHref && group.footerLabel ? (
+                          <Link
+                            href={group.footerHref}
+                            onClick={onClose}
+                            className="flex items-center justify-between border-b border-slate-900/10 px-4 py-3 text-sm font-semibold text-blue-700 transition-colors hover:bg-white/70"
+                          >
+                            <span>{group.footerLabel}</span>
+                            <span aria-hidden="true">→</span>
+                          </Link>
+                        ) : null}
                       </div>
                     )}
                   </div>
@@ -268,13 +279,25 @@ export function MobileDrawer({
             {primaryAction || accountAction ? (
               <div className="mt-5 grid gap-2 border-t border-slate-900/10 pt-5">
                 {primaryAction ? (
-                  <Link
-                    href={primaryAction.href}
-                    onClick={onClose}
-                    className="inline-flex min-h-11 items-center justify-center border border-blue-700 bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:border-slate-950 hover:bg-slate-950"
-                  >
-                    {primaryAction.label}
-                  </Link>
+                  primaryAction.href.startsWith('https://') ? (
+                    <a
+                      href={primaryAction.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={onClose}
+                      className="inline-flex min-h-11 items-center justify-center border border-blue-700 bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:border-slate-950 hover:bg-slate-950"
+                    >
+                      {primaryAction.label}
+                    </a>
+                  ) : (
+                    <Link
+                      href={primaryAction.href}
+                      onClick={onClose}
+                      className="inline-flex min-h-11 items-center justify-center border border-blue-700 bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:border-slate-950 hover:bg-slate-950"
+                    >
+                      {primaryAction.label}
+                    </Link>
+                  )
                 ) : null}
                 {accountAction ? (
                   <Link

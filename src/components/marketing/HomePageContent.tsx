@@ -2,6 +2,8 @@ import Link from 'next/link';
 
 import { ArrowUpRight } from 'lucide-react';
 
+import { INSIGHT_TELEGRAM_BOT_URL } from '@/lib/telegram/botLink';
+
 import { SOLUTIONS_PAGE } from './content';
 import { HomeHero } from './HomeHero';
 import {
@@ -62,8 +64,8 @@ export function HomePageContent() {
           <MarketingSectionHeading
             index="01"
             eyebrow="The question beneath"
-            title="A price should reveal more than how much."
-            description="Before relying on a value, teams need to see who reported it, when it was observed, how sources compare, and whether it fits the decision in front of them."
+            title="A price is the start of the review."
+            description="Teams need context around a value: where it came from, when it was observed, how sources compare, and how it relates to the decision in front of them."
           />
           <div className="grid gap-3 sm:grid-cols-3">
             {[
@@ -85,9 +87,9 @@ export function HomePageContent() {
         <section className="home-chapter border-t border-slate-900/10 py-14 sm:py-20 lg:py-24">
           <MarketingSectionHeading
             index="02"
-            eyebrow="Insight platform"
-            title="One evidence foundation. Three ways to work with it."
-            description="Start with source transparency, carry relevant evidence into an assessment, then use a focused analysis or verifier for the next question."
+            eyebrow="Insight capabilities"
+            title="Make evidence, risk, and decision context visible together."
+            description="Insight combines source transparency, focused risk analysis, and scenario-specific assessments so a result can be reviewed in context."
           />
           <MarketingCardGrid items={PLATFORM_CARDS} columns={3} />
         </section>
@@ -96,8 +98,8 @@ export function HomePageContent() {
           <MarketingSectionHeading
             index="03"
             eyebrow="Evidence to decision"
-            title="Follow the evidence through the workflow."
-            description="Insight explains the basis and scope of an assessment. Your application, agent, or person remains responsible for the decision and any action."
+            title="Move from observation to a reviewable assessment."
+            description="Insight explains which evidence and checks shaped a result. The person, agent, or application using it remains responsible for the decision and any action."
           />
           <MarketingFlow label="Shared assessment method" steps={FLOW} />
           <div className="mt-6">
@@ -113,14 +115,14 @@ export function HomePageContent() {
         <section className="home-chapter border-t border-slate-900/10 py-14 sm:py-20 lg:py-24">
           <MarketingSectionHeading
             index="04"
-            eyebrow="Use cases"
+            eyebrow="Solutions"
             title="The same method, applied to different decisions."
             description="Scenario-specific checks share an evidence foundation while retaining their own reviewed inputs, policies, and support boundaries."
           />
           <MarketingCardGrid items={SCENARIO_CARDS} columns={2} />
           <div className="mt-5 flex justify-end">
             <MarketingActionLink
-              action={{ href: '/solutions', label: 'Explore all use cases' }}
+              action={{ href: '/solutions', label: 'Explore all solutions' }}
               variant="text"
             />
           </div>
@@ -129,12 +131,17 @@ export function HomePageContent() {
         <section className="home-chapter border-t border-slate-900/10 py-14 sm:py-20 lg:py-24">
           <MarketingSectionHeading
             index="05"
-            eyebrow="For builders"
-            title="Use Insight where your system makes decisions."
-            description="Connect documented evidence and assessment capabilities through REST, MCP, the Guard SDK, or agent-specific integration guidance."
+            eyebrow="Access Insight"
+            title="Use Insight through the channel that fits your team."
+            description="Start with a guided Telegram Bot check, or connect documented evidence and assessments to your software with developer interfaces."
           />
-          <div className="grid gap-px border border-slate-900/15 bg-slate-900/15 sm:grid-cols-3">
+          <div className="grid gap-px border border-slate-900/15 bg-slate-900/15 sm:grid-cols-2 xl:grid-cols-4">
             {[
+              {
+                title: 'Telegram Bot',
+                detail: 'Run a guided check and review its cost before confirming.',
+                href: INSIGHT_TELEGRAM_BOT_URL,
+              },
               {
                 title: 'REST API',
                 detail: 'Request evidence and assessments from your service.',
@@ -150,34 +157,50 @@ export function HomePageContent() {
                 detail: 'Add reviewed pre-trade checks to TypeScript flows.',
                 href: '/sdk',
               },
-            ].map((item, index) => (
-              <Link
-                key={item.title}
-                href={item.href}
-                className="group bg-[#f8f7f4] p-5 transition-colors hover:bg-white sm:p-7"
-              >
-                <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-blue-700">
-                  Integration / 0{index + 1}
-                </span>
-                <h3 className="mt-7 font-display text-2xl font-semibold tracking-[-0.045em] text-slate-950">
-                  {item.title}
-                </h3>
-                <p className="mt-2 text-sm leading-relaxed text-slate-600">{item.detail}</p>
-                <span className="mt-5 inline-flex items-center gap-2 text-sm font-semibold text-blue-700">
-                  Explore integration <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
-                </span>
-              </Link>
-            ))}
+            ].map((item, index) => {
+              const card = (
+                <>
+                  <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-blue-700">
+                    {item.title === 'Telegram Bot' ? 'Guided access' : `Integration / 0${index}`}
+                  </span>
+                  <h3 className="mt-7 font-display text-2xl font-semibold tracking-[-0.045em] text-slate-950">
+                    {item.title}
+                  </h3>
+                  <p className="mt-2 text-sm leading-relaxed text-slate-600">{item.detail}</p>
+                  <span className="mt-5 inline-flex items-center gap-2 text-sm font-semibold text-blue-700">
+                    {item.title === 'Telegram Bot' ? 'Open the Bot' : 'Explore integration'}
+                    <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+                  </span>
+                </>
+              );
+              const className = 'group bg-[#f8f7f4] p-5 transition-colors hover:bg-white sm:p-7';
+
+              return item.href.startsWith('https://') ? (
+                <a
+                  key={item.title}
+                  href={item.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={className}
+                >
+                  {card}
+                </a>
+              ) : (
+                <Link key={item.title} href={item.href} className={className}>
+                  {card}
+                </Link>
+              );
+            })}
           </div>
         </section>
 
         <MarketingCTA
-          eyebrow="Start with the evidence"
-          title="See what sits beneath the price."
-          description="Explore the source record, then choose the assessment or integration path that fits your workflow."
+          eyebrow="Start with Insight"
+          title="Bring better context to the next decision."
+          description="Start with the Telegram Bot or connect Insight to your application through the developer interface that fits your workflow."
           actions={[
-            { href: '/platform/oracle-evidence', label: 'View Oracle Evidence overview' },
-            { href: '/developers', label: 'Build with Insight' },
+            { href: INSIGHT_TELEGRAM_BOT_URL, label: 'Try Insight on Telegram' },
+            { href: '/developers', label: 'Explore developer integrations' },
           ]}
         />
         <div className="pb-10 text-right">

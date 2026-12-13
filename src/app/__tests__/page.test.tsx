@@ -7,15 +7,21 @@ describe('HomePage', () => {
     render(<HomePageContent />);
 
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Go beneath the price');
-    expect(screen.getByText(/reveals the oracle sources/i)).toBeInTheDocument();
-    expect(document.querySelector('a[href="/platform/oracle-evidence"]')).toBeInTheDocument();
-    expect(document.querySelector('a[href="/platform/decision-integrity"]')).toBeInTheDocument();
+    expect(
+      screen.getByText(/makes oracle evidence and risk context easier to inspect/i)
+    ).toBeInTheDocument();
+    expect(
+      document.querySelector('a[href="https://t.me/InsightMarketCheckBot"]')
+    ).toBeInTheDocument();
+    expect(document.querySelector('a[href="/solutions"]')).toBeInTheDocument();
   });
 
   it('presents platform capabilities, scenarios, and integration paths', () => {
     render(<HomePageContent />);
 
-    expect(screen.getByRole('heading', { name: /one evidence foundation/i })).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: /evidence, risk, and decision context/i })
+    ).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Lending' })).toBeInTheDocument();
     expect(screen.getByText('Limited Beta')).toBeInTheDocument();
     expect(document.querySelector('a[href="/developers"]')).toBeInTheDocument();
@@ -32,8 +38,8 @@ describe('HomePage', () => {
   it('has product-led metadata', async () => {
     const { metadata } = await import('../page');
 
-    expect(metadata.title).toMatch(/Oracle Transparency & Risk Intelligence/i);
-    expect(metadata.description).toMatch(/source/i);
+    expect(metadata.title).toMatch(/Oracle Evidence and Risk Context/i);
+    expect(metadata.description).toMatch(/oracle evidence/i);
     expect(metadata.openGraph?.type).toBe('website');
     expect(metadata.twitter?.card).toBe('summary_large_image');
   });
