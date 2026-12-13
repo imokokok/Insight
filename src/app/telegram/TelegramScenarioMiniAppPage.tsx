@@ -50,6 +50,9 @@ const LENDING_CHAINS = TELEGRAM_LENDING_CHAINS;
 const PERP_VENUES = TELEGRAM_PERP_VENUES;
 const copy = {
   en: {
+    languageLabel: 'Mini App language',
+    englishLabel: 'English',
+    chineseLabel: '简体中文',
     eyebrow: 'INSIGHT TELEGRAM',
     title: 'Set up an assessment',
     intro:
@@ -153,6 +156,9 @@ const copy = {
       'Read-only assessment for information only. Not a prediction, financial advice, or approval to trade.',
   },
   zh: {
+    languageLabel: '语言',
+    englishLabel: 'English',
+    chineseLabel: '简体中文',
     eyebrow: 'INSIGHT TELEGRAM',
     title: '填写评估信息',
     intro: '选择评估场景并填写你的假设参数。Bot 会先展示参数和积分费用，确认后才运行评估。',
@@ -331,8 +337,8 @@ export function TelegramScenarioMiniAppPage() {
     );
     const accountToken = params.get('accountReadToken');
     setAccountReadToken(accountToken && /^[a-f0-9]{24}$/.test(accountToken) ? accountToken : null);
-    const code = window.Telegram?.WebApp?.initDataUnsafe?.user?.language_code ?? navigator.language;
-    setLanguage(code.toLowerCase().startsWith('zh') ? 'zh' : 'en');
+    const requestedLanguage = params.get('lang')?.toLowerCase();
+    setLanguage(requestedLanguage === 'zh' ? 'zh' : 'en');
     window.Telegram?.WebApp?.ready?.();
     window.Telegram?.WebApp?.expand?.();
   }, []);
@@ -594,14 +600,48 @@ export function TelegramScenarioMiniAppPage() {
     <main id="main-content" className="telegram-scenario-standalone">
       <div className="lending-mini-app telegram-defi-mini-app" data-telegram-mini-app="true">
         <header className="telegram-scenario-page-header">
-          <p className="telegram-scenario-eyebrow">{t.eyebrow}</p>
+          <div className="telegram-scenario-header-top">
+            <p className="telegram-scenario-eyebrow">{t.eyebrow}</p>
+            <div
+              className="telegram-scenario-language-switch"
+              role="group"
+              aria-label={t.languageLabel}
+            >
+              <button
+                type="button"
+                aria-label={t.englishLabel}
+                aria-pressed={language === 'en'}
+                className={language === 'en' ? 'is-active' : undefined}
+                onClick={() => setLanguage('en')}
+              >
+                {t.englishLabel}
+              </button>
+              <button
+                type="button"
+                aria-label={t.chineseLabel}
+                aria-pressed={language === 'zh'}
+                className={language === 'zh' ? 'is-active' : undefined}
+                onClick={() => setLanguage('zh')}
+              >
+                {t.chineseLabel}
+              </button>
+            </div>
+          </div>
           <h1>{t.title}</h1>
           <p>{t.intro}</p>
         </header>
         <div className="telegram-scenario-notices">
           <section className="telegram-scenario-info" role="status">
-            <strong>{t.mode}</strong>
-            <p>{t.noWallet}</p>
+            <span className="telegram-scenario-info-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+                <path d="M12 3 5.5 6v5.1c0 4.5 2.7 8 6.5 9.9 3.8-1.9 6.5-5.4 6.5-9.9V6L12 3Z" />
+                <path d="m9 12 2 2 4-4" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </span>
+            <div className="telegram-scenario-info-copy">
+              <strong>{t.mode}</strong>
+              <p>{t.noWallet}</p>
+            </div>
           </section>
         </div>
         {accountReadToken ? (
