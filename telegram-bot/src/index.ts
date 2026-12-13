@@ -525,7 +525,11 @@ async function answerTelegramCallback(
   }
 }
 
-function scenarioMiniAppUrl(env: Env, scenario: TelegramScenario): string | null {
+function scenarioMiniAppUrl(
+  env: Env,
+  scenario: TelegramScenario,
+  locale: 'en' | 'zh'
+): string | null {
   const rawUrl = env.LENDING_MINI_APP_URL?.trim() || 'https://www.oracleinsight.xyz/telegram';
   const expectedOrigin = env.LENDING_MINI_APP_ORIGIN?.trim() || 'https://www.oracleinsight.xyz';
   try {
@@ -543,17 +547,18 @@ function scenarioMiniAppUrl(env: Env, scenario: TelegramScenario): string | null
       return null;
     url.search = '';
     url.searchParams.set('scenario', scenario);
+    url.searchParams.set('lang', locale);
     return url.toString();
   } catch {
     return null;
   }
 }
 
-function scenarioNavigationOptions(env: Env) {
+function scenarioNavigationOptions(env: Env, locale: 'en' | 'zh') {
   const scenarioUrls = {
-    base_lending: scenarioMiniAppUrl(env, 'base_lending'),
-    hyperliquid_perps: scenarioMiniAppUrl(env, 'hyperliquid_perps'),
-    dex_swap: scenarioMiniAppUrl(env, 'dex_swap'),
+    base_lending: scenarioMiniAppUrl(env, 'base_lending', locale),
+    hyperliquid_perps: scenarioMiniAppUrl(env, 'hyperliquid_perps', locale),
+    dex_swap: scenarioMiniAppUrl(env, 'dex_swap', locale),
   };
   return {
     scenarioAvailability: {
@@ -3776,7 +3781,7 @@ export default {
         );
         return new Response('ok');
       }
-      const page = navigationPage(callbackData, locale, scenarioNavigationOptions(env));
+      const page = navigationPage(callbackData, locale, scenarioNavigationOptions(env, locale));
       if (page) {
         await env.STATE.getByName(String(message.chat.id)).consumePredictionMarketSearchContext(
           message.chat.id,
@@ -4567,7 +4572,7 @@ export default {
           await answerTelegramCallback(env, callback.id, 'Unknown scenario.');
           return new Response('ok');
         }
-        const url = scenarioMiniAppUrl(env, target);
+        const url = scenarioMiniAppUrl(env, target, locale);
         if (!url) {
           await answerTelegramCallback(env, callback.id);
           await sendTelegramMessage(
@@ -4708,7 +4713,7 @@ export default {
           return new Response('ok');
         }
         const state = env.STATE.getByName(String(message.chat.id));
-        const defaultScenarioUrl = scenarioMiniAppUrl(env, 'base_lending');
+        const defaultScenarioUrl = scenarioMiniAppUrl(env, 'base_lending', locale);
         const addressStep = await state.confirmScenarioAccountRead(
           token,
           message.chat.id,
@@ -6139,7 +6144,7 @@ export default {
           : command.command === 'perp'
             ? 'hyperliquid_perps'
             : 'dex_swap';
-      const formUrl = scenarioMiniAppUrl(env, scenarioForForm);
+      const formUrl = scenarioMiniAppUrl(env, scenarioForForm, locale);
       if (!command.args) {
         reply = formUrl
           ? scenarioFormPrompt(locale)
@@ -6498,7 +6503,7 @@ export default {
           shareStart.scenario === 'prediction_market'
             ? 'scenario:prediction'
             : `scene:${shareStart.scenario}`;
-        const page = navigationPage(callbackData, locale, scenarioNavigationOptions(env));
+        const page = navigationPage(callbackData, locale, scenarioNavigationOptions(env, locale));
         reply = page?.text ?? homeText(locale);
         replyMarkup = page?.replyMarkup ?? homeKeyboard(locale);
       } else {
