@@ -174,14 +174,14 @@ function NavbarContent({ currentSearch }: { currentSearch: string }) {
                   href="/"
                   className="hidden items-center justify-center border border-slate-900/15 bg-white/50 px-3 py-2 text-xs font-semibold text-slate-700 transition-colors hover:border-blue-600 hover:text-blue-700 lg:inline-flex"
                 >
-                  Website
+                  Back to website
                 </Link>
               ) : (
                 <Link
                   href="/price-insight?stage=observe"
                   className="hidden items-center justify-center border border-blue-700 bg-blue-700 px-3 py-2 text-xs font-semibold text-white transition-colors hover:border-slate-950 hover:bg-slate-950 lg:inline-flex"
                 >
-                  Explore evidence
+                  Open Evidence Explorer
                 </Link>
               )}
 
@@ -212,7 +212,7 @@ function NavbarContent({ currentSearch }: { currentSearch: string }) {
           primaryAction={
             isWorkspace
               ? { href: '/', label: 'Back to website' }
-              : { href: '/price-insight?stage=observe', label: 'Explore evidence' }
+              : { href: '/price-insight?stage=observe', label: 'Open Evidence Explorer' }
           }
           accountAction={{ href: '/login', label: 'Sign in' }}
         />

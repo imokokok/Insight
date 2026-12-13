@@ -297,7 +297,7 @@ export default function PricingPage() {
         <MarketingCTA
           eyebrow="Use Insight in your workflow"
           title="Start with the interface that fits your team."
-          description="Explore the public evidence experience, connect through REST or MCP, or use the Guard SDK for application workflows."
+          description="Browse public evidence on the website, connect through REST or MCP, or use the Guard SDK for application workflows."
           actions={[
             { href: '/register?redirect=/pricing', label: 'Create an Insight account' },
             { href: '/developers', label: 'Explore developer options' },

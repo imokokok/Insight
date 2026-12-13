@@ -43,7 +43,7 @@ export const PLATFORM_PAGE: MarketingPageContent = {
   description:
     'Insight helps DeFi teams inspect the sources behind a price, assess how those inputs affect a proposed action, and preserve reviewable evidence when signing is available.',
   actions: [
-    { href: '/platform/oracle-evidence', label: 'Explore Oracle Evidence' },
+    { href: '/platform/oracle-evidence', label: 'View Oracle Evidence overview' },
     { href: '/platform/decision-integrity', label: 'Understand the assessment' },
   ],
   sections: [
@@ -61,7 +61,7 @@ export const PLATFORM_PAGE: MarketingPageContent = {
           description:
             'Inspect observed prices, source coverage, freshness, agreement, and provider context.',
           href: '/platform/oracle-evidence',
-          label: 'Explore evidence',
+          label: 'View overview',
         },
         {
           eyebrow: '02 / Assess',
@@ -117,7 +117,7 @@ export const PLATFORM_PAGE: MarketingPageContent = {
     description:
       'Explore the source record, then follow the evidence into the risk or decision workflow that fits your use case.',
     actions: [
-      { href: '/platform/oracle-evidence', label: 'Explore Oracle Evidence' },
+      { href: '/platform/oracle-evidence', label: 'View Oracle Evidence overview' },
       { href: '/solutions', label: 'Browse use cases' },
     ],
   },
@@ -130,7 +130,7 @@ export const ORACLE_EVIDENCE_PAGE: MarketingPageContent = {
   description:
     'A price is easier to evaluate when its source coverage, freshness, agreement, and observation context are visible together.',
   actions: [
-    { href: '/price-insight?stage=observe', label: 'Explore live oracle evidence' },
+    { href: '/price-insight?stage=observe', label: 'Open Evidence Explorer' },
     { href: '/platform/risk-intelligence', label: 'See risk intelligence' },
   ],
   sections: [
@@ -187,7 +187,7 @@ export const ORACLE_EVIDENCE_PAGE: MarketingPageContent = {
     description:
       'Open the live evidence experience to review supported assets, providers, and observation context.',
     actions: [
-      { href: '/price-insight?stage=observe', label: 'Explore live evidence' },
+      { href: '/price-insight?stage=observe', label: 'Open Evidence Explorer' },
       { href: '/developers', label: 'Build with Insight' },
     ],
   },

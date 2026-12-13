@@ -34,7 +34,7 @@ export const navigationConfig: NavStructure = [
       },
       {
         href: '/platform/oracle-evidence',
-        label: 'Oracle Evidence',
+        label: 'Oracle Evidence overview',
         icon: Search,
         description: 'Inspect source coverage, freshness, agreement, and observed prices',
       },
@@ -180,7 +180,7 @@ export const navigationConfig: NavStructure = [
 export const workspaceNavigationConfig: NavStructure = [
   {
     href: '/price-insight?stage=observe',
-    label: 'Oracle Evidence',
+    label: 'Evidence Explorer',
     icon: Search,
   },
   {

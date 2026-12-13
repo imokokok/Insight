@@ -147,7 +147,7 @@ describe('Footer', () => {
     renderFooter();
 
     expect(screen.getByRole('navigation', { name: 'Workspace resources' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Website' })).toHaveAttribute('href', '/');
+    expect(screen.getByRole('link', { name: 'Back to website' })).toHaveAttribute('href', '/');
     expect(screen.getByRole('link', { name: 'Insight pricing' })).toHaveAttribute(
       'href',
       '/pricing'
