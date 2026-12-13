@@ -32,8 +32,7 @@ export function HomeHero() {
               See what a price depends on
             </p>
             <h1 id="home-title" className="home-hero-reveal home-hero-reveal-2">
-              Go beneath
-              <br />
+              Go beneath <br />
               <span>the price.</span>
             </h1>
             <p className="home-hero-description home-hero-reveal home-hero-reveal-3">
