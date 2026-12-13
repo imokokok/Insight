@@ -2,11 +2,15 @@ import assert from 'node:assert/strict';
 import { readdir } from 'node:fs/promises';
 import test from 'node:test';
 
+import { compareMigrationLedger } from '../lib/migration-drift';
 import {
+  findUnapprovedTimestampMigrations,
   findDuplicateMigrationNumbers,
   findMigrationNumberGaps,
+  APPROVED_TIMESTAMP_MIGRATIONS,
   formatDuplicateMigrationNumbers,
   formatMigrationNumberGaps,
+  parseMigrationVersion,
 } from '../lib/migration-numbers';
 
 // The only hole in the committed history. 0076 was never committed; it is not a
@@ -49,6 +53,70 @@ test('unique numbers and unnumbered files pass', () => {
   assert.equal(formatDuplicateMigrationNumbers([]), '');
 });
 
+test('migration version parser preserves four-digit and timestamp prefixes', () => {
+  assert.equal(parseMigrationVersion('0078_snapshot_archive.sql'), '0078');
+  assert.equal(parseMigrationVersion('20261206103658_p3_baseline.sql'), '20261206103658');
+  assert.equal(parseMigrationVersion('notes.sql'), null);
+  assert.equal(parseMigrationVersion('12345_not_a_version.sql'), null);
+});
+
+test('approved timestamp migrations remain recognized for ledger and duplicate checks', () => {
+  const file = '20261206103658_p3_account_domain_baseline.sql';
+  const forwardValidation =
+    '20261213230517_0163_p3_validate_credit_purchase_positive_constraints.sql';
+  const coverageCadence = '20261213234811_0164_coverage_slo_30m_namespace.sql';
+  const version = parseMigrationVersion(file);
+  assert.equal(version, '20261206103658');
+  assert.deepEqual(findUnapprovedTimestampMigrations([forwardValidation, coverageCadence]), []);
+  assert.deepEqual(findUnapprovedTimestampMigrations([...APPROVED_TIMESTAMP_MIGRATIONS]), []);
+  assert.deepEqual(findDuplicateMigrationNumbers([file, '20261206103658_duplicate.sql']), [
+    {
+      number: '20261206103658',
+      files: [file, '20261206103658_duplicate.sql'],
+    },
+  ]);
+
+  const drift = compareMigrationLedger(
+    [file],
+    [{ version: '20261206103658', name: 'p3_account_domain_baseline' }]
+  );
+  assert.deepEqual(drift, {
+    repositoryVersions: ['20261206103658'],
+    ledgerVersions: ['20261206103658'],
+    aheadInLedger: [],
+    behindInLedger: [],
+    nameMismatches: [],
+  });
+
+  const s6SnapshotIntegrity = '20261211112732_0161_s6_ledger_snapshot_integrity.sql';
+  assert.ok(APPROVED_TIMESTAMP_MIGRATIONS.includes(s6SnapshotIntegrity));
+  assert.deepEqual(findUnapprovedTimestampMigrations([s6SnapshotIntegrity]), []);
+  const creditAclRepair = '20261211162149_0162_credit_ledger_wallet_acl_hardening.sql';
+  assert.ok(APPROVED_TIMESTAMP_MIGRATIONS.includes(creditAclRepair));
+  assert.deepEqual(findUnapprovedTimestampMigrations([creditAclRepair]), []);
+});
+
+test('rejects timestamp migrations that are not explicitly approved', () => {
+  const newMigration = '20261208123000_new_timestamp_track.sql';
+  assert.deepEqual(findUnapprovedTimestampMigrations([newMigration]), [newMigration]);
+});
+
+test('timestamp migration versions are checked for duplicates without joining the four-digit gap sequence', () => {
+  const files = [
+    '0157_legacy.sql',
+    '20261206103658_p3_account_domain_baseline.sql',
+    '20261206103658_duplicate.sql',
+  ];
+
+  assert.deepEqual(findDuplicateMigrationNumbers(files), [
+    {
+      number: '20261206103658',
+      files: ['20261206103658_p3_account_domain_baseline.sql', '20261206103658_duplicate.sql'],
+    },
+  ]);
+  assert.deepEqual(findMigrationNumberGaps(files), []);
+});
+
 test('a hole between two existing numbers names every missing version', () => {
   const gaps = findMigrationNumberGaps([
     '0130_product_24h_concurrency_caps.sql',
@@ -78,9 +146,28 @@ test('a contiguous sequence and unnumbered files have no gaps', () => {
 });
 
 test('supabase/migrations has no duplicate numeric prefix and only the recorded gap', async () => {
-  const files = await readdir(new URL('../../supabase/migrations/', import.meta.url));
+  const files = (
+    await Promise.all(
+      ['../../supabase/migrations/', '../../supabase-new/migrations/'].map(async (directory) => {
+        try {
+          return await readdir(new URL(directory, import.meta.url));
+        } catch (error) {
+          if (
+            error instanceof Error &&
+            'code' in error &&
+            (error as NodeJS.ErrnoException).code === 'ENOENT'
+          ) {
+            return [];
+          }
+          throw error;
+        }
+      })
+    )
+  ).flat();
   const duplicates = findDuplicateMigrationNumbers(files);
   assert.equal(duplicates.length, 0, formatDuplicateMigrationNumbers(duplicates));
+  const unapprovedTimestamps = findUnapprovedTimestampMigrations(files);
+  assert.deepEqual(unapprovedTimestamps, []);
 
   const gaps = findMigrationNumberGaps(files);
   assert.deepEqual(

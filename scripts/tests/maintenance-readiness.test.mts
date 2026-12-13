@@ -1,14 +1,38 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import {
   buildMaintenancePlanReport,
   renderMaintenancePlan,
 } from '../maintenance/maintenance-plan.mjs';
 import { assessSlotContinuity, buildWatchdogReport } from '../maintenance/watchdog.mjs';
+import {
+  BACKFILL_LIMITS as PG_BACKFILL_LIMITS,
+  BACKFILL_TABLE_SPECS as PG_BACKFILL_TABLE_SPECS,
+  assertBackfillCanRead as assertPgBackfillCanRead,
+  assertCursorPageAdvances as assertPgCursorPageAdvances,
+  buildPgPageSql,
+  createBackfillBudget as createPgBackfillBudget,
+  mapPgBackfillRow,
+  parsePgBackfillArgs,
+  parsePgPageOutput,
+  recordBackfillPage as recordPgBackfillPage,
+} from '../turso/backfill-from-supabase-pg.ts';
+import {
+  BACKFILL_LIMITS as REST_BACKFILL_LIMITS,
+  BACKFILL_TABLE_SPECS as REST_BACKFILL_TABLE_SPECS,
+  assertBackfillCanRead as assertRestBackfillCanRead,
+  assertCursorPageAdvances as assertRestCursorPageAdvances,
+  buildSupabasePageUrl,
+  createBackfillBudget as createRestBackfillBudget,
+  fetchSupabasePage,
+  mapSupabaseBackfillRow,
+  parseBackfillArgs,
+  recordBackfillPage as recordRestBackfillPage,
+} from '../turso/backfill-from-supabase.ts';
 
 function readWorkflowJob(workflow: string, name: string): string {
   const jobsHeading = workflow.indexOf('\njobs:\n');
@@ -41,7 +65,17 @@ test('maintenance plan cannot report ready without live source and restore evide
   );
   assert.match(report.blockers.join('\n'), /legacy raw api_key_usage schema has no confirmed TTL/i);
   assert.equal(report.apiAuditCapacity.status, 'unknown');
-  assert.equal(report.retentionReference.length, 17);
+  assert.equal(report.retentionReference.length, 18);
+  assert.equal(
+    report.retentionReference.find((entry) => entry.table === 'public.coverage_slo_samples')
+      ?.retentionDays,
+    90
+  );
+  assert.equal(
+    report.retentionReference.find((entry) => entry.table === 'public.coverage_slo_samples_30m')
+      ?.retentionDays,
+    90
+  );
   assert.ok(report.retentionReference.every((entry) => entry.liveMapping === 'unverified'));
   assert.ok(
     report.retentionReference
@@ -59,6 +93,226 @@ test('maintenance plan cannot report ready without live source and restore evide
   assert.match(markdown, /Evidence sources/);
   assert.match(markdown, /Retention reference \(not a live table inventory\)/);
   assert.match(markdown, />=10000 \(truncated\)/);
+});
+
+test('coverage workflow documents scheduled_for as the slot input', () => {
+  const workflow = readFileSync(
+    new URL('../../.github/workflows/coverage-slo.yml', import.meta.url),
+    'utf8'
+  );
+  assert.match(
+    workflow,
+    /scheduled_for:\n\s+description: '[^']*calculate the coverage sample slot'/
+  );
+  assert.doesNotMatch(workflow, /scheduled_for:[\s\S]{0,100}audit only/i);
+});
+
+test('coverage backfills accept only 120-720 hours and cap page sizes', () => {
+  assert.equal(parseBackfillArgs(['--lookback-hours=120', '--page-size=1']).lookbackHours, 120);
+  assert.equal(parseBackfillArgs(['--lookback-hours=720', '--page-size=500']).pageSize, 500);
+  assert.throws(() => parseBackfillArgs(['--lookback-hours=119']), /120 to 720/);
+  assert.throws(() => parseBackfillArgs(['--lookback-hours=721']), /120 to 720/);
+  assert.throws(() => parseBackfillArgs(['--page-size=501']), /1 to 500/);
+
+  assert.equal(parsePgBackfillArgs(['--lookback-hours=120', '--page-size=1']).lookbackHours, 120);
+  assert.equal(parsePgBackfillArgs(['--lookback-hours=720', '--page-size=500']).pageSize, 500);
+  assert.throws(() => parsePgBackfillArgs(['--lookback-hours=119']), /120 to 720/);
+  assert.throws(() => parsePgBackfillArgs(['--lookback-hours=721']), /120 to 720/);
+  assert.throws(() => parsePgBackfillArgs(['--page-size=501']), /1 to 500/);
+});
+
+test('append-only history backfills preserve source IDs for retry-safe writes', () => {
+  const restFeedHealth = REST_BACKFILL_TABLE_SPECS.find(
+    (spec) => spec.table === 'feed_health_snapshots'
+  );
+  const restReputation = REST_BACKFILL_TABLE_SPECS.find(
+    (spec) => spec.table === 'reputation_history'
+  );
+  const pgFeedHealth = PG_BACKFILL_TABLE_SPECS.find(
+    (spec) => spec.table === 'feed_health_snapshots'
+  );
+
+  assert.ok(restFeedHealth);
+  assert.ok(restReputation);
+  assert.ok(pgFeedHealth);
+  for (const spec of [restFeedHealth, restReputation, pgFeedHealth]) {
+    assert.equal(spec.sourceIdColumn, 'id');
+    assert.deepEqual(spec.conflictKeys, ['source_id']);
+  }
+
+  assert.deepEqual(
+    mapSupabaseBackfillRow({ id: 'supabase-row-1', symbol: 'ETH' }, restFeedHealth),
+    { symbol: 'ETH', source_id: 'supabase-row-1' }
+  );
+  assert.deepEqual(
+    mapSupabaseBackfillRow({ id: 'supabase-row-2', provider: 'oracle-a' }, restReputation),
+    { provider: 'oracle-a', source_id: 'supabase-row-2' }
+  );
+  assert.deepEqual(mapPgBackfillRow({ id: 123, symbol: 'ETH' }, pgFeedHealth), {
+    symbol: 'ETH',
+    source_id: '123',
+  });
+  assert.throws(() => mapSupabaseBackfillRow({ id: null }, restFeedHealth), {
+    message: 'BACKFILL_SOURCE_IDENTITY_INVALID',
+  });
+  assert.throws(() => mapPgBackfillRow({ id: Number.MAX_SAFE_INTEGER + 1 }, pgFeedHealth), {
+    message: 'BACKFILL_SOURCE_IDENTITY_INVALID',
+  });
+});
+
+test('REST and Postgres coverage pages use bounded composite keyset queries', () => {
+  const restSpec = REST_BACKFILL_TABLE_SPECS.find(
+    (spec) => spec.table === 'coverage_slo_samples_30m'
+  );
+  const pgSpec = PG_BACKFILL_TABLE_SPECS.find((spec) => spec.table === 'coverage_slo_samples_30m');
+  assert.ok(restSpec);
+  assert.ok(pgSpec);
+  const cutoff = new Date('2026-12-01T00:00:00.000Z');
+  const cursor = ['ETH:1.policy*', 1_794_301_200] as const;
+
+  const url = buildSupabasePageUrl('https://example.invalid', restSpec, 500, cutoff, cursor);
+  assert.equal(url.searchParams.get('limit'), '500');
+  assert.equal(url.searchParams.get('order'), 'target_id.asc,slot.asc');
+  assert.match(url.searchParams.get('slot') ?? '', /^gte\./);
+  assert.equal(
+    url.searchParams.get('or'),
+    '(target_id.gt."ETH:1.policy*",and(target_id.eq."ETH:1.policy*",slot.gt.1794301200))'
+  );
+  assert.ok(url.search.includes('%22'), 'reserved cursor values are quoted in the URL');
+  assert.match(url.searchParams.get('or') ?? '', /slot\.gt\.1794301200/);
+  assert.equal(url.searchParams.has('offset'), false);
+
+  const quoteBackslashCursor = ['ETH:"1:\\policy', 1_794_301_200] as const;
+  const quoteBackslashUrl = buildSupabasePageUrl(
+    'https://example.invalid',
+    restSpec,
+    500,
+    cutoff,
+    quoteBackslashCursor
+  );
+  const escapedPostgrestValue = '"ETH:\\"1:\\\\policy"';
+  assert.equal(
+    quoteBackslashUrl.searchParams.get('or'),
+    '(target_id.gt.' +
+      escapedPostgrestValue +
+      ',and(target_id.eq.' +
+      escapedPostgrestValue +
+      ',slot.gt.1794301200))'
+  );
+  assert.ok(quoteBackslashUrl.search.includes('%5C'), 'backslashes are encoded in the URL');
+
+  const sql = buildPgPageSql(pgSpec, cutoff, cursor, 500);
+  assert.match(sql, /WHERE[\s\S]*"slot" >=/);
+  assert.match(sql, /ORDER BY t\."target_id" ASC, t\."slot" ASC/);
+  assert.match(sql, /"target_id" = 'ETH:1\.policy\*' AND t\."slot" > 1794301200/);
+  assert.match(sql, /LIMIT 500/);
+  assert.doesNotMatch(sql, /OFFSET/i);
+
+  const dailyPgSpec = PG_BACKFILL_TABLE_SPECS.find((spec) => spec.table === 'daily_reports');
+  assert.ok(dailyPgSpec);
+  const middayCutoff = new Date('2026-12-01T12:00:00.000Z');
+  assert.match(
+    buildPgPageSql(dailyPgSpec, middayCutoff, null, 10),
+    /"report_date" >= '2026-12-02'/
+  );
+});
+
+test('backfill page parsers and budgets fail closed at byte and row bounds', async () => {
+  const restSpec = REST_BACKFILL_TABLE_SPECS.find(
+    (spec) => spec.table === 'coverage_slo_samples_30m'
+  );
+  assert.ok(restSpec);
+  await assert.rejects(
+    fetchSupabasePage(
+      'https://example.invalid',
+      'offline-test-key',
+      restSpec,
+      new Date('2026-12-01T00:00:00.000Z'),
+      null,
+      1,
+      4,
+      async () => new Response('12345', { headers: { 'content-length': '5' } })
+    ),
+    /BACKFILL_PAGE_BYTES_EXCEEDED/
+  );
+
+  const oversizedInnerPayload = JSON.stringify([
+    { payload: JSON.stringify([{ data: 'x'.repeat(2_097_153) }]) },
+  ]);
+  assert.throws(
+    () => parsePgPageOutput(oversizedInnerPayload, 1, 8 * 1024 * 1024),
+    /BACKFILL_PAGE_BYTES_EXCEEDED/
+  );
+  assert.throws(
+    () => parsePgPageOutput(JSON.stringify([{ payload: JSON.stringify([{}, {}]) }]), 1),
+    /BACKFILL_PAGE_SHAPE_INVALID/
+  );
+  assert.throws(
+    () => parsePgPageOutput(JSON.stringify([{ payload: '[]' }, { payload: '[]' }]), 1),
+    /BACKFILL_CLI_OUTPUT_SHAPE_INVALID/
+  );
+
+  const restRows = createRestBackfillBudget(0);
+  restRows.rows = REST_BACKFILL_LIMITS.maxTotalRows - 1;
+  assert.throws(
+    () => recordRestBackfillPage(restRows, { rows: [{}, {}], bytes: 1 }, 1),
+    /BACKFILL_ROW_LIMIT_EXCEEDED/
+  );
+  const restBytes = createRestBackfillBudget(0);
+  restBytes.bytes = REST_BACKFILL_LIMITS.maxTotalBytes - 1;
+  assert.throws(
+    () => recordRestBackfillPage(restBytes, { rows: [], bytes: 2 }, 1),
+    /BACKFILL_BYTE_LIMIT_EXCEEDED/
+  );
+  const pgRows = createPgBackfillBudget(0);
+  pgRows.rows = PG_BACKFILL_LIMITS.maxTotalRows - 1;
+  assert.throws(
+    () => recordPgBackfillPage(pgRows, { rows: [{}, {}], bytes: 1 }, 1),
+    /BACKFILL_ROW_LIMIT_EXCEEDED/
+  );
+  const pgBytes = createPgBackfillBudget(0);
+  pgBytes.bytes = PG_BACKFILL_LIMITS.maxTotalBytes - 1;
+  assert.throws(
+    () => recordPgBackfillPage(pgBytes, { rows: [], bytes: 2 }, 1),
+    /BACKFILL_BYTE_LIMIT_EXCEEDED/
+  );
+  assert.throws(
+    () =>
+      assertRestBackfillCanRead(
+        { startedAt: 0, rows: 0, bytes: 0, pages: 0 },
+        REST_BACKFILL_LIMITS.maxRunMs
+      ),
+    /BACKFILL_RUNTIME_LIMIT_EXCEEDED/
+  );
+  assert.throws(
+    () =>
+      assertPgBackfillCanRead(
+        { startedAt: 0, rows: 0, bytes: 0, pages: PG_BACKFILL_LIMITS.maxPageRequests },
+        1
+      ),
+    /BACKFILL_PAGE_LIMIT_EXCEEDED/
+  );
+});
+
+test('backfill keyset cursors reject duplicate rows and repeated page boundaries', () => {
+  const columns = ['target_id', 'slot'];
+  const repeated = { target_id: 'ETH:1:policy', slot: 1_794_301_200 };
+  assert.throws(
+    () => assertRestCursorPageAdvances(['ETH:1:policy', 1_794_301_200], [repeated], columns),
+    /BACKFILL_CURSOR_DID_NOT_ADVANCE/
+  );
+  assert.throws(
+    () => assertRestCursorPageAdvances(null, [repeated, repeated], columns),
+    /BACKFILL_DUPLICATE_CURSOR_KEY/
+  );
+  assert.throws(
+    () => assertPgCursorPageAdvances(['ETH:1:policy', 1_794_301_200], [repeated], columns),
+    /BACKFILL_CURSOR_DID_NOT_ADVANCE/
+  );
+  assert.throws(
+    () => assertPgCursorPageAdvances(null, [repeated, repeated], columns),
+    /BACKFILL_DUPLICATE_CURSOR_KEY/
+  );
 });
 
 test('maintenance plan stays blocked even when every credential name is present', () => {

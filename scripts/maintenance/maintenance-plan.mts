@@ -1,5 +1,5 @@
-import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import { buildApiAuditCapacityReport, type ApiAuditCapacityReport } from './api-audit-capacity.mjs';
 import { P4_STORAGE_TARGETS } from './backup-manifest.mjs';
@@ -120,6 +120,11 @@ export const RETENTION_REFERENCE = [
     table: 'public.coverage_slo_samples',
     retentionDays: 90,
     source: 'supabase/migrations/0138_market_reference_retention_90.sql',
+  },
+  {
+    table: 'public.coverage_slo_samples_30m',
+    retentionDays: 90,
+    source: 'pending cadence-isolated rollout migration; legacy coverage history stays separate',
   },
   {
     table: 'public.cron_dispatch_runs',

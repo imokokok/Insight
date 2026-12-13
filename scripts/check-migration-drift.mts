@@ -9,7 +9,7 @@
  *                   file (a checkout can silently reuse or renumber them);
  *   ledger BEHIND → repository migrations the database has not recorded
  *                   (code can ship against a schema that is not there yet);
- *   name mismatch → the same version was applied with different content.
+ *   name mismatch → report-only ledger label difference; it does not prove SQL drift.
  *
  * It also rejects duplicate numbers and *new* holes inside the committed range.
  * 0076 is the only recorded historical gap; a new gap fails until it is filled
@@ -40,13 +40,15 @@ import {
 import {
   findDuplicateMigrationNumbers,
   findMigrationNumberGaps,
+  findUnapprovedTimestampMigrations,
   formatDuplicateMigrationNumbers,
   formatMigrationNumberGaps,
+  parseMigrationVersion,
 } from './lib/migration-numbers';
 
 const KNOWN_GAPS = new Set(['0076']);
 const HERE = dirname(fileURLToPath(import.meta.url));
-const MIGRATIONS_DIR = resolve(HERE, '..', 'supabase', 'migrations');
+const DEFAULT_MIGRATIONS_DIR = resolve(HERE, '..', 'supabase', 'migrations');
 const LEDGER_QUERY =
   'select version, name from supabase_migrations.schema_migrations order by version';
 
@@ -72,6 +74,7 @@ function usage(message?: string): never {
       '  --linked                 query the linked Supabase project (read-only)',
       '  --db-url <url>           query an explicit Postgres connection string (read-only)',
       '  --ledger <file>          compare against a saved JSON ledger instead of a database',
+      '  --migrations-dir <dir>   compare a separate migration track (default: supabase/migrations)',
       '  --repository-only        check duplicates and gaps without a ledger',
       '  --json                   print machine-readable JSON',
       '  --help                   show this help',
@@ -82,7 +85,11 @@ function usage(message?: string): never {
 
 if (flag('--help')) usage();
 
-const repositoryFiles = readdirSync(MIGRATIONS_DIR, { withFileTypes: true })
+const migrationDirectoryOption = option('--migrations-dir');
+const migrationsDirectory = migrationDirectoryOption
+  ? resolve(HERE, '..', migrationDirectoryOption)
+  : DEFAULT_MIGRATIONS_DIR;
+const repositoryFiles = readdirSync(migrationsDirectory, { withFileTypes: true })
   .filter((entry) => entry.isFile() && entry.name.toLowerCase().endsWith('.sql'))
   .map((entry) => entry.name)
   .sort();
@@ -90,6 +97,7 @@ const repositoryFiles = readdirSync(MIGRATIONS_DIR, { withFileTypes: true })
 const duplicates = findDuplicateMigrationNumbers(repositoryFiles);
 const gaps = findMigrationNumberGaps(repositoryFiles);
 const newGaps = gaps.filter((gap) => !gap.missing.every((version) => KNOWN_GAPS.has(version)));
+const unapprovedTimestampMigrations = findUnapprovedTimestampMigrations(repositoryFiles);
 
 function ledgerRowsFromFile(path: string): MigrationLedgerRow[] {
   let parsed: unknown;
@@ -158,14 +166,23 @@ if (ledgerFile) {
 
 const drift = ledgerRows ? compareMigrationLedger(repositoryFiles, ledgerRows) : null;
 const blocking =
-  duplicates.length > 0 || newGaps.length > 0 || (drift ? driftIsBlocking(drift) : false);
+  duplicates.length > 0 ||
+  newGaps.length > 0 ||
+  unapprovedTimestampMigrations.length > 0 ||
+  (drift ? driftIsBlocking(drift) : false);
 
 const report = {
   repository: {
-    versions: drift?.repositoryVersions ?? repositoryFiles.map((file) => file.slice(0, 4)),
+    migrationsDirectory: migrationDirectoryOption ?? 'supabase/migrations',
+    versions:
+      drift?.repositoryVersions ??
+      repositoryFiles
+        .map(parseMigrationVersion)
+        .filter((version): version is string => version !== null),
     duplicates,
     gaps: gaps.map((gap) => gap.missing),
     newGaps: newGaps.map((gap) => gap.missing),
+    unapprovedTimestampMigrations,
     knownGaps: [...KNOWN_GAPS],
   },
   ledger: drift
@@ -187,6 +204,12 @@ if (flag('--json')) {
 
 if (duplicates.length > 0) {
   console.error(formatDuplicateMigrationNumbers(duplicates));
+}
+if (unapprovedTimestampMigrations.length > 0) {
+  console.error(
+    `Unapproved timestamp migration(s): ${unapprovedTimestampMigrations.join(', ')}. ` +
+      'Keep new migrations in the global four-digit sequence.'
+  );
 }
 if (newGaps.length > 0) {
   console.error(formatMigrationNumberGaps(newGaps));
