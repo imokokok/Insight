@@ -31,10 +31,12 @@ const contentSecurityPolicy = [
   'upgrade-insecure-requests',
 ].join('; ');
 
-const telegramMiniAppContentSecurityPolicy = contentSecurityPolicy.replace(
-  "frame-ancestors 'none'; ",
-  ''
-);
+const telegramMiniAppContentSecurityPolicy = contentSecurityPolicy
+  .replace("frame-ancestors 'none'; ", '')
+  .replace(
+    "script-src 'self' 'unsafe-inline'",
+    "script-src 'self' 'unsafe-inline' https://telegram.org"
+  );
 
 const commonSecurityHeaders = [
   { key: 'X-Content-Type-Options', value: 'nosniff' },

@@ -421,6 +421,7 @@ async function renderNavigationMessage(
   replyMarkup: Record<string, unknown>
 ): Promise<void> {
   const edited =
+    'inline_keyboard' in replyMarkup &&
     message.message_id !== undefined &&
     (await editTelegramMessage(env, message.chat.id, message.message_id, text, replyMarkup));
   if (!edited) await sendTelegramMessage(env, message.chat.id, text, replyMarkup);
