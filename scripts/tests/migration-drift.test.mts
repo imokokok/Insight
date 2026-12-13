@@ -55,7 +55,7 @@ test('accepts bare names and full file stems in the ledger', () => {
   assert.match(formatMigrationDrift(drift), /Repository and ledger are in sync\./);
 });
 
-test('flags a reused version whose name changed', () => {
+test('treats a changed migration name as informational metadata', () => {
   const drift = compareMigrationLedger(repository, [
     { version: '0130', name: 'product_24h_concurrency_caps' },
     { version: '0131', name: 'chainlink_feeds' },
@@ -69,7 +69,9 @@ test('flags a reused version whose name changed', () => {
       ledger: 'chainlink_feeds',
     },
   ]);
-  assert.equal(driftIsBlocking(drift), true);
+  assert.equal(driftIsBlocking(drift), false);
+  assert.match(formatMigrationDrift(drift), /Migration name metadata differs: 1/);
+  assert.match(formatMigrationDrift(drift), /Repository and ledger are in sync\./);
 });
 
 test('does not mistake digits inside a migration name for the version prefix', () => {
