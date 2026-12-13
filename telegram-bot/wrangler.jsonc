@@ -41,7 +41,7 @@
     "INSIGHT_BASE_URL": "https://www.oracleinsight.xyz",
     "INSIGHT_KEY_REGISTRY_URL": "https://www.oracleinsight.xyz/.well-known/oracle-keys.json",
     "LENDING_MINI_APP_ORIGIN": "https://www.oracleinsight.xyz",
-    "LENDING_MINI_APP_URL": "https://www.oracleinsight.xyz/telegram/scenarios",
+    "LENDING_MINI_APP_URL": "https://www.oracleinsight.xyz/telegram",
   },
   "routes": [
     {

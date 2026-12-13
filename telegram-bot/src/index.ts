@@ -526,8 +526,7 @@ async function answerTelegramCallback(
 }
 
 function scenarioMiniAppUrl(env: Env, scenario: TelegramScenario): string | null {
-  const rawUrl =
-    env.LENDING_MINI_APP_URL?.trim() || 'https://www.oracleinsight.xyz/telegram/scenarios';
+  const rawUrl = env.LENDING_MINI_APP_URL?.trim() || 'https://www.oracleinsight.xyz/telegram';
   const expectedOrigin = env.LENDING_MINI_APP_ORIGIN?.trim() || 'https://www.oracleinsight.xyz';
   try {
     const url = new URL(rawUrl);

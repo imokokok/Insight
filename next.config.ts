@@ -31,6 +31,23 @@ const contentSecurityPolicy = [
   'upgrade-insecure-requests',
 ].join('; ');
 
+const telegramMiniAppContentSecurityPolicy = contentSecurityPolicy.replace(
+  "frame-ancestors 'none'; ",
+  ''
+);
+
+const commonSecurityHeaders = [
+  { key: 'X-Content-Type-Options', value: 'nosniff' },
+  { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+  {
+    key: 'Permissions-Policy',
+    value:
+      'camera=(), microphone=(), geolocation=(), payment=(), usb=(), magnetometer=(), gyroscope=()',
+  },
+  { key: 'X-DNS-Prefetch-Control', value: 'on' },
+  { key: 'Strict-Transport-Security', value: 'max-age=31536000; includeSubDomains' },
+];
+
 const nextConfig: NextConfig = {
   // Hash framework bundles at build time so production can enforce a strict
   // CSP without turning every public, cacheable page into nonce-based SSR.
@@ -134,19 +151,20 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       {
-        source: '/:path*',
+        // Telegram Web opens Mini Apps in an iframe. Exclude that route from
+        // the site-wide frame denial and CSP so Telegram's WebView can embed it.
+        source: '/((?!telegram(?:/|$)).*)',
         headers: [
           { key: 'X-Frame-Options', value: 'DENY' },
-          { key: 'X-Content-Type-Options', value: 'nosniff' },
-          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
-          {
-            key: 'Permissions-Policy',
-            value:
-              'camera=(), microphone=(), geolocation=(), payment=(), usb=(), magnetometer=(), gyroscope=()',
-          },
-          { key: 'X-DNS-Prefetch-Control', value: 'on' },
-          { key: 'Strict-Transport-Security', value: 'max-age=31536000; includeSubDomains' },
+          ...commonSecurityHeaders,
           { key: 'Content-Security-Policy', value: contentSecurityPolicy },
+        ],
+      },
+      {
+        source: '/telegram/:path*',
+        headers: [
+          ...commonSecurityHeaders,
+          { key: 'Content-Security-Policy', value: telegramMiniAppContentSecurityPolicy },
         ],
       },
       {
