@@ -166,7 +166,7 @@ export default function DecisionIntegrityPage() {
           </p>
           <div className="mt-8 flex flex-wrap justify-center gap-3">
             <Link
-              href="/build"
+              href="/developers"
               className="inline-flex items-center gap-2 border border-blue-700 bg-blue-700 px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-slate-950"
             >
               <Code2 className="h-4 w-4" />

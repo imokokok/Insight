@@ -3,7 +3,7 @@ import Link from 'next/link';
 
 import { ArrowDown, ArrowRight, ArrowUpRight } from 'lucide-react';
 
-export function HeroSection() {
+export function HomeHero() {
   return (
     <section
       className="ice-hero home-hero relative isolate overflow-hidden"
@@ -11,7 +11,7 @@ export function HeroSection() {
     >
       <Image
         src="/design-concepts/insight-blue-glacier-home-sample-v5.png"
-        alt="A translucent blue glacier sculpture revealing deep layers beneath its surface"
+        alt="A translucent blue glacier revealing the layers beneath its surface"
         fill
         priority
         sizes="100vw"
@@ -22,14 +22,14 @@ export function HeroSection() {
 
       <div className="home-hero-inner relative mx-auto max-w-[1440px] px-5 sm:px-8 lg:px-12">
         <div className="home-hero-topline home-hero-reveal home-hero-reveal-1">
-          <span>INSIGHT / ORACLE INTELLIGENCE</span>
-          <span>FIELD NOTE 001 — BENEATH THE PRICE</span>
+          <span>INSIGHT / ORACLE TRANSPARENCY &amp; RISK INTELLIGENCE</span>
+          <span>THE EVIDENCE BENEATH THE PRICE</span>
         </div>
 
         <div className="home-hero-main">
           <div className="home-hero-copy">
             <p className="home-hero-overline home-hero-reveal home-hero-reveal-1">
-              Transparency for decisions that matter
+              See what a price depends on
             </p>
             <h1 id="home-title" className="home-hero-reveal home-hero-reveal-2">
               Go beneath
@@ -37,33 +37,34 @@ export function HeroSection() {
               <span>the price.</span>
             </h1>
             <p className="home-hero-description home-hero-reveal home-hero-reveal-3">
-              A price is a surface. Insight reveals the oracle sources, their agreement, and their
-              freshness, then turns that evidence into an explainable assessment before a person or
-              agent acts. Optional attestations preserve what was assessed and when.
+              Insight reveals the oracle sources, their agreement, and their freshness, then turns
+              that evidence into an explainable assessment before a person or agent acts.
             </p>
             <div className="home-hero-actions home-hero-reveal home-hero-reveal-4">
-              <Link href="/decision-integrity#pre-trade" className="home-hero-primary">
-                Run a pre-trade assessment <ArrowRight aria-hidden="true" />
+              <Link href="/platform/oracle-evidence" className="home-hero-primary">
+                Explore Oracle Evidence <ArrowRight aria-hidden="true" />
               </Link>
-              <Link href="#live-evidence" className="home-hero-secondary">
-                Explore oracle evidence <ArrowUpRight aria-hidden="true" />
+              <Link href="/platform/decision-integrity" className="home-hero-secondary">
+                See how decisions are assessed <ArrowUpRight aria-hidden="true" />
               </Link>
             </div>
           </div>
 
           <div className="home-hero-artnote home-hero-reveal home-hero-reveal-4" aria-hidden="true">
-            <span>FIG. 01 / PRICE ANATOMY</span>
+            <span>THE EVIDENCE PATH</span>
             <i />
             <strong>
-              What lies below
+              Source.
               <br />
-              is what matters.
+              Signal.
+              <br />
+              Decision.
             </strong>
           </div>
         </div>
 
-        <a className="home-hero-scroll" href="#live-evidence">
-          SCROLL TO EXAMINE <ArrowDown aria-hidden="true" />
+        <a className="home-hero-scroll" href="#insight-platform">
+          EXPLORE THE PLATFORM <ArrowDown aria-hidden="true" />
         </a>
       </div>
     </section>

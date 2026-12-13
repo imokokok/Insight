@@ -18,6 +18,8 @@ interface MobileDrawerProps {
   currentSearch?: string;
   isOpsOwner?: boolean;
   triggerRef?: RefObject<HTMLButtonElement | null>;
+  primaryAction?: { href: string; label: string };
+  accountAction?: { href: string; label: string };
 }
 
 export function MobileDrawer({
@@ -28,6 +30,8 @@ export function MobileDrawer({
   currentSearch = '',
   isOpsOwner = false,
   triggerRef,
+  primaryAction,
+  accountAction,
 }: MobileDrawerProps) {
   const [expandedGroups, setExpandedGroups] = useState<string[]>([]);
   const drawerRef = useRef<HTMLElement>(null);
@@ -261,6 +265,28 @@ export function MobileDrawer({
                 <span className="font-medium">Console</span>
               </Link>
             )}
+            {primaryAction || accountAction ? (
+              <div className="mt-5 grid gap-2 border-t border-slate-900/10 pt-5">
+                {primaryAction ? (
+                  <Link
+                    href={primaryAction.href}
+                    onClick={onClose}
+                    className="inline-flex min-h-11 items-center justify-center border border-blue-700 bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:border-slate-950 hover:bg-slate-950"
+                  >
+                    {primaryAction.label}
+                  </Link>
+                ) : null}
+                {accountAction ? (
+                  <Link
+                    href={accountAction.href}
+                    onClick={onClose}
+                    className="inline-flex min-h-11 items-center justify-center border border-slate-900/15 bg-white/70 px-4 py-2.5 text-sm font-semibold text-slate-700 transition-colors hover:border-blue-600 hover:text-blue-700"
+                  >
+                    {accountAction.label}
+                  </Link>
+                ) : null}
+              </div>
+            ) : null}
           </nav>
         </div>
       </aside>

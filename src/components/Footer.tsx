@@ -2,6 +2,7 @@
 
 import Image from 'next/image';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 
 import {
   TwitterIcon,
@@ -11,32 +12,32 @@ import {
   DocumentationIcon,
   EmailIcon,
 } from './icons/SocialIcons';
+import { isWorkspacePath } from './navigation/routeModes';
 
 const PLATFORM_LINKS = [
-  ['Home', '/'],
-  ['Decision Integrity', '/decision-integrity'],
-  ['Oracle Evidence', '/price-insight?stage=observe'],
-  ['Compare & Assess', '/price-insight?stage=compare'],
-  ['Risk Tools', '/risk-intelligence'],
-  ['Oracle Directory', '/reputation'],
-  ['Daily Reports', '/reports'],
-  ['API', '/api'],
-  ['Pricing', '/pricing'],
-  ['AI Agents', '/ai'],
-  ['Guard SDK', '/sdk'],
+  ['Platform overview', '/platform'],
+  ['Oracle Evidence', '/platform/oracle-evidence'],
+  ['Decision Integrity', '/platform/decision-integrity'],
+  ['Risk Intelligence', '/platform/risk-intelligence'],
 ] as const;
 
-const RISK_TOOL_LINKS = [
-  ['Position Stress Test', '/safety-check'],
-  ['Pre-Trade Assessment', '/decision-integrity#pre-trade'],
-  ['Peg Risk', '/peg-risk'],
+const USE_CASE_LINKS = [
+  ['Lending', '/solutions/lending'],
+  ['Perpetuals', '/solutions/perpetuals'],
+  ['DEX Swaps', '/solutions/dex-swaps'],
+  ['Prediction Markets · Limited Beta', '/solutions/prediction-markets'],
 ] as const;
 
 const RESOURCE_LINKS = [
+  ['Developer overview', '/developers', DocumentationIcon],
+  ['REST API', '/api', DocumentationIcon],
+  ['AI / MCP', '/ai', DocumentationIcon],
+  ['Guard SDK', '/sdk', DocumentationIcon],
   ['Documentation', '/docs', DocumentationIcon],
   ['API Reference', '/docs/api', DocumentationIcon],
-  ['AI / MCP Docs', '/ai', DocumentationIcon],
-  ['Guard SDK Docs', '/docs/sdk', DocumentationIcon],
+  ['Trust and methodology', '/trust', DocumentationIcon],
+  ['Verify evidence', '/verify', DocumentationIcon],
+  ['Insight pricing', '/pricing', DocumentationIcon],
   ['GitHub', 'https://github.com/imokokok/Insight', GitHubIcon],
 ] as const;
 
@@ -73,12 +74,47 @@ function FooterLinkGroup({
 }
 
 export default function Footer() {
+  const pathname = usePathname();
+  const isWorkspace = isWorkspacePath(pathname ?? '/');
+
+  if (isWorkspace) {
+    return (
+      <footer className="border-t border-slate-900/10 bg-[#f8f7f4] px-5 py-6 text-sm text-slate-500 sm:px-8 lg:px-12">
+        <div className="mx-auto flex max-w-[1440px] flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <Link href="/" className="font-display font-semibold text-slate-900 hover:text-blue-700">
+            Insight{' '}
+            <span className="font-mono text-[10px] font-medium uppercase tracking-[0.12em] text-slate-400">
+              Workspace
+            </span>
+          </Link>
+          <nav aria-label="Workspace resources" className="flex flex-wrap gap-x-5 gap-y-2">
+            <Link href="/" className="hover:text-blue-700">
+              Website
+            </Link>
+            <Link href="/developers" className="hover:text-blue-700">
+              Developers
+            </Link>
+            <Link href="/pricing" className="hover:text-blue-700">
+              Insight pricing
+            </Link>
+            <Link href="/privacy" className="hover:text-blue-700">
+              Privacy
+            </Link>
+            <Link href="/terms" className="hover:text-blue-700">
+              Terms
+            </Link>
+          </nav>
+        </div>
+      </footer>
+    );
+  }
+
   return (
     <footer className="evidence-footer">
       <div className="evidence-footer-frame">
         <div className="evidence-footer-ruler" aria-hidden="true">
-          <span>Insight / oracle evidence</span>
-          <span>Reference archive</span>
+          <span>Insight / Oracle intelligence</span>
+          <span>Evidence to decision</span>
           <span>2026</span>
         </div>
 
@@ -94,18 +130,17 @@ export default function Footer() {
             <span>Insight</span>
           </Link>
           <div>
-            <p className="instrument-label">The record continues</p>
-            <h2>Oracle insight. Verifiable evidence.</h2>
+            <p className="instrument-label">A clearer basis for decisions</p>
+            <h2>Oracle evidence. Explainable assessment.</h2>
             <p>
-              Oracle transparency and risk intelligence for DeFi protocols, operators, developers,
-              and autonomous agents.
+              Oracle transparency and risk intelligence for DeFi teams, applications, and agents.
             </p>
           </div>
         </div>
 
         <div className="evidence-footer-index">
           <FooterLinkGroup index="01" title="Platform" links={PLATFORM_LINKS} />
-          <FooterLinkGroup index="02" title="Risk tools" links={RISK_TOOL_LINKS} />
+          <FooterLinkGroup index="02" title="Use cases" links={USE_CASE_LINKS} />
 
           <nav className="evidence-footer-group" aria-label="Resources">
             <p>
@@ -169,7 +204,7 @@ export default function Footer() {
             <Link href="/refund">Refund Policy</Link>
             <Link href="/contact">Contact</Link>
           </nav>
-          <p>Verify critical values on-chain before execution.</p>
+          <p>Review the evidence and scope before relying on an assessment.</p>
         </div>
       </div>
     </footer>
