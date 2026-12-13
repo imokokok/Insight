@@ -69,10 +69,9 @@ test('home exposes four equally prominent scenario entries and keeps account con
 
 test('each direct home scenario opens its own scope-led entry', () => {
   const urls = {
-    base_lending: 'https://www.oracleinsight.xyz/telegram/scenarios?scenario=base_lending',
-    hyperliquid_perps:
-      'https://www.oracleinsight.xyz/telegram/scenarios?scenario=hyperliquid_perps',
-    dex_swap: 'https://www.oracleinsight.xyz/telegram/scenarios?scenario=dex_swap',
+    base_lending: 'https://www.oracleinsight.xyz/telegram?scenario=base_lending',
+    hyperliquid_perps: 'https://www.oracleinsight.xyz/telegram?scenario=hyperliquid_perps',
+    dex_swap: 'https://www.oracleinsight.xyz/telegram?scenario=dex_swap',
   };
   for (const [scenario, callback] of [
     ['base_lending', 'scene:base_lending'],
@@ -197,14 +196,14 @@ test('localized BotFather menus do not register action authorization commands', 
 test('scenario form buttons open the selected structured form without hiding its URL', () => {
   const keyboard = scenarioFormKeyboard(
     'hyperliquid_perps',
-    'https://www.oracleinsight.xyz/telegram/scenarios?scenario=hyperliquid_perps',
+    'https://www.oracleinsight.xyz/telegram?scenario=hyperliquid_perps',
     'zh'
   );
   const rows = keyboard.inline_keyboard as Array<Array<Record<string, unknown>>>;
 
   assert.equal(rows[0]?.[0]?.text, '打开永续合约表单');
   assert.deepEqual(rows[0]?.[0]?.web_app, {
-    url: 'https://www.oracleinsight.xyz/telegram/scenarios?scenario=hyperliquid_perps',
+    url: 'https://www.oracleinsight.xyz/telegram?scenario=hyperliquid_perps',
   });
   assert.equal(rows[1]?.[0]?.callback_data, 'product:insight');
 });
