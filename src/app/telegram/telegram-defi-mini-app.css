@@ -124,6 +124,13 @@
 .telegram-scenario-submit:hover {
   background: var(--primary-700);
 }
+.telegram-scenario-submit:disabled {
+  opacity: 0.58;
+  cursor: not-allowed;
+}
+.telegram-scenario-submit:disabled:hover {
+  background: var(--primary-600);
+}
 .telegram-scenario-submit:focus-visible,
 .telegram-scenario-card:focus-visible {
   outline: 3px solid var(--primary-300);

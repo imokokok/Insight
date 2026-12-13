@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 
+import Script from 'next/script';
+
 import {
   supportsTelegramPerpAccountRead,
   supportsTelegramLendingPositionRead,
@@ -20,6 +22,7 @@ import './telegram-defi-mini-app.css';
 
 type Scenario = 'base_lending' | 'hyperliquid_perps' | 'dex_swap';
 type TelegramWebApp = {
+  platform?: string;
   initDataUnsafe?: { user?: { language_code?: string } };
   ready?: () => void;
   expand?: () => void;
@@ -108,9 +111,13 @@ const copy = {
     short: 'Short · benefits if price falls',
     supply: 'Supply',
     borrow: 'Borrow',
-    prepare: 'Review in Telegram',
-    notInTelegram: 'Open this page from the bot menu in Telegram to send your choices to the bot.',
-    sent: 'Sent to Telegram. Review your inputs and credit cost, then confirm to run the assessment.',
+    prepare: 'Send inputs to bot',
+    notInTelegram:
+      'Close this page, choose the scenario again in the bot, then open it with the reply-keyboard form button. Regular browser pages and older message buttons cannot send inputs back.',
+    telegramConnecting: 'Connecting to Telegram…',
+    telegramLoadError:
+      'Telegram could not be loaded. Close this page and reopen the form from the bot.',
+    sent: 'Inputs sent to the bot. Review the parameters and credit cost in chat, then confirm the assessment.',
     amountHint:
       'Enter an amount greater than zero. USD values are your estimates; no wallet is read.',
     slippageHint: 'Enter a whole-number slippage limit within the supported range.',
@@ -209,9 +216,12 @@ const copy = {
     short: '做空 · 价格下跌时获益',
     supply: '存入',
     borrow: '借款',
-    prepare: '返回 Telegram 审核',
-    notInTelegram: '请从 Telegram Bot 菜单打开此页面，再将选项发送回 Bot。',
-    sent: '已发送到 Telegram。请核对参数和积分费用，再确认运行评估。',
+    prepare: '发送参数到 Bot',
+    notInTelegram:
+      '请关闭此页，在 Bot 中重新选择场景，再点聊天输入框上方的表单键盘按钮打开。普通浏览器和旧消息里的按钮无法把参数发送回 Bot。',
+    telegramConnecting: '正在连接 Telegram…',
+    telegramLoadError: 'Telegram 接口加载失败。请关闭此页，再从 Bot 对话中的表单按钮重新打开。',
+    sent: '参数已发送到 Bot。请在聊天中核对参数和积分费用，再点“确认并评估”。',
     amountHint: '请输入大于 0 的数值。美元估值由你填写；系统不会读取钱包。',
     slippageHint: '请输入支持范围内的整数滑点上限。',
     lendHint:
@@ -316,6 +326,9 @@ export function TelegramScenarioMiniAppPage() {
   const [maxQuoteAgeSeconds, setMaxQuoteAgeSeconds] = useState('');
   const [maxRouteSteps, setMaxRouteSteps] = useState('');
   const [notice, setNotice] = useState('');
+  const [telegramBridgeStatus, setTelegramBridgeStatus] = useState<
+    'loading' | 'ready' | 'unavailable' | 'error'
+  >('loading');
   const t = copy[language];
   const selectedDexProfile = TELEGRAM_DEX_PROFILES[profileId];
   const dexCallerPolicyFields = getTelegramDexCallerPolicyFields(profileId, dexExecutionMode);
@@ -339,9 +352,23 @@ export function TelegramScenarioMiniAppPage() {
     setAccountReadToken(accountToken && /^[a-f0-9]{24}$/.test(accountToken) ? accountToken : null);
     const requestedLanguage = params.get('lang')?.toLowerCase();
     setLanguage(requestedLanguage === 'zh' ? 'zh' : 'en');
-    window.Telegram?.WebApp?.ready?.();
-    window.Telegram?.WebApp?.expand?.();
   }, []);
+
+  function onTelegramScriptReady() {
+    const webApp = window.Telegram?.WebApp;
+    webApp?.ready?.();
+    webApp?.expand?.();
+    const openedFromReplyKeyboard =
+      new URLSearchParams(window.location.search).get('tgLaunch') === 'keyboard';
+    setTelegramBridgeStatus(
+      openedFromReplyKeyboard &&
+        webApp?.platform &&
+        webApp.platform !== 'unknown' &&
+        typeof webApp.sendData === 'function'
+        ? 'ready'
+        : 'unavailable'
+    );
+  }
 
   function buildDexSwapPayload(): Record<string, unknown> | null {
     const slippage = Number(maxSlippageBps);
@@ -453,8 +480,8 @@ export function TelegramScenarioMiniAppPage() {
   }
 
   function submit() {
-    if (!miniApp?.sendData) {
-      setNotice(t.notInTelegram);
+    if (telegramBridgeStatus !== 'ready' || !miniApp?.sendData) {
+      setNotice(telegramBridgeStatus === 'error' ? t.telegramLoadError : t.notInTelegram);
       return;
     }
     if (accountReadToken) {
@@ -598,6 +625,12 @@ export function TelegramScenarioMiniAppPage() {
 
   return (
     <main id="main-content" className="telegram-scenario-standalone">
+      <Script
+        src="https://telegram.org/js/telegram-web-app.js?65"
+        strategy="afterInteractive"
+        onReady={onTelegramScriptReady}
+        onError={() => setTelegramBridgeStatus('error')}
+      />
       <div className="lending-mini-app telegram-defi-mini-app" data-telegram-mini-app="true">
         <header className="telegram-scenario-page-header">
           <div className="telegram-scenario-header-top">
@@ -643,6 +676,15 @@ export function TelegramScenarioMiniAppPage() {
               <p>{t.noWallet}</p>
             </div>
           </section>
+          {telegramBridgeStatus !== 'ready' && (
+            <p className="telegram-scenario-status" role="status">
+              {telegramBridgeStatus === 'loading'
+                ? t.telegramConnecting
+                : telegramBridgeStatus === 'error'
+                  ? t.telegramLoadError
+                  : t.notInTelegram}
+            </p>
+          )}
         </div>
         {accountReadToken ? (
           <section
@@ -661,7 +703,12 @@ export function TelegramScenarioMiniAppPage() {
                 maxLength={42}
               />
             </label>
-            <button type="button" className="telegram-scenario-submit" onClick={submit}>
+            <button
+              type="button"
+              className="telegram-scenario-submit"
+              onClick={submit}
+              disabled={telegramBridgeStatus !== 'ready'}
+            >
               {t.addressSubmit}
             </button>
             {notice && (
@@ -1221,8 +1268,13 @@ export function TelegramScenarioMiniAppPage() {
                   </div>
                 </>
               )}
-              <button type="button" className="telegram-scenario-submit" onClick={submit}>
-                {t.prepare}
+              <button
+                type="button"
+                className="telegram-scenario-submit"
+                onClick={submit}
+                disabled={telegramBridgeStatus !== 'ready'}
+              >
+                {telegramBridgeStatus === 'loading' ? t.telegramConnecting : t.prepare}
               </button>
               {notice && (
                 <p className="telegram-scenario-status" role="status">

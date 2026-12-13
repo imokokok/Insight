@@ -17,18 +17,23 @@ export type NavigationPage = {
 export function scenarioFormKeyboard(
   scenario: InsightScenario,
   url: string,
-  locale: TelegramLocale,
-  backTarget: 'home' | 'insight' = 'insight'
+  locale: TelegramLocale
 ): Record<string, unknown> {
   const labels: Record<InsightScenario, { en: string; zh: string }> = {
     base_lending: { en: 'Open lending form', zh: '打开借贷表单' },
     hyperliquid_perps: { en: 'Open perpetuals form', zh: '打开永续合约表单' },
     dex_swap: { en: 'Open swap form', zh: '打开 DEX 兑换表单' },
   };
-  return keyboard([
-    [{ text: labels[scenario][locale], web_app: { url } }],
-    [backButton(locale, backTarget)],
-  ]);
+  const formUrl = new URL(url);
+  formUrl.searchParams.set('tgLaunch', 'keyboard');
+  return {
+    keyboard: [
+      [{ text: labels[scenario][locale], web_app: { url: formUrl.toString() } }],
+      [{ text: '/menu' }],
+    ],
+    resize_keyboard: true,
+    one_time_keyboard: true,
+  };
 }
 
 function keyboard(rows: Record<string, unknown>[][]): Record<string, unknown> {
@@ -138,7 +143,7 @@ function scenarioEntryPage(
           }`
         : copy[scenario][locale],
     replyMarkup: url
-      ? scenarioFormKeyboard(scenario, url, locale, 'home')
+      ? scenarioFormKeyboard(scenario, url, locale)
       : keyboard([[backButton(locale)]]),
   };
 }
