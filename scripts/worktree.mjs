@@ -47,6 +47,7 @@ import { homedir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { buildLocalClaimDiagnostic, parsePorcelainStatus } from './worktreeLocalDiagnostic.mjs';
 import { mergeLatestBase, unfinishedMerge } from './worktreePipeline.mts';
 import { pushBranch } from './worktreePush.mjs';
 
@@ -130,6 +131,8 @@ async function main() {
       return printList();
     case 'status':
       return printStatus();
+    case 'diagnose-local':
+      return diagnoseLocalClaim();
     case 'cost':
       return printCost();
     case 'cache-cleanup':
@@ -987,6 +990,62 @@ DEPS = where node_modules comes from:
   missing!          no node_modules -> deps <task> --isolate
 DISK = logical checkout size; shared symlinks are not counted twice. APFS clones may share physical blocks.
 `);
+}
+
+function diagnoseLocalClaim() {
+  if (args.length !== 2) {
+    throw new Error('usage: diagnose-local <slug>');
+  }
+  const slug = normalizeSlug(args[1]);
+  const claim = readClaims().find((candidate) => candidate.slug === slug);
+  if (!claim) throw new Error(`no local claim found for "${slug}"`);
+  if (typeof claim.worktree !== 'string' || claim.worktree.length === 0) {
+    throw new Error(`claim "${slug}" has no recorded worktree path`);
+  }
+
+  const expectedPath = canonicalPath(claim.worktree);
+  const managedRoot = worktreeRoot();
+  const worktree = listWorktrees().find(
+    (candidate) =>
+      candidate.branch === claim.branch &&
+      candidate.path === expectedPath &&
+      candidate.path.startsWith(`${managedRoot}/`)
+  );
+  if (!worktree) {
+    throw new Error(`claim "${slug}" does not match an attached managed local worktree`);
+  }
+
+  const gitOptions = {
+    env: {
+      ...process.env,
+      GIT_NO_LAZY_FETCH: '1',
+      GIT_OPTIONAL_LOCKS: '0',
+      GIT_TERMINAL_PROMPT: '0',
+    },
+    maxBuffer: 4 * 1024 * 1024,
+  };
+  const head = execFileSync('git', ['-C', worktree.path, 'rev-parse', 'HEAD'], {
+    ...gitOptions,
+    encoding: 'utf8',
+  }).trim();
+  const branch = execFileSync('git', ['-C', worktree.path, 'branch', '--show-current'], {
+    ...gitOptions,
+    encoding: 'utf8',
+  }).trim();
+  const status = execFileSync(
+    'git',
+    ['-C', worktree.path, 'status', '--porcelain=v1', '-uall', '-z'],
+    gitOptions
+  );
+  const report = buildLocalClaimDiagnostic({
+    claim,
+    worktree: worktree.path,
+    head,
+    branch,
+    dirtyPaths: parsePorcelainStatus(status),
+    observedAt: new Date().toISOString(),
+  });
+  process.stdout.write(`${JSON.stringify(report)}\n`);
 }
 
 // Disk and dependency attribution: answer "how much space does parallel work
@@ -4848,6 +4907,7 @@ Commands:
                 [--session <id>] [--no-fetch] [--install] [--no-deps] [--goal "..."] [--override]
   list
   status
+  diagnose-local <slug>  # local claim/worktree paths only; does not query GitHub
   cost
   cache-cleanup [--apply] [--stale-days <n>]
   queue
