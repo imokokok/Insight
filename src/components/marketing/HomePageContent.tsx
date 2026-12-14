@@ -15,30 +15,24 @@ import {
   MarketingSectionHeading,
 } from './MarketingPrimitives';
 
-const PLATFORM_CARDS = [
+const CAPABILITY_CARDS = [
   {
     eyebrow: '01 / Observe',
     title: 'Oracle Evidence',
     description:
       'Inspect source coverage, freshness, agreement, and the observations behind a price.',
-    href: '/platform/oracle-evidence',
-    label: 'View overview',
   },
   {
     eyebrow: '02 / Assess',
     title: 'Decision Integrity',
     description:
       'Connect a proposed action to the oracle evidence and scenario checks relevant to it.',
-    href: '/platform/decision-integrity',
-    label: 'View overview',
   },
   {
     eyebrow: '03 / Investigate',
     title: 'Risk Intelligence',
     description:
       'Choose a focused analysis for a source, position, peg, or provider-risk question.',
-    href: '/platform/risk-intelligence',
-    label: 'View overview',
   },
 ];
 
@@ -58,7 +52,7 @@ export function HomePageContent() {
 
       <div className="mx-auto max-w-[1440px] px-5 sm:px-8 lg:px-12">
         <section
-          id="insight-platform"
+          id="insight-overview"
           className="home-chapter scroll-mt-20 py-14 sm:py-20 lg:py-24"
         >
           <MarketingSectionHeading
@@ -91,7 +85,7 @@ export function HomePageContent() {
             title="Make evidence, risk, and decision context visible together."
             description="Insight combines source transparency, focused risk analysis, and scenario-specific assessments so a result can be reviewed in context."
           />
-          <MarketingCardGrid items={PLATFORM_CARDS} columns={3} />
+          <MarketingCardGrid items={CAPABILITY_CARDS} columns={3} />
         </section>
 
         <section className="home-chapter border-t border-slate-900/10 py-14 sm:py-20 lg:py-24">

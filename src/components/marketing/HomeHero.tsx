@@ -69,7 +69,7 @@ export function HomeHero() {
           </div>
         </div>
 
-        <a className="home-hero-scroll" href="#insight-platform">
+        <a className="home-hero-scroll" href="#insight-overview">
           EXPLORE HOW INSIGHT WORKS <ArrowDown aria-hidden="true" />
         </a>
       </div>

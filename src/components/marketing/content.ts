@@ -39,296 +39,8 @@ export interface MarketingPageContent {
   };
 }
 
-export const PLATFORM_PAGE: MarketingPageContent = {
-  index: '01',
-  eyebrow: 'Platform',
-  title: 'Oracle evidence, risk assessment, and decision integrity in one system.',
-  description:
-    'Insight helps DeFi teams inspect the sources behind a price, assess how those inputs affect a proposed action, and preserve reviewable evidence when signing is available.',
-  actions: [
-    { href: '/platform/oracle-evidence', label: 'View Oracle Evidence overview' },
-    { href: '/platform/decision-integrity', label: 'Understand the assessment' },
-  ],
-  sections: [
-    {
-      index: '01',
-      eyebrow: 'Core capabilities',
-      title: 'Start with the evidence. Follow it to the decision.',
-      description:
-        'Each capability answers a different question while sharing the same evidence and assessment foundation.',
-      cardColumns: 3,
-      cards: [
-        {
-          eyebrow: '01 / Observe',
-          title: 'Oracle Evidence',
-          description:
-            'Inspect observed prices, source coverage, freshness, agreement, and provider context.',
-          href: '/platform/oracle-evidence',
-          label: 'View overview',
-        },
-        {
-          eyebrow: '02 / Assess',
-          title: 'Decision Integrity',
-          description:
-            'Evaluate the oracle inputs and reviewed scenario checks behind an onchain action.',
-          href: '/platform/decision-integrity',
-          label: 'Explore assessments',
-        },
-        {
-          eyebrow: '03 / Investigate',
-          title: 'Risk Intelligence',
-          description:
-            'Choose a focused analysis for source comparison, position stress, peg risk, or provider context.',
-          href: '/platform/risk-intelligence',
-          label: 'Explore risk analysis',
-        },
-      ],
-    },
-    {
-      index: '02',
-      eyebrow: 'Shared method',
-      title: 'A path from observation to a reviewable record.',
-      flow: {
-        label: 'Insight assessment path',
-        steps: [
-          { title: 'Collect', description: 'Gather relevant oracle or market evidence.' },
-          {
-            title: 'Assess',
-            description: 'Check freshness, provenance, consistency, and scenario risks.',
-          },
-          {
-            title: 'Explain',
-            description: 'Return a status, reasons, scope, and evidence context.',
-          },
-          {
-            title: 'Verify',
-            description: 'Independently inspect supported signed fields when available.',
-          },
-        ],
-      },
-      callout: {
-        eyebrow: 'Responsibility boundary',
-        title: 'Insight assesses. Your application decides what to do.',
-        description:
-          'An assessment is not principal authorization or transaction execution. A PASS does not guarantee price correctness, economic safety, or profitability.',
-      },
-    },
-  ],
-  closing: {
-    eyebrow: 'Start with the evidence',
-    title: 'See what sits beneath the price.',
-    description:
-      'Explore the source record, then follow the evidence into the risk or decision workflow that fits your use case.',
-    actions: [
-      { href: '/platform/oracle-evidence', label: 'View Oracle Evidence overview' },
-      { href: '/solutions', label: 'Browse use cases' },
-    ],
-  },
-};
-
-export const ORACLE_EVIDENCE_PAGE: MarketingPageContent = {
-  index: '02',
-  eyebrow: 'Platform / Oracle Evidence',
-  title: 'Go beneath the price to inspect the sources that produced it.',
-  description:
-    'A price is easier to evaluate when its source coverage, freshness, agreement, and observation context are visible together.',
-  actions: [
-    { href: '/price-insight?stage=observe', label: 'Open Evidence Explorer' },
-    { href: '/platform/risk-intelligence', label: 'See risk intelligence' },
-  ],
-  sections: [
-    {
-      index: '01',
-      eyebrow: 'What becomes inspectable',
-      title: 'Understand the evidence behind the number.',
-      cardColumns: 3,
-      cards: [
-        {
-          title: 'Source coverage',
-          description:
-            'See which reviewed sources contributed observations and where coverage is missing.',
-        },
-        {
-          title: 'Agreement and divergence',
-          description:
-            'Compare observations across sources and inspect the spread instead of seeing only a single result.',
-        },
-        {
-          title: 'Freshness and context',
-          description:
-            'Check observation times and provider context before relying on a reported price.',
-        },
-      ],
-    },
-    {
-      index: '02',
-      eyebrow: 'How to use it',
-      title: 'Move from a market question to source-level evidence.',
-      flow: {
-        label: 'Evidence review',
-        steps: [
-          { title: 'Choose an asset', description: 'Open a supported symbol and chain.' },
-          { title: 'Inspect sources', description: 'Review provider observations and coverage.' },
-          { title: 'Compare context', description: 'Examine spread, freshness, and divergence.' },
-          {
-            title: 'Carry evidence forward',
-            description: 'Use the evidence in a risk or decision assessment.',
-          },
-        ],
-      },
-      callout: {
-        eyebrow: 'Scope',
-        title: 'Coverage is specific to reviewed feeds and profiles.',
-        description:
-          'Provider counts and feed support depend on the selected asset and network. An observation record does not by itself establish that every source is independent or correct.',
-      },
-    },
-  ],
-  closing: {
-    eyebrow: 'Oracle Evidence',
-    title: 'Inspect the sources before you rely on the result.',
-    description:
-      'Open the live evidence experience to review supported assets, providers, and observation context.',
-    actions: [
-      { href: '/price-insight?stage=observe', label: 'Open Evidence Explorer' },
-      { href: '/developers', label: 'Build with Insight' },
-    ],
-  },
-};
-
-export const DECISION_INTEGRITY_PAGE: MarketingPageContent = {
-  index: '03',
-  eyebrow: 'Platform / Decision Integrity',
-  title: 'Check the inputs behind an onchain decision before your application acts.',
-  description:
-    'Insight connects a proposed action with relevant oracle evidence and reviewed scenario checks, then returns an explainable assessment for the person, application, or agent that owns the decision.',
-  actions: [
-    { href: '/decision-integrity#pre-trade', label: 'Run a pre-trade assessment' },
-    { href: '/trust', label: 'Read the trust and scope model' },
-  ],
-  sections: [
-    {
-      index: '01',
-      eyebrow: 'Assessment view',
-      title: 'Keep the evidence, checks, and caller policy distinct.',
-      cardColumns: 4,
-      cards: [
-        {
-          title: 'Action and scope',
-          description: 'Show what action and reviewed profile the assessment covers.',
-        },
-        {
-          title: 'Evidence basis',
-          description: 'Inspect relevant sources, freshness, agreement, and coverage gaps.',
-        },
-        {
-          title: 'Scenario checks',
-          description: 'Apply reviewed, domain-specific checks for supported workflows.',
-        },
-        {
-          title: 'Caller policy',
-          description:
-            'Keep caller-selected limits separate from observed evidence and Insight checks.',
-        },
-      ],
-    },
-    {
-      index: '02',
-      eyebrow: 'Workflow',
-      title: 'Return an assessment your system can inspect.',
-      flow: {
-        label: 'Before an action',
-        steps: [
-          { title: 'Propose', description: 'Provide an action intent and reviewed context.' },
-          { title: 'Assess', description: 'Evaluate relevant evidence and scenario checks.' },
-          { title: 'Review', description: 'Read the status, reasons, scope, and coverage.' },
-          { title: 'Preserve', description: 'Use optional signed evidence when available.' },
-        ],
-      },
-      callout: {
-        eyebrow: 'What the result means',
-        title: 'An assessment informs a decision; it does not make it.',
-        description:
-          'Insight does not authorize or submit the action. Signing depends on attestation availability, and a signature does not independently prove every underlying observation or risk-model rule.',
-      },
-    },
-  ],
-  closing: {
-    eyebrow: 'Decision Integrity',
-    title: 'Make the inputs behind an action easier to review.',
-    description:
-      'Try a supported assessment or connect the workflow to your own application and policy.',
-    actions: [
-      { href: '/decision-integrity#pre-trade', label: 'Run an assessment' },
-      { href: '/developers', label: 'Choose an integration path' },
-    ],
-  },
-};
-
-export const RISK_INTELLIGENCE_PAGE: MarketingPageContent = {
-  index: '04',
-  eyebrow: 'Platform / Risk Intelligence',
-  title: 'Choose the analysis that fits the risk question in front of you.',
-  description:
-    'Use focused tools to investigate oracle divergence, provider context, peg risk, or a supported position. Each tool states the evidence and scope it can assess.',
-  actions: [
-    { href: '/risk-intelligence', label: 'Open Risk Intelligence' },
-    { href: '/solutions', label: 'Browse use cases' },
-  ],
-  sections: [
-    {
-      index: '01',
-      eyebrow: 'Analysis paths',
-      title: 'Start with a question, then choose a focused tool.',
-      cardColumns: 3,
-      cards: [
-        {
-          title: 'Compare source evidence',
-          description: 'Inspect price differences, provider coverage, freshness, and context.',
-          href: '/price-insight?stage=compare',
-          label: 'Compare evidence',
-        },
-        {
-          title: 'Stress-test a position',
-          description:
-            'Calculate position sensitivity and liquidation thresholds for supported lending profiles.',
-          href: '/safety-check',
-          label: 'Open position stress test',
-        },
-        {
-          title: 'Investigate peg and provider risk',
-          description: 'Review supported stablecoin, wrapped-asset, and provider context.',
-          href: '/peg-risk',
-          label: 'Explore peg risk',
-        },
-      ],
-    },
-    {
-      index: '02',
-      eyebrow: 'Use the result responsibly',
-      title: 'Every risk view needs a visible scope.',
-      callout: {
-        eyebrow: 'Assessment boundary',
-        title: 'Context helps review; it does not silently become a verdict.',
-        description:
-          'Product surfaces identify which signals contribute to a result, which are informational, and what the selected profile does not cover.',
-      },
-    },
-  ],
-  closing: {
-    eyebrow: 'Risk Intelligence',
-    title: 'Find the tool for your risk question.',
-    description:
-      'Open the focused analysis that matches your asset, position, or source-review workflow.',
-    actions: [
-      { href: '/risk-intelligence', label: 'Explore risk tools' },
-      { href: '/platform/oracle-evidence', label: 'Start with oracle evidence' },
-    ],
-  },
-};
-
 export const SOLUTIONS_PAGE: MarketingPageContent = {
-  index: '05',
+  index: '01',
   eyebrow: 'Solutions',
   title: 'Risk context for the decisions DeFi teams make.',
   description:
@@ -418,7 +130,7 @@ export const SOLUTIONS_PAGE: MarketingPageContent = {
 
 export const SCENARIO_PAGES: Record<string, MarketingPageContent> = {
   lending: {
-    index: '05.1',
+    index: '01.1',
     eyebrow: 'Solutions / Lending',
     title: 'See how market inputs shape a lending position.',
     description:
@@ -497,7 +209,7 @@ export const SCENARIO_PAGES: Record<string, MarketingPageContent> = {
     },
   },
   perpetuals: {
-    index: '05.2',
+    index: '01.2',
     eyebrow: 'Solutions / Perpetuals',
     title: 'Review the market and margin context behind a perpetual order.',
     description:
@@ -572,7 +284,7 @@ export const SCENARIO_PAGES: Record<string, MarketingPageContent> = {
     },
   },
   'dex-swaps': {
-    index: '05.3',
+    index: '01.3',
     eyebrow: 'Solutions / DEX swaps',
     title: 'Understand the prices and quote behind a proposed swap.',
     description:
@@ -653,7 +365,7 @@ export const SCENARIO_PAGES: Record<string, MarketingPageContent> = {
     },
   },
   'prediction-markets': {
-    index: '05.4',
+    index: '01.4',
     eyebrow: 'Solutions / Prediction markets · Limited Beta',
     title: 'Inspect market rules and quotes in a limited beta.',
     description:
@@ -734,7 +446,7 @@ export const SCENARIO_PAGES: Record<string, MarketingPageContent> = {
 };
 
 export const DEVELOPERS_PAGE: MarketingPageContent = {
-  index: '06',
+  index: '02',
   eyebrow: 'Developers',
   title: 'Connect Insight to the way your team builds.',
   description:
@@ -875,7 +587,7 @@ export const DEVELOPERS_PAGE: MarketingPageContent = {
 };
 
 export const TRUST_PAGE: MarketingPageContent = {
-  index: '07',
+  index: '03',
   eyebrow: 'Trust',
   title: 'Know what an Insight assessment proves—and what it leaves to you.',
   description:
@@ -894,14 +606,10 @@ export const TRUST_PAGE: MarketingPageContent = {
         {
           title: 'Evidence and freshness',
           description: 'Inspect source observations, timestamps, coverage, and any disclosed gaps.',
-          href: '/platform/oracle-evidence',
-          label: 'Review Oracle Evidence',
         },
         {
           title: 'Assessment scope',
           description: 'Read the status, reasons, profile, and rules included in the result.',
-          href: '/platform/decision-integrity',
-          label: 'Review Decision Integrity',
         },
         {
           title: 'Independent verification',

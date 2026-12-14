@@ -116,8 +116,8 @@ export const workspaceNavigationConfig: NavStructure = [
     label: 'Assess',
     icon: ShieldCheck,
     href: '/decision-integrity',
-    footerHref: '/platform/decision-integrity',
-    footerLabel: 'About Decision Integrity',
+    footerHref: '/solutions',
+    footerLabel: 'Explore supported solutions',
     megaMenu: true,
     items: [
       {
