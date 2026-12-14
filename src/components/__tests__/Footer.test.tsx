@@ -81,9 +81,10 @@ describe('Footer', () => {
   });
 
   it.each([
-    ['Coverage & evidence', '/coverage'],
+    ['Coverage', '/coverage'],
+    ['Evidence', '/evidence'],
     ['Trust and methodology', '/trust'],
-    ['Verify evidence', '/verify'],
+    ['Verify a receipt', '/verify'],
     ['Insight pricing', '/pricing'],
   ])('links to %s resources', (label, href) => {
     renderFooter();
