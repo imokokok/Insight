@@ -215,3 +215,22 @@ test('scenario form buttons open the selected structured form without hiding its
   assert.equal(keyboard.one_time_keyboard, true);
   assert.equal('inline_keyboard' in keyboard, false);
 });
+
+test('one-time address forms keep their token and use the sendData-capable launch keyboard', () => {
+  const keyboard = scenarioFormKeyboard(
+    'base_lending',
+    'https://www.oracleinsight.xyz/telegram?scenario=base_lending&lang=zh&accountReadToken=aaaaaaaaaaaaaaaaaaaaaaaa',
+    'zh'
+  );
+  const rows = keyboard.keyboard as Array<Array<Record<string, unknown>>>;
+  const formUrl = new URL((rows[0]?.[0]?.web_app as { url: string }).url);
+
+  assert.equal(rows[0]?.[0]?.text, '打开借贷表单');
+  assert.equal(formUrl.searchParams.get('scenario'), 'base_lending');
+  assert.equal(formUrl.searchParams.get('lang'), 'zh');
+  assert.equal(formUrl.searchParams.get('accountReadToken'), 'a'.repeat(24));
+  assert.equal(formUrl.searchParams.get('tgLaunch'), 'keyboard');
+  assert.equal(rows[1]?.[0]?.text, '/menu');
+  assert.equal(keyboard.one_time_keyboard, true);
+  assert.equal('inline_keyboard' in keyboard, false);
+});

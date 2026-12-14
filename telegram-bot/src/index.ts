@@ -4690,17 +4690,7 @@ export default {
           locale === 'zh'
             ? `服务：Insight ${sceneName} 只读检查\n本次价格：${cost} 积分 · 当前可用：${available}\n\n先填写必要参数。提交后，Bot 会再次核对费用和余额并展示确认卡；只有你再次确认后才读取本次评估所需的最新数据。不会连接钱包、授权、签名或提交交易。`
             : `Service: Insight ${sceneName} read-only check\nCurrent price: ${cost} credits · available: ${available}\n\nEnter only the required inputs. After submission, the bot checks price and balance again and shows a confirmation card. Fresh assessment data is read only after that final confirmation. No wallet connection, authorization, signing, or transaction submission.`,
-          {
-            inline_keyboard: [
-              [
-                {
-                  text: locale === 'zh' ? `打开${sceneName}表单` : `Open ${sceneName} form`,
-                  web_app: { url },
-                },
-              ],
-              [{ text: locale === 'zh' ? '取消' : 'Cancel', callback_data: 'menu:cancel' }],
-            ],
-          }
+          scenarioFormKeyboard(target, url, locale)
         );
         return new Response('ok');
       } else if (callbackData.startsWith('scenario-confirm:')) {
@@ -4721,7 +4711,11 @@ export default {
           Math.floor(Date.now() / 1000)
         );
         if (addressStep) {
-          if (!defaultScenarioUrl) {
+          const addressScenario =
+            addressStep.scenario === 'base_lending' || addressStep.scenario === 'hyperliquid_perps'
+              ? addressStep.scenario
+              : null;
+          if (!addressScenario || !defaultScenarioUrl) {
             state.releaseScenarioAccountRead(token, message.chat.id, Math.floor(Date.now() / 1000));
             await answerTelegramCallback(
               env,
@@ -4740,7 +4734,7 @@ export default {
             return new Response('ok');
           }
           const url = new URL(defaultScenarioUrl);
-          url.searchParams.set('scenario', addressStep.scenario);
+          url.searchParams.set('scenario', addressScenario);
           url.searchParams.set('accountReadToken', token);
           await answerTelegramCallback(
             env,
@@ -4755,17 +4749,7 @@ export default {
             locale === 'zh'
               ? '已确认评估。请在 Mini App 中重新输入公开地址；Bot 不会在确认报价中保存地址。地址只用于本次读取。'
               : 'Assessment confirmed. Re-enter the public address in the Mini App. The bot does not store it in the confirmation quote; it is used only for this read.',
-            {
-              inline_keyboard: [
-                [
-                  {
-                    text: locale === 'zh' ? '输入公开地址' : 'Enter public address',
-                    web_app: { url: url.toString() },
-                  },
-                ],
-                [{ text: locale === 'zh' ? '取消' : 'Cancel', callback_data: 'menu:cancel' }],
-              ],
-            }
+            scenarioFormKeyboard(addressScenario, url.toString(), locale)
           );
           return new Response('ok');
         }
