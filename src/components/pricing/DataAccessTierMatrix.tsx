@@ -118,7 +118,7 @@ export function DataAccessTierMatrix({ className = '' }: { className?: string })
           <p className="editorial-index">04 — Inspect access</p>
           <div>
             <h2 className="text-3xl sm:text-4xl font-bold text-slate-900 tracking-tight mb-4">
-              One platform, no feature gates
+              One wallet. No feature gates.
             </h2>
             <p className="max-w-2xl text-lg text-slate-600">
               Public website browsing is free. REST API, AI/MCP, and Guard SDK calls share one

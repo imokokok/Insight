@@ -23,6 +23,16 @@ describe('navigationConfig', () => {
     );
   });
 
+  it('does not expose removed Platform routes in either navigation', () => {
+    const hrefs = [...navigationConfig, ...workspaceNavigationConfig].flatMap((item) =>
+      'items' in item
+        ? [item.href, item.footerHref, ...item.items.map((child) => child.href)]
+        : [item.href]
+    );
+
+    expect(hrefs.some((href) => href?.startsWith('/platform'))).toBe(false);
+  });
+
   it('keeps the four reviewed scenarios visible and marks prediction markets limited beta', () => {
     const solutions = groups.find((group) => group.id === 'solutions');
 
