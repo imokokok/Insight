@@ -298,7 +298,9 @@ async function resolveMorphoMarket(marketId: string): Promise<MorphoMarket> {
 }
 
 async function resolveAaveRisk(input: BaseLendingGuardInput): Promise<RiskParameters> {
-  const response = await fetchProtocolRiskParamsForId(input.protocolId);
+  const response = await fetchProtocolRiskParamsForId(input.protocolId, {
+    assetSymbols: [input.collateralSymbol, input.loanSymbol],
+  });
   const collateral = response.params.find(
     (asset) => normalizeSymbol(asset.symbol) === canonicalAaveRiskSymbol(input.collateralSymbol)
   );
