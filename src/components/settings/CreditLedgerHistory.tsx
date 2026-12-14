@@ -104,8 +104,8 @@ export function CreditLedgerHistory({ accessToken }: CreditLedgerHistoryProps) {
         {open ? 'Hide full credit history' : 'View full credit history'}
       </Button>
       <p className="mt-1 text-xs text-slate-500">
-        One Insight balance shared by Telegram Bot and API usage. API key monthly budgets are
-        additional limits.
+        One Insight balance shared across supported usage. API key monthly budgets are additional
+        limits.
       </p>
 
       {open && (
@@ -143,7 +143,7 @@ export function CreditLedgerHistory({ accessToken }: CreditLedgerHistoryProps) {
                       <p className="font-medium text-slate-800">{entryLabel(entry)}</p>
                       <p className="text-xs text-slate-500">
                         {entry.channel === 'telegram'
-                          ? 'Telegram Bot'
+                          ? 'Telegram'
                           : entry.channel === 'api'
                             ? 'Insight API'
                             : 'Insight account'}

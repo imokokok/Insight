@@ -90,7 +90,7 @@ export default function QuickStartSection() {
               <h2 className="text-xl sm:text-2xl font-bold text-slate-900">Quick Start Guide</h2>
               <p className="text-sm text-slate-500 mt-1 max-w-2xl leading-relaxed">
                 Connect Insight to your application or agent through documented APIs and developer
-                tools, or run supported read-only assessments through the Telegram Bot.
+                tools. Choose REST, MCP, or Guard SDK for your workflow.
               </p>
             </div>
           </div>

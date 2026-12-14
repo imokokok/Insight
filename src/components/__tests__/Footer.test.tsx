@@ -1,7 +1,5 @@
 import { render, screen } from '@testing-library/react';
 
-import { INSIGHT_TELEGRAM_BOT_URL } from '@/lib/telegram/botLink';
-
 import Footer from '../Footer';
 
 jest.mock('next/image', () => ({
@@ -104,12 +102,13 @@ describe('Footer', () => {
     expect(screen.getByRole('link', { name: label })).toHaveAttribute('href', href);
   });
 
-  it('links to the Telegram Bot separately from the community channel', () => {
+  it('does not expose the Telegram Bot as a website entry point', () => {
     renderFooter();
 
-    expect(screen.getByRole('link', { name: 'Telegram Bot' })).toHaveAttribute(
+    expect(screen.queryByRole('link', { name: /Telegram Bot/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Telegram community' })).toHaveAttribute(
       'href',
-      INSIGHT_TELEGRAM_BOT_URL
+      'https://t.me/+6_HoDnRoDK0zNWI1'
     );
   });
 

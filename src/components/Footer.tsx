@@ -3,8 +3,6 @@
 import Image from 'next/image';
 import Link from 'next/link';
 
-import { INSIGHT_TELEGRAM_BOT_URL } from '@/lib/telegram/botLink';
-
 import {
   TwitterIcon,
   GitHubIcon,
@@ -26,7 +24,6 @@ const RESOURCE_LINKS = [
   ['Trust and methodology', '/trust', DocumentationIcon],
   ['Verify evidence', '/verify', DocumentationIcon],
   ['Insight pricing', '/pricing', DocumentationIcon],
-  ['Telegram Bot', INSIGHT_TELEGRAM_BOT_URL, TelegramIcon],
   ['GitHub', 'https://github.com/imokokok/Insight', GitHubIcon],
 ] as const;
 

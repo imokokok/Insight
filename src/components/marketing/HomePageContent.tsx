@@ -1,9 +1,5 @@
 import Link from 'next/link';
 
-import { ArrowUpRight } from 'lucide-react';
-
-import { INSIGHT_TELEGRAM_BOT_URL } from '@/lib/telegram/botLink';
-
 import { SOLUTIONS_PAGE } from './content';
 import { HomeHero } from './HomeHero';
 import {
@@ -17,22 +13,22 @@ import {
 
 const CAPABILITY_CARDS = [
   {
-    eyebrow: '01 / Observe',
-    title: 'Oracle Evidence',
+    eyebrow: '01 / Sources',
+    title: 'Coverage and freshness',
     description:
-      'Inspect source coverage, freshness, agreement, and the observations behind a price.',
+      'See which supported sources contributed, when they were observed, and where coverage stops.',
   },
   {
-    eyebrow: '02 / Assess',
-    title: 'Decision Integrity',
+    eyebrow: '02 / Context',
+    title: 'Agreement and divergence',
     description:
-      'Connect a proposed action to the oracle evidence and scenario checks relevant to it.',
+      'Compare available observations and inspect the differences that matter to a decision.',
   },
   {
-    eyebrow: '03 / Investigate',
-    title: 'Risk Intelligence',
+    eyebrow: '03 / Scenarios',
+    title: 'Action-specific assessment',
     description:
-      'Choose a focused analysis for a source, position, peg, or provider-risk question.',
+      'Apply reviewed checks to supported lending, perpetual, swap, and prediction-market inputs.',
   },
 ];
 
@@ -125,76 +121,45 @@ export function HomePageContent() {
         <section className="home-chapter border-t border-slate-900/10 py-14 sm:py-20 lg:py-24">
           <MarketingSectionHeading
             index="05"
-            eyebrow="Access Insight"
-            title="Use Insight through the channel that fits your team."
-            description="Start with a guided Telegram Bot check, or connect documented evidence and assessments to your software with developer interfaces."
+            eyebrow="Developer integrations"
+            title="Connect evidence to your own review flow."
+            description="Use the interface that fits your system: request evidence over REST, expose documented tools through MCP, or add reviewed checks with the Guard SDK."
           />
-          <div className="grid gap-px border border-slate-900/15 bg-slate-900/15 sm:grid-cols-2 xl:grid-cols-4">
-            {[
+          <MarketingCardGrid
+            columns={3}
+            items={[
               {
-                title: 'Telegram Bot',
-                detail: 'Run a guided check and review its cost before confirming.',
-                href: INSIGHT_TELEGRAM_BOT_URL,
-              },
-              {
+                eyebrow: '01 / REST',
                 title: 'REST API',
-                detail: 'Request evidence and assessments from your service.',
+                description: 'Request source data, risk context, and scenario assessments.',
                 href: '/api',
+                label: 'Explore the API',
               },
               {
+                eyebrow: '02 / MCP',
                 title: 'AI / MCP',
-                detail: 'Give compatible agents access to documented tools.',
+                description: 'Expose documented Insight tools to compatible agents.',
                 href: '/ai',
+                label: 'Explore MCP',
               },
               {
+                eyebrow: '03 / SDK',
                 title: 'Guard SDK',
-                detail: 'Add reviewed pre-trade checks to TypeScript flows.',
+                description: 'Add reviewed checks and caller-owned gates to TypeScript flows.',
                 href: '/sdk',
+                label: 'Explore the SDK',
               },
-            ].map((item, index) => {
-              const card = (
-                <>
-                  <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-blue-700">
-                    {item.title === 'Telegram Bot' ? 'Guided access' : `Integration / 0${index}`}
-                  </span>
-                  <h3 className="mt-7 font-display text-2xl font-semibold tracking-[-0.045em] text-slate-950">
-                    {item.title}
-                  </h3>
-                  <p className="mt-2 text-sm leading-relaxed text-slate-600">{item.detail}</p>
-                  <span className="mt-5 inline-flex items-center gap-2 text-sm font-semibold text-blue-700">
-                    {item.title === 'Telegram Bot' ? 'Open the Bot' : 'Explore integration'}
-                    <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
-                  </span>
-                </>
-              );
-              const className = 'group bg-[#f8f7f4] p-5 transition-colors hover:bg-white sm:p-7';
-
-              return item.href.startsWith('https://') ? (
-                <a
-                  key={item.title}
-                  href={item.href}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className={className}
-                >
-                  {card}
-                </a>
-              ) : (
-                <Link key={item.title} href={item.href} className={className}>
-                  {card}
-                </Link>
-              );
-            })}
-          </div>
+            ]}
+          />
         </section>
 
         <MarketingCTA
           eyebrow="Start with Insight"
           title="Bring better context to the next decision."
-          description="Start with the Telegram Bot or connect Insight to your application through the developer interface that fits your workflow."
+          description="Choose a supported scenario, then connect its evidence and assessment to the application or agent that owns your policy."
           actions={[
-            { href: INSIGHT_TELEGRAM_BOT_URL, label: 'Try Insight on Telegram' },
-            { href: '/developers', label: 'Explore developer integrations' },
+            { href: '/solutions', label: 'Explore the four scenarios' },
+            { href: '/developers', label: 'View developer integrations' },
           ]}
         />
         <div className="pb-10 text-right">

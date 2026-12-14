@@ -6,7 +6,7 @@ import type { Metadata } from 'next';
 export const metadata: Metadata = {
   title: 'DEX Swap Assessment — Insight',
   description:
-    'Review source and destination price evidence, quote quality, execution thresholds, and supported route details for DEX swaps.',
+    'Review both token price observations, supported quote and route details, and caller-set thresholds for a proposed DEX swap.',
 };
 
 export default function DexSwapSolutionPage() {

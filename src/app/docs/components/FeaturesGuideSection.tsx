@@ -38,7 +38,7 @@ const features: Feature[] = [
     icon: <ShieldCheck className="w-6 h-6" />,
     title: 'Position Stress Test',
     description:
-      'Evaluate supported lending positions with position and oracle context from Insight APIs or the Telegram Bot.',
+      'Evaluate supported lending positions with position and oracle context from the Insight API.',
     href: '/solutions/lending',
     highlights: [
       'Multi-asset collateral and borrow support',
@@ -72,7 +72,7 @@ const features: Feature[] = [
     highlights: [
       'Provider and network context in machine-readable responses',
       'On-chain data and confidence intervals where supported',
-      'Use REST API, MCP-compatible clients, or the Telegram Bot',
+      'Use REST API, MCP-compatible clients, or Guard SDK',
     ],
     accent: 'blue',
   },
@@ -153,8 +153,8 @@ const quickCards = [
   },
   {
     icon: Shield,
-    title: 'Telegram Bot',
-    description: 'Run supported read-only scenario checks in chat',
+    title: 'Guard SDK',
+    description: 'Add supported scenario checks to application workflows',
     tone: 'emerald',
   },
   {
@@ -194,8 +194,7 @@ export default function FeaturesGuideSection() {
           <h2 className="text-2xl font-bold text-slate-900">Capabilities and Integration Paths</h2>
         </div>
         <p className="text-slate-600 leading-relaxed">
-          Access Insight through the REST API, MCP-compatible clients, the Guard SDK, and Telegram
-          Bot.
+          Access Insight through the REST API, MCP-compatible clients, and the Guard SDK.
         </p>
       </div>
 

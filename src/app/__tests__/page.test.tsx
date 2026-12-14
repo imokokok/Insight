@@ -10,9 +10,8 @@ describe('HomePage', () => {
     expect(
       screen.getByText(/makes oracle evidence and risk context easier to inspect/i)
     ).toBeInTheDocument();
-    expect(
-      document.querySelector('a[href="https://t.me/InsightMarketCheckBot"]')
-    ).toBeInTheDocument();
+    expect(screen.queryByText(/Telegram Bot/i)).not.toBeInTheDocument();
+    expect(document.querySelector('a[href="https://t.me/InsightMarketCheckBot"]')).toBeNull();
     expect(document.querySelector('a[href="/solutions"]')).toBeInTheDocument();
   });
 

@@ -6,7 +6,7 @@ import type { Metadata } from 'next';
 export const metadata: Metadata = {
   title: 'Perpetuals Risk Assessment — Insight',
   description:
-    'Assess supported perpetual-market inputs, declared leverage, and venue-specific order context before an application acts.',
+    'Review underlying and margin prices, caller-declared leverage, and supported order details before your application acts.',
 };
 
 export default function PerpetualsSolutionPage() {
