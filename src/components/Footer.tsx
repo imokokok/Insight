@@ -20,10 +20,10 @@ const SOLUTION_LINKS = [
 ] as const;
 
 const RESOURCE_LINKS = [
-  ['Coverage & evidence', '/coverage', DocumentationIcon],
-  ['Evidence walkthrough', '/evidence', DocumentationIcon],
+  ['Coverage', '/coverage', DocumentationIcon],
+  ['Evidence', '/evidence', DocumentationIcon],
   ['Trust and methodology', '/trust', DocumentationIcon],
-  ['Verify evidence', '/verify', DocumentationIcon],
+  ['Verify a receipt', '/verify', DocumentationIcon],
   ['Insight pricing', '/pricing', DocumentationIcon],
   ['GitHub', 'https://github.com/imokokok/Insight', GitHubIcon],
 ] as const;

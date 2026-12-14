@@ -54,48 +54,14 @@ export const navigationConfig: NavStructure = [
     ],
   },
   {
-    id: 'coverage-evidence',
     href: '/coverage',
-    label: 'Coverage & Evidence',
+    label: 'Coverage',
     icon: ShieldCheck,
-    items: [
-      {
-        href: '/coverage',
-        label: 'Coverage overview',
-        icon: ShieldCheck,
-        description: 'Search the public feed registry and review supported scope',
-      },
-      {
-        href: '/coverage#feed-coverage',
-        label: 'Feed coverage',
-        icon: Activity,
-        description: 'Check a registered asset and evidence-chain combination',
-      },
-      {
-        href: '/coverage#scenario-coverage',
-        label: 'Scenario support',
-        icon: Gauge,
-        description: 'Compare supported protocols, checks, and boundaries',
-      },
-      {
-        href: '/evidence',
-        label: 'Evidence walkthrough',
-        icon: BookOpen,
-        description: 'Inspect assessment inputs, checks, and receipt evidence',
-      },
-      {
-        href: '/verify',
-        label: 'Verify a receipt',
-        icon: Key,
-        description: 'Check a signed receipt in your browser',
-      },
-      {
-        href: '/trust',
-        label: 'Trust and methodology',
-        icon: ShieldCheck,
-        description: 'Read the verification and assessment boundaries',
-      },
-    ],
+  },
+  {
+    href: '/evidence',
+    label: 'Evidence',
+    icon: BookOpen,
   },
   {
     id: 'developers',
