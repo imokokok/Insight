@@ -128,9 +128,7 @@ function expectedStaleCronPrebuildMarker() {
     );
     const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
     const tree = execFileSync('git', ['write-tree'], { encoding: 'utf8' }).trim();
-    const digest = createHash('sha256')
-      .update(JSON.stringify({ head, paths, tree }))
-      .digest('hex');
+    const digest = createHash('sha256').update(JSON.stringify({ head, paths, tree })).digest('hex');
     const failedPredicates = [];
     if (claim.slug !== slug) failedPredicates.push('claim-slug');
     if (claim.branch !== branch) failedPredicates.push('claim-branch');
@@ -140,9 +138,7 @@ function expectedStaleCronPrebuildMarker() {
       if (paths.length === 0) failedPredicates.push('staged-nonempty');
       if (!paths.every((path) => claimPaths.has(path))) failedPredicates.push('claim-paths');
       if (!paths.every((path) => sourcePaths.has(path))) failedPredicates.push('source-paths');
-    } else if (
-      JSON.stringify(paths) !== JSON.stringify([...claimPaths].sort())
-    ) {
+    } else if (JSON.stringify(paths) !== JSON.stringify([...claimPaths].sort())) {
       failedPredicates.push('claim-paths-exact');
     }
 
