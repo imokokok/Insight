@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { ShieldCheck, Terminal } from 'lucide-react';
 
 import {
+  MarketingCallout,
   MarketingCTA,
   MarketingFlow,
   MarketingPageFrame,
@@ -11,6 +12,7 @@ import {
 } from '@/components/marketing/MarketingPrimitives';
 import { DataAccessTierMatrix, PricingSection } from '@/components/pricing';
 import { METERING_CLASS_ORDER, creditCostRange } from '@/lib/billing/metering';
+import { INSIGHT_TELEGRAM_BOT_URL } from '@/lib/telegram/botLink';
 
 import type { Metadata } from 'next';
 
@@ -116,6 +118,15 @@ export default function PricingPage() {
             { href: '/docs/api', label: 'Read metering docs' },
           ]}
         />
+
+        <div className="border-b border-slate-900/10 py-6">
+          <MarketingCallout
+            eyebrow="Telegram Bot"
+            title="Review the check cost before you confirm."
+            description="For eligible Bot checks, Insight shows the cost before fetching data and asks you to confirm. A charge is retained only after a trusted result is delivered. Bot checks follow this confirmation flow; the credit plans below cover REST API, AI/MCP, and Guard SDK usage."
+            action={{ href: INSIGHT_TELEGRAM_BOT_URL, label: 'Open the Insight Bot' }}
+          />
+        </div>
 
         <div className="py-8 sm:py-10">
           <MarketingFlow

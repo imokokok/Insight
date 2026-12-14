@@ -4,6 +4,8 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
+import { INSIGHT_TELEGRAM_BOT_URL } from '@/lib/telegram/botLink';
+
 import {
   TwitterIcon,
   GitHubIcon,
@@ -14,14 +16,7 @@ import {
 } from './icons/SocialIcons';
 import { isWorkspacePath } from './navigation/routeModes';
 
-const PLATFORM_LINKS = [
-  ['Platform overview', '/platform'],
-  ['Oracle Evidence', '/platform/oracle-evidence'],
-  ['Decision Integrity', '/platform/decision-integrity'],
-  ['Risk Intelligence', '/platform/risk-intelligence'],
-] as const;
-
-const USE_CASE_LINKS = [
+const SOLUTION_LINKS = [
   ['Lending', '/solutions/lending'],
   ['Perpetuals', '/solutions/perpetuals'],
   ['DEX Swaps', '/solutions/dex-swaps'],
@@ -29,23 +24,29 @@ const USE_CASE_LINKS = [
 ] as const;
 
 const RESOURCE_LINKS = [
-  ['Developer overview', '/developers', DocumentationIcon],
-  ['REST API', '/api', DocumentationIcon],
-  ['AI / MCP', '/ai', DocumentationIcon],
-  ['Guard SDK', '/sdk', DocumentationIcon],
-  ['Documentation', '/docs', DocumentationIcon],
-  ['API Reference', '/docs/api', DocumentationIcon],
   ['Trust and methodology', '/trust', DocumentationIcon],
+  ['Provider context', '/reputation', DocumentationIcon],
   ['Verify evidence', '/verify', DocumentationIcon],
+  ['Reports', '/reports', DocumentationIcon],
   ['Insight pricing', '/pricing', DocumentationIcon],
+  ['Telegram Bot', INSIGHT_TELEGRAM_BOT_URL, TelegramIcon],
   ['GitHub', 'https://github.com/imokokok/Insight', GitHubIcon],
+] as const;
+
+const DEVELOPER_LINKS = [
+  ['Developer overview', '/developers'],
+  ['REST API', '/api'],
+  ['AI / MCP', '/ai'],
+  ['Guard SDK', '/sdk'],
+  ['Agent Skills', '/developers#agent-skills'],
+  ['Documentation', '/docs'],
 ] as const;
 
 const SOCIAL_LINKS = [
   ['Email', '/contact', EmailIcon],
   ['Twitter', 'https://x.com/imokokok27', TwitterIcon],
   ['Discord', 'https://discord.gg/YSNgebjBqh', DiscordIcon],
-  ['Telegram', 'https://t.me/+6_HoDnRoDK0zNWI1', TelegramIcon],
+  ['Telegram community', 'https://t.me/+6_HoDnRoDK0zNWI1', TelegramIcon],
 ] as const;
 
 function FooterLinkGroup({
@@ -139,8 +140,8 @@ export default function Footer() {
         </div>
 
         <div className="evidence-footer-index">
-          <FooterLinkGroup index="01" title="Platform" links={PLATFORM_LINKS} />
-          <FooterLinkGroup index="02" title="Use cases" links={USE_CASE_LINKS} />
+          <FooterLinkGroup index="01" title="Solutions" links={SOLUTION_LINKS} />
+          <FooterLinkGroup index="02" title="Developers" links={DEVELOPER_LINKS} />
 
           <nav className="evidence-footer-group" aria-label="Resources">
             <p>

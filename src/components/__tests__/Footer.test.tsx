@@ -2,6 +2,8 @@ import { usePathname } from 'next/navigation';
 
 import { render, screen } from '@testing-library/react';
 
+import { INSIGHT_TELEGRAM_BOT_URL } from '@/lib/telegram/botLink';
+
 import Footer from '../Footer';
 
 jest.mock('next/image', () => ({
@@ -69,22 +71,11 @@ describe('Footer', () => {
   });
 
   it.each([
-    ['Platform overview', '/platform'],
-    ['Oracle Evidence', '/platform/oracle-evidence'],
-    ['Decision Integrity', '/platform/decision-integrity'],
-    ['Risk Intelligence', '/platform/risk-intelligence'],
-  ])('links to %s', (label, href) => {
-    renderFooter();
-
-    expect(screen.getByRole('link', { name: label })).toHaveAttribute('href', href);
-  });
-
-  it.each([
     ['Lending', '/solutions/lending'],
     ['Perpetuals', '/solutions/perpetuals'],
     ['DEX Swaps', '/solutions/dex-swaps'],
     ['Prediction Markets · Limited Beta', '/solutions/prediction-markets'],
-  ])('links to the %s use case', (label, href) => {
+  ])('links to the %s solution', (label, href) => {
     renderFooter();
 
     expect(screen.getByRole('link', { name: label })).toHaveAttribute('href', href);
@@ -95,10 +86,19 @@ describe('Footer', () => {
     ['REST API', '/api'],
     ['AI / MCP', '/ai'],
     ['Guard SDK', '/sdk'],
+    ['Agent Skills', '/developers#agent-skills'],
     ['Documentation', '/docs'],
-    ['API Reference', '/docs/api'],
+  ])('links to %s developer resources', (label, href) => {
+    renderFooter();
+
+    expect(screen.getByRole('link', { name: label })).toHaveAttribute('href', href);
+  });
+
+  it.each([
     ['Trust and methodology', '/trust'],
+    ['Provider context', '/reputation'],
     ['Verify evidence', '/verify'],
+    ['Reports', '/reports'],
     ['Insight pricing', '/pricing'],
   ])('links to %s resources', (label, href) => {
     renderFooter();
@@ -110,11 +110,20 @@ describe('Footer', () => {
     ['Email', '/contact'],
     ['Twitter', 'https://x.com/imokokok27'],
     ['Discord', 'https://discord.gg/YSNgebjBqh'],
-    ['Telegram', 'https://t.me/+6_HoDnRoDK0zNWI1'],
+    ['Telegram community', 'https://t.me/+6_HoDnRoDK0zNWI1'],
   ])('renders the %s contact link', (label, href) => {
     renderFooter();
 
     expect(screen.getByRole('link', { name: label })).toHaveAttribute('href', href);
+  });
+
+  it('links to the Telegram Bot separately from the community channel', () => {
+    renderFooter();
+
+    expect(screen.getByRole('link', { name: 'Telegram Bot' })).toHaveAttribute(
+      'href',
+      INSIGHT_TELEGRAM_BOT_URL
+    );
   });
 
   it.each([
@@ -152,6 +161,6 @@ describe('Footer', () => {
       'href',
       '/pricing'
     );
-    expect(screen.queryByRole('navigation', { name: 'Platform' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Solutions' })).not.toBeInTheDocument();
   });
 });
