@@ -8,6 +8,7 @@ describe('navigationConfig', () => {
     expect(navigationConfig.map((item) => item.label)).toEqual([
       'Home',
       'Solutions',
+      'Coverage & Evidence',
       'Developers',
       'Pricing',
     ]);
