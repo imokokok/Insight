@@ -22,12 +22,42 @@ export interface MarketingSectionContent {
   callout?: MarketingCalloutContent;
 }
 
+export interface ScenarioAssessmentShowcaseContent {
+  id: string;
+  eyebrow: string;
+  title: string;
+  description: string;
+  exampleName: string;
+  request: readonly {
+    label: string;
+    value: string;
+    source: 'Caller input' | 'Reviewed profile';
+  }[];
+  evidence: readonly {
+    label: string;
+    value: string;
+    detail: string;
+  }[];
+  checks: readonly {
+    label: string;
+    status: 'PASS' | 'CAUTION' | 'BLOCK' | 'REVIEWED';
+    detail: string;
+  }[];
+  result: {
+    verdict: 'ALLOW' | 'CAUTION' | 'BLOCK';
+    summary: string;
+    reason: string;
+  };
+  notice: string;
+}
+
 export interface MarketingPageContent {
   index: string;
   eyebrow: string;
   title: string;
   description: string;
   actions: readonly MarketingAction[];
+  showcase?: ScenarioAssessmentShowcaseContent;
   sections: readonly MarketingSectionContent[];
   closing: {
     eyebrow: string;
@@ -135,83 +165,151 @@ export const SCENARIO_PAGES: Record<string, MarketingPageContent> = {
   lending: {
     index: '01.1',
     eyebrow: 'Solutions / Lending',
-    title: 'See how a lending action changes the position.',
+    title: 'See what a proposed borrow does to the risk picture.',
     description:
-      'Insight evaluates supported collateral and debt price evidence with the selected market’s available risk parameters, then checks a proposed position change. Results distinguish observed source data from values supplied by the calling application.',
+      'Insight assesses collateral and loan oracle legs separately, reads supported market risk parameters, and checks the post-action values your application declares. The page shows which parts are evidence and which are assumptions.',
     actions: [
-      { href: '/developers', label: 'Integrate lending checks' },
-      { href: '/docs/api', label: 'Read the API reference' },
+      { href: '#assessment-example', label: 'See a lending assessment' },
+      { href: '/docs/api', label: 'View developer documentation' },
     ],
+    showcase: {
+      id: 'assessment-example',
+      eyebrow: 'Lending assessment walkthrough',
+      title: 'One borrow proposal, split into evidence and assumptions.',
+      description:
+        'A fixed Aave V3 example shows how a WETH-collateral / USDC-loan check keeps caller-declared position values separate from oracle and market evidence.',
+      exampleName: 'Fixed validation example · not live',
+      request: [
+        { label: 'Market', value: 'Aave V3 · Base', source: 'Reviewed profile' },
+        { label: 'Action', value: 'Borrow USDC against WETH', source: 'Caller input' },
+        { label: 'Collateral value', value: '$10,000', source: 'Caller input' },
+        { label: 'Post-action debt value', value: '$7,400', source: 'Caller input' },
+      ],
+      evidence: [
+        { label: 'Collateral oracle', value: 'PASS', detail: 'WETH price leg' },
+        { label: 'Loan oracle', value: 'CAUTION', detail: 'USDC price leg needs review' },
+        { label: 'Market parameters', value: '80% / 83%', detail: 'Maximum LTV / liquidation LTV' },
+        {
+          label: 'Projected position',
+          value: '74% LTV',
+          detail: '10.8% liquidation buffer in this fixture',
+        },
+      ],
+      checks: [
+        {
+          label: 'Declared post-action LTV',
+          status: 'PASS',
+          detail: '74% against the selected market’s 80% maximum',
+        },
+        {
+          label: 'Oracle integrity',
+          status: 'CAUTION',
+          detail: 'The loan-asset price leg requires review',
+        },
+        {
+          label: 'Transaction authority',
+          status: 'REVIEWED',
+          detail: 'No signing, submission, or authorization',
+        },
+      ],
+      result: {
+        verdict: 'CAUTION',
+        summary: 'The price evidence needs review before your policy proceeds.',
+        reason:
+          'The result names the cautious loan-oracle leg; the declared debt value is not presented as an observed account fact.',
+      },
+      notice:
+        'Fixed validation fixture, not live account or price data. Values illustrate the response shape; production requests are evaluated against their own evidence.',
+    },
     sections: [
       {
         index: '01',
-        eyebrow: 'Inputs and evidence',
-        title: 'Put prices, market rules, and the proposed change in one view.',
-        cardColumns: 3,
+        eyebrow: 'What the lending guard checks',
+        title: 'The result separates asset evidence from position math.',
+        cardColumns: 2,
         cards: [
           {
-            title: 'Collateral and debt observations',
+            title: 'Two independent oracle legs',
             description:
-              'Review supported oracle inputs for each asset, including available source coverage and observation freshness.',
+              'Collateral and loan assets are assessed separately. One healthy price cannot hide a problem in the other leg; each verdict and its evidence remain visible.',
           },
           {
-            title: 'Lending-market parameters',
+            title: 'Parameters from the selected market',
             description:
-              'Inspect the protocol values available for the selected reviewed profile. Support varies by chain, market, and direct-call profile.',
+              'For supported profiles, Insight reads the market risk parameters and identifies their source. If a required live parameter cannot be established, the check fails closed rather than treating a default as live.',
           },
           {
-            title: 'Position after the action',
+            title: 'Caller-declared post-action values',
             description:
-              'Assess the proposed change with caller-declared values such as post-action LTV, distinct from supported address context when available.',
+              'The application supplies proposed collateral and debt values. Insight calculates LTV and buffer from those values; it labels them as caller inputs, not observed wallet state.',
+          },
+          {
+            title: 'Exact-call evidence on reviewed Base profiles',
+            description:
+              'A separate path can bind an assessment to one unsigned direct supply or borrow call and produce a verifiable decision when signing is configured. It still does not authorize or send the call.',
           },
         ],
       },
       {
         index: '02',
-        eyebrow: 'Review path',
-        title: 'Trace the relevant risk inputs before your policy acts.',
+        eyebrow: 'From proposal to review',
+        title: 'A lending check ends with a reasoned handoff to your policy.',
         flow: {
-          label: 'Lending assessment',
+          label: 'Lending guard',
           steps: [
             {
-              title: 'Select a market',
+              title: 'Bind the market',
               description:
-                'Choose a supported protocol profile, market, and collateral or debt assets.',
+                'Select the supported chain, protocol, market, collateral, and loan assets.',
             },
             {
-              title: 'Describe the change',
+              title: 'Declare the proposed position',
               description:
-                'Provide the proposed action and the position values your application wants assessed.',
+                'Supply the action and post-action USD values your application wants checked.',
             },
             {
-              title: 'Check the inputs',
-              description: 'Evaluate available price evidence and selected-market context.',
+              title: 'Read both price legs and market limits',
+              description:
+                'Inspect separate oracle results and the selected market’s parameter source.',
             },
             {
-              title: 'Review the result',
-              description: 'Read the status, reasons, evidence coverage, and support boundary.',
+              title: 'Apply your lending policy',
+              description: 'Use the verdict and reasons; your application owns the next action.',
             },
           ],
         },
       },
       {
         index: '03',
-        eyebrow: 'Assessment output',
-        title: 'See what supports the result and what remains yours to decide.',
-        cardColumns: 3,
+        eyebrow: 'Representative reviewed profiles',
+        title: 'A market ID matters when protocol risk is market-specific.',
+        description:
+          'These examples show why the page names the profile being checked. They are representative entries, not a claim that every market or asset is supported.',
+        cardColumns: 2,
         cards: [
           {
-            title: 'Status and reasons',
-            description: 'Review the returned assessment status and the checks that shaped it.',
-          },
-          {
-            title: 'Evidence and freshness',
-            description: 'Inspect available source observations and the coverage behind the check.',
-          },
-          {
-            title: 'Caller-owned policy',
+            eyebrow: 'Base · Aave V3',
+            title: 'Separate WETH and USDC price checks',
             description:
-              'Use the result inside your own decision process; Insight does not control the position.',
+              'The guard reads the selected Aave market parameters and checks caller-declared borrow values. An exact-call option can bind a reviewed direct supply or borrow call.',
+          },
+          {
+            eyebrow: 'Base · Morpho Blue',
+            title: 'Require the exact market ID',
+            description:
+              'The market ID binds collateral, loan token, oracle, and LLTV. Insight rejects symbols that do not match the resolved market instead of guessing its risk parameters.',
+          },
+          {
+            eyebrow: 'Base · Compound V3',
+            title: 'Use the selected Comet market factors',
+            description:
+              'The assessment uses the resolved market factors and oracle identity for the selected Compound V3 market.',
+          },
+          {
+            eyebrow: 'Base · Moonwell',
+            title: 'Resolve the reviewed market factor',
+            description:
+              'The profile binds the collateral asset and market oracle; unavailable or unsupported parameters remain out of scope.',
           },
         ],
       },
@@ -221,98 +319,162 @@ export const SCENARIO_PAGES: Record<string, MarketingPageContent> = {
         title: 'Treat a position check as one input to account risk.',
         callout: {
           eyebrow: 'Support boundary',
-          title: 'A supported check is not a complete lending-risk model.',
+          title: 'A guard result is not a complete account-risk model.',
           description:
-            'Support depends on the selected protocol profile. Caller-declared what-if values are not chain-observed facts, and an address read may not capture every position or risk factor. Insight does not authorize or execute a lending action.',
+            'Coverage depends on the selected protocol and market. Caller-declared what-if values are not chain-observed facts; an address read may not capture every position or risk factor. Insight reports evidence and checks, but does not authorize or execute a lending action.',
+          action: { href: '/coverage', label: 'Review coverage and evidence' },
         },
       },
     ],
     closing: {
       eyebrow: 'Lending',
-      title: 'Make lending decisions easier to review.',
+      title: 'Make lending decisions easier to explain and audit.',
       description:
-        'Connect supported market evidence and position checks to the policy your application owns.',
+        'Connect the lending guard, price evidence, market parameters, and reason codes to the policy your application owns.',
       actions: [
+        { href: '/docs/api', label: 'See API request and response contracts' },
         { href: '/developers', label: 'Explore developer integrations' },
-        { href: '/trust', label: 'Read the assessment boundaries' },
       ],
     },
   },
   perpetuals: {
     index: '01.2',
     eyebrow: 'Solutions / Perpetuals',
-    title: 'Review the market and margin context before a perpetual order.',
+    title: 'Check the price legs and leverage behind a perpetual order.',
     description:
-      'For reviewed venue and market profiles, Insight checks underlying and margin price inputs alongside caller-declared leverage and supported order details. It returns a scoped assessment for the order policy your application owns.',
+      'Insight assesses underlying and margin prices separately, compares caller-declared size and margin with the selected market’s reviewed leverage cap, and returns the checks and reasons your order policy needs.',
     actions: [
-      { href: '/developers', label: 'Integrate perpetual checks' },
-      { href: '/sdk', label: 'Explore Guard SDK' },
+      { href: '#assessment-example', label: 'See a perpetual assessment' },
+      { href: '/docs/api', label: 'View developer documentation' },
     ],
+    showcase: {
+      id: 'assessment-example',
+      eyebrow: 'Perpetual assessment walkthrough',
+      title: 'An ETH long proposal with explicit leverage math.',
+      description:
+        'This fixed Base Synthetix example shows how declared size and margin become effective leverage, while underlying and margin oracle legs remain separate.',
+      exampleName: 'Fixed validation example · not live',
+      request: [
+        { label: 'Market profile', value: 'Synthetix Perps V3 · Base', source: 'Reviewed profile' },
+        { label: 'Action', value: 'Open ETH long', source: 'Caller input' },
+        { label: 'Declared position size', value: '$25,000', source: 'Caller input' },
+        { label: 'Declared margin value', value: '$5,000 USDC', source: 'Caller input' },
+      ],
+      evidence: [
+        { label: 'Underlying oracle', value: 'PASS', detail: 'ETH price leg' },
+        { label: 'Margin oracle', value: 'PASS', detail: 'USDC price leg' },
+        {
+          label: 'Effective leverage',
+          value: '5×',
+          detail: 'Calculated from declared size and margin',
+        },
+        { label: 'Reviewed market cap', value: '25×', detail: 'Selected ETH market profile' },
+      ],
+      checks: [
+        {
+          label: 'Leverage against profile cap',
+          status: 'PASS',
+          detail: '5× effective leverage against a 25× reviewed cap',
+        },
+        {
+          label: 'Oracle integrity',
+          status: 'PASS',
+          detail: 'Both price legs pass in this fixed example',
+        },
+        {
+          label: 'Order submission',
+          status: 'REVIEWED',
+          detail: 'Not performed by Insight',
+        },
+      ],
+      result: {
+        verdict: 'ALLOW',
+        summary: 'The reviewed checks pass for this declared proposal.',
+        reason:
+          'ALLOW describes this fixed assessment scope. Your order policy and user authorization still control what happens next.',
+      },
+      notice:
+        'Fixed validation fixture, not live prices, an account position, or an order recommendation.',
+    },
     sections: [
       {
         index: '01',
-        eyebrow: 'Inputs and evidence',
-        title: 'Bring price sources, leverage, and order identity together.',
-        cardColumns: 3,
+        eyebrow: 'What the perp guard checks',
+        title: 'Keep observed prices separate from declared order intent.',
+        cardColumns: 2,
         cards: [
           {
-            title: 'Underlying and margin prices',
+            title: 'Underlying and margin oracle legs',
             description:
-              'Review supported price inputs for the selected market and margin assets, with the available source and freshness context.',
+              'The response reports the underlying and margin checks separately, so a clean underlying price cannot mask an unsafe margin-asset input.',
           },
           {
-            title: 'Declared leverage',
+            title: 'Declared size, margin, and leverage',
             description:
-              'Keep the leverage supplied by your application visible as caller-provided context.',
+              'Insight derives effective leverage from caller-supplied USD size and margin values, then compares it with the selected market profile.',
           },
           {
-            title: 'Supported order details',
+            title: 'Market-specific caps',
             description:
-              'Check the venue and order bindings admitted by the selected profile without submitting an order.',
+              'Reviewed profiles can reject a proposal at the market cap or raise a caution near it. The cap belongs to the selected profile, not a universal leverage rule.',
+          },
+          {
+            title: 'Optional liquidity context',
+            description:
+              'Where supported and requested, the Base ETH profile can attach spot/TWAP and declared-size impact evidence. It is disclosed context, not oracle consensus.',
           },
         ],
       },
       {
         index: '02',
-        eyebrow: 'Review path',
-        title: 'Add a scoped check before your order policy runs.',
+        eyebrow: 'From intent to review',
+        title: 'Check the proposal before your own order policy runs.',
         flow: {
-          label: 'Perpetual assessment',
+          label: 'Perpetual guard',
           steps: [
             {
-              title: 'Select a profile',
-              description: 'Choose a supported venue, market, and asset profile.',
+              title: 'Select a reviewed market',
+              description: 'Bind the venue, instrument, margin asset, and market profile.',
             },
             {
-              title: 'Provide order context',
-              description: 'Pass caller-declared leverage and supported order details.',
+              title: 'Declare size and margin',
+              description: 'Supply post-action USD values and supported order details.',
             },
             {
-              title: 'Review the checks',
-              description: 'Inspect the price inputs, status, reasons, and coverage.',
+              title: 'Inspect both price legs and the cap',
+              description: 'Read each oracle result, the leverage calculation, and the reasons.',
             },
-            { title: 'Apply your policy', description: 'Your system decides whether to continue.' },
+            {
+              title: 'Apply your policy',
+              description:
+                'Your system decides whether to continue or request a different proposal.',
+            },
           ],
         },
       },
       {
         index: '03',
-        eyebrow: 'Assessment output',
-        title: 'Separate observed market evidence from order assumptions.',
-        cardColumns: 3,
+        eyebrow: 'Representative reviewed profiles',
+        title: 'The available order checks depend on the venue profile.',
+        cardColumns: 2,
         cards: [
           {
-            title: 'Status and reasons',
-            description: 'See the result and the supported checks behind it.',
-          },
-          {
-            title: 'Price and order context',
-            description: 'Review the available inputs used for the selected venue profile.',
-          },
-          {
-            title: 'Policy handoff',
+            eyebrow: 'Base · Synthetix Perps V3',
+            title: 'Reviewed markets with USDC margin',
             description:
-              'Your application keeps control of limits, authorization, and order submission.',
+              'The reviewed set includes BTC, ETH, SOL, XRP, DOGE, and PEPE. The guard evaluates declared size and margin against the selected market cap.',
+          },
+          {
+            eyebrow: 'Hyperliquid',
+            title: 'IOC preflight for BTC, ETH, or HYPE',
+            description:
+              'The preflight checks live asset metadata, lot and tick rules, caller notional caps, mark-oracle deviation, and displayed L2 fill/impact bounds. It returns a short-expiry unsigned envelope only when every gate passes.',
+          },
+          {
+            eyebrow: 'After a Hyperliquid order',
+            title: 'Compare the venue order and fills with expected intent',
+            description:
+              'A separate read-only observation compares public order and bounded fill records with the expected client-order intent. It is not an Insight signature or submission receipt.',
           },
         ],
       },
@@ -322,228 +484,364 @@ export const SCENARIO_PAGES: Record<string, MarketingPageContent> = {
         title: 'Keep the venue’s execution model under its own authority.',
         callout: {
           eyebrow: 'Support boundary',
-          title: 'Insight does not model every venue’s mark-price or liquidation engine.',
+          title: 'A market guard does not reproduce every venue’s liquidation engine.',
           description:
-            'Venue, asset, and order support is profile-specific. Caller limits remain caller-owned. Insight does not sign or submit orders, and an assessment does not guarantee a safe or profitable outcome.',
+            'Venue, asset, and order support is profile-specific. The Base risk check does not model the venue’s mark-price or liquidation engine; Hyperliquid preflight has its own documented bounds. Insight never receives keys, signs, or submits an order.',
+          action: { href: '/coverage', label: 'Review coverage and evidence' },
         },
       },
     ],
     closing: {
       eyebrow: 'Perpetuals',
-      title: 'Make the inputs behind an order easier to inspect.',
+      title: 'Make order policy easier to explain and audit.',
       description:
-        'Connect supported market evidence to the application that owns your order policy.',
+        'Connect venue-specific price checks, reasons, and optional execution observation to your own order workflow.',
       actions: [
+        { href: '/docs/api', label: 'See API request and response contracts' },
         { href: '/developers', label: 'Explore developer integrations' },
-        { href: '/trust', label: 'Read the assessment boundaries' },
       ],
     },
   },
   'dex-swaps': {
     index: '01.3',
     eyebrow: 'Solutions / DEX swaps',
-    title: 'See the prices and quote behind a proposed swap.',
+    title: 'See exactly what stands between a quote and a user signature.',
     description:
-      'For reviewed swap profiles, Insight compares source and destination price evidence with venue quote context, caller-set thresholds, and supported call details before your application decides what to do.',
+      'For reviewed direct routes, Insight pins a fresh quote, checks both asset-price inputs and caller limits, decodes the exact router call, and returns unsigned calls only when the configured checks allow it.',
     actions: [
-      { href: '/developers', label: 'Integrate swap checks' },
-      { href: '/api', label: 'Explore the REST API' },
+      { href: '#assessment-example', label: 'See a guarded swap example' },
+      { href: '/docs/api', label: 'View developer documentation' },
     ],
+    showcase: {
+      id: 'assessment-example',
+      eyebrow: 'DEX swap walkthrough',
+      title: 'A reviewed WETH → USDC route, down to its minimum output.',
+      description:
+        'This fixed Base Aerodrome example shows how a pinned quote, both asset-price checks, caller limits, and the exact router call are reviewed before a user signs.',
+      exampleName: 'Fixed validation example · not live',
+      request: [
+        {
+          label: 'Route profile',
+          value: 'Base · Aerodrome Slipstream · WETH/USDC CL100',
+          source: 'Reviewed profile',
+        },
+        { label: 'Input amount', value: '1.25 WETH', source: 'Caller input' },
+        { label: 'Maximum slippage', value: '50 bps', source: 'Caller input' },
+        { label: 'Quote age limit', value: '60 seconds', source: 'Caller input' },
+      ],
+      evidence: [
+        { label: 'Pinned route quote', value: '2,500 USDC', detail: 'Example quote for 1.25 WETH' },
+        {
+          label: 'Quote freshness',
+          value: '2 seconds',
+          detail: 'At assessment time in the fixture',
+        },
+        { label: 'Price impact', value: '6 bps', detail: 'Against a 25 bps caller limit' },
+        { label: 'TWAP deviation', value: '5 bps', detail: 'Against a 25 bps caller limit' },
+      ],
+      checks: [
+        {
+          label: 'Source and destination prices',
+          status: 'PASS',
+          detail: 'WETH and USDC are checked as separate price legs',
+        },
+        {
+          label: 'Minimum output',
+          status: 'PASS',
+          detail: '2,487.5 USDC after the configured slippage bound',
+        },
+        {
+          label: 'Call shape and route',
+          status: 'PASS',
+          detail: 'Reviewed direct-router profile; exact calldata is decoded',
+        },
+      ],
+      result: {
+        verdict: 'ALLOW',
+        summary: 'The fixed example returns the exact unsigned approval and swap calls for review.',
+        reason:
+          'ALLOW is a scoped pre-signing result. The wallet still shows the calls and requests user confirmation; Insight does not sign or broadcast them.',
+      },
+      notice:
+        'Fixed validation fixture, not a live quote. Production requests fetch a fresh quote and are reassessed; these sample calls must never be reused.',
+    },
     sections: [
       {
         index: '01',
-        eyebrow: 'Inputs and evidence',
-        title: 'Bring both token prices and the proposed route into view.',
-        cardColumns: 3,
+        eyebrow: 'What the swap guard checks',
+        title: 'The route is checked as a specific call, not an abstract trade.',
+        cardColumns: 2,
         cards: [
           {
-            title: 'Source and destination prices',
+            title: 'Both sides of the quote',
             description:
-              'Review supported price observations for both assets and the source context available for each.',
+              'The guard checks the asset being sold and the asset being received against supported price evidence. An agent-provided output price does not replace the independent destination reference.',
           },
           {
-            title: 'Venue quote and route identity',
+            title: 'Fresh pinned quote and route identity',
             description:
-              'Inspect the quote and route details admitted by the selected venue profile.',
+              'The quote is fetched for a reviewed venue profile. Router, pool, and contract identity are rechecked before the exact call is decoded.',
           },
           {
-            title: 'Caller thresholds and call shape',
+            title: 'Caller-owned limits',
             description:
-              'Compare the proposal with caller-owned execution thresholds and supported call details.',
+              'Maximum slippage, price impact, TWAP deviation, reference deviation, quote age, recipient, and deadline are checked against the request and profile.',
+          },
+          {
+            title: 'No calls on CAUTION or BLOCK',
+            description:
+              'Only ALLOW includes exact unsigned approval and swap calls. CAUTION and BLOCK suppress the calls, so a client cannot mistake a warning for permission to sign.',
           },
         ],
       },
       {
         index: '02',
-        eyebrow: 'Review path',
-        title: 'Check a swap proposal before your application submits a call.',
+        eyebrow: 'Before and after the wallet action',
+        title: 'Prepare the exact call, then reconcile what actually settled.',
         flow: {
-          label: 'Swap assessment',
+          label: 'Agent Swap Guard',
           steps: [
             {
-              title: 'Select a profile',
-              description: 'Choose a reviewed venue and supported token or route profile.',
+              title: 'Select a reviewed direct route',
+              description: 'Choose one supported Base or BNB profile and direction.',
             },
             {
-              title: 'Provide the quote',
-              description: 'Pass the quote and supported call details for the proposed swap.',
+              title: 'Fetch and bind a fresh quote',
+              description: 'Bind route, amount, recipient, deadline, quote, and both price inputs.',
             },
             {
-              title: 'Compare evidence and limits',
-              description: 'Review both asset prices, venue context, and caller-set thresholds.',
+              title: 'Review exact unsigned calls',
+              description:
+                'Inspect approval and swap calldata; your wallet requests confirmation and signs.',
             },
             {
-              title: 'Review the result',
-              description: 'Use the status, reasons, and evidence in your execution policy.',
+              title: 'Close with settlement evidence',
+              description:
+                'After execution, compare the transaction with the decision and reconcile the fill against the guarded quote.',
             },
           ],
         },
       },
       {
         index: '03',
-        eyebrow: 'Assessment output',
-        title: 'Understand what the check compared.',
-        cardColumns: 3,
+        eyebrow: 'Reviewed route profiles',
+        title: 'Coverage is intentionally narrow and exact.',
+        cardColumns: 2,
         cards: [
           {
-            title: 'Price context',
-            description: 'See the available source and destination observations for the proposal.',
-          },
-          {
-            title: 'Quote and threshold checks',
-            description: 'Review supported quote details and the caller limits evaluated.',
-          },
-          {
-            title: 'Result for your policy',
+            eyebrow: 'Base · Aerodrome Slipstream',
+            title: 'WETH/USDC CL100 and USDC/USDT CL1',
             description:
-              'Use the assessment as an input; your application owns routing and execution.',
+              'Reviewed single-hop lanes bind a specific pool and contract set. Both listed pairs support their reviewed directions.',
+          },
+          {
+            eyebrow: 'Base · PancakeSwap V3',
+            title: 'USDC/USDT · 0.01% fee tier',
+            description:
+              'The fee tier and direct-router call shape are decoded and checked against the reviewed deployment.',
+          },
+          {
+            eyebrow: 'BNB Smart Chain · PancakeSwap V3',
+            title: 'USDT/USDC and USDT/WBNB · 0.01%',
+            description:
+              'The BNB profile binds its chain and deployment. A Base call or arbitrary aggregator route is not interchangeable.',
           },
         ],
       },
       {
         index: '04',
         eyebrow: 'Scope and responsibility',
-        title: 'The assessment stops before routing and execution.',
+        title: 'Insight prepares and verifies evidence; your wallet executes.',
         callout: {
           eyebrow: 'Support boundary',
           title: 'Insight does not route, sign, or broadcast the swap.',
           description:
-            'Guarded swaps admit reviewed exact-call profiles, not arbitrary routes. Insight returns an assessment or unsigned preparation data where supported; your application signs and submits, and the assessment does not guarantee execution quality.',
+            'Guarded swaps admit reviewed exact-call profiles, not arbitrary aggregator routes or smart-account UserOperations. Insight returns unsigned preparation data and can verify settlement evidence after execution; your wallet signs and submits. The evidence is not transaction authority or a guarantee of execution quality.',
+          action: { href: '/coverage', label: 'Review coverage and evidence' },
         },
       },
     ],
     closing: {
       eyebrow: 'DEX swaps',
-      title: 'Make the context behind a swap easier to review.',
+      title: 'Make a swap decision auditable from quote to fill.',
       description:
-        'Connect supported quote and price checks to the application that owns your execution policy.',
+        'Use a reviewed pre-signing guard and preserve the post-settlement comparison in your own workflow.',
       actions: [
+        { href: '/docs/api', label: 'See API request and response contracts' },
         { href: '/developers', label: 'Explore developer integrations' },
-        { href: '/trust', label: 'Read the assessment boundaries' },
       ],
     },
   },
   'prediction-markets': {
     index: '01.4',
     eyebrow: 'Solutions / Prediction markets · Limited Beta',
-    title: 'Check what market rules and quotes actually say.',
+    title: 'Inspect the market record without mistaking a quote for a forecast.',
     description:
-      'In limited beta, Insight reviews supported Polymarket, Kalshi, and Hyperliquid HIP-4 market structure, venue-published rules, and available quote context. Coverage varies by venue and market profile.',
+      'In limited beta, Insight binds a supported venue and market, reads published rules and lifecycle fields, and checks available outcome quotes and timing. The result describes venue data; it does not predict the event.',
     actions: [
-      { href: '/developers', label: 'Explore developer integrations' },
-      { href: '/trust', label: 'Read the assessment boundaries' },
+      { href: '#assessment-example', label: 'See a market assessment' },
+      { href: '/trust', label: 'View the assessment boundaries' },
     ],
+    showcase: {
+      id: 'assessment-example',
+      eyebrow: 'Prediction market walkthrough · Limited Beta',
+      title: 'A Polymarket check shows rules, order book, and timing separately.',
+      description:
+        'This fixed example distinguishes a venue-reported outcome price from an executable order-book ask, while keeping the market’s resolution source and time window visible.',
+      exampleName: 'Fixed validation example · not live',
+      request: [
+        { label: 'Venue', value: 'Polymarket · mainnet', source: 'Reviewed profile' },
+        { label: 'Market', value: 'Bitcoin Up or Down · 5-minute window', source: 'Caller input' },
+        { label: 'Selected outcome', value: 'Up', source: 'Caller input' },
+        { label: 'Market action', value: 'Buy Up', source: 'Caller input' },
+      ],
+      evidence: [
+        {
+          label: 'Venue-reported outcome price',
+          value: '0.52',
+          detail: 'Market metadata; not an Insight forecast',
+        },
+        {
+          label: 'Executable best ask',
+          value: '0.53 · size 8',
+          detail: 'Selected outcome order book',
+        },
+        {
+          label: 'Resolution context',
+          value: 'Chainlink stream',
+          detail: 'Venue-declared source · 240 seconds remaining in this fixture',
+        },
+      ],
+      checks: [
+        {
+          label: 'Market lifecycle',
+          status: 'PASS',
+          detail: 'Open market and supported resolution window in this example',
+        },
+        {
+          label: 'Executable quote',
+          status: 'PASS',
+          detail: 'Selected outcome has a fresh ask and displayed size',
+        },
+        {
+          label: 'Event outcome',
+          status: 'REVIEWED',
+          detail: 'Not predicted or independently determined by Insight',
+        },
+      ],
+      result: {
+        verdict: 'ALLOW',
+        summary: 'The supported market and quote checks pass in this fixed example.',
+        reason:
+          'The result is scoped to venue structure, the selected outcome quote, and timing. It is not a probability recommendation or settlement decision.',
+      },
+      notice:
+        'Fixed validation fixture, not a current market or live probability. Actual quotes and time to resolution change continuously.',
+    },
     sections: [
       {
         index: '01',
-        eyebrow: 'Inputs and evidence',
-        title: 'Review the structure, rules, and quotes exposed by each venue.',
-        cardColumns: 3,
+        eyebrow: 'What the market check evaluates',
+        title: 'Separate market facts, executable quotes, and unknowns.',
+        cardColumns: 2,
         cards: [
           {
-            title: 'Market identity and rules',
+            title: 'Identity, rules, and resolution source',
             description:
-              'Inspect supported market identifiers, venue-published rules, and available lifecycle details.',
+              'The check binds venue and market identifiers, reads available market rules and resolution metadata, and flags lifecycle or source information it cannot verify.',
           },
           {
-            title: 'Selected outcome and quote',
+            title: 'Selected outcome and order-book quote',
             description:
-              'Review the selected outcome, available quote, and observation time for a supported market.',
+              'Where a venue exposes a book, the selected outcome’s venue price remains distinct from executable bid/ask and displayed size.',
           },
           {
-            title: 'Coverage by venue',
+            title: 'Timing and lifecycle',
             description:
-              'See which market and source fields the profile provides; unavailable information is not inferred.',
+              'Available checks include open/closed state, quote freshness, time to close or resolution, and whether the market window matches its identifier.',
+          },
+          {
+            title: 'Venue quote, not forecast',
+            description:
+              'A quoted outcome price is a venue market observation. Insight does not turn it into an independent event probability or recommendation.',
           },
         ],
       },
       {
         index: '02',
-        eyebrow: 'Review path',
-        title: 'Evaluate the market record without turning it into a forecast.',
+        eyebrow: 'From market ID to evidence',
+        title: 'Follow the venue data that supports the result.',
         flow: {
-          label: 'Market assessment · Limited Beta',
+          label: 'Limited-beta market check',
           steps: [
             {
-              title: 'Choose a venue',
-              description: 'Select a supported Polymarket, Kalshi, or HIP-4 market profile.',
+              title: 'Select the supported venue and market',
+              description: 'Bind venue identifier, market identifier, and supported market type.',
             },
             {
-              title: 'Bind the market',
-              description: 'Check the market identifier, outcome, and venue-published rules.',
+              title: 'Read the rules and lifecycle',
+              description:
+                'Inspect the venue-published resolution source, status, and timing fields.',
             },
             {
-              title: 'Inspect quote context',
-              description: 'Review the quote and observation time available to that profile.',
+              title: 'Inspect outcome quotes',
+              description:
+                'Compare the venue-reported price with available executable book context.',
             },
             {
-              title: 'Read the boundary',
-              description: 'Use only the fields and scope stated in the assessment.',
+              title: 'Read the scope and unknowns',
+              description:
+                'Use the result only for the market profile and fields the venue exposed.',
             },
           ],
         },
       },
       {
         index: '03',
-        eyebrow: 'Assessment output',
-        title: 'Keep venue facts, quotes, and unknowns distinct.',
-        cardColumns: 3,
+        eyebrow: 'Limited-beta venue coverage',
+        title: 'The same result label can cover different venue data.',
+        cardColumns: 2,
         cards: [
           {
-            title: 'Venue-published facts',
-            description: 'Review the rules and lifecycle information supplied by the market venue.',
+            eyebrow: 'Polymarket',
+            title: 'Market metadata plus executable outcome book',
+            description:
+              'Supported checks can compare the stated resolution source and lifecycle with the selected outcome’s venue price, book quote, size, and remaining window.',
           },
           {
-            title: 'Quote with timing',
+            eyebrow: 'Kalshi · read-only',
+            title: 'Published rules, lifecycle, and quote context',
             description:
-              'See the available quote context and source time for the selected outcome.',
+              'Insight reads supported Kalshi market data; this integration does not submit orders or perform write actions.',
           },
           {
-            title: 'Explicit scope',
+            eyebrow: 'Hyperliquid HIP-4',
+            title: 'Supported outcome-market structure',
             description:
-              'Use the result only for the market profile and evidence fields it covers.',
+              'The limited-beta profile identifies a supported outcome market and its available quote and lifecycle evidence; settlement truth remains outside the check.',
           },
         ],
       },
       {
         index: '04',
         eyebrow: 'What it does not claim',
-        title: 'Market structure does not establish what will happen.',
+        title: 'A market check is not an event forecast or settlement verdict.',
         callout: {
           eyebrow: 'Assessment boundary',
-          title: 'Insight does not predict event probability or determine settlement.',
+          title: 'Insight does not predict the event or decide its final outcome.',
           description:
-            'This limited beta is venue-specific. It does not assess event truth, establish oracle consensus, or independently determine final settlement. Kalshi support is read-only; use the venue’s own published record for its final outcome.',
+            'This limited beta is venue-specific. Insight does not establish event truth, produce an independent event probability, create oracle consensus, or determine final settlement. Kalshi support is read-only; use the venue’s published rules and final record.',
+          action: { href: '/coverage', label: 'Review coverage and evidence' },
         },
       },
     ],
     closing: {
       eyebrow: 'Prediction markets / Limited Beta',
-      title: 'Make the beta scope clear before you integrate.',
+      title: 'Integrate market evidence without overstating what it proves.',
       description:
-        'Review the supported venue profile, required evidence, and boundaries before relying on a market assessment.',
+        'Use venue rules, lifecycle, quote, and timing as scoped inputs to the policy your application owns.',
       actions: [
-        { href: '/developers', label: 'Explore developer integrations' },
+        { href: '/docs/api', label: 'See API request and response contracts' },
         { href: '/trust', label: 'Read the trust model' },
       ],
     },

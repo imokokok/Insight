@@ -6,7 +6,7 @@ import type { Metadata } from 'next';
 export const metadata: Metadata = {
   title: 'Prediction Markets — Insight Limited Beta',
   description:
-    'Review venue-published market rules, lifecycle details, and available outcome quotes for supported Polymarket, Kalshi, and Hyperliquid HIP-4 profiles in limited beta.',
+    'Inspect supported Polymarket, Kalshi, and Hyperliquid HIP-4 market rules, lifecycle, outcome quotes, and timing in a venue-specific limited beta.',
 };
 
 export default function PredictionMarketsSolutionPage() {
