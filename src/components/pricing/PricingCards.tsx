@@ -279,7 +279,7 @@ export function PricingCards({ billingCycle }: PricingCardsProps) {
               <p className="pricing-payment-note">
                 {isEnterprise
                   ? 'A tailored agreement for your operating needs.'
-                  : 'Crypto checkout · manual renewal · same platform access'}
+                  : 'Crypto checkout · manual renewal · same endpoint access'}
               </p>
             </div>
           );

@@ -16,7 +16,7 @@ describe('HomePage', () => {
     expect(document.querySelector('a[href="/solutions"]')).toBeInTheDocument();
   });
 
-  it('presents platform capabilities, scenarios, and integration paths', () => {
+  it('presents Insight capabilities, scenarios, and integration paths', () => {
     render(<HomePageContent />);
 
     expect(
@@ -26,6 +26,7 @@ describe('HomePage', () => {
     expect(screen.getByText('Limited Beta')).toBeInTheDocument();
     expect(document.querySelector('a[href="/developers"]')).toBeInTheDocument();
     expect(document.querySelector('a[href="/pricing"]')).toBeInTheDocument();
+    expect(document.querySelector('a[href^="/platform"]')).not.toBeInTheDocument();
   });
 
   it('does not make a live data table the first product experience', () => {
