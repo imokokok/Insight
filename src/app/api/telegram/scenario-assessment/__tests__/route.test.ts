@@ -127,6 +127,77 @@ describe('POST /api/telegram/scenario-assessment', () => {
     expect(mockRpc).not.toHaveBeenCalled();
   });
 
+  it('does not label unexpected assessment failures as source outages', async () => {
+    const error = Object.assign(new Error('Assessment persistence failed'), {
+      code: 'INTERNAL_ERROR',
+      details: { component: 'assessment-store', operation: 'write' },
+    });
+    mockCreateTelegramScenarioAssessment.mockRejectedValue(error);
+    const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    try {
+      const response = await post(request());
+
+      expect(response.status).toBe(503);
+      await expect(response.json()).resolves.toMatchObject({
+        success: false,
+        code: 'SCENARIO_ASSESSMENT_FAILED',
+        message: expect.stringMatching(/No credits were charged/),
+      });
+      expect(JSON.parse(log.mock.calls[0][0] as string)).toMatchObject({
+        code: 'SCENARIO_ASSESSMENT_FAILED',
+        stage: 'scenario_evaluation',
+        errorName: 'Error',
+        errorCode: 'INTERNAL_ERROR',
+        component: 'assessment-store',
+        operation: 'write',
+      });
+      expect(mockRpc).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('retains safe oracle diagnostics while redacting provider credentials', async () => {
+    const error = Object.assign(new Error('All configured oracle price fetches failed'), {
+      code: 'INTERNAL_ERROR',
+      details: {
+        component: 'consensus-price-service',
+        operation: 'getConsensusPrice',
+        originalError:
+          'provider failed at https://provider.example/path?api_key=do-not-log-url; Bearer do-not-log-token; 0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      },
+    });
+    mockCreateTelegramScenarioAssessment.mockRejectedValue(error);
+    const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    try {
+      const response = await post(request());
+
+      expect(response.status).toBe(503);
+      await expect(response.json()).resolves.toMatchObject({
+        success: false,
+        code: 'SCENARIO_SOURCE_UNAVAILABLE',
+      });
+      const diagnostics = JSON.parse(log.mock.calls[0][0] as string) as Record<string, string>;
+      expect(diagnostics).toMatchObject({
+        code: 'SCENARIO_SOURCE_UNAVAILABLE',
+        stage: 'oracle_consensus',
+        component: 'consensus-price-service',
+        operation: 'getConsensusPrice',
+      });
+      expect(diagnostics.causeSummary).toContain('[url]');
+      expect(diagnostics.causeSummary).toContain('Bearer [redacted]');
+      expect(JSON.stringify(diagnostics)).not.toContain('do-not-log');
+      expect(JSON.stringify(diagnostics)).not.toContain(
+        '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+      );
+      expect(mockRpc).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it('charges only after assessment creation and returns the confirmed billing result', async () => {
     const calls: string[] = [];
     mockCreateTelegramScenarioAssessment.mockImplementation(async () => {
