@@ -160,12 +160,8 @@ function predictionKeyboard(locale: TelegramLocale): Record<string, unknown> {
     [button('Hyperliquid HIP-4', 'market-venue:hyperliquid_hip4')],
     [
       {
-        text: locale === 'zh' ? '浏览市场' : 'Browse markets',
-        url: 'https://www.oracleinsight.xyz/polymarket/markets',
-      },
-      {
-        text: locale === 'zh' ? '查看持仓' : 'View positions',
-        url: 'https://www.oracleinsight.xyz/polymarket',
+        text: locale === 'zh' ? '了解市场检查范围' : 'Learn about market checks',
+        url: 'https://www.oracleinsight.xyz/solutions/prediction-markets',
       },
     ],
     [backButton(locale)],
