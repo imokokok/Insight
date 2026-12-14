@@ -79,7 +79,7 @@ if (
   if (prebuildMarker !== null) {
     if (!prebuildMarker.valid) {
       console.error(
-        'precommit: publish-build-ref marker does not match the exact current task claim and staged snapshot'
+        `precommit: publish-build-ref failed predicates: ${prebuildMarker.failedPredicates.join(', ')}`
       );
       process.exit(1);
     }
@@ -102,8 +102,10 @@ function expectedStaleCronPrebuildMarker() {
     encoding: 'utf8',
   });
   if (result.status !== 0) return null;
-  const match = result.stdout.trim().match(/^stale-cron-bundles-expected-v1:([a-z0-9._-]+):([a-f0-9]{64})$/);
-  if (!match) return { valid: false };
+  const match = result.stdout
+    .trim()
+    .match(/^stale-cron-bundles-expected-v1:([a-z0-9._-]+):([a-f0-9]{64})$/);
+  if (!match) return { valid: false, failedPredicates: ['marker-format'] };
   try {
     const slug = match[1];
     const commonDir = execFileSync(
@@ -111,28 +113,50 @@ function expectedStaleCronPrebuildMarker() {
       ['rev-parse', '--path-format=absolute', '--git-common-dir'],
       { encoding: 'utf8' }
     ).trim();
-    const claim = JSON.parse(readFileSync(join(commonDir, 'insight-tasks', `${slug}.json`), 'utf8'));
+    const claim = JSON.parse(
+      readFileSync(join(commonDir, 'insight-tasks', `${slug}.json`), 'utf8')
+    );
     const currentPath = realpathSync(process.cwd());
     const claimPath = realpathSync(claim.worktree);
     const branch = execFileSync('git', ['branch', '--show-current'], { encoding: 'utf8' }).trim();
     const paths = [...staged].sort();
-    const claimPaths = [...(claim.paths ?? [])].sort();
-    const digest = createHash('sha256').update(JSON.stringify(paths)).digest('hex');
-    const exactPaths = JSON.stringify(paths) === JSON.stringify(claimPaths);
-    const noGeneratedBundles = !touches(paths, /^\.github\/cron-dist\//);
-    const hasSource = touches(paths, /^(src|scripts)\//);
+    const claimPaths = new Set(Array.isArray(claim.paths) ? claim.paths : []);
+    const sourcePaths = new Set(
+      Array.isArray(claim.integrationProvenance?.sourcePaths)
+        ? claim.integrationProvenance.sourcePaths
+        : []
+    );
+    const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    const tree = execFileSync('git', ['write-tree'], { encoding: 'utf8' }).trim();
+    const digest = createHash('sha256')
+      .update(JSON.stringify({ head, paths, tree }))
+      .digest('hex');
+    const failedPredicates = [];
+    if (claim.slug !== slug) failedPredicates.push('claim-slug');
+    if (claim.branch !== branch) failedPredicates.push('claim-branch');
+    if (claimPath !== currentPath) failedPredicates.push('claim-worktree');
+
+    if (claim.integrationProvenance) {
+      if (paths.length === 0) failedPredicates.push('staged-nonempty');
+      if (!paths.every((path) => claimPaths.has(path))) failedPredicates.push('claim-paths');
+      if (!paths.every((path) => sourcePaths.has(path))) failedPredicates.push('source-paths');
+    } else if (
+      JSON.stringify(paths) !== JSON.stringify([...claimPaths].sort())
+    ) {
+      failedPredicates.push('claim-paths-exact');
+    }
+
+    if (touches(paths, /^\.github\/cron-dist\//)) failedPredicates.push('generated-paths');
+    if (!touches(paths, /^(src|scripts)\//)) failedPredicates.push('source-present');
+    if (!/^[a-f0-9]{40,64}$/.test(head)) failedPredicates.push('head');
+    if (!/^[a-f0-9]{40,64}$/.test(tree)) failedPredicates.push('write-tree');
+    if (digest !== match[2]) failedPredicates.push('digest');
     return {
-      valid:
-        claim.slug === slug &&
-        claim.branch === branch &&
-        claimPath === currentPath &&
-        exactPaths &&
-        noGeneratedBundles &&
-        hasSource &&
-        digest === match[2],
+      valid: failedPredicates.length === 0,
+      failedPredicates,
     };
   } catch {
-    return { valid: false };
+    return { valid: false, failedPredicates: ['claim-or-snapshot-readable'] };
   }
 }
 
@@ -164,7 +188,7 @@ function stagedPaths() {
   try {
     const output = execFileSync(
       'git',
-      ['diff', '--cached', '--name-only', '-z', '--diff-filter=ACMR'],
+      ['diff', '--cached', '--name-only', '-z', '--diff-filter=ACMRD'],
       {
         encoding: 'utf8',
       }
