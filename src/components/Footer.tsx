@@ -21,6 +21,7 @@ const SOLUTION_LINKS = [
 
 const RESOURCE_LINKS = [
   ['Coverage & evidence', '/coverage', DocumentationIcon],
+  ['Evidence walkthrough', '/evidence', DocumentationIcon],
   ['Trust and methodology', '/trust', DocumentationIcon],
   ['Verify evidence', '/verify', DocumentationIcon],
   ['Insight pricing', '/pricing', DocumentationIcon],

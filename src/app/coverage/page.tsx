@@ -3,9 +3,9 @@ import { CoverageEvidencePage } from '@/components/marketing/CoverageEvidencePag
 import type { Metadata } from 'next';
 
 export const metadata: Metadata = {
-  title: 'Coverage and Evidence — Insight',
+  title: 'Scenario Coverage Explorer — Insight',
   description:
-    'Explore Insight’s public oracle feed registry, inspect registry-only evidence for an asset and chain, and understand what a result does and does not establish.',
+    'Search Insight’s public feed registry and compare reviewed protocol and market profiles across four assessment scenarios.',
 };
 
 export default function CoveragePage() {
