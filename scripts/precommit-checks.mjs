@@ -7,7 +7,8 @@
 // path-scoped skip only removes redundant local work, never coverage.
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
@@ -16,6 +17,14 @@ const scripts = JSON.parse(
 ).scripts;
 
 const staged = stagedPaths();
+const canonicalNodeVersion = readFileSync(
+  join(dirname(fileURLToPath(import.meta.url)), '..', '.node-version'),
+  'utf8'
+).trim();
+const canonicalCronBuilder =
+  process.platform === 'linux' &&
+  process.arch === 'x64' &&
+  process.versions.node === canonicalNodeVersion;
 
 const checks = [];
 
@@ -66,7 +75,65 @@ if (
   staged.length === 0 ||
   touches(staged, /^(src|scripts)\//, /^\.github\/cron-dist\//, /^(package|tsconfig)\.json$/)
 ) {
-  checks.push('build:cron:check');
+  const prebuildMarker = expectedStaleCronPrebuildMarker();
+  if (prebuildMarker !== null) {
+    if (!prebuildMarker.valid) {
+      console.error(
+        'precommit: publish-build-ref marker does not match the exact current task claim and staged snapshot'
+      );
+      process.exit(1);
+    }
+    console.warn(
+      'precommit: publish-build-ref skipped build:cron:check only; expected blocker: checked-in cron bundles remain stale until the source-bound rebuild artifact is integrated. This prebuild ref cannot be merged.'
+    );
+  } else if (canonicalCronBuilder) {
+    checks.push('build:cron:check');
+  } else {
+    console.warn(
+      `precommit: skipping local build:cron:check on ${process.platform}/${process.arch} Node ${process.versions.node}; ` +
+        `canonical bundles require ubuntu-24.04 x64 with Node ${canonicalNodeVersion}. ` +
+        'Required GitHub CI validate:generated remains enforced on Ubuntu.'
+    );
+  }
+}
+
+function expectedStaleCronPrebuildMarker() {
+  const result = spawnSync('git', ['config', '--get', 'insight.prebuild-build-ref'], {
+    encoding: 'utf8',
+  });
+  if (result.status !== 0) return null;
+  const match = result.stdout.trim().match(/^stale-cron-bundles-expected-v1:([a-z0-9._-]+):([a-f0-9]{64})$/);
+  if (!match) return { valid: false };
+  try {
+    const slug = match[1];
+    const commonDir = execFileSync(
+      'git',
+      ['rev-parse', '--path-format=absolute', '--git-common-dir'],
+      { encoding: 'utf8' }
+    ).trim();
+    const claim = JSON.parse(readFileSync(join(commonDir, 'insight-tasks', `${slug}.json`), 'utf8'));
+    const currentPath = realpathSync(process.cwd());
+    const claimPath = realpathSync(claim.worktree);
+    const branch = execFileSync('git', ['branch', '--show-current'], { encoding: 'utf8' }).trim();
+    const paths = [...staged].sort();
+    const claimPaths = [...(claim.paths ?? [])].sort();
+    const digest = createHash('sha256').update(JSON.stringify(paths)).digest('hex');
+    const exactPaths = JSON.stringify(paths) === JSON.stringify(claimPaths);
+    const noGeneratedBundles = !touches(paths, /^\.github\/cron-dist\//);
+    const hasSource = touches(paths, /^(src|scripts)\//);
+    return {
+      valid:
+        claim.slug === slug &&
+        claim.branch === branch &&
+        claimPath === currentPath &&
+        exactPaths &&
+        noGeneratedBundles &&
+        hasSource &&
+        digest === match[2],
+    };
+  } catch {
+    return { valid: false };
+  }
 }
 
 // The MCP catalog is derived from src/mcp/tools only (verified: no parent

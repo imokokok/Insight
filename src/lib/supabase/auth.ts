@@ -6,6 +6,7 @@ import {
   type AuthChangeEvent,
 } from '@supabase/supabase-js';
 
+import { getSafeRedirectPath } from '@/app/auth/shared/isValidRedirectPath';
 import { sanitizeString, sanitizeUuid } from '@/lib/security/inputSanitizer';
 import { validatePassword } from '@/lib/security/passwordValidation';
 import { type UserProfile } from '@/types/analytics';
@@ -95,13 +96,17 @@ export async function signInWithOAuth(provider: Provider): Promise<{ error: Auth
     };
   }
 
+  const callbackUrl = new URL('/api/auth/callback', window.location.origin);
+  callbackUrl.searchParams.set('state', state);
+  const requestedRedirect = new URL(window.location.href).searchParams.get('redirect');
+  if (requestedRedirect !== null) {
+    callbackUrl.searchParams.set('redirect', getSafeRedirectPath(requestedRedirect));
+  }
+
   const { error } = await supabase.auth.signInWithOAuth({
     provider,
     options: {
-      redirectTo: `${window.location.origin}/api/auth/callback`,
-      queryParams: {
-        state,
-      },
+      redirectTo: callbackUrl.toString(),
     },
   });
 

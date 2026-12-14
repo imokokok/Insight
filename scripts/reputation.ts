@@ -11,7 +11,21 @@ async function main(): Promise<void> {
   const startedAt = Date.now();
   console.log('[reputation] starting hourly calculation');
 
-  const { status, body } = await runReputationCalculation();
+  const eventName = process.env.GITHUB_EVENT_NAME;
+  const githubRun =
+    eventName === 'schedule'
+      ? {
+          apiUrl: process.env.GITHUB_API_URL,
+          repository: process.env.GITHUB_REPOSITORY,
+          runId: process.env.GITHUB_RUN_ID,
+          token: process.env.GITHUB_TOKEN,
+        }
+      : undefined;
+  const { status, body } = await runReputationCalculation({
+    scheduledFor: process.env.CRON_SCHEDULED_FOR,
+    eventName,
+    githubRun,
+  });
   const elapsed = ((Date.now() - startedAt) / 1000).toFixed(1);
 
   if (status >= 400) {

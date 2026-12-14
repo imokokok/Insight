@@ -5,7 +5,7 @@ import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 
-import { Mail, LogIn, AlertCircle, MailWarning } from 'lucide-react';
+import { Mail, LogIn, AlertCircle, MailWarning, Github } from 'lucide-react';
 
 import { AuthPageLayout, AuthPageSuspense } from '@/app/auth/shared/AuthComponents';
 import { getSafeRedirectPath } from '@/app/auth/shared/isValidRedirectPath';
@@ -27,10 +27,11 @@ function LoginForm() {
   const user = useUser();
   const session = useSession();
   const error = useAuthError();
-  const { signIn, clearError } = useAuthActions();
+  const { signIn, signInWithOAuth, clearError } = useAuthActions();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [isOAuthLoading, setIsOAuthLoading] = useState(false);
   const [errorInfo, setErrorInfo] = useState<ErrorInfo | null>(null);
 
   useEffect(() => {
@@ -83,6 +84,23 @@ function LoginForm() {
       setErrorInfo(parseError(signInError.message));
     }
     setIsLoading(false);
+  };
+
+  const handleGitHubSignIn = async () => {
+    setIsOAuthLoading(true);
+    setErrorInfo(null);
+    clearError();
+
+    try {
+      const { error: oauthError } = await signInWithOAuth('github');
+      if (oauthError) {
+        setErrorInfo(parseError(oauthError.message));
+      }
+    } catch {
+      setErrorInfo(parseError('OAuth sign-in failed'));
+    } finally {
+      setIsOAuthLoading(false);
+    }
   };
 
   const displayError = errorInfo?.message || error?.message;
@@ -179,6 +197,24 @@ function LoginForm() {
           {isLoading ? 'Signing in...' : 'Sign in'}
         </Button>
       </form>
+
+      <div className="my-6 flex items-center gap-3 text-xs font-medium uppercase tracking-wider text-slate-400">
+        <span className="h-px flex-1 bg-slate-200" />
+        <span>Or continue with</span>
+        <span className="h-px flex-1 bg-slate-200" />
+      </div>
+
+      <Button
+        type="button"
+        variant="secondary"
+        isLoading={isOAuthLoading}
+        disabled={isLoading || isOAuthLoading}
+        leftIcon={<Github className="h-5 w-5" aria-hidden="true" />}
+        className="w-full"
+        onClick={handleGitHubSignIn}
+      >
+        Continue with GitHub
+      </Button>
 
       <p className="mt-6 text-center text-sm text-slate-500">
         New to Insight?{' '}

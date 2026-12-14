@@ -55,6 +55,7 @@ async function handleCallback(request: NextRequest) {
   const searchParams = request.nextUrl.searchParams;
   const code = searchParams.get('code');
   const state = searchParams.get('state');
+  const redirect = searchParams.get('redirect');
   const error = searchParams.get('error');
   const errorDescription = searchParams.get('error_description');
   const errorCode = searchParams.get('error_code');
@@ -160,8 +161,8 @@ async function handleCallback(request: NextRequest) {
     redirectPath = '/auth/reset-password';
   } else if (type === 'signup' || type === 'email_change') {
     redirectPath = '/auth/verify-email';
-  } else if (state && isValidRedirectPath(state)) {
-    redirectPath = state;
+  } else if (redirect && isValidRedirectPath(redirect)) {
+    redirectPath = redirect;
   } else {
     redirectPath = '/';
   }

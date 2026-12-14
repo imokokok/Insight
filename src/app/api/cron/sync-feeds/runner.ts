@@ -12,7 +12,10 @@ import { extractBaseSymbol } from '@/lib/oracles/utils/oracleDataUtils';
 import { type OracleFeed, type OracleFeedInsert } from '@/lib/supabase/queries';
 import { createServiceRoleClient, getAdminQueries } from '@/lib/supabase/server';
 import { getTursoPriceClient, readTursoPriceWriteMode } from '@/lib/turso/price/client';
-import { publishTursoFeedRegistry } from '@/lib/turso/price/controlPlaneRepository';
+import {
+  publishTursoFeedRegistry,
+  reserveTursoFeedRegistryPublication,
+} from '@/lib/turso/price/controlPlaneRepository';
 import { ensureTursoPriceSchema } from '@/lib/turso/price/schema';
 import { mapWithConcurrency } from '@/lib/utils/concurrency';
 import { createLogger, normalizeError } from '@/lib/utils/logger';
@@ -49,11 +52,12 @@ async function invalidateAndRefreshTursoFeedRegistry(): Promise<void> {
   if (process.env.DEFER_TURSO_FEED_REGISTRY_REFRESH === 'true') return;
   if (readTursoPriceWriteMode() !== 'primary') return;
   try {
-    const registry = await getAdminQueries().getOracleFeedsWithStatus('');
-    if (registry.errored) throw new Error('Authoritative active-feed registry read failed');
     const client = getTursoPriceClient();
     await ensureTursoPriceSchema(client);
-    const snapshot = await publishTursoFeedRegistry(client, registry.feeds);
+    const publication = await reserveTursoFeedRegistryPublication(client);
+    const registry = await getAdminQueries().getOracleFeedsWithStatus('');
+    if (registry.errored) throw new Error('Authoritative active-feed registry read failed');
+    const snapshot = await publishTursoFeedRegistry(client, registry.feeds, publication);
     logger.info('Published active feed registry to Turso', {
       feeds: snapshot.feeds.length,
       versionHash: snapshot.versionHash,

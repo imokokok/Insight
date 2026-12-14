@@ -15,7 +15,7 @@
 // and tests use the node client against file::memory: databases.
 import type { Client } from '@libsql/client';
 
-export const TURSO_OPS_SCHEMA_VERSION = 10;
+export const TURSO_OPS_SCHEMA_VERSION = 11;
 
 const OPS_SCHEMA_RECHECK_MS = 5 * 60_000;
 const schemaEnsures = new WeakMap<Client, { promise: Promise<void>; expiresAt: number }>();
@@ -250,8 +250,11 @@ const REPUTATION_HISTORY_DDL = [
     data_age_seconds INTEGER,
     failure_mode TEXT NOT NULL DEFAULT 'none',
     signal_vector TEXT,
-    consensus_context TEXT
+    consensus_context TEXT,
+    idempotency_key TEXT
   )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS reputation_history_idempotency_key_unique
+     ON reputation_history (idempotency_key)`,
   `CREATE INDEX IF NOT EXISTS reputation_history_provider_ts_idx
      ON reputation_history (provider, snapshot_time)`,
   // 7-day retention support (migration 0138 / cleanup_old_reputation_history).
@@ -345,6 +348,20 @@ async function ensureHourlySourceMetadata(client: Client): Promise<void> {
   }
 }
 
+/** Additive v11 evolution: make exact retries of a normalized history sample idempotent. */
+async function ensureReputationHistoryIdempotencyKey(client: Client): Promise<void> {
+  const info = await client.execute('PRAGMA table_info(reputation_history)');
+  if (info.rows.length === 0) return;
+  const hasColumn = info.rows.some((row) => String(row.name) === 'idempotency_key');
+  if (!hasColumn) {
+    await client.execute('ALTER TABLE reputation_history ADD COLUMN idempotency_key TEXT');
+  }
+  await client.execute(
+    `CREATE UNIQUE INDEX IF NOT EXISTS reputation_history_idempotency_key_unique
+       ON reputation_history (idempotency_key)`
+  );
+}
+
 /**
  * Idempotent schema application with the price-domain fast path: a cheap
  * version read short-circuits convergent databases, and DDL only runs when
@@ -373,6 +390,7 @@ async function applyTursoOpsSchema(client: Client): Promise<void> {
   // existed (that is exactly how production lost the enrolled_at column).
   await ensureCoverageTargetsEnrolledAt(client);
   await ensureHourlySourceMetadata(client);
+  await ensureReputationHistoryIdempotencyKey(client);
 
   let current = false;
   try {
