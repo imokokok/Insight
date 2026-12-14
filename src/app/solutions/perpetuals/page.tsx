@@ -4,9 +4,9 @@ import { MarketingContentPage } from '@/components/marketing/MarketingContentPag
 import type { Metadata } from 'next';
 
 export const metadata: Metadata = {
-  title: 'Perpetuals Risk Assessment — Insight',
+  title: 'Perpetual Guard and Order Checks — Insight',
   description:
-    'Review underlying and margin prices, caller-declared leverage, and supported order details before your application acts.',
+    'See how Insight checks underlying and margin oracle legs, declared leverage, market caps, and supported perpetual order context.',
 };
 
 export default function PerpetualsSolutionPage() {

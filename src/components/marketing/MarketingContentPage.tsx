@@ -7,6 +7,7 @@ import {
   MarketingPageHeader,
   MarketingSectionHeading,
 } from './MarketingPrimitives';
+import { ScenarioAssessmentShowcase } from './ScenarioAssessmentShowcase';
 
 import type { MarketingPageContent } from './content';
 
@@ -20,6 +21,8 @@ export function MarketingContentPage({ content }: { content: MarketingPageConten
         description={content.description}
         actions={content.actions}
       />
+
+      {content.showcase ? <ScenarioAssessmentShowcase content={content.showcase} /> : null}
 
       {content.sections.map((section) => (
         <section

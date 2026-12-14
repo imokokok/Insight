@@ -4,9 +4,9 @@ import { MarketingContentPage } from '@/components/marketing/MarketingContentPag
 import type { Metadata } from 'next';
 
 export const metadata: Metadata = {
-  title: 'DEX Swap Assessment — Insight',
+  title: 'DEX Swap Guard from Quote to Fill — Insight',
   description:
-    'Review both token price observations, supported quote and route details, and caller-set thresholds for a proposed DEX swap.',
+    'See how a reviewed DEX swap route is checked against both asset prices, quote freshness, slippage, price impact, TWAP deviation, and exact call data.',
 };
 
 export default function DexSwapSolutionPage() {

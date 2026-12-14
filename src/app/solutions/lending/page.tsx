@@ -4,9 +4,9 @@ import { MarketingContentPage } from '@/components/marketing/MarketingContentPag
 import type { Metadata } from 'next';
 
 export const metadata: Metadata = {
-  title: 'Lending Risk Assessment — Insight',
+  title: 'Lending Guard and Position Checks — Insight',
   description:
-    'Review collateral and debt price evidence, supported market parameters, and the proposed change to a lending position.',
+    'See how Insight separately checks collateral and loan oracle evidence, selected market parameters, and caller-declared post-action lending values.',
 };
 
 export default function LendingSolutionPage() {
