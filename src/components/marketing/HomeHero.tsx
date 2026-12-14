@@ -1,9 +1,7 @@
 import Image from 'next/image';
 import Link from 'next/link';
 
-import { ArrowDown, ArrowRight, ArrowUpRight } from 'lucide-react';
-
-import { INSIGHT_TELEGRAM_BOT_URL } from '@/lib/telegram/botLink';
+import { ArrowDown, ArrowUpRight } from 'lucide-react';
 
 export function HomeHero() {
   return (
@@ -42,16 +40,11 @@ export function HomeHero() {
               review the inputs behind a lending, trading, or market decision.
             </p>
             <div className="home-hero-actions home-hero-reveal home-hero-reveal-4">
-              <a
-                href={INSIGHT_TELEGRAM_BOT_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="home-hero-primary"
-              >
-                Try Insight on Telegram <ArrowRight aria-hidden="true" />
-              </a>
-              <Link href="/solutions" className="home-hero-secondary">
-                Explore solutions <ArrowUpRight aria-hidden="true" />
+              <Link href="/solutions" className="home-hero-primary">
+                Explore the four scenarios <ArrowUpRight aria-hidden="true" />
+              </Link>
+              <Link href="/developers" className="home-hero-secondary">
+                Build with Insight <ArrowUpRight aria-hidden="true" />
               </Link>
             </div>
           </div>

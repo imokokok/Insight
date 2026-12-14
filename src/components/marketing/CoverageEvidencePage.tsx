@@ -1,7 +1,5 @@
 import Link from 'next/link';
 
-import { INSIGHT_TELEGRAM_BOT_URL } from '@/lib/telegram/botLink';
-
 import { CoverageRegistryExplorer } from './CoverageRegistryExplorer';
 import {
   MarketingCTA,
@@ -152,17 +150,10 @@ export function CoverageEvidencePage() {
           index="04"
           eyebrow="Next step"
           title="Use the right path for your workflow."
-          description="Try a supported check in Telegram, integrate with the API or SDK, or talk with the team about a protocol-specific review."
+          description="Connect supported evidence to your application, or talk with the team about a protocol-specific review."
         />
-        <div className="grid gap-4 md:grid-cols-3">
+        <div className="grid gap-4 md:grid-cols-2">
           {[
-            {
-              title: 'Try the Telegram Bot',
-              body: 'Ask for an Insight check in the product’s conversational interface.',
-              label: 'Open Telegram Bot',
-              href: INSIGHT_TELEGRAM_BOT_URL,
-              external: true,
-            },
             {
               title: 'Build with Insight',
               body: 'Explore the API, SDK, and integration documentation for programmatic workflows.',
@@ -188,23 +179,12 @@ export function CoverageEvidencePage() {
               <p className="mt-3 min-h-12 text-sm leading-relaxed text-slate-600">
                 {nextStep.body}
               </p>
-              {nextStep.external ? (
-                <a
-                  href={nextStep.href}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="mt-5 inline-flex items-center gap-2 text-sm font-semibold text-blue-700 hover:text-blue-900"
-                >
-                  {nextStep.label} <span aria-hidden="true">↗</span>
-                </a>
-              ) : (
-                <Link
-                  href={nextStep.href}
-                  className="mt-5 inline-flex items-center gap-2 text-sm font-semibold text-blue-700 hover:text-blue-900"
-                >
-                  {nextStep.label} <span aria-hidden="true">→</span>
-                </Link>
-              )}
+              <Link
+                href={nextStep.href}
+                className="mt-5 inline-flex items-center gap-2 text-sm font-semibold text-blue-700 hover:text-blue-900"
+              >
+                {nextStep.label} <span aria-hidden="true">→</span>
+              </Link>
             </article>
           ))}
         </div>

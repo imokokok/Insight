@@ -6,7 +6,7 @@ import type { Metadata } from 'next';
 export const metadata: Metadata = {
   title: 'Lending Risk Assessment — Insight',
   description:
-    'Review oracle-dependent collateral and debt inputs, supported protocol parameters, and projected lending-position risk.',
+    'Review collateral and debt price evidence, supported market parameters, and the proposed change to a lending position.',
 };
 
 export default function LendingSolutionPage() {

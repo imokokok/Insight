@@ -10,7 +10,6 @@ import { usePathname, useSearchParams } from 'next/navigation';
 import { Menu } from 'lucide-react';
 
 import { Button } from '@/components/ui/Button';
-import { INSIGHT_TELEGRAM_BOT_URL } from '@/lib/telegram/botLink';
 
 import { DropdownMenu, MegaMenu, MobileDrawer, navigationConfig } from './navigation';
 import {
@@ -133,14 +132,12 @@ function NavbarContent({ currentSearch }: { currentSearch: string }) {
             <div className="flex items-center gap-1">
               <AuthNavigation onOpsOwnerChange={setIsOpsOwner} />
 
-              <a
-                href={INSIGHT_TELEGRAM_BOT_URL}
-                target="_blank"
-                rel="noopener noreferrer"
+              <Link
+                href="/solutions"
                 className="hidden items-center justify-center border border-blue-700 bg-blue-700 px-3 py-2 text-xs font-semibold text-white transition-colors hover:border-slate-950 hover:bg-slate-950 lg:inline-flex"
               >
-                Try the Telegram Bot
-              </a>
+                Explore solutions
+              </Link>
 
               <Button
                 variant="ghost"
@@ -166,7 +163,7 @@ function NavbarContent({ currentSearch }: { currentSearch: string }) {
           currentSearch={currentSearch}
           isOpsOwner={isOpsOwner}
           triggerRef={mobileMenuTriggerRef}
-          primaryAction={{ href: INSIGHT_TELEGRAM_BOT_URL, label: 'Try the Telegram Bot' }}
+          primaryAction={{ href: '/solutions', label: 'Explore solutions' }}
           accountAction={{ href: '/login', label: 'Sign in' }}
         />
       </nav>

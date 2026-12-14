@@ -1,5 +1,3 @@
-import { INSIGHT_TELEGRAM_BOT_URL } from '@/lib/telegram/botLink';
-
 import type { MarketingAction, MarketingCardItem, MarketingStepItem } from './MarketingPrimitives';
 
 export interface MarketingCalloutContent {
@@ -42,18 +40,18 @@ export interface MarketingPageContent {
 export const SOLUTIONS_PAGE: MarketingPageContent = {
   index: '01',
   eyebrow: 'Solutions',
-  title: 'Risk context for the decisions DeFi teams make.',
+  title: 'See the evidence behind four kinds of DeFi decisions.',
   description:
-    'Insight brings oracle evidence and scenario-specific checks into lending, perpetual, swap, and prediction-market workflows. Each assessment explains the inputs it considered and the scope it covers.',
+    'Insight connects oracle observations, protocol and market context, and proposed-action details to scoped assessments for lending, perpetuals, DEX swaps, and prediction markets. Results show which inputs were available and where each check stops.',
   actions: [
-    { href: INSIGHT_TELEGRAM_BOT_URL, label: 'Open the Insight Telegram Bot' },
+    { href: '/solutions', label: 'Explore the four scenarios' },
     { href: '/developers', label: 'Explore developer integrations' },
   ],
   sections: [
     {
       index: '01',
       eyebrow: 'Decision scenarios',
-      title: 'Start with the action or market you need to assess.',
+      title: 'Start with the decision you need to review.',
       cardColumns: 2,
       cards: [
         {
@@ -90,22 +88,26 @@ export const SOLUTIONS_PAGE: MarketingPageContent = {
     {
       index: '02',
       eyebrow: 'How Insight fits',
-      title: 'Make the evidence and assessment easier to review.',
+      title: 'Follow a consistent review path with scenario-specific checks.',
       flow: {
-        label: 'A scoped assessment',
+        label: 'Evidence to assessment',
         steps: [
           {
-            title: 'Choose',
-            description: 'Select a supported asset, venue, protocol, or workflow.',
+            title: 'Define context',
+            description: 'Select a supported market, venue, protocol, and proposed action.',
           },
           {
-            title: 'Assess',
-            description: 'Evaluate relevant evidence and scenario-specific checks.',
+            title: 'Inspect evidence',
+            description: 'Review available sources, observations, and relevant market inputs.',
           },
-          { title: 'Review', description: 'Read the result, reasons, evidence, and scope.' },
           {
-            title: 'Decide',
-            description: 'Your person, agent, or application owns the next step.',
+            title: 'Run scoped checks',
+            description: 'Evaluate only the checks supported by the selected profile.',
+          },
+          {
+            title: 'Review and decide',
+            description:
+              'Read status, reasons, evidence, and scope; your system owns the next step.',
           },
         ],
       },
@@ -119,11 +121,12 @@ export const SOLUTIONS_PAGE: MarketingPageContent = {
   ],
   closing: {
     eyebrow: 'Use Insight in your workflow',
-    title: 'Start with a market check or build an integration.',
-    description: 'Use the Telegram Bot for a guided check, or connect Insight to your own system.',
+    title: 'Bring reviewable evidence into your decision flow.',
+    description:
+      'Choose a supported scenario, then connect its evidence and assessment through REST, MCP, or the Guard SDK.',
     actions: [
-      { href: INSIGHT_TELEGRAM_BOT_URL, label: 'Open the Telegram Bot' },
-      { href: '/developers', label: 'View developer options' },
+      { href: '/developers', label: 'Explore developer integrations' },
+      { href: '/docs/api', label: 'Read the API reference' },
     ],
   },
 };
@@ -132,129 +135,161 @@ export const SCENARIO_PAGES: Record<string, MarketingPageContent> = {
   lending: {
     index: '01.1',
     eyebrow: 'Solutions / Lending',
-    title: 'See how market inputs shape a lending position.',
+    title: 'See how a lending action changes the position.',
     description:
-      'Insight reviews oracle-dependent collateral and debt inputs alongside supported protocol parameters, then assesses a projected position for a proposed action.',
+      'Insight evaluates supported collateral and debt price evidence with the selected market’s available risk parameters, then checks a proposed position change. Results distinguish observed source data from values supplied by the calling application.',
     actions: [
-      { href: INSIGHT_TELEGRAM_BOT_URL, label: 'Check with the Telegram Bot' },
-      { href: '/api', label: 'Build with the REST API' },
+      { href: '/developers', label: 'Integrate lending checks' },
+      { href: '/docs/api', label: 'Read the API reference' },
     ],
     sections: [
       {
         index: '01',
-        eyebrow: 'What Insight reviews',
-        title: 'Connect price evidence to the proposed position.',
+        eyebrow: 'Inputs and evidence',
+        title: 'Put prices, market rules, and the proposed change in one view.',
         cardColumns: 3,
         cards: [
           {
-            title: 'Collateral and debt prices',
-            description: 'Inspect the supported oracle inputs used for collateral and debt assets.',
+            title: 'Collateral and debt observations',
+            description:
+              'Review supported oracle inputs for each asset, including available source coverage and observation freshness.',
           },
           {
-            title: 'Protocol parameters',
-            description: 'Review the available risk parameters for the selected protocol profile.',
+            title: 'Lending-market parameters',
+            description:
+              'Inspect the protocol values available for the selected reviewed profile. Support varies by chain, market, and direct-call profile.',
           },
           {
-            title: 'Projected position',
-            description: 'Assess how the proposed change affects the supported position inputs.',
+            title: 'Position after the action',
+            description:
+              'Assess the proposed change with caller-declared values such as post-action LTV, distinct from supported address context when available.',
           },
         ],
       },
       {
         index: '02',
-        eyebrow: 'How teams use it',
-        title: 'Review a proposed lending action before your system proceeds.',
+        eyebrow: 'Review path',
+        title: 'Trace the relevant risk inputs before your policy acts.',
         flow: {
-          label: 'Lending review',
+          label: 'Lending assessment',
           steps: [
             {
-              title: 'Choose a profile',
-              description: 'Select a supported protocol, market, and assets.',
+              title: 'Select a market',
+              description:
+                'Choose a supported protocol profile, market, and collateral or debt assets.',
             },
             {
               title: 'Describe the change',
-              description: 'Provide the action and any caller-declared values.',
+              description:
+                'Provide the proposed action and the position values your application wants assessed.',
             },
             {
-              title: 'Assess the position',
-              description: 'Evaluate relevant price evidence and protocol context.',
+              title: 'Check the inputs',
+              description: 'Evaluate available price evidence and selected-market context.',
             },
             {
               title: 'Review the result',
-              description: 'Inspect the status, reasons, evidence, and scope.',
+              description: 'Read the status, reasons, evidence coverage, and support boundary.',
             },
           ],
         },
       },
       {
         index: '03',
+        eyebrow: 'Assessment output',
+        title: 'See what supports the result and what remains yours to decide.',
+        cardColumns: 3,
+        cards: [
+          {
+            title: 'Status and reasons',
+            description: 'Review the returned assessment status and the checks that shaped it.',
+          },
+          {
+            title: 'Evidence and freshness',
+            description: 'Inspect available source observations and the coverage behind the check.',
+          },
+          {
+            title: 'Caller-owned policy',
+            description:
+              'Use the result inside your own decision process; Insight does not control the position.',
+          },
+        ],
+      },
+      {
+        index: '04',
         eyebrow: 'Scope and responsibility',
-        title: 'Keep projected inputs distinct from observed account context.',
+        title: 'Treat a position check as one input to account risk.',
         callout: {
-          eyebrow: 'Coverage',
-          title: 'A supported position check is not a complete account-risk analysis.',
+          eyebrow: 'Support boundary',
+          title: 'A supported check is not a complete lending-risk model.',
           description:
-            'Caller-declared what-if values are distinguished from observed address context. Support depends on the selected protocol profile, and an address read does not claim to capture every position or risk factor.',
+            'Support depends on the selected protocol profile. Caller-declared what-if values are not chain-observed facts, and an address read may not capture every position or risk factor. Insight does not authorize or execute a lending action.',
         },
       },
     ],
     closing: {
       eyebrow: 'Lending',
-      title: 'Bring lending context into a reviewable workflow.',
-      description: 'Explore supported checks through the Bot or connect them to your application.',
+      title: 'Make lending decisions easier to review.',
+      description:
+        'Connect supported market evidence and position checks to the policy your application owns.',
       actions: [
-        { href: INSIGHT_TELEGRAM_BOT_URL, label: 'Open the Telegram Bot' },
         { href: '/developers', label: 'Explore developer integrations' },
+        { href: '/trust', label: 'Read the assessment boundaries' },
       ],
     },
   },
   perpetuals: {
     index: '01.2',
     eyebrow: 'Solutions / Perpetuals',
-    title: 'Review the market and margin context behind a perpetual order.',
+    title: 'Review the market and margin context before a perpetual order.',
     description:
-      'Insight connects supported underlying and margin inputs with caller-declared leverage and venue-specific order details before your application decides what to do.',
+      'For reviewed venue and market profiles, Insight checks underlying and margin price inputs alongside caller-declared leverage and supported order details. It returns a scoped assessment for the order policy your application owns.',
     actions: [
-      { href: INSIGHT_TELEGRAM_BOT_URL, label: 'Check with the Telegram Bot' },
+      { href: '/developers', label: 'Integrate perpetual checks' },
       { href: '/sdk', label: 'Explore Guard SDK' },
     ],
     sections: [
       {
         index: '01',
-        eyebrow: 'What Insight reviews',
-        title: 'Keep market evidence, leverage, and order context together.',
+        eyebrow: 'Inputs and evidence',
+        title: 'Bring price sources, leverage, and order identity together.',
         cardColumns: 3,
         cards: [
           {
-            title: 'Underlying and margin inputs',
-            description: 'Assess supported price inputs relevant to the selected market profile.',
-          },
-          {
-            title: 'Caller-declared leverage',
+            title: 'Underlying and margin prices',
             description:
-              'Keep leverage values supplied by the application visible in the assessment.',
+              'Review supported price inputs for the selected market and margin assets, with the available source and freshness context.',
           },
           {
-            title: 'Venue-specific order details',
-            description: 'Check supported order context without submitting an order.',
+            title: 'Declared leverage',
+            description:
+              'Keep the leverage supplied by your application visible as caller-provided context.',
+          },
+          {
+            title: 'Supported order details',
+            description:
+              'Check the venue and order bindings admitted by the selected profile without submitting an order.',
           },
         ],
       },
       {
         index: '02',
-        eyebrow: 'How teams use it',
-        title: 'Add a scoped check before your own order policy runs.',
+        eyebrow: 'Review path',
+        title: 'Add a scoped check before your order policy runs.',
         flow: {
-          label: 'Perpetual order review',
+          label: 'Perpetual assessment',
           steps: [
-            { title: 'Select a venue', description: 'Choose an asset and supported profile.' },
             {
-              title: 'Provide order context',
-              description: 'Pass the declared leverage and supported order details.',
+              title: 'Select a profile',
+              description: 'Choose a supported venue, market, and asset profile.',
             },
             {
-              title: 'Review the assessment',
-              description: 'Inspect price inputs, checks, reasons, and scope.',
+              title: 'Provide order context',
+              description: 'Pass caller-declared leverage and supported order details.',
+            },
+            {
+              title: 'Review the checks',
+              description: 'Inspect the price inputs, status, reasons, and coverage.',
             },
             { title: 'Apply your policy', description: 'Your system decides whether to continue.' },
           ],
@@ -262,94 +297,138 @@ export const SCENARIO_PAGES: Record<string, MarketingPageContent> = {
       },
       {
         index: '03',
+        eyebrow: 'Assessment output',
+        title: 'Separate observed market evidence from order assumptions.',
+        cardColumns: 3,
+        cards: [
+          {
+            title: 'Status and reasons',
+            description: 'See the result and the supported checks behind it.',
+          },
+          {
+            title: 'Price and order context',
+            description: 'Review the available inputs used for the selected venue profile.',
+          },
+          {
+            title: 'Policy handoff',
+            description:
+              'Your application keeps control of limits, authorization, and order submission.',
+          },
+        ],
+      },
+      {
+        index: '04',
         eyebrow: 'Scope and responsibility',
         title: 'Keep the venue’s execution model under its own authority.',
         callout: {
           eyebrow: 'Support boundary',
           title: 'Insight does not model every venue’s mark-price or liquidation engine.',
           description:
-            'Venue, asset, and order support is profile-specific. Caller limits remain caller-owned; Insight does not sign or submit the order, and an assessment does not guarantee a safe or profitable outcome.',
+            'Venue, asset, and order support is profile-specific. Caller limits remain caller-owned. Insight does not sign or submit orders, and an assessment does not guarantee a safe or profitable outcome.',
         },
       },
     ],
     closing: {
       eyebrow: 'Perpetuals',
-      title: 'Add a supported market check to your order workflow.',
+      title: 'Make the inputs behind an order easier to inspect.',
       description:
-        'Choose the Bot for a guided check or a developer interface for your own policy.',
+        'Connect supported market evidence to the application that owns your order policy.',
       actions: [
-        { href: INSIGHT_TELEGRAM_BOT_URL, label: 'Open the Telegram Bot' },
         { href: '/developers', label: 'Explore developer integrations' },
+        { href: '/trust', label: 'Read the assessment boundaries' },
       ],
     },
   },
   'dex-swaps': {
     index: '01.3',
     eyebrow: 'Solutions / DEX swaps',
-    title: 'Understand the prices and quote behind a proposed swap.',
+    title: 'See the prices and quote behind a proposed swap.',
     description:
-      'For supported swap profiles, Insight reviews source and destination prices, venue quote quality, caller-set thresholds, and route details before your application decides what to do.',
+      'For reviewed swap profiles, Insight compares source and destination price evidence with venue quote context, caller-set thresholds, and supported call details before your application decides what to do.',
     actions: [
-      { href: INSIGHT_TELEGRAM_BOT_URL, label: 'Check with the Telegram Bot' },
-      { href: '/api', label: 'Build with the REST API' },
+      { href: '/developers', label: 'Integrate swap checks' },
+      { href: '/api', label: 'Explore the REST API' },
     ],
     sections: [
       {
         index: '01',
-        eyebrow: 'What Insight reviews',
-        title: 'Bring both sides of the swap and the quote into view.',
+        eyebrow: 'Inputs and evidence',
+        title: 'Bring both token prices and the proposed route into view.',
         cardColumns: 3,
         cards: [
           {
             title: 'Source and destination prices',
-            description: 'Review the supported price evidence for both assets in the proposal.',
-          },
-          {
-            title: 'Venue quote quality',
-            description: 'Inspect available quote context for a supported venue or route.',
-          },
-          {
-            title: 'Caller thresholds and call details',
             description:
-              'Compare the proposal with caller-owned limits and supported call details.',
+              'Review supported price observations for both assets and the source context available for each.',
+          },
+          {
+            title: 'Venue quote and route identity',
+            description:
+              'Inspect the quote and route details admitted by the selected venue profile.',
+          },
+          {
+            title: 'Caller thresholds and call shape',
+            description:
+              'Compare the proposal with caller-owned execution thresholds and supported call details.',
           },
         ],
       },
       {
         index: '02',
-        eyebrow: 'How teams use it',
-        title: 'Check a swap proposal before your application moves it forward.',
+        eyebrow: 'Review path',
+        title: 'Check a swap proposal before your application submits a call.',
         flow: {
-          label: 'Swap review',
+          label: 'Swap assessment',
           steps: [
             {
-              title: 'Provide a proposal',
-              description: 'Choose a supported route or quote context.',
+              title: 'Select a profile',
+              description: 'Choose a reviewed venue and supported token or route profile.',
             },
             {
-              title: 'Inspect the evidence',
-              description: 'Review both asset prices and available venue context.',
+              title: 'Provide the quote',
+              description: 'Pass the quote and supported call details for the proposed swap.',
             },
             {
-              title: 'Check your limits',
-              description: 'Compare caller thresholds and supported call details.',
+              title: 'Compare evidence and limits',
+              description: 'Review both asset prices, venue context, and caller-set thresholds.',
             },
             {
               title: 'Review the result',
-              description: 'Use the assessment in your own execution policy.',
+              description: 'Use the status, reasons, and evidence in your execution policy.',
             },
           ],
         },
       },
       {
         index: '03',
+        eyebrow: 'Assessment output',
+        title: 'Understand what the check compared.',
+        cardColumns: 3,
+        cards: [
+          {
+            title: 'Price context',
+            description: 'See the available source and destination observations for the proposal.',
+          },
+          {
+            title: 'Quote and threshold checks',
+            description: 'Review supported quote details and the caller limits evaluated.',
+          },
+          {
+            title: 'Result for your policy',
+            description:
+              'Use the assessment as an input; your application owns routing and execution.',
+          },
+        ],
+      },
+      {
+        index: '04',
         eyebrow: 'Scope and responsibility',
-        title: 'Assessment stays separate from routing and execution.',
+        title: 'The assessment stops before routing and execution.',
         callout: {
           eyebrow: 'Support boundary',
           title: 'Insight does not route, sign, or broadcast the swap.',
           description:
-            'Route, asset, and call support varies by reviewed profile. Insight returns an assessment or unsigned preparation data where supported; it does not submit the swap or guarantee execution quality.',
+            'Guarded swaps admit reviewed exact-call profiles, not arbitrary routes. Insight returns an assessment or unsigned preparation data where supported; your application signs and submits, and the assessment does not guarantee execution quality.',
         },
       },
     ],
@@ -357,88 +436,114 @@ export const SCENARIO_PAGES: Record<string, MarketingPageContent> = {
       eyebrow: 'DEX swaps',
       title: 'Make the context behind a swap easier to review.',
       description:
-        'Use a guided Bot check or connect supported swap assessments to your application.',
+        'Connect supported quote and price checks to the application that owns your execution policy.',
       actions: [
-        { href: INSIGHT_TELEGRAM_BOT_URL, label: 'Open the Telegram Bot' },
         { href: '/developers', label: 'Explore developer integrations' },
+        { href: '/trust', label: 'Read the assessment boundaries' },
       ],
     },
   },
   'prediction-markets': {
     index: '01.4',
     eyebrow: 'Solutions / Prediction markets · Limited Beta',
-    title: 'Inspect market rules and quotes in a limited beta.',
+    title: 'Check what market rules and quotes actually say.',
     description:
-      'Insight provides a limited, venue-specific review of supported prediction-market rules, lifecycle, and quote context.',
+      'In limited beta, Insight reviews supported Polymarket, Kalshi, and Hyperliquid HIP-4 market structure, venue-published rules, and available quote context. Coverage varies by venue and market profile.',
     actions: [
-      { href: INSIGHT_TELEGRAM_BOT_URL, label: 'Open the Telegram Bot' },
+      { href: '/developers', label: 'Explore developer integrations' },
       { href: '/trust', label: 'Read the assessment boundaries' },
     ],
     sections: [
       {
         index: '01',
-        eyebrow: 'Limited beta scope',
-        title: 'Review the market context available to a supported venue profile.',
+        eyebrow: 'Inputs and evidence',
+        title: 'Review the structure, rules, and quotes exposed by each venue.',
         cardColumns: 3,
         cards: [
           {
-            title: 'Market rules and lifecycle',
-            description: 'Inspect venue-declared rules and available market lifecycle information.',
+            title: 'Market identity and rules',
+            description:
+              'Inspect supported market identifiers, venue-published rules, and available lifecycle details.',
           },
           {
-            title: 'Quotes and timing',
-            description: 'Review available quote context and relevant market timing.',
+            title: 'Selected outcome and quote',
+            description:
+              'Review the selected outcome, available quote, and observation time for a supported market.',
           },
           {
-            title: 'Source context',
-            description: 'See the market sources and context exposed by the reviewed profile.',
+            title: 'Coverage by venue',
+            description:
+              'See which market and source fields the profile provides; unavailable information is not inferred.',
           },
         ],
       },
       {
         index: '02',
-        eyebrow: 'How to read the result',
-        title: 'Use market structure as context, not as a forecast.',
+        eyebrow: 'Review path',
+        title: 'Evaluate the market record without turning it into a forecast.',
         flow: {
-          label: 'Limited beta review',
+          label: 'Market assessment · Limited Beta',
           steps: [
             {
-              title: 'Select a market',
-              description: 'Use a venue and market supported by the beta profile.',
+              title: 'Choose a venue',
+              description: 'Select a supported Polymarket, Kalshi, or HIP-4 market profile.',
             },
             {
-              title: 'Review the rules',
-              description: 'Inspect the available resolution and lifecycle context.',
+              title: 'Bind the market',
+              description: 'Check the market identifier, outcome, and venue-published rules.',
             },
             {
-              title: 'Check quotes and timing',
-              description: 'Read the available price and timing information.',
+              title: 'Inspect quote context',
+              description: 'Review the quote and observation time available to that profile.',
             },
             {
-              title: 'Make your judgment',
-              description: 'Interpret the evidence within its stated limits.',
+              title: 'Read the boundary',
+              description: 'Use only the fields and scope stated in the assessment.',
             },
           ],
         },
       },
       {
         index: '03',
+        eyebrow: 'Assessment output',
+        title: 'Keep venue facts, quotes, and unknowns distinct.',
+        cardColumns: 3,
+        cards: [
+          {
+            title: 'Venue-published facts',
+            description: 'Review the rules and lifecycle information supplied by the market venue.',
+          },
+          {
+            title: 'Quote with timing',
+            description:
+              'See the available quote context and source time for the selected outcome.',
+          },
+          {
+            title: 'Explicit scope',
+            description:
+              'Use the result only for the market profile and evidence fields it covers.',
+          },
+        ],
+      },
+      {
+        index: '04',
         eyebrow: 'What it does not claim',
-        title: 'The assessment does not establish what will happen.',
+        title: 'Market structure does not establish what will happen.',
         callout: {
           eyebrow: 'Assessment boundary',
-          title: 'Insight does not predict event probability or determine the event outcome.',
+          title: 'Insight does not predict event probability or determine settlement.',
           description:
-            'This limited beta is venue-specific. It does not claim oracle consensus or independent settlement verification; it uses venue-declared rules and the market-structure evidence available to the supported profile.',
+            'This limited beta is venue-specific. It does not assess event truth, establish oracle consensus, or independently determine final settlement. Kalshi support is read-only; use the venue’s own published record for its final outcome.',
         },
       },
     ],
     closing: {
       eyebrow: 'Prediction markets / Limited Beta',
-      title: 'Get a clear view of the available beta scope.',
-      description: 'Ask about the supported venue profile before using a market assessment.',
+      title: 'Make the beta scope clear before you integrate.',
+      description:
+        'Review the supported venue profile, required evidence, and boundaries before relying on a market assessment.',
       actions: [
-        { href: INSIGHT_TELEGRAM_BOT_URL, label: 'Open the Telegram Bot' },
+        { href: '/developers', label: 'Explore developer integrations' },
         { href: '/trust', label: 'Read the trust model' },
       ],
     },

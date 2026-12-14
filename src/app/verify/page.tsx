@@ -6,7 +6,7 @@ import type { Metadata } from 'next';
 export const metadata: Metadata = {
   title: 'Verify a Receipt - Insight',
   description:
-    'Verify an Insight Telegram assessment signature and trusted signer in your browser. Shared receipts disclose only the signed verdict and report hash, not the private assessment report.',
+    'Verify an Insight assessment signature and trusted signer in your browser. Shared receipts disclose only the signed verdict and report hash, not the private assessment report.',
 };
 
 export default async function VerifyPage({

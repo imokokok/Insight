@@ -64,8 +64,7 @@ const authJourneys = {
     index: '05',
     label: 'Confirm your identity',
     title: 'Your account begins with a verified address.',
-    description:
-      'Email verification secures account access to Insight APIs and connected Telegram services.',
+    description: 'Email verification secures your Insight account and activates API access.',
     steps: ['Open your email', 'Confirm the link', 'Continue to Insight'],
     record: 'Email verification',
     status: 'Identity check',
