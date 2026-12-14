@@ -20,17 +20,14 @@ export function scenarioFormKeyboard(
   locale: TelegramLocale
 ): Record<string, unknown> {
   const labels: Record<InsightScenario, { en: string; zh: string }> = {
-    base_lending: { en: 'Open lending form', zh: '打开借贷表单' },
-    hyperliquid_perps: { en: 'Open perpetuals form', zh: '打开永续合约表单' },
-    dex_swap: { en: 'Open swap form', zh: '打开 DEX 兑换表单' },
+    base_lending: { en: 'Fill lending form', zh: '填写借贷表单' },
+    hyperliquid_perps: { en: 'Fill perpetuals form', zh: '填写永续表单' },
+    dex_swap: { en: 'Fill DEX quote form', zh: '填写 DEX 报价表单' },
   };
   const formUrl = new URL(url);
   formUrl.searchParams.set('tgLaunch', 'keyboard');
   return {
-    keyboard: [
-      [{ text: labels[scenario][locale], web_app: { url: formUrl.toString() } }],
-      [{ text: '/menu' }],
-    ],
+    keyboard: [[{ text: labels[scenario][locale], web_app: { url: formUrl.toString() } }]],
     resize_keyboard: true,
     one_time_keyboard: true,
   };
@@ -121,16 +118,16 @@ function scenarioEntryPage(
 ): NavigationPage {
   const copy: Record<InsightScenario, { en: string; zh: string }> = {
     base_lending: {
-      en: 'Lending risk assessment\nChoose a supported protocol and enter the position or action you want to check. Insight compares available protocol data with your limits and reports data time and coverage.',
-      zh: '借贷风险评估\n选择支持的协议，填写需要检查的仓位或操作。Insight 会将可用协议数据与你的风险阈值比对，并标明数据时间和覆盖范围。',
+      en: 'Lending risk assessment\nChoose a supported protocol, then enter the position or action and your risk limits. Results show data time and coverage.',
+      zh: '借贷风险评估\n选择支持的协议，填写要检查的仓位或操作及风险阈值。结果会标明数据时间与覆盖范围。',
     },
     hyperliquid_perps: {
-      en: 'Perpetuals risk assessment\nSelect a supported venue and market, then set position and risk limits. Results use venue-specific data and clearly show its freshness and coverage.',
-      zh: '永续合约风险评估\n选择支持的交易场所和市场，再填写仓位与风险阈值。结果按交易场所数据评估，并说明数据时效和覆盖范围。',
+      en: 'Perpetuals risk assessment\nChoose a supported venue and market, then enter your position and risk limits. Results show data freshness and coverage.',
+      zh: '永续合约风险评估\n选择支持的交易场所和市场，填写仓位与风险阈值。结果会标明数据时效与覆盖范围。',
     },
     dex_swap: {
-      en: 'DEX quote and route check\nChoose a supported network and route, then enter the swap amount and applicable limits. The check covers the quote and route data shown in the form.',
-      zh: 'DEX 报价与路由检查\n选择支持的网络和路由，填写兑换数量及适用阈值。检查范围以表单展示的报价和路由数据为准。',
+      en: 'DEX quote and route check\nChoose a network and route, then enter the swap amount and limits. Results reflect the quote and route shown in the form.',
+      zh: 'DEX 报价与路由检查\n选择网络和路由，填写兑换数量及阈值。结果以表单展示的报价与路由数据为准。',
     },
   };
   return {

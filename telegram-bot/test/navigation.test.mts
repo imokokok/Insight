@@ -86,8 +86,10 @@ test('each direct home scenario opens its own scope-led entry', () => {
     const formUrl = new URL(webApp.url);
     assert.equal(formUrl.searchParams.get('scenario'), scenario);
     assert.equal(formUrl.searchParams.get('tgLaunch'), 'keyboard');
-    assert.equal(rows[1]?.[0]?.text, '/menu');
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]?.length, 1);
     assert.equal(page.replyMarkup.one_time_keyboard, true);
+    assert.equal('inline_keyboard' in page.replyMarkup, false);
   }
   const prediction = navigationPage('scenario:prediction', 'zh')!;
   assert.match(prediction.text, /市场结构与报价检查/);
@@ -226,16 +228,18 @@ test('scenario form buttons open the selected structured form without hiding its
   );
   const rows = keyboard.keyboard as Array<Array<Record<string, unknown>>>;
 
-  assert.equal(rows[0]?.[0]?.text, '打开永续合约表单');
+  assert.equal(rows[0]?.[0]?.text, '填写永续表单');
   const webAppUrl = new URL((rows[0]?.[0]?.web_app as { url: string }).url);
   assert.equal(webAppUrl.origin, 'https://www.oracleinsight.xyz');
   assert.equal(webAppUrl.pathname, '/telegram');
   assert.equal(webAppUrl.searchParams.get('scenario'), 'hyperliquid_perps');
   assert.equal(webAppUrl.searchParams.get('tgLaunch'), 'keyboard');
-  assert.equal(rows[1]?.[0]?.text, '/menu');
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]?.length, 1);
   assert.equal(keyboard.resize_keyboard, true);
   assert.equal(keyboard.one_time_keyboard, true);
   assert.equal('inline_keyboard' in keyboard, false);
+  assert.ok(commandMenu('zh').some(({ command }) => command === 'menu'));
 });
 
 test('one-time address forms keep their token and use the sendData-capable launch keyboard', () => {
@@ -247,12 +251,13 @@ test('one-time address forms keep their token and use the sendData-capable launc
   const rows = keyboard.keyboard as Array<Array<Record<string, unknown>>>;
   const formUrl = new URL((rows[0]?.[0]?.web_app as { url: string }).url);
 
-  assert.equal(rows[0]?.[0]?.text, '打开借贷表单');
+  assert.equal(rows[0]?.[0]?.text, '填写借贷表单');
   assert.equal(formUrl.searchParams.get('scenario'), 'base_lending');
   assert.equal(formUrl.searchParams.get('lang'), 'zh');
   assert.equal(formUrl.searchParams.get('accountReadToken'), 'a'.repeat(24));
   assert.equal(formUrl.searchParams.get('tgLaunch'), 'keyboard');
-  assert.equal(rows[1]?.[0]?.text, '/menu');
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]?.length, 1);
   assert.equal(keyboard.one_time_keyboard, true);
   assert.equal('inline_keyboard' in keyboard, false);
 });
