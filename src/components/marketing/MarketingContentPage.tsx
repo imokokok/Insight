@@ -24,7 +24,8 @@ export function MarketingContentPage({ content }: { content: MarketingPageConten
       {content.sections.map((section) => (
         <section
           key={`${section.index}-${section.eyebrow}`}
-          className="home-chapter border-b border-slate-900/10 py-12 sm:py-16 lg:py-20"
+          id={section.id}
+          className="home-chapter scroll-mt-24 border-b border-slate-900/10 py-12 sm:py-16 lg:py-20"
         >
           <MarketingSectionHeading
             index={section.index}

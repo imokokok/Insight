@@ -16,6 +16,7 @@ export interface MarketingCardItem {
   href?: string;
   label?: string;
   badge?: string;
+  download?: boolean;
 }
 
 export interface MarketingStepItem {
@@ -38,14 +39,24 @@ export function MarketingActionLink({
     text: 'inline-flex items-center gap-2 text-sm font-semibold text-blue-700 transition-colors hover:text-blue-900',
   };
 
-  return (
-    <Link href={action.href} className={classes[variant]}>
+  const content = (
+    <>
       {action.label}
       {variant === 'text' ? (
         <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
       ) : (
         <ArrowRight className="h-4 w-4" aria-hidden="true" />
       )}
+    </>
+  );
+
+  return action.href.startsWith('https://') ? (
+    <a href={action.href} target="_blank" rel="noopener noreferrer" className={classes[variant]}>
+      {content}
+    </a>
+  ) : (
+    <Link href={action.href} className={classes[variant]}>
+      {content}
     </Link>
   );
 }
@@ -170,6 +181,19 @@ export function MarketingCardGrid({
             ) : null}
           </>
         );
+
+        if (item.href && item.download) {
+          return (
+            <a
+              key={item.title}
+              href={item.href}
+              download
+              className="marketing-card group flex min-h-56 flex-col bg-[#f8f7f4] p-5 transition-colors hover:bg-white sm:p-7"
+            >
+              {content}
+            </a>
+          );
+        }
 
         return item.href ? (
           <Link

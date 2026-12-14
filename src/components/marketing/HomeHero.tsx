@@ -3,6 +3,8 @@ import Link from 'next/link';
 
 import { ArrowDown, ArrowRight, ArrowUpRight } from 'lucide-react';
 
+import { INSIGHT_TELEGRAM_BOT_URL } from '@/lib/telegram/botLink';
+
 export function HomeHero() {
   return (
     <section
@@ -36,15 +38,20 @@ export function HomeHero() {
               <span>the price.</span>
             </h1>
             <p className="home-hero-description home-hero-reveal home-hero-reveal-3">
-              Insight reveals the oracle sources, their agreement, and their freshness, then turns
-              that evidence into an explainable assessment before a person or agent acts.
+              Insight makes oracle evidence and risk context easier to inspect, then helps teams
+              review the inputs behind a lending, trading, or market decision.
             </p>
             <div className="home-hero-actions home-hero-reveal home-hero-reveal-4">
-              <Link href="/platform/oracle-evidence" className="home-hero-primary">
-                Learn about Oracle Evidence <ArrowRight aria-hidden="true" />
-              </Link>
-              <Link href="/platform/decision-integrity" className="home-hero-secondary">
-                See how decisions are assessed <ArrowUpRight aria-hidden="true" />
+              <a
+                href={INSIGHT_TELEGRAM_BOT_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="home-hero-primary"
+              >
+                Try Insight on Telegram <ArrowRight aria-hidden="true" />
+              </a>
+              <Link href="/solutions" className="home-hero-secondary">
+                Explore solutions <ArrowUpRight aria-hidden="true" />
               </Link>
             </div>
           </div>
@@ -62,8 +69,8 @@ export function HomeHero() {
           </div>
         </div>
 
-        <a className="home-hero-scroll" href="#insight-platform">
-          EXPLORE THE PLATFORM <ArrowDown aria-hidden="true" />
+        <a className="home-hero-scroll" href="#insight-overview">
+          EXPLORE HOW INSIGHT WORKS <ArrowDown aria-hidden="true" />
         </a>
       </div>
     </section>
