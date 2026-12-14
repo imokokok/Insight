@@ -365,19 +365,45 @@ export function CoverageRegistryExplorer() {
 
                 <div className="mt-5">
                   <p className="text-sm font-semibold text-slate-900">
-                    Matching registered providers
+                    Registered providers for this combination
                   </p>
                   {registeredProviders.length > 0 ? (
-                    <ul className="mt-2 flex flex-wrap gap-2">
-                      {registeredProviders.map((provider) => (
-                        <li
-                          key={provider.provider}
-                          className="border border-slate-900/15 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700"
-                        >
-                          {provider.provider}
-                        </li>
-                      ))}
-                    </ul>
+                    <div className="mt-3 overflow-x-auto border border-slate-900/10">
+                      <table className="w-full min-w-[420px] border-collapse text-left text-xs">
+                        <thead className="bg-slate-50 text-[10px] uppercase tracking-[0.1em] text-slate-500">
+                          <tr>
+                            <th scope="col" className="px-3 py-2 font-semibold">
+                              Provider
+                            </th>
+                            <th scope="col" className="px-3 py-2 font-semibold">
+                              Registry scope
+                            </th>
+                            <th scope="col" className="px-3 py-2 font-semibold">
+                              Status
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-900/10 bg-white">
+                          {registeredProviders.map((provider) => (
+                            <tr key={provider.provider}>
+                              <th scope="row" className="px-3 py-3 font-semibold text-slate-900">
+                                {provider.provider}
+                              </th>
+                              <td className="px-3 py-3 text-slate-600">
+                                {provider.registrationScope === 'exact_chain'
+                                  ? `Exact match · ${diagnostic.evidenceChain}`
+                                  : 'Adapter / chain-agnostic'}
+                              </td>
+                              <td className="px-3 py-3">
+                                <span className="inline-flex border border-blue-700/20 bg-blue-50 px-2 py-1 font-mono text-[9px] font-semibold uppercase tracking-[0.08em] text-blue-800">
+                                  Registered
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   ) : (
                     <p className="mt-2 text-sm leading-relaxed text-slate-600">
                       No matching feed registration was found for this asset and evidence chain.

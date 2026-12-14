@@ -8,195 +8,223 @@ import {
   MarketingSectionHeading,
 } from './MarketingPrimitives';
 
-const SCENARIOS = [
+const SCENARIO_COVERAGE = [
   {
+    index: '01',
     title: 'Lending',
-    description: 'Review oracle-dependent collateral, debt, and position inputs.',
+    status: 'Reviewed profiles',
+    scope: 'Base · Aave V3, Morpho Blue, Compound V3, and Moonwell',
+    checks:
+      'Separate collateral and debt price legs, selected market risk parameters, and caller-declared post-action position values.',
+    boundary:
+      'Position values remain caller inputs. Exact-call checks apply only to reviewed direct calls.',
     href: '/solutions/lending',
   },
   {
+    index: '02',
     title: 'Perpetuals',
-    description: 'Assess supported price, margin, leverage, and order context.',
+    status: 'Reviewed profiles',
+    scope: 'Base · Synthetix Perps V3; Hyperliquid · BTC, ETH, and HYPE IOC preflight',
+    checks:
+      'Underlying and margin prices, declared leverage against the selected cap, and venue-specific order-book context where supported.',
+    boundary: 'The guard does not reproduce a venue’s liquidation engine or submit orders.',
     href: '/solutions/perpetuals',
   },
   {
+    index: '03',
     title: 'DEX swaps',
-    description: 'Review supported quote, route, price, and execution context.',
+    status: 'Reviewed routes',
+    scope: 'Base · Aerodrome Slipstream and PancakeSwap V3; BNB Smart Chain · PancakeSwap V3',
+    checks:
+      'Fresh route quote, both asset-price legs, slippage and impact limits, exact calldata, and post-settlement reconciliation.',
+    boundary:
+      'Coverage is limited to reviewed direct routes. Arbitrary aggregators and smart-account calls are outside the profile.',
     href: '/solutions/dex-swaps',
   },
   {
-    title: 'Prediction markets · Limited Beta',
-    description: 'Inspect supported venue-specific market and quote context.',
+    index: '04',
+    title: 'Prediction markets',
+    status: 'Limited Beta',
+    scope: 'Polymarket, Kalshi · read-only, and Hyperliquid HIP-4 profiles',
+    checks:
+      'Supported market identity and rules, lifecycle, venue quotes, available order-book context, and timing.',
+    boundary: 'A venue quote is not an event forecast. Insight does not decide final settlement.',
     href: '/solutions/prediction-markets',
   },
 ] as const;
 
+const PAGE_SECTIONS = [
+  { href: '#feed-coverage', label: 'Feed registry' },
+  { href: '#scenario-coverage', label: 'Scenario support' },
+] as const;
+
 export function CoverageEvidencePage() {
   return (
-    <MarketingPageFrame className="coverage-evidence-page">
+    <MarketingPageFrame className="coverage-page">
       <MarketingPageHeader
         index="06"
-        eyebrow="Coverage / Evidence"
-        title="See what is covered. Know what the evidence can say."
-        description="Check whether an oracle feed is registered for an asset and evidence chain, then understand what that lookup establishes—and where a live assessment is still required."
+        eyebrow="Coverage"
+        title="Know which scenarios Insight can assess—and where support ends."
+        description="Search the public feed registry, then compare the reviewed protocol and market profiles behind Insight’s four assessment scenarios. Every listing comes with a defined scope and an explicit boundary."
         actions={[
-          { href: '#coverage-explorer', label: 'Explore coverage' },
-          { href: '/api', label: 'Read the API overview' },
+          { href: '#feed-coverage', label: 'Search feed coverage' },
+          { href: '#scenario-coverage', label: 'Compare scenario support' },
         ]}
       />
 
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-900/15 py-4">
+        {PAGE_SECTIONS.map((item, index) => (
+          <Link
+            key={item.href}
+            href={item.href}
+            aria-current={index === 0 ? 'location' : undefined}
+            className="inline-flex min-h-10 items-center gap-2 border border-slate-900/15 bg-white/60 px-3 py-2 text-xs font-semibold text-slate-700 transition-colors hover:border-blue-700 hover:text-blue-800 sm:px-4 sm:text-sm"
+          >
+            <span className="font-mono text-[10px] text-blue-700">0{index + 1}</span>
+            {item.label}
+          </Link>
+        ))}
+        <Link
+          href="/evidence"
+          className="ml-auto inline-flex min-h-10 items-center gap-2 px-3 py-2 text-xs font-semibold text-blue-700 transition-colors hover:text-blue-950 sm:text-sm"
+        >
+          See assessment evidence <span aria-hidden="true">→</span>
+        </Link>
+      </div>
+
       <section
-        id="coverage-explorer"
+        id="feed-coverage"
+        aria-labelledby="feed-coverage-title"
         className="home-chapter scroll-mt-24 border-b border-slate-900/10 py-12 sm:py-16 lg:py-20"
       >
         <MarketingSectionHeading
           index="01"
-          eyebrow="Check a combination"
-          title="Start with the asset and the evidence chain."
-          description="Insight’s public feed registry shows which asset and chain combinations have registered oracle feeds. A match is useful evidence of registry coverage, not proof that a specific protocol or market is supported."
+          eyebrow="Public feed registry"
+          title="Check an asset and evidence chain."
+          description="The explorer queries Insight’s public registry and reports matching feed providers. A match confirms registry membership only; it does not query a provider, check the latest price, or run a scenario assessment."
+          titleId="feed-coverage-title"
         />
         <CoverageRegistryExplorer />
-      </section>
-
-      <section className="home-chapter border-b border-slate-900/10 py-12 sm:py-16 lg:py-20">
-        <MarketingSectionHeading
-          index="02"
-          eyebrow="Read the result"
-          title="Three evidence steps answer three different questions."
-          description="A trustworthy coverage page keeps feed membership, source observations, and an assessment result separate. The public explorer above performs only the first step."
-        />
-        <div className="grid gap-px border border-slate-900/15 bg-slate-900/15 md:grid-cols-3">
+        <div className="mt-5 grid gap-px border border-slate-900/15 bg-slate-900/15 sm:grid-cols-3">
           {[
             {
-              index: '01',
-              title: 'Is a feed registered?',
-              body: 'The registry lookup checks whether a provider feed is listed for the requested asset and evidence chain. It does not call the provider.',
-              status: 'Shown in this page',
+              label: 'Registered',
+              value: 'Listed for this asset and evidence chain',
+              detail: 'The public registry lookup can confirm this membership.',
             },
             {
-              index: '02',
-              title: 'Did a source respond, and when?',
-              body: 'A live probe is a separate, authenticated API request. Only a probe can report response status and source timestamps; freshness must be evaluated against an explicit policy.',
-              status: 'Live probe required',
+              label: 'Observed',
+              value: 'Requires a provider response',
+              detail: 'The public registry page does not send provider requests.',
             },
             {
-              index: '03',
-              title: 'Can I rely on an assessment?',
-              body: 'A signed assessment carries its own scope and verification evidence. A PASS is not a price-correctness, transaction-safety, or profit guarantee.',
-              status: 'Assessment required',
+              label: 'Assessed',
+              value: 'Evaluated by a scenario policy',
+              detail: 'Freshness and limits depend on the selected assessment.',
             },
-          ].map((step) => (
-            <article key={step.index} className="bg-white/80 p-5 sm:p-7">
-              <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-blue-700">
-                {step.index} / {step.status}
+          ].map((item) => (
+            <article key={item.label} className="bg-white/75 p-4 sm:p-5">
+              <p className="font-mono text-[9px] font-semibold uppercase tracking-[0.14em] text-blue-700">
+                {item.label}
               </p>
-              <h3 className="mt-6 text-xl font-semibold tracking-tight text-slate-950">
-                {step.title}
+              <h3 className="mt-2 text-sm font-semibold leading-snug text-slate-900 sm:text-base">
+                {item.value}
               </h3>
-              <p className="mt-3 text-sm leading-relaxed text-slate-600">{step.body}</p>
+              <p className="mt-2 text-xs leading-relaxed text-slate-600">{item.detail}</p>
             </article>
           ))}
         </div>
-        <div className="mt-6 border-l-2 border-blue-700 bg-blue-50/70 p-4 text-sm leading-relaxed text-slate-700 sm:p-5">
-          The chain shown in a registry diagnostic is the evidence chain for the queried feed. It
-          does not by itself establish support for a protocol’s settlement chain, authorization
-          path, or execution.
-        </div>
-        <p className="mt-5 text-sm leading-relaxed text-slate-600">
-          When a result is actually signed, use the separate{' '}
-          <Link
-            className="font-semibold text-blue-700 underline decoration-blue-700/30 underline-offset-4"
-            href="/verify"
-          >
-            evidence verification page
-          </Link>{' '}
-          to validate that signature. The registry result above is unsigned and has no verification
-          link.
-        </p>
       </section>
 
-      <section className="home-chapter border-b border-slate-900/10 py-12 sm:py-16 lg:py-20">
+      <section
+        id="scenario-coverage"
+        aria-labelledby="scenario-coverage-title"
+        className="home-chapter scroll-mt-24 border-b border-slate-900/10 py-12 sm:py-16 lg:py-20"
+      >
         <MarketingSectionHeading
-          index="03"
-          eyebrow="Product scope"
-          title="Feed coverage and scenario support belong together—but they are not the same claim."
-          description="The registry can help answer whether a price input is listed. Each solution page describes the protocol context Insight has reviewed and the limits of that scenario."
+          index="02"
+          eyebrow="Reviewed scenario scope"
+          title="A feed is one input. Scenario profiles define the assessment."
+          description="Compare the current reviewed profiles, the checks each profile applies, and its boundaries. Follow a scenario page for the full workflow and a representative request context."
+          titleId="scenario-coverage-title"
         />
         <div className="grid gap-px border border-slate-900/15 bg-slate-900/15 sm:grid-cols-2">
-          {SCENARIOS.map((scenario) => (
-            <Link
-              key={scenario.href}
-              href={scenario.href}
-              className="group flex min-h-36 flex-col justify-between bg-white/80 p-5 transition-colors hover:bg-blue-50/70 sm:p-7"
-            >
-              <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.15em] text-blue-700">
-                Insight solution
-              </span>
-              <div className="mt-8">
-                <h3 className="text-xl font-semibold tracking-tight text-slate-950 group-hover:text-blue-800">
-                  {scenario.title}
-                </h3>
-                <p className="mt-2 max-w-lg text-sm leading-relaxed text-slate-600">
-                  {scenario.description}
+          {SCENARIO_COVERAGE.map((scenario) => (
+            <article key={scenario.href} className="flex flex-col bg-white/80 p-5 sm:p-7">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.15em] text-blue-700">
+                  {scenario.index} / {scenario.status}
                 </p>
+                {scenario.status === 'Limited Beta' ? (
+                  <span className="border-l-2 border-amber-500 bg-amber-50 px-2 py-1 font-mono text-[9px] font-semibold uppercase tracking-[0.1em] text-amber-900">
+                    Limited Beta
+                  </span>
+                ) : null}
               </div>
-            </Link>
-          ))}
-        </div>
-      </section>
-
-      <section className="py-12 sm:py-16 lg:py-20">
-        <MarketingSectionHeading
-          index="04"
-          eyebrow="Next step"
-          title="Use the right path for your workflow."
-          description="Connect supported evidence to your application, or talk with the team about a protocol-specific review."
-        />
-        <div className="grid gap-4 md:grid-cols-2">
-          {[
-            {
-              title: 'Build with Insight',
-              body: 'Explore the API, SDK, and integration documentation for programmatic workflows.',
-              label: 'Explore developer resources',
-              href: '/developers',
-              external: false,
-            },
-            {
-              title: 'Discuss a use case',
-              body: 'Share your protocol, market, and evidence requirements with the Insight team.',
-              label: 'Contact the team',
-              href: '/contact',
-              external: false,
-            },
-          ].map((nextStep) => (
-            <article
-              key={nextStep.href}
-              className="border border-slate-900/15 bg-white/70 p-5 sm:p-6"
-            >
-              <h3 className="text-lg font-semibold tracking-tight text-slate-950">
-                {nextStep.title}
+              <h3 className="mt-5 font-display text-2xl font-semibold tracking-[-0.04em] text-slate-950">
+                {scenario.title}
               </h3>
-              <p className="mt-3 min-h-12 text-sm leading-relaxed text-slate-600">
-                {nextStep.body}
-              </p>
+              <dl className="mt-5 space-y-4">
+                <div>
+                  <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">
+                    Reviewed profiles
+                  </dt>
+                  <dd className="mt-1 text-sm leading-relaxed text-slate-800">{scenario.scope}</dd>
+                </div>
+                <div>
+                  <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">
+                    Checks represented
+                  </dt>
+                  <dd className="mt-1 text-sm leading-relaxed text-slate-700">{scenario.checks}</dd>
+                </div>
+                <div className="border-t border-slate-900/10 pt-3">
+                  <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">
+                    Boundary
+                  </dt>
+                  <dd className="mt-1 text-xs leading-relaxed text-slate-600">
+                    {scenario.boundary}
+                  </dd>
+                </div>
+              </dl>
               <Link
-                href={nextStep.href}
-                className="mt-5 inline-flex items-center gap-2 text-sm font-semibold text-blue-700 hover:text-blue-900"
+                href={scenario.href}
+                className="mt-6 inline-flex min-h-10 items-center gap-2 border-t border-slate-900/10 pt-4 text-sm font-semibold text-blue-700 transition-colors hover:text-blue-950"
               >
-                {nextStep.label} <span aria-hidden="true">→</span>
+                Explore the {scenario.title.toLowerCase()} assessment{' '}
+                <span aria-hidden="true">→</span>
               </Link>
             </article>
           ))}
         </div>
+        <div className="mt-6 flex flex-col gap-4 border border-slate-900/15 bg-[#f6f4ee] p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+          <div>
+            <h3 className="text-base font-semibold text-slate-950">
+              Want to inspect the evidence itself?
+            </h3>
+            <p className="mt-2 max-w-3xl text-sm leading-relaxed text-slate-600">
+              See how declared inputs, source observations, policy checks, and a signed receipt are
+              presented and verified.
+            </p>
+          </div>
+          <Link
+            href="/evidence#assessment-example"
+            className="inline-flex min-h-10 shrink-0 items-center justify-center border border-slate-900/20 bg-white px-4 py-2 text-sm font-semibold text-slate-800 transition-colors hover:border-blue-700 hover:text-blue-800"
+          >
+            Inspect an evidence example{' '}
+            <span className="ml-2" aria-hidden="true">
+              →
+            </span>
+          </Link>
+        </div>
       </section>
 
       <MarketingCTA
-        eyebrow="Coverage / Evidence · Insight"
-        title="See the scope before you rely on the result."
-        description="Start with what is registered, inspect what was actually observed, and verify signed evidence when an assessment provides it."
+        eyebrow="Coverage · Insight"
+        title="See whether your decision path fits a reviewed profile."
+        description="Use the registry and scenario scope above to understand the current boundary, then explore the evidence returned by an assessment."
         actions={[
-          { href: '/verify', label: 'How evidence verification works' },
-          { href: '/pricing', label: 'View pricing' },
+          { href: '/evidence', label: 'Explore assessment evidence' },
+          { href: '/developers', label: 'Explore developer integrations' },
         ]}
       />
     </MarketingPageFrame>

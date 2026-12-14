@@ -12,10 +12,30 @@ describe('navigationConfig', () => {
       'Developers',
       'Pricing',
     ]);
-    expect(groups.map((group) => group.id)).toEqual(['solutions', 'developers']);
+    expect(groups.map((group) => group.id)).toEqual([
+      'solutions',
+      'coverage-evidence',
+      'developers',
+    ]);
     expect(navigationConfig.at(-1)).toEqual(
       expect.objectContaining({ href: '/pricing', label: 'Pricing' })
     );
+  });
+
+  it('connects coverage, evidence, verification, and methodology from the main navigation', () => {
+    const coverage = groups.find((group) => group.id === 'coverage-evidence');
+
+    expect(coverage).toEqual(
+      expect.objectContaining({ href: '/coverage', label: 'Coverage & Evidence' })
+    );
+    expect(coverage?.items.map((item) => item.href)).toEqual([
+      '/coverage',
+      '/coverage#feed-coverage',
+      '/coverage#scenario-coverage',
+      '/evidence',
+      '/verify',
+      '/trust',
+    ]);
   });
 
   it('does not expose removed Platform routes in the marketing navigation', () => {
