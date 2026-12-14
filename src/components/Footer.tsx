@@ -22,6 +22,7 @@ const SOLUTION_LINKS = [
 ] as const;
 
 const RESOURCE_LINKS = [
+  ['Coverage & evidence', '/coverage', DocumentationIcon],
   ['Trust and methodology', '/trust', DocumentationIcon],
   ['Verify evidence', '/verify', DocumentationIcon],
   ['Insight pricing', '/pricing', DocumentationIcon],

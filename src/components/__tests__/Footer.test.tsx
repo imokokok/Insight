@@ -83,6 +83,7 @@ describe('Footer', () => {
   });
 
   it.each([
+    ['Coverage & evidence', '/coverage'],
     ['Trust and methodology', '/trust'],
     ['Verify evidence', '/verify'],
     ['Insight pricing', '/pricing'],

@@ -1,4 +1,14 @@
-import { Activity, BarChart3, BookOpen, Bot, Code, Gauge, Key, Wallet } from 'lucide-react';
+import {
+  Activity,
+  BarChart3,
+  BookOpen,
+  Bot,
+  Code,
+  Gauge,
+  Key,
+  ShieldCheck,
+  Wallet,
+} from 'lucide-react';
 
 import { type NavStructure } from './types';
 
@@ -42,6 +52,11 @@ export const navigationConfig: NavStructure = [
         description: 'Inspect supported venue-specific market and quote context',
       },
     ],
+  },
+  {
+    href: '/coverage',
+    label: 'Coverage & Evidence',
+    icon: ShieldCheck,
   },
   {
     id: 'developers',
