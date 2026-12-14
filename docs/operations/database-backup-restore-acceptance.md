@@ -20,6 +20,20 @@ This document does not authorize provider/database access. A live backup or rest
 
 Use isolated credentials and a dedicated restore environment with scheduled jobs, external writes, webhooks, and Production secrets disabled. Never put keys or connection strings in manifests, logs, the repository, or screenshots. Do not delete or retire source data based only on a successful backup command.
 
+## Local saved-manifest comparison
+
+To compare two locally saved PostgreSQL fingerprint JSON reports, run from the repository root:
+
+```sh
+node --import tsx scripts/maintenance/compare-parity-manifests.mts \
+  --left /path/to/supabase-fingerprint.json \
+  --right /path/to/neon-fingerprint.json
+```
+
+The inputs must be one `supabase-new` report and one `neon` report in `postgres-jsonb-line-v1`, with identical table and primary-key scopes. The command reads and compares these files locally; it does not connect to either database or provider.
+
+`MATCH` with exit code `0` means the saved whole-table fingerprints match for the reported scope. The machine report still sets `parityGate` to `INCONCLUSIVE_WITHOUT_SHARED_WATERMARK`. A match is not parity acceptance, backup/restore validation, expected-scope validation, or Turso/D1 coverage. `MISMATCH` exits with code `1`; invalid input or usage exits with code `2`.
+
 ## Backup procedure
 
 1. **Consistent point:** record timestamp/timezone, schema/migration version, store watermark/cursor, and cross-store event/receipt boundary. If stores cannot share one transaction, document the checkpoint-alignment rule.
