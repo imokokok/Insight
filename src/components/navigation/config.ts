@@ -1,18 +1,4 @@
-import {
-  Activity,
-  Award,
-  BadgeCheck,
-  BarChart3,
-  BookOpen,
-  Bot,
-  Code,
-  FileText,
-  Gauge,
-  Key,
-  Search,
-  ShieldCheck,
-  Wallet,
-} from 'lucide-react';
+import { Activity, BarChart3, BookOpen, Bot, Code, Gauge, Key, Wallet } from 'lucide-react';
 
 import { type NavStructure } from './types';
 
@@ -102,84 +88,5 @@ export const navigationConfig: NavStructure = [
     href: '/pricing',
     label: 'Pricing',
     icon: Wallet,
-  },
-];
-
-export const workspaceNavigationConfig: NavStructure = [
-  {
-    href: '/price-insight?stage=observe',
-    label: 'Evidence Explorer',
-    icon: Search,
-  },
-  {
-    id: 'workspace-assess',
-    label: 'Assess',
-    icon: ShieldCheck,
-    href: '/decision-integrity',
-    footerHref: '/solutions',
-    footerLabel: 'Explore supported solutions',
-    megaMenu: true,
-    items: [
-      {
-        href: '/decision-integrity',
-        label: 'Decision Integrity',
-        icon: ShieldCheck,
-        description: 'Assess supported action inputs before your application acts',
-      },
-      {
-        href: '/safety-check',
-        label: 'Position Stress Test',
-        icon: Gauge,
-        description: 'Stress-test a supported lending position',
-      },
-      {
-        href: '/risk-intelligence',
-        label: 'Risk Intelligence',
-        icon: BarChart3,
-        description: 'Open focused asset and source risk tools',
-      },
-      {
-        href: '/peg-risk',
-        label: 'Peg Risk',
-        icon: Activity,
-        description: 'Review supported peg and wrapped-asset context',
-      },
-    ],
-  },
-  {
-    id: 'workspace-research',
-    label: 'Research',
-    icon: Search,
-    href: '/reports',
-    footerHref: '/trust',
-    footerLabel: 'Read about methodology',
-    megaMenu: true,
-    items: [
-      {
-        href: '/reports',
-        label: 'Reports',
-        icon: FileText,
-        description: 'Review dated risk and source observations',
-      },
-      {
-        href: '/reputation',
-        label: 'Oracle Directory',
-        icon: Award,
-        description: 'Explore provider context and historical performance data',
-      },
-      {
-        href: '/polymarket',
-        label: 'Prediction Markets',
-        icon: Wallet,
-        badge: 'Limited Beta',
-        description: 'Review supported venue-specific market context',
-      },
-      {
-        href: '/verify',
-        label: 'Verify evidence',
-        icon: BadgeCheck,
-        description: 'Inspect supported signed evidence',
-      },
-    ],
   },
 ];

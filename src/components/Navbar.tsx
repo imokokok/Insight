@@ -10,25 +10,15 @@ import { usePathname, useSearchParams } from 'next/navigation';
 import { Menu } from 'lucide-react';
 
 import { Button } from '@/components/ui/Button';
-import { useKeyboardShortcuts } from '@/hooks/ui/useKeyboardShortcuts';
 import { INSIGHT_TELEGRAM_BOT_URL } from '@/lib/telegram/botLink';
 
-import {
-  DropdownMenu,
-  MegaMenu,
-  MobileDrawer,
-  navigationConfig,
-  workspaceNavigationConfig,
-} from './navigation';
+import { DropdownMenu, MegaMenu, MobileDrawer, navigationConfig } from './navigation';
 import {
   isNavigationGroupActive,
   isNavigationLinkActive,
 } from './navigation/isNavigationLinkActive';
-import { isWorkspacePath } from './navigation/routeModes';
 import { type NavGroup, type NavStructure } from './navigation/types';
-import { SearchButton } from './search/SearchButton';
 
-const GlobalSearch = dynamic(() => import('./search').then((m) => m.GlobalSearch), { ssr: false });
 const AuthNavigation = dynamic(
   () => import('./navigation/AuthNavigation').then((m) => m.AuthNavigation),
   { ssr: false }
@@ -51,7 +41,6 @@ function NavbarSearchAware() {
 function NavbarContent({ currentSearch }: { currentSearch: string }) {
   const pathname = usePathname();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
-  const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isOpsOwner, setIsOpsOwner] = useState(false);
   const mobileMenuTriggerRef = useRef<HTMLButtonElement>(null);
 
@@ -60,30 +49,10 @@ function NavbarContent({ currentSearch }: { currentSearch: string }) {
     const pathWithoutQuery = pathname.split('?')[0];
     return pathWithoutQuery;
   }, [pathname]);
-  const isWorkspace = isWorkspacePath(currentPath);
-  const navItems: NavStructure = isWorkspace ? workspaceNavigationConfig : navigationConfig;
+  const navItems: NavStructure = navigationConfig;
   const isActive = (href: string) => {
     return isNavigationLinkActive(href, currentPath, currentSearch);
   };
-
-  useKeyboardShortcuts(
-    isWorkspace
-      ? [
-          {
-            key: 'k',
-            metaKey: true,
-            handler: () => setIsSearchOpen(true),
-            preventDefault: true,
-          },
-          {
-            key: 'k',
-            ctrlKey: true,
-            handler: () => setIsSearchOpen(true),
-            preventDefault: true,
-          },
-        ]
-      : []
-  );
 
   return (
     <>
@@ -105,7 +74,7 @@ function NavbarContent({ currentSearch }: { currentSearch: string }) {
                     Insight
                   </div>
                   <div className="mt-1 hidden font-mono text-[8px] uppercase tracking-[0.24em] text-slate-400 xl:block">
-                    {isWorkspace ? 'Insight workspace' : 'Oracle intelligence'}
+                    Oracle intelligence
                   </div>
                 </div>
               </Link>
@@ -162,30 +131,16 @@ function NavbarContent({ currentSearch }: { currentSearch: string }) {
             </div>
 
             <div className="flex items-center gap-1">
-              {isWorkspace ? <SearchButton onClick={() => setIsSearchOpen(true)} /> : null}
+              <AuthNavigation onOpsOwnerChange={setIsOpsOwner} />
 
-              <AuthNavigation
-                onOpsOwnerChange={setIsOpsOwner}
-                variant={isWorkspace ? 'workspace' : 'marketing'}
-              />
-
-              {isWorkspace ? (
-                <Link
-                  href="/"
-                  className="hidden items-center justify-center border border-slate-900/15 bg-white/50 px-3 py-2 text-xs font-semibold text-slate-700 transition-colors hover:border-blue-600 hover:text-blue-700 lg:inline-flex"
-                >
-                  Back to website
-                </Link>
-              ) : (
-                <a
-                  href={INSIGHT_TELEGRAM_BOT_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="hidden items-center justify-center border border-blue-700 bg-blue-700 px-3 py-2 text-xs font-semibold text-white transition-colors hover:border-slate-950 hover:bg-slate-950 lg:inline-flex"
-                >
-                  Try the Telegram Bot
-                </a>
-              )}
+              <a
+                href={INSIGHT_TELEGRAM_BOT_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hidden items-center justify-center border border-blue-700 bg-blue-700 px-3 py-2 text-xs font-semibold text-white transition-colors hover:border-slate-950 hover:bg-slate-950 lg:inline-flex"
+              >
+                Try the Telegram Bot
+              </a>
 
               <Button
                 variant="ghost"
@@ -211,18 +166,10 @@ function NavbarContent({ currentSearch }: { currentSearch: string }) {
           currentSearch={currentSearch}
           isOpsOwner={isOpsOwner}
           triggerRef={mobileMenuTriggerRef}
-          primaryAction={
-            isWorkspace
-              ? { href: '/', label: 'Back to website' }
-              : { href: INSIGHT_TELEGRAM_BOT_URL, label: 'Try the Telegram Bot' }
-          }
+          primaryAction={{ href: INSIGHT_TELEGRAM_BOT_URL, label: 'Try the Telegram Bot' }}
           accountAction={{ href: '/login', label: 'Sign in' }}
         />
       </nav>
-
-      {isWorkspace ? (
-        <GlobalSearch isOpen={isSearchOpen} onClose={() => setIsSearchOpen(false)} />
-      ) : null}
     </>
   );
 }

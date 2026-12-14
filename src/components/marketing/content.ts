@@ -594,7 +594,7 @@ export const TRUST_PAGE: MarketingPageContent = {
     'Review how evidence is assessed, how supported signed records can be checked, and which parts of the decision remain outside Insight’s claim.',
   actions: [
     { href: '/verify', label: 'Verify supported evidence' },
-    { href: '/reputation', label: 'Review provider context' },
+    { href: '/docs#methodology', label: 'Read the methodology' },
   ],
   sections: [
     {

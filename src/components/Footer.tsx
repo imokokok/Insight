@@ -2,7 +2,6 @@
 
 import Image from 'next/image';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
 
 import { INSIGHT_TELEGRAM_BOT_URL } from '@/lib/telegram/botLink';
 
@@ -14,7 +13,6 @@ import {
   DocumentationIcon,
   EmailIcon,
 } from './icons/SocialIcons';
-import { isWorkspacePath } from './navigation/routeModes';
 
 const SOLUTION_LINKS = [
   ['Lending', '/solutions/lending'],
@@ -25,9 +23,7 @@ const SOLUTION_LINKS = [
 
 const RESOURCE_LINKS = [
   ['Trust and methodology', '/trust', DocumentationIcon],
-  ['Provider context', '/reputation', DocumentationIcon],
   ['Verify evidence', '/verify', DocumentationIcon],
-  ['Reports', '/reports', DocumentationIcon],
   ['Insight pricing', '/pricing', DocumentationIcon],
   ['Telegram Bot', INSIGHT_TELEGRAM_BOT_URL, TelegramIcon],
   ['GitHub', 'https://github.com/imokokok/Insight', GitHubIcon],
@@ -75,41 +71,6 @@ function FooterLinkGroup({
 }
 
 export default function Footer() {
-  const pathname = usePathname();
-  const isWorkspace = isWorkspacePath(pathname ?? '/');
-
-  if (isWorkspace) {
-    return (
-      <footer className="border-t border-slate-900/10 bg-[#f8f7f4] px-5 py-6 text-sm text-slate-500 sm:px-8 lg:px-12">
-        <div className="mx-auto flex max-w-[1440px] flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <Link href="/" className="font-display font-semibold text-slate-900 hover:text-blue-700">
-            Insight{' '}
-            <span className="font-mono text-[10px] font-medium uppercase tracking-[0.12em] text-slate-400">
-              Workspace
-            </span>
-          </Link>
-          <nav aria-label="Workspace resources" className="flex flex-wrap gap-x-5 gap-y-2">
-            <Link href="/" className="hover:text-blue-700">
-              Back to website
-            </Link>
-            <Link href="/developers" className="hover:text-blue-700">
-              Developers
-            </Link>
-            <Link href="/pricing" className="hover:text-blue-700">
-              Insight pricing
-            </Link>
-            <Link href="/privacy" className="hover:text-blue-700">
-              Privacy
-            </Link>
-            <Link href="/terms" className="hover:text-blue-700">
-              Terms
-            </Link>
-          </nav>
-        </div>
-      </footer>
-    );
-  }
-
   return (
     <footer className="evidence-footer">
       <div className="evidence-footer-frame">

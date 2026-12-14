@@ -6,7 +6,7 @@ describe('auth redirect validation', () => {
     '/ops',
     '/ops/health?range=24h',
     '/settings?tab=billing',
-    '/reports/2026-09-11',
+    '/pricing',
     '/docs/api#examples',
   ])('accepts known same-origin routes: %s', (path) => {
     expect(isValidRedirectPath(path)).toBe(true);

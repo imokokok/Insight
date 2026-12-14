@@ -54,9 +54,7 @@ function riskColor(score: number, level?: 'low' | 'medium' | 'high' | null): str
  * forward-looking ML manipulation risk. Renders nothing when the check carried
  * no protocol context (e.g. swap actions).
  *
- * Shared between the pre-trade demo on the /ai page and the live
- * /safety-check position page (where it answers "is it safe to open or
- * increase this borrow right now?").
+ * Shared by the pre-trade demo and supported lending assessment views.
  */
 export function LendingSafetyPanel({
   protocolSafety,

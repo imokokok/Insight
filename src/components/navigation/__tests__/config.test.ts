@@ -1,4 +1,4 @@
-import { navigationConfig, workspaceNavigationConfig } from '../config';
+import { navigationConfig } from '../config';
 import { type NavGroup } from '../types';
 
 const groups = navigationConfig.filter((item): item is NavGroup => 'items' in item);
@@ -17,14 +17,8 @@ describe('navigationConfig', () => {
     );
   });
 
-  it('labels the interactive evidence workspace separately from its overview', () => {
-    expect(workspaceNavigationConfig[0]).toEqual(
-      expect.objectContaining({ href: '/price-insight?stage=observe', label: 'Evidence Explorer' })
-    );
-  });
-
-  it('does not expose removed Platform routes in either navigation', () => {
-    const hrefs = [...navigationConfig, ...workspaceNavigationConfig].flatMap((item) =>
+  it('does not expose removed Platform routes in the marketing navigation', () => {
+    const hrefs = navigationConfig.flatMap((item) =>
       'items' in item
         ? [item.href, item.footerHref, ...item.items.map((child) => child.href)]
         : [item.href]

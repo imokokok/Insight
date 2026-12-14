@@ -1,5 +1,3 @@
-import { usePathname } from 'next/navigation';
-
 import { render, screen } from '@testing-library/react';
 
 import { INSIGHT_TELEGRAM_BOT_URL } from '@/lib/telegram/botLink';
@@ -44,19 +42,9 @@ jest.mock('next/link', () => ({
   ),
 }));
 
-jest.mock('next/navigation', () => ({
-  usePathname: jest.fn(),
-}));
-
-const mockUsePathname = jest.mocked(usePathname);
-
 const renderFooter = () => render(<Footer />);
 
 describe('Footer', () => {
-  beforeEach(() => {
-    mockUsePathname.mockReturnValue('/');
-  });
-
   it('renders the Insight brand and product positioning', () => {
     renderFooter();
 
@@ -96,9 +84,7 @@ describe('Footer', () => {
 
   it.each([
     ['Trust and methodology', '/trust'],
-    ['Provider context', '/reputation'],
     ['Verify evidence', '/verify'],
-    ['Reports', '/reports'],
     ['Insight pricing', '/pricing'],
   ])('links to %s resources', (label, href) => {
     renderFooter();
@@ -149,18 +135,5 @@ describe('Footer', () => {
       expect(link).toHaveAttribute('target', '_blank');
       expect(link).toHaveAttribute('rel', 'noopener noreferrer');
     });
-  });
-
-  it('shows compact resources in the workspace footer', () => {
-    mockUsePathname.mockReturnValue('/price-insight');
-    renderFooter();
-
-    expect(screen.getByRole('navigation', { name: 'Workspace resources' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Back to website' })).toHaveAttribute('href', '/');
-    expect(screen.getByRole('link', { name: 'Insight pricing' })).toHaveAttribute(
-      'href',
-      '/pricing'
-    );
-    expect(screen.queryByRole('navigation', { name: 'Solutions' })).not.toBeInTheDocument();
   });
 });
