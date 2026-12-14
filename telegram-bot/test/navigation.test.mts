@@ -130,6 +130,7 @@ test('analysis menu groups DeFi scenarios and prediction venues under one Insigh
     .map((button) => button.text);
   assert.ok(localizedLabels.includes('预测市场结构'));
   const prediction = navigationPage('scenario:prediction', 'en')!;
+  const localizedPrediction = navigationPage('scenario:prediction', 'zh')!;
   assertNoDashPunctuation(prediction.text);
   assert.match(prediction.text, /structure and quote checks/i);
   assert.match(
@@ -142,8 +143,29 @@ test('analysis menu groups DeFi scenarios and prediction venues under one Insigh
     'market-venue:hyperliquid_hip4',
     'navigation:home',
   ]);
+  const predictionLinks = (
+    prediction.replyMarkup.inline_keyboard as Array<Array<Record<string, unknown>>>
+  )
+    .flat()
+    .filter((button) => typeof button.url === 'string');
+  assert.deepEqual(predictionLinks, [
+    {
+      text: 'Learn about market checks',
+      url: 'https://www.oracleinsight.xyz/solutions/prediction-markets',
+    },
+  ]);
+  const localizedPredictionLinks = (
+    localizedPrediction.replyMarkup.inline_keyboard as Array<Array<Record<string, unknown>>>
+  )
+    .flat()
+    .filter((button) => typeof button.url === 'string');
+  assert.deepEqual(localizedPredictionLinks, [
+    {
+      text: '了解市场检查范围',
+      url: 'https://www.oracleinsight.xyz/solutions/prediction-markets',
+    },
+  ]);
   assert.match(prediction.text, /venue-declared exclusive groups/);
-  const localizedPrediction = navigationPage('scenario:prediction', 'zh')!;
   assertNoDashPunctuation(localizedPrediction.text);
   assert.match(localizedPrediction.text, /市场结构与报价检查/);
   assert.match(localizedPrediction.text, /不构成预言机风险评估、不预测事件结果，也不判定最终结算/);
