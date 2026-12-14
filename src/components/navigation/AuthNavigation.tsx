@@ -22,10 +22,8 @@ import UserMenuDropdown from './UserMenuDropdown';
 
 export function AuthNavigation({
   onOpsOwnerChange,
-  variant = 'workspace',
 }: {
   onOpsOwnerChange: (isOwner: boolean) => void;
-  variant?: 'marketing' | 'workspace';
 }) {
   const user = useUser();
   const profile = useProfile();
@@ -130,14 +128,6 @@ export function AuthNavigation({
           >
             Sign in
           </Link>
-          {variant === 'workspace' ? (
-            <Link
-              href="/register"
-              className="inline-flex items-center justify-center rounded-sm border border-primary-700 bg-primary-700 px-3 py-1.5 text-sm font-medium text-white transition-colors duration-200 hover:border-slate-950 hover:bg-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2"
-            >
-              Register
-            </Link>
-          ) : null}
         </div>
       ) : null}
     </>
