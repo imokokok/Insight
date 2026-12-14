@@ -144,6 +144,11 @@ type TelegramScenario = 'base_lending' | 'hyperliquid_perps' | 'dex_swap';
 
 const MAX_BODY_BYTES = 32 * 1024;
 const MAX_RESPONSE_BYTES = 512 * 1024;
+const DEFAULT_INSIGHT_REQUEST_TIMEOUT_MS = 15_000;
+// Insight's scenario-assessment route has a 30s execution budget. Keep the
+// caller deadline below it while allowing the full risk/oracle assessment to
+// finish when it exceeds the bot's shorter default upstream budget.
+const INSIGHT_SCENARIO_ASSESSMENT_TIMEOUT_MS = 25_000;
 const PROTOCOL_ID = 'polymarket-prediction-mainnet';
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -1436,7 +1441,8 @@ async function fetchJson(
   env: Env,
   url: string,
   init: RequestInit,
-  maxBytes = MAX_RESPONSE_BYTES
+  maxBytes = MAX_RESPONSE_BYTES,
+  timeoutMs = DEFAULT_INSIGHT_REQUEST_TIMEOUT_MS
 ): Promise<unknown> {
   const service = url.includes('/.well-known/oracle-keys.json') ? 'KEY_REGISTRY' : 'INSIGHT';
   let response: Response;
@@ -1444,7 +1450,7 @@ async function fetchJson(
   try {
     response = await createInsightFetcher(env.INSIGHT_WEB)(url, {
       ...init,
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (error) {
     console.error(
@@ -1476,7 +1482,8 @@ async function signedInsightJson(
   env: Env,
   url: string,
   init: RequestInit,
-  maxBytes = MAX_RESPONSE_BYTES
+  maxBytes = MAX_RESPONSE_BYTES,
+  timeoutMs = DEFAULT_INSIGHT_REQUEST_TIMEOUT_MS
 ): Promise<unknown> {
   const pem = env.TELEGRAM_INTEGRATION_PRIVATE_KEY;
   if (!pem) throw new Error('TELEGRAM_ACCOUNT_SERVICE_UNAVAILABLE');
@@ -1502,7 +1509,7 @@ async function signedInsightJson(
   headers.set('x-telegram-key-id', 'telegram-ed25519-v1');
   headers.set('x-telegram-timestamp', timestamp);
   headers.set('x-telegram-signature', encodeBase64(signature));
-  return fetchJson(env, url, { ...init, headers }, maxBytes);
+  return fetchJson(env, url, { ...init, headers }, maxBytes, timeoutMs);
 }
 
 function decodeBase64(value: string): Uint8Array {
@@ -2189,15 +2196,21 @@ async function assessLinkedScenario(
   )
     throw new Error('BOT_UPSTREAM_URL_INVALID');
   const [response, registry] = await Promise.all([
-    signedInsightJson(env, new URL('/api/telegram/scenario-assessment', base).toString(), {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', accept: 'application/json' },
-      body: JSON.stringify({
-        telegramUserId: String(telegramUserId),
-        updateId,
-        request: apiRequest,
-      }),
-    }),
+    signedInsightJson(
+      env,
+      new URL('/api/telegram/scenario-assessment', base).toString(),
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({
+          telegramUserId: String(telegramUserId),
+          updateId,
+          request: apiRequest,
+        }),
+      },
+      MAX_RESPONSE_BYTES,
+      INSIGHT_SCENARIO_ASSESSMENT_TIMEOUT_MS
+    ),
     fetchJson(env, registryUrl.toString(), { headers: { accept: 'application/json' } }),
   ]);
   if (
