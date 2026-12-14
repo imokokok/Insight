@@ -92,6 +92,7 @@ describe('updateAllFeedStalenessBaselines', () => {
         getTursoPriceClient: jest.fn(() => ({ __tursoClient: true })),
       }));
       jest.doMock('@/lib/turso/price/cadenceRepository', () => ({
+        readTursoFeedCadenceLookbackHours: jest.fn(() => 48),
         refreshTursoFeedCadenceBaselines: jest.fn().mockResolvedValue({
           updated: 42,
           scanned: 42,
@@ -101,13 +102,19 @@ describe('updateAllFeedStalenessBaselines', () => {
       // Re-import with the mocks applied so the branch binds the fakes.
       const { updateAllFeedStalenessBaselines: branchRunner } =
         await import('@/lib/oracles/feedCadence');
-      const { refreshTursoFeedCadenceBaselines } =
+      const { readTursoFeedCadenceLookbackHours, refreshTursoFeedCadenceBaselines } =
         await import('@/lib/turso/price/cadenceRepository');
 
       const rpc = jest.fn();
       await expect(branchRunner({ rpc } as never)).resolves.toBe(42);
+      expect(readTursoFeedCadenceLookbackHours).toHaveBeenCalledTimes(1);
       expect(refreshTursoFeedCadenceBaselines).toHaveBeenCalledTimes(1);
-      expect(refreshTursoFeedCadenceBaselines).toHaveBeenCalledWith({ __tursoClient: true });
+      expect(refreshTursoFeedCadenceBaselines).toHaveBeenCalledWith(
+        { __tursoClient: true },
+        { lookbackHours: 48 },
+        undefined,
+        { rpc }
+      );
       expect(rpc).not.toHaveBeenCalled();
     });
   });
