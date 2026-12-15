@@ -1331,7 +1331,7 @@ export class TelegramBotState extends DurableObject<Env> {
       !Number.isSafeInteger(now) ||
       !Number.isSafeInteger(expiresAt) ||
       expiresAt <= now ||
-      expiresAt > now + 7 * 86_400
+      expiresAt > now + 10 * 60
     )
       throw new TypeError('Invalid Telegram scenario quote');
     const parsed: unknown = JSON.parse(requestJson);
@@ -1345,7 +1345,6 @@ export class TelegramBotState extends DurableObject<Env> {
       Array.isArray(input) ||
       'accountAddress' in input ||
       (quote.accountReadRequested !== undefined && quote.accountReadRequested !== true) ||
-      (quote.accountReadRequested === true && expiresAt > now + 10 * 60) ||
       (quote.accountReadRequested === true &&
         (!['base_lending', 'hyperliquid_perps'].includes(scenario) || quote.scenario !== scenario))
     ) {

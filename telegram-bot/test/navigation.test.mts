@@ -7,6 +7,7 @@ import {
   homeKeyboard,
   homeText,
   navigationPage,
+  scenarioFailureKeyboard,
   scenarioFormKeyboard,
 } from '../src/navigation.ts';
 
@@ -28,8 +29,7 @@ test('home exposes four equally prominent scenario entries and keeps account con
   assert.match(text, /Insight Market Assistant/);
   assert.match(homeText('zh'), /Insight 市场助手/);
   assert.match(text, /credits/);
-  assert.match(text, /prediction markets \(limited beta\)/i);
-  assert.match(homeText('zh'), /预测市场 Beta/);
+  assert.match(text, /Choose an assessment/);
   assert.doesNotMatch(text, /authorize|authorization/i);
   const home = homeKeyboard('en');
   const homeRows = home.inline_keyboard as Array<Array<Record<string, unknown>>>;
@@ -80,6 +80,7 @@ test('each direct home scenario opens its own scope-led entry', () => {
   ] as const) {
     const page = navigationPage(callback, 'en', { scenarioUrls: urls })!;
     assert.match(page.text, /assessment|check/i);
+    assert.match(page.text, /form button below the input/i);
     const rows = page.replyMarkup.keyboard as Array<Array<Record<string, unknown>>>;
     const webApp = rows[0]?.[0]?.web_app as { url?: string } | undefined;
     assert.ok(webApp?.url);
@@ -109,6 +110,29 @@ test('account settings expose assessment history and optional reminder controls'
   assert.equal(
     (keyboard.inline_keyboard as Array<Array<Record<string, unknown>>>)[2]?.[0]?.text,
     '评估历史'
+  );
+});
+
+test('scenario failures offer a retry only after billing is confirmed safe', () => {
+  const retry = scenarioFailureKeyboard('dex_swap', 'zh', true);
+  assert.deepEqual(callbackDataRows(retry), [
+    'scene:dex_swap',
+    'account:status',
+    'navigation:home',
+  ]);
+  const retryRows = retry.inline_keyboard as Array<Array<Record<string, unknown>>>;
+  assert.equal(retryRows[0]?.[0]?.text, '重新打开 DEX 表单');
+  assert.ok(
+    retryRows
+      .flat()
+      .some((button) => button.url === 'https://www.oracleinsight.xyz/contact?source=telegram')
+  );
+
+  const billingUnclear = scenarioFailureKeyboard('dex_swap', 'en', false);
+  assert.deepEqual(callbackDataRows(billingUnclear), ['account:status', 'navigation:home']);
+  assert.equal(
+    (billingUnclear.inline_keyboard as Array<Array<Record<string, unknown>>>)[0]?.[0]?.text,
+    'Account & credits'
   );
 });
 

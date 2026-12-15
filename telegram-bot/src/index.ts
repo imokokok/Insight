@@ -66,6 +66,7 @@ import {
   homeKeyboard,
   homeText,
   navigationPage,
+  scenarioFailureKeyboard,
   scenarioFormKeyboard,
 } from './navigation.ts';
 import {
@@ -144,6 +145,7 @@ type TelegramScenario = 'base_lending' | 'hyperliquid_perps' | 'dex_swap';
 
 const MAX_BODY_BYTES = 32 * 1024;
 const MAX_RESPONSE_BYTES = 512 * 1024;
+const SCENARIO_QUOTE_TTL_SECONDS = 10 * 60;
 const DEFAULT_INSIGHT_REQUEST_TIMEOUT_MS = 15_000;
 // Insight's scenario-assessment route has a 30s execution budget. Keep the
 // caller deadline below it while allowing the full risk/oracle assessment to
@@ -378,6 +380,29 @@ async function sendTelegramMessage(
       })
     );
     return false;
+  }
+}
+
+async function deleteTelegramMessageQuietly(
+  env: Env,
+  chatId: number,
+  messageId: number
+): Promise<void> {
+  if (!env.TELEGRAM_BOT_TOKEN) return;
+  try {
+    const response = await fetch(
+      `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/deleteMessage`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ chat_id: chatId, message_id: messageId }),
+        signal: AbortSignal.timeout(3_000),
+      }
+    );
+    await readBoundedStream(response.body, 2 * 1024);
+  } catch {
+    // Removing Telegram's Web App service bubble is best-effort; the submitted
+    // form and its confirmation flow remain authoritative if deletion fails.
   }
 }
 
@@ -990,6 +1015,16 @@ function scenarioInputSummary(
   return locale === 'zh'
     ? `兑换路线：${routeName}；方向：${input.direction === 'token1-to-token0' ? '第二种资产换第一种' : '第一种资产换第二种'}；输入数量（由你填写）：${String(input.amountIn)}；最大滑点：${String(input.maxSlippageBps)} 基点；评估模式：${executionDetails}；参数截止时间：${new Date(Number(input.deadlineUnixSeconds) * 1000).toISOString()}`
     : `Route: ${routeName}; direction: ${input.direction === 'token1-to-token0' ? 'second asset to first' : 'first asset to second'}; input amount (you entered): ${String(input.amountIn)}; maximum slippage: ${String(input.maxSlippageBps)} bps; mode: ${executionDetails}; request deadline: ${new Date(Number(input.deadlineUnixSeconds) * 1000).toISOString()}`;
+}
+
+function scenarioSummaryLines(summary: string, locale: 'en' | 'zh'): string {
+  const delimiter = locale === 'zh' ? '；' : '; ';
+  return summary
+    .split(delimiter)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => `• ${line}`)
+    .join('\n');
 }
 
 function marketSideKeyboard(): Record<string, unknown> {
@@ -3627,6 +3662,13 @@ export default {
     const messageText = message.text ?? '';
     if (message.web_app_data && (message.chat.id <= 0 || message.from?.id !== message.chat.id))
       return new Response('ok');
+    if (
+      message.web_app_data &&
+      message.message_id !== undefined &&
+      allowedChat(message.chat.id, env.ALLOWED_CHAT_IDS)
+    ) {
+      await deleteTelegramMessageQuietly(env, message.chat.id, message.message_id);
+    }
     const miniAppPayload = message.web_app_data
       ? parseScenarioMiniAppData(message.web_app_data.data)
       : null;
@@ -5805,6 +5847,8 @@ export default {
             : 'Usage: /market polymarket <terms>, /market kalshi <terms>, or /market hip4 [--testnet] <terms>. Search distinguishes single contracts, venue-declared exclusive groups, related markets, and unknown relationships. Single contracts can be assessed individually; only confirmed exclusive groups can be assessed together. /multi remains available for compatibility.';
       }
     } else if (command.command === 'scenario-run' && confirmedScenario) {
+      let duplicateUpdate = false;
+      let refundConfirmed = false;
       try {
         const account = await telegramAccountStatus(env, message.chat.id);
         const currentCost = account.scenarioAssessmentCostCredits;
@@ -5847,9 +5891,7 @@ export default {
             scenario: confirmedScenario.scenario,
           })
         );
-        const duplicateUpdate =
-          code === 'INSIGHT_HTTP_409' || code === 'TELEGRAM_UPDATE_ALREADY_CHARGED';
-        let refundConfirmed = false;
+        duplicateUpdate = code === 'INSIGHT_HTTP_409' || code === 'TELEGRAM_UPDATE_ALREADY_CHARGED';
         if (duplicateUpdate) {
           // A conflict means this idempotency key may already belong to a prior
           // successful assessment. Never refund it as compensation for a replay.
@@ -5872,7 +5914,15 @@ export default {
             : 'This Telegram update was already handled. No duplicate assessment was run and the earlier charge was not reversed. Reopen the scenario form to create a fresh confirmation.'
           : scenarioAssessmentFailureMessage(code, refundConfirmed, locale);
       }
-      replyMarkup = localizedMenu(locale, env);
+      const failedScenario =
+        confirmedScenario.scenario === 'base_lending' ||
+        confirmedScenario.scenario === 'hyperliquid_perps' ||
+        confirmedScenario.scenario === 'dex_swap'
+          ? confirmedScenario.scenario
+          : null;
+      replyMarkup = failedScenario
+        ? scenarioFailureKeyboard(failedScenario, locale, refundConfirmed && !duplicateUpdate)
+        : localizedMenu(locale, env);
     } else if (command.command === 'kalshi') {
       if (!validKalshiInput || !kalshiTicker) {
         reply =
@@ -6190,10 +6240,6 @@ export default {
             const accountReadRequested =
               'accountReadRequested' in scenarioCommand &&
               scenarioCommand.accountReadRequested === true;
-            const quoteTtl =
-              accountReadRequested || scenarioCommand.scenario === 'dex_swap'
-                ? 10 * 60
-                : 7 * 86_400;
             const storedRequest = {
               ...scenarioCommand.request,
               ...(accountReadRequested ? { accountReadRequested: true } : {}),
@@ -6204,7 +6250,7 @@ export default {
               scenarioCommand.scenario,
               JSON.stringify(storedRequest),
               cost,
-              now + quoteTtl,
+              now + SCENARIO_QUOTE_TTL_SECONDS,
               now
             );
             const scenarioName =
@@ -6230,8 +6276,8 @@ export default {
             );
             reply =
               locale === 'zh'
-                ? `请核对你的参数：\n${inputSummary}\n${callerLimits}\n\n确认进行 ${scenarioName} 只读评估？费用 ${cost} 积分；当前可用余额 ${account.balance! - account.frozen!}。仅在成功生成可信结果后扣费。点击确认后才读取最新数据；${accountReadRequested ? '确认后会在 Mini App 中再次请你输入公开地址，确认报价不保存地址；' : ''}${scenarioCommand.scenario === 'dex_swap' ? 'DEX 参数截止时间为确认后 10 分钟；这不是评估数据持续新鲜的承诺；' : accountReadRequested ? '本次确认 10 分钟后过期；' : '确认按钮 7 天后过期；'}机器人不会连接钱包、签名、创建授权或提交交易。`
-                : `Review your inputs:\n${inputSummary}\n${callerLimits}\n\nConfirm the ${scenarioName} read-only assessment? Cost: ${cost} credits; available: ${account.balance! - account.frozen!}. Credits are charged only after a trusted result is produced. Current data is fetched after confirmation; ${accountReadRequested ? 'after confirming, the Mini App asks you to enter the public address again; it is not saved in the quote. ' : ''}${scenarioCommand.scenario === 'dex_swap' ? 'DEX parameter deadline is 10 minutes after confirmation; this does not promise that assessment data stay fresh. ' : accountReadRequested ? 'This confirmation expires in 10 minutes. ' : 'This button expires in 7 days. '}The bot will not connect to a wallet, sign, authorize, or submit transactions.`;
+                ? `确认评估参数\n${scenarioName}\n${scenarioSummaryLines(inputSummary, locale)}\n\n${scenarioSummaryLines(callerLimits, locale)}\n\n费用：${cost} 积分 · 当前可用：${account.balance! - account.frozen!}\n只有确认后才读取最新数据；仅在成功生成可信结果后扣费。${accountReadRequested ? '确认后需在 Mini App 中再次输入公开地址，地址不会保存在报价中。' : ''}${scenarioCommand.scenario === 'dex_swap' ? 'DEX 表单中的参数截止时间不代表评估数据持续新鲜。' : ''}此确认 10 分钟后过期。Bot 只读，不连接钱包、不签名、不授权、不提交交易。`
+                : `Review assessment inputs\n${scenarioName}\n${scenarioSummaryLines(inputSummary, locale)}\n\n${scenarioSummaryLines(callerLimits, locale)}\n\nCost: ${cost} credits · available: ${account.balance! - account.frozen!}\nFresh data is fetched only after confirmation; credits are charged only after a trusted result is produced. ${accountReadRequested ? 'After confirming, re-enter the public address in the Mini App; it is not stored in the quote. ' : ''}${scenarioCommand.scenario === 'dex_swap' ? 'The DEX form deadline does not guarantee assessment data freshness. ' : ''}This confirmation expires in 10 minutes. The bot is read-only: no wallet connection, signing, authorization, or transaction submission.`;
             replyMarkup = {
               inline_keyboard: [
                 [

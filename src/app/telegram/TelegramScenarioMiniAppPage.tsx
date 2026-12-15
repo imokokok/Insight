@@ -113,11 +113,11 @@ const copy = {
     borrow: 'Borrow',
     prepare: 'Send inputs to bot',
     notInTelegram:
-      'Close this page, choose the scenario again in the bot, then open it with the reply-keyboard form button. Regular browser pages and older message buttons cannot send inputs back.',
+      'Open this secure form from the Fill form button in your private chat with Insight Bot. It can send inputs back only from Telegram.',
     telegramConnecting: 'Connecting to Telegram…',
     telegramLoadError:
       'Telegram could not be loaded. Close this page and reopen the form from the bot.',
-    sent: 'Inputs sent to the bot. Review the parameters and credit cost in chat, then confirm the assessment.',
+    sent: 'Inputs sent to Insight Bot. Review the parameters and credit cost in chat; the assessment starts only after you confirm.',
     amountHint:
       'Enter an amount greater than zero. USD values are your estimates; no wallet is read.',
     slippageHint: 'Enter a whole-number slippage limit within the supported range.',
@@ -218,10 +218,10 @@ const copy = {
     borrow: '借款',
     prepare: '发送参数到 Bot',
     notInTelegram:
-      '请关闭此页，在 Bot 中重新选择场景，再点聊天输入框上方的表单键盘按钮打开。普通浏览器和旧消息里的按钮无法把参数发送回 Bot。',
+      '请从 Insight Bot 私聊中的“填写表单”按钮打开此安全表单。只有在 Telegram 中打开时，参数才能发送回 Bot。',
     telegramConnecting: '正在连接 Telegram…',
     telegramLoadError: 'Telegram 接口加载失败。请关闭此页，再从 Bot 对话中的表单按钮重新打开。',
-    sent: '参数已发送到 Bot。请在聊天中核对参数和积分费用，再点“确认并评估”。',
+    sent: '参数已发送到 Insight Bot。请在聊天中核对参数和积分费用；只有点击确认后才会开始评估。',
     amountHint: '请输入大于 0 的数值。美元估值由你填写；系统不会读取钱包。',
     slippageHint: '请输入支持范围内的整数滑点上限。',
     lendHint:
