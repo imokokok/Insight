@@ -86,8 +86,9 @@ test('each direct home scenario opens its own scope-led entry', () => {
     const formUrl = new URL(webApp.url);
     assert.equal(formUrl.searchParams.get('scenario'), scenario);
     assert.equal(formUrl.searchParams.get('tgLaunch'), 'keyboard');
-    assert.equal(rows.length, 1);
+    assert.equal(rows.length, 2);
     assert.equal(rows[0]?.length, 1);
+    assert.equal(rows[1]?.[0]?.text, 'Back to scenarios');
     assert.equal(page.replyMarkup.one_time_keyboard, true);
     assert.equal('inline_keyboard' in page.replyMarkup, false);
   }
@@ -234,8 +235,9 @@ test('scenario form buttons open the selected structured form without hiding its
   assert.equal(webAppUrl.pathname, '/telegram');
   assert.equal(webAppUrl.searchParams.get('scenario'), 'hyperliquid_perps');
   assert.equal(webAppUrl.searchParams.get('tgLaunch'), 'keyboard');
-  assert.equal(rows.length, 1);
+  assert.equal(rows.length, 2);
   assert.equal(rows[0]?.length, 1);
+  assert.equal(rows[1]?.[0]?.text, '返回场景列表');
   assert.equal(keyboard.resize_keyboard, true);
   assert.equal(keyboard.one_time_keyboard, true);
   assert.equal('inline_keyboard' in keyboard, false);
@@ -256,8 +258,9 @@ test('one-time address forms keep their token and use the sendData-capable launc
   assert.equal(formUrl.searchParams.get('lang'), 'zh');
   assert.equal(formUrl.searchParams.get('accountReadToken'), 'a'.repeat(24));
   assert.equal(formUrl.searchParams.get('tgLaunch'), 'keyboard');
-  assert.equal(rows.length, 1);
+  assert.equal(rows.length, 2);
   assert.equal(rows[0]?.length, 1);
+  assert.equal(rows[1]?.[0]?.text, '返回场景列表');
   assert.equal(keyboard.one_time_keyboard, true);
   assert.equal('inline_keyboard' in keyboard, false);
 });

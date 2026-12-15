@@ -27,7 +27,10 @@ export function scenarioFormKeyboard(
   const formUrl = new URL(url);
   formUrl.searchParams.set('tgLaunch', 'keyboard');
   return {
-    keyboard: [[{ text: labels[scenario][locale], web_app: { url: formUrl.toString() } }]],
+    keyboard: [
+      [{ text: labels[scenario][locale], web_app: { url: formUrl.toString() } }],
+      [{ text: locale === 'zh' ? '返回场景列表' : 'Back to scenarios' }],
+    ],
     resize_keyboard: true,
     one_time_keyboard: true,
   };
