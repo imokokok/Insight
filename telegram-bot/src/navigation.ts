@@ -61,8 +61,8 @@ function backButton(
 
 export function homeText(locale: TelegramLocale): string {
   return locale === 'zh'
-    ? 'Insight 市场助手\n选择借贷、永续合约、DEX 交易或预测市场 Beta，查看结构、风险与报价评估。在“账户与设置”中绑定 Insight 账户、查看积分、评估历史并管理你主动开启的一次性重评提醒。\n评估只读；Bot 不连接钱包、不签署交易、不下单。'
-    : 'Insight Market Assistant\nChoose lending, perpetuals, DEX swaps, or prediction markets (limited beta) for structure, risk, and quote checks. In Account & settings, link Insight, view credits and assessment history, and manage one-time reassessment reminders you opt into.\nChecks are read-only. The bot never connects a wallet, signs transactions, or places trades.';
+    ? 'Insight 市场助手\n选择评估场景，查看风险、市场结构或报价。账户与设置可查看积分、历史记录和提醒。\n评估只读；Bot 不连接钱包、不签署交易、不下单。'
+    : 'Insight Market Assistant\nChoose an assessment for risk, market structure, or quotes. Account & settings has credits, history, and reminders.\nChecks are read-only. The bot never connects a wallet, signs transactions, or places trades.';
 }
 
 export function homeKeyboard(locale: TelegramLocale): Record<string, unknown> {
@@ -121,16 +121,16 @@ function scenarioEntryPage(
 ): NavigationPage {
   const copy: Record<InsightScenario, { en: string; zh: string }> = {
     base_lending: {
-      en: 'Lending risk assessment\nChoose a supported protocol, then enter the position or action and your risk limits. Results show data time and coverage.',
-      zh: '借贷风险评估\n选择支持的协议，填写要检查的仓位或操作及风险阈值。结果会标明数据时间与覆盖范围。',
+      en: 'Lending risk assessment\nEnter the protocol, action, position values, and any risk limits. The result shows data time and coverage. Use the form button below the input to start; Back returns to scenarios.',
+      zh: '借贷风险评估\n填写协议、操作、仓位估值和可选风险上限。结果会标明数据时间与覆盖范围。点击输入框下方的表单按钮开始，返回按钮可回到场景列表。',
     },
     hyperliquid_perps: {
-      en: 'Perpetuals risk assessment\nChoose a supported venue and market, then enter your position and risk limits. Results show data freshness and coverage.',
-      zh: '永续合约风险评估\n选择支持的交易场所和市场，填写仓位与风险阈值。结果会标明数据时效与覆盖范围。',
+      en: 'Perpetuals risk assessment\nEnter a supported venue, market, position, and any risk limits. The result shows data freshness and coverage. Use the form button below the input to start; Back returns to scenarios.',
+      zh: '永续合约风险评估\n填写支持的交易场所、市场、仓位和可选风险上限。结果会标明数据时效与覆盖范围。点击输入框下方的表单按钮开始，返回按钮可回到场景列表。',
     },
     dex_swap: {
-      en: 'DEX quote and route check\nChoose a network and route, then enter the swap amount and limits. Results reflect the quote and route shown in the form.',
-      zh: 'DEX 报价与路由检查\n选择网络和路由，填写兑换数量及阈值。结果以表单展示的报价与路由数据为准。',
+      en: 'DEX quote and route check\nEnter a supported network, route, swap amount, and limits. Results reflect the quote shown in the form. Use the form button below the input to start; Back returns to scenarios.',
+      zh: 'DEX 报价与路由检查\n填写支持的网络、路线、兑换数量和阈值。结果以表单展示的报价为准。点击输入框下方的表单按钮开始，返回按钮可回到场景列表。',
     },
   };
   return {
@@ -224,6 +224,24 @@ export function accountKeyboard(locale: TelegramLocale): Record<string, unknown>
       { text: locale === 'zh' ? '联系支持' : 'Contact support', url: INSIGHT_TELEGRAM_SUPPORT_URL },
     ],
     [backButton(locale)],
+  ]);
+}
+
+export function scenarioFailureKeyboard(
+  scenario: InsightScenario,
+  locale: TelegramLocale,
+  retryAllowed: boolean
+): Record<string, unknown> {
+  const scenarioLabel: Record<InsightScenario, { en: string; zh: string }> = {
+    base_lending: { en: 'Open lending form', zh: '重新打开借贷表单' },
+    hyperliquid_perps: { en: 'Open perpetuals form', zh: '重新打开永续表单' },
+    dex_swap: { en: 'Open DEX form', zh: '重新打开 DEX 表单' },
+  };
+  return keyboard([
+    ...(retryAllowed ? [[button(scenarioLabel[scenario][locale], `scene:${scenario}`)]] : []),
+    [button(locale === 'zh' ? '账户与积分' : 'Account & credits', 'account:status')],
+    [{ text: locale === 'zh' ? '联系支持' : 'Contact support', url: INSIGHT_TELEGRAM_SUPPORT_URL }],
+    [button(locale === 'zh' ? '返回首页' : 'Home', 'navigation:home')],
   ]);
 }
 
