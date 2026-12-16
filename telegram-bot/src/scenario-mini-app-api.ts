@@ -1,8 +1,10 @@
+import { hyperliquidHip3MarketProfile } from '../../src/lib/dex/hyperliquidHip3Profiles.ts';
 import {
-  HYPERLIQUID_HIP3_MAX_NOTIONAL_USD,
-  HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID,
-  hyperliquidHip3MarketProfile,
-} from '../../src/lib/dex/hyperliquidHip3Profiles.ts';
+  getTelegramLendingProtocol,
+  getTelegramPerpVenue,
+  supportsTelegramLendingPositionRead,
+  supportsTelegramPerpAccountRead,
+} from '../../src/lib/telegram/scenario-capabilities.ts';
 import {
   TELEGRAM_DEX_PROFILES,
   TELEGRAM_DEX_PROFILE_IDS,
@@ -22,37 +24,6 @@ type ScenarioAccountAddressPayload = {
 };
 
 const DEX_PROFILES = new Set<string>(TELEGRAM_DEX_PROFILE_IDS);
-const PUBLIC_LENDING_POSITION_READS = new Set([
-  'aave-v3-base',
-  'aave-v3-polygon',
-  'aave-v3-arbitrum',
-  'compound-v3-base',
-  'compound-v3-arbitrum',
-  'morpho-blue-base',
-  'venus-core-bnb',
-]);
-const LENDING_PROTOCOL_CHAIN: Record<string, number> = {
-  'aave-v3-base': 8453,
-  'morpho-blue-base': 8453,
-  'compound-v3-base': 8453,
-  'moonwell-base': 8453,
-  'aave-v3-polygon': 137,
-  'morpho-blue-polygon': 137,
-  'aave-v3-arbitrum': 42161,
-  'compound-v3-arbitrum': 42161,
-  'morpho-blue-arbitrum': 42161,
-  'euler-v2-arbitrum': 42161,
-  'dolomite-arbitrum': 42161,
-  'fluid-vault-t1-arbitrum': 42161,
-  'aave-v3-bnb': 56,
-  'venus-core-bnb': 56,
-  'lista-moolah-bnb': 56,
-  'euler-v2-base': 8453,
-  'fluid-vault-t1-base': 8453,
-  'morpho-blue-hyperevm': 999,
-  'euler-v2-hyperevm': 999,
-  'hyperlend-core-hyperevm': 999,
-};
 const EVM_ADDRESS = /^0x[a-fA-F0-9]{40}$/;
 const MORPHO_MARKET_ID = /^0x[a-fA-F0-9]{64}$/;
 const UINT = /^(?:0|[1-9][0-9]*)$/;
@@ -112,11 +83,10 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
 
   if (parsed.scenario === 'base_lending') {
     const protocolId = typeof input.protocolId === 'string' ? input.protocolId : '';
-    const requiresMarketId =
-      protocolId.startsWith('morpho-blue-') || protocolId === 'lista-moolah-bnb';
-    const requiresMarketAddress =
-      protocolId.startsWith('euler-v2-') || protocolId.startsWith('fluid-vault-t1-');
-    const requiresDolomite = protocolId === 'dolomite-arbitrum';
+    const protocol = getTelegramLendingProtocol(protocolId);
+    const requiresMarketId = protocol?.ref === 'marketId';
+    const requiresMarketAddress = protocol?.ref === 'marketAddress';
+    const requiresDolomite = protocol?.ref === 'dolomite';
     const expectedKeys = [
       'chainId',
       'protocolId',
@@ -127,7 +97,7 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
       'debtValueUsd',
       ...(requiresMarketId ? ['marketId'] : []),
       ...(requiresMarketAddress ? ['marketAddress'] : []),
-      ...(protocolId.startsWith('euler-v2-') && input.action === 'borrow'
+      ...(protocol?.collateralVaultRequiredForBorrow && input.action === 'borrow'
         ? ['collateralVaultAddress']
         : []),
       ...(requiresDolomite ? ['collateralMarketId', 'loanMarketId', 'accountNumber'] : []),
@@ -136,23 +106,22 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
       !hasOnlyKeys(parsed, envelopeKeys) ||
       !hasOnlyKeys(input, expectedKeys) ||
       (callerPolicy !== null && callerPolicy.scenario !== 'base_lending') ||
-      typeof input.protocolId !== 'string' ||
-      !(protocolId in LENDING_PROTOCOL_CHAIN) ||
-      input.chainId !== LENDING_PROTOCOL_CHAIN[protocolId] ||
+      !protocol ||
+      input.chainId !== protocol.chainId ||
       !['supply', 'borrow'].includes(String(input.action)) ||
-      (protocolId.startsWith('fluid-vault-t1-') && input.action !== 'supply') ||
+      (protocol.supplyOnly === true && input.action !== 'supply') ||
       typeof input.collateralSymbol !== 'string' ||
       !/^[A-Za-z][A-Za-z0-9.-]{0,15}$/.test(input.collateralSymbol) ||
       typeof input.loanSymbol !== 'string' ||
       !/^[A-Za-z][A-Za-z0-9.-]{0,15}$/.test(input.loanSymbol) ||
       !boundedAmount(input.collateralValueUsd) ||
       !boundedAmount(input.debtValueUsd, true) ||
-      (accountReadRequested && !PUBLIC_LENDING_POSITION_READS.has(protocolId)) ||
+      (accountReadRequested && !supportsTelegramLendingPositionRead(protocolId)) ||
       (requiresMarketId &&
         (typeof input.marketId !== 'string' || !MORPHO_MARKET_ID.test(input.marketId))) ||
       (requiresMarketAddress &&
         (typeof input.marketAddress !== 'string' || !EVM_ADDRESS.test(input.marketAddress))) ||
-      (protocolId.startsWith('euler-v2-') &&
+      (protocol.collateralVaultRequiredForBorrow &&
         input.action === 'borrow' &&
         (typeof input.collateralVaultAddress !== 'string' ||
           !EVM_ADDRESS.test(input.collateralVaultAddress))) ||
@@ -174,9 +143,12 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
   }
 
   if (parsed.scenario === 'hyperliquid_perps') {
+    const protocolId = typeof input.protocolId === 'string' ? input.protocolId : '';
+    const venue = getTelegramPerpVenue(protocolId);
+    const maxNotionalUsd = venue?.maxNotionalUsd;
     const expectedPerpKeys = [
       'protocolId',
-      ...(input.protocolId === HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID ? ['dex'] : []),
+      ...(venue?.dex !== undefined ? ['dex'] : []),
       'action',
       'assetSymbol',
       'marginAssetSymbol',
@@ -187,38 +159,22 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
       !hasOnlyKeys(parsed, envelopeKeys) ||
       !hasOnlyKeys(input, expectedPerpKeys) ||
       (callerPolicy !== null && callerPolicy.scenario !== 'hyperliquid_perps') ||
-      (accountReadRequested &&
-        ![
-          'hyperliquid-perps-mainnet',
-          HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID,
-          'aster-perps-bnb-mainnet',
-        ].includes(String(input.protocolId))) ||
-      ![
-        'hyperliquid-perps-mainnet',
-        HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID,
-        'synthetix-perps-v3-base',
-        'aster-perps-bnb-mainnet',
-      ].includes(String(input.protocolId)) ||
+      !venue ||
+      (accountReadRequested && !supportsTelegramPerpAccountRead(protocolId)) ||
       !['open_long', 'open_short'].includes(String(input.action)) ||
       !/^[A-Z][A-Z0-9.-]{0,15}$/.test(String(input.assetSymbol)) ||
-      !['USDC', 'USDT'].includes(String(input.marginAssetSymbol)) ||
-      (input.protocolId === 'hyperliquid-perps-mainnet' &&
-        (!['BTC', 'ETH'].includes(String(input.assetSymbol)) ||
-          input.marginAssetSymbol !== 'USDC')) ||
-      (input.protocolId === HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID &&
+      !venue.assets.includes(String(input.assetSymbol).toUpperCase()) ||
+      input.marginAssetSymbol !== venue.marginAssetSymbol ||
+      (venue.dex !== undefined &&
         (typeof input.dex !== 'string' ||
+          input.dex !== venue.dex ||
           hyperliquidHip3MarketProfile(input.dex, String(input.assetSymbol)) === null ||
-          input.marginAssetSymbol !== 'USDC' ||
+          maxNotionalUsd === undefined ||
           !boundedAmount(input.sizeUsd) ||
-          input.sizeUsd > HYPERLIQUID_HIP3_MAX_NOTIONAL_USD ||
+          input.sizeUsd > maxNotionalUsd ||
           !boundedAmount(input.marginValueUsd) ||
-          input.marginValueUsd > HYPERLIQUID_HIP3_MAX_NOTIONAL_USD)) ||
-      (input.protocolId === 'synthetix-perps-v3-base' &&
-        (!['BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'PEPE'].includes(String(input.assetSymbol)) ||
-          input.marginAssetSymbol !== 'USDC')) ||
-      (input.protocolId === 'aster-perps-bnb-mainnet' &&
-        (!['BTC', 'ETH'].includes(String(input.assetSymbol)) ||
-          input.marginAssetSymbol !== 'USDT')) ||
+          input.marginValueUsd > maxNotionalUsd)) ||
+      (venue.dex === undefined && input.dex !== undefined) ||
       !boundedAmount(input.sizeUsd) ||
       !boundedAmount(input.marginValueUsd)
     )

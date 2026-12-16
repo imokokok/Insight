@@ -70,10 +70,10 @@ const steps = [
 ];
 
 const ctas = [
-  { href: '/price-insight?stage=observe', label: 'Inspect a source', primary: true },
+  { href: '/api', label: 'Explore the REST API', primary: true },
+  { href: '/docs/api-reference', label: 'Read the API reference', primary: false },
   { href: '/docs/x402', label: 'Pay per call (x402)', primary: false },
-  { href: '/price-insight', label: 'Compare Oracles', primary: false },
-  { href: '/sdk', label: 'Build a guarded agent', primary: false },
+  { href: '/sdk', label: 'Use the Guard SDK', primary: false },
 ];
 
 export default function QuickStartSection() {
@@ -89,9 +89,8 @@ export default function QuickStartSection() {
             <div>
               <h2 className="text-xl sm:text-2xl font-bold text-slate-900">Quick Start Guide</h2>
               <p className="text-sm text-slate-500 mt-1 max-w-2xl leading-relaxed">
-                Get started with Insight in three steps. The platform aggregates price data from
-                major oracle providers across 40+ blockchain networks for comprehensive market
-                intelligence.
+                Connect Insight to your application or agent through documented APIs and developer
+                tools. Choose REST, MCP, or Guard SDK for your workflow.
               </p>
             </div>
           </div>

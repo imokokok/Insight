@@ -25,11 +25,9 @@ jest.mock('@/providers/QueryProvider', () => ({
 describe('RootLayout', () => {
   describe('Metadata', () => {
     it('should export correct metadata', () => {
-      expect(metadata.title).toBe(
-        'Insight — Decision-Input Integrity & Oracle Risk Intelligence for DeFi'
-      );
+      expect(metadata.title).toBe('Insight — Oracle Transparency & Risk Intelligence for DeFi');
       expect(metadata.description).toContain(
-        'Decision-input integrity and oracle risk intelligence for DeFi'
+        'Understand oracle evidence and risk before decisions are made'
       );
     });
   });

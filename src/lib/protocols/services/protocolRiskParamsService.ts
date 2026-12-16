@@ -95,7 +95,8 @@ const AAVE_V3_RESERVE_CONFIGURATION_ABI = [
  * first two uint16 fields in Aave's ReserveConfigurationMap.
  */
 async function fetchAaveV3BaseRiskParams(
-  protocol: ProtocolConfig
+  protocol: ProtocolConfig,
+  requestedSymbols?: readonly string[]
 ): Promise<ProtocolRiskParamsResult> {
   const pool = protocol.contracts?.pool;
   if (!pool) return buildFallbackResult(protocol, 'Missing Aave V3 Pool address');
@@ -115,8 +116,15 @@ async function fetchAaveV3BaseRiskParams(
     }
 
     const chainId = getChainId(protocol.chain);
+    const requested =
+      requestedSymbols === undefined
+        ? null
+        : new Set(requestedSymbols.map((symbol) => normalizeSymbol(symbol)));
+    const assetsToRead = protocol.assets.filter(
+      ({ symbol }) => requested === null || requested.has(normalizeSymbol(symbol))
+    );
     const results = await Promise.allSettled(
-      protocol.assets.map(async ({ symbol }) => {
+      assetsToRead.map(async ({ symbol }) => {
         const asset = assetsBySymbol.get(symbol);
         if (!asset) return null;
         const callData = encodeFunctionData({
@@ -798,9 +806,14 @@ async function fetchProtocolRiskParams(
   }
 }
 
-/** Fetch a single protocol's current risk parameters without fanning out to every integration. */
+/**
+ * Fetch a single protocol's current risk parameters without fanning out to
+ * every integration. For Base Aave, callers may scope on-chain reads to the
+ * assets used by one decision instead of reading every reserve.
+ */
 export async function fetchProtocolRiskParamsForId(
-  protocolId: string
+  protocolId: string,
+  options: { assetSymbols?: readonly string[] } = {}
 ): Promise<ProtocolRiskParamsResult> {
   const protocol = PROTOCOL_REGISTRY.find((candidate) => candidate.id === protocolId);
   if (!protocol) {
@@ -810,6 +823,9 @@ export async function fetchProtocolRiskParamsForId(
       source: 'unsupported',
       error: 'Unknown protocol id',
     };
+  }
+  if (protocolId === 'aave-v3-base' && options.assetSymbols !== undefined) {
+    return fetchAaveV3BaseRiskParams(protocol, options.assetSymbols);
   }
   return fetchProtocolRiskParams(protocol);
 }

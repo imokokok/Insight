@@ -8,6 +8,11 @@ import {
   type KalshiMarket,
   type KalshiMarketFetcher,
 } from './kalshi';
+import {
+  fetchKalshiRealtimeQuoteSnapshot,
+  isKalshiRealtimeQuoteFresh,
+  type KalshiRealtimeQuoteSnapshot,
+} from './kalshiRealtime';
 
 export type KalshiGuardVerdict = 'ALLOW' | 'CAUTION' | 'BLOCK';
 
@@ -71,6 +76,13 @@ export type KalshiGuardResult = {
     evaluatedAtMs: number;
     /** Local snapshot retrieval time; Kalshi does not expose a source quote timestamp here. */
     quoteRetrievedAt: string | null;
+    quoteSourceType: 'kalshi_orderbook_websocket_snapshot' | null;
+    quoteSourceTimestamp: string | null;
+    quoteSourceReceivedAt: string | null;
+    quoteSourceAgeMs: number | null;
+    quoteSourceClock: number | null;
+    quoteSourceSequence: number | null;
+    quoteSourceSubscriptionId: number | null;
     secondsToClose: number | null;
   };
   checks: KalshiGuardCheck[];
@@ -89,6 +101,7 @@ export type KalshiGuardResult = {
 
 export type KalshiGuardDependencies = {
   fetchMarket?: KalshiMarketFetcher;
+  fetchQuoteSource?: (ticker: string) => Promise<KalshiRealtimeQuoteSnapshot | null>;
   now?: () => Date;
 };
 
@@ -104,6 +117,28 @@ function midpoint(bid: number | null, ask: number | null): number | null {
 
 function validProbability(value: number | null): boolean {
   return value === null || (Number.isFinite(value) && value >= 0 && value <= 1);
+}
+
+function bestBid(levels: KalshiOrderbook['yesBids']): number | null {
+  return levels.reduce<number | null>(
+    (best, level) => (best === null || level.price > best ? level.price : best),
+    null
+  );
+}
+
+function emptyTiming(evaluatedAtMs: number): KalshiGuardResult['timing'] {
+  return {
+    evaluatedAtMs,
+    quoteRetrievedAt: null,
+    quoteSourceType: null,
+    quoteSourceTimestamp: null,
+    quoteSourceReceivedAt: null,
+    quoteSourceAgeMs: null,
+    quoteSourceClock: null,
+    quoteSourceSequence: null,
+    quoteSourceSubscriptionId: null,
+    secondsToClose: null,
+  };
 }
 
 function emptyMarket(ticker: string): KalshiGuardResult['market'] {
@@ -138,6 +173,83 @@ function emptyQuotes(): KalshiGuardResult['quotes'] {
     openInterest: null,
     liquidity: null,
     orderbook: null,
+  };
+}
+
+async function resolveFreshQuoteSnapshot(
+  market: KalshiMarket,
+  ticker: string,
+  fetchQuoteSource: (ticker: string) => Promise<KalshiRealtimeQuoteSnapshot | null>,
+  now: () => Date
+): Promise<{ snapshot: KalshiRealtimeQuoteSnapshot | null; evaluatedAtMs: number }> {
+  if (market.status !== 'active') return { snapshot: null, evaluatedAtMs: now().getTime() };
+  try {
+    const candidate = await fetchQuoteSource(ticker);
+    const evaluatedAtMs = now().getTime();
+    return {
+      snapshot:
+        candidate !== null &&
+        candidate.marketTicker === market.ticker &&
+        isKalshiRealtimeQuoteFresh(candidate, ticker, evaluatedAtMs)
+          ? candidate
+          : null,
+      evaluatedAtMs,
+    };
+  } catch {
+    return { snapshot: null, evaluatedAtMs: now().getTime() };
+  }
+}
+
+function marketWithQuoteSnapshot(
+  market: KalshiMarket,
+  snapshot: KalshiRealtimeQuoteSnapshot | null
+): KalshiMarket {
+  if (snapshot === null) return market;
+  const yesBid = bestBid(snapshot.orderbook.yesBids);
+  const noBid = bestBid(snapshot.orderbook.noBids);
+  return {
+    ...market,
+    yesBid,
+    yesAsk: noBid === null ? null : 1 - noBid,
+    noBid,
+    noAsk: yesBid === null ? null : 1 - yesBid,
+    orderbook: snapshot.orderbook,
+  };
+}
+
+function metadataWarningsWithQuoteSnapshot(
+  market: KalshiMarket,
+  snapshot: KalshiRealtimeQuoteSnapshot | null
+): string[] {
+  return snapshot === null
+    ? market.metadataWarnings
+    : market.metadataWarnings.filter((warning) => warning !== 'orderbook unavailable');
+}
+
+function quoteFreshnessOutcome(
+  snapshot: KalshiRealtimeQuoteSnapshot | null,
+  evaluatedAtMs: number
+): { check: KalshiGuardCheck; reason: string | null } {
+  if (snapshot === null) {
+    return {
+      check: {
+        id: 'quote-freshness',
+        status: 'caution',
+        detail:
+          'no fresh Kalshi WebSocket orderbook snapshot bound to this ticker could be verified; local REST retrieval time is not source freshness',
+      },
+      reason:
+        'quote source timestamp unavailable; no fresh ticker-bound Kalshi WebSocket snapshot was verified',
+    };
+  }
+  const ageMs = Math.max(0, evaluatedAtMs - snapshot.sourceTimestampMs);
+  return {
+    check: {
+      id: 'quote-freshness',
+      status: 'pass',
+      detail: `Kalshi ticker-bound orderbook snapshot source time verified (${ageMs}ms old; clock ${snapshot.clock}; sequence ${snapshot.sequence})`,
+    },
+    reason: null,
   };
 }
 
@@ -187,8 +299,12 @@ export async function assessKalshiGuard(
   dependencies: KalshiGuardDependencies = {}
 ): Promise<KalshiGuardResult> {
   const input = KalshiGuardInputSchema.parse(rawInput);
-  const nowMs = (dependencies.now ?? (() => new Date()))().getTime();
+  const now = dependencies.now ?? (() => new Date());
+  let nowMs = now().getTime();
   const fetchMarket = dependencies.fetchMarket ?? ((ticker) => fetchKalshiMarketSnapshot(ticker));
+  const fetchQuoteSource =
+    dependencies.fetchQuoteSource ??
+    ((ticker) => fetchKalshiRealtimeQuoteSnapshot(ticker, { now: () => now().getTime() }));
   const checks: KalshiGuardCheck[] = [];
   const reasons: string[] = [];
   let verdict: KalshiGuardVerdict = 'ALLOW';
@@ -210,8 +326,6 @@ export async function assessKalshiGuard(
   } catch (error) {
     fetchFailureReason = error instanceof Error ? error.message : String(error);
   }
-  const quoteRetrievedAt =
-    market === null ? null : (dependencies.now ?? (() => new Date()))().toISOString();
 
   if (market === null) {
     escalate('block');
@@ -229,30 +343,39 @@ export async function assessKalshiGuard(
       market: emptyMarket(input.marketTicker),
       quotes: emptyQuotes(),
       fees,
-      timing: { evaluatedAtMs: nowMs, quoteRetrievedAt: null, secondsToClose: null },
+      timing: emptyTiming(nowMs),
       checks,
       reasons,
       metadataWarnings: [],
     });
   }
 
-  checks.push({ id: 'market-fetch', status: 'pass', detail: 'Kalshi market metadata retrieved' });
-  checks.push({
-    id: 'quote-freshness',
-    status: 'caution',
-    detail:
-      'Kalshi snapshot retrieval time is recorded locally, but this response exposes no verifiable source quote timestamp',
-  });
-  reasons.push('quote source timestamp unavailable; local retrieval time is not source freshness');
-  fees.feeType = market.feeMetadata.feeType;
-  fees.feeMultiplier = market.feeMetadata.feeMultiplier;
-  fees.makerFee = market.feeMetadata.makerFee;
+  const quoteRetrievedAt = now().toISOString();
+  const quoteResolution = await resolveFreshQuoteSnapshot(
+    market,
+    input.marketTicker,
+    fetchQuoteSource,
+    now
+  );
+  nowMs = quoteResolution.evaluatedAtMs;
+  const quoteSnapshot = quoteResolution.snapshot;
+  const assessmentMarket = marketWithQuoteSnapshot(market, quoteSnapshot);
+  const metadataWarnings = metadataWarningsWithQuoteSnapshot(market, quoteSnapshot);
 
-  if (market.metadataWarnings.length > 0) {
+  checks.push({ id: 'market-fetch', status: 'pass', detail: 'Kalshi market metadata retrieved' });
+  const quoteFreshness = quoteFreshnessOutcome(quoteSnapshot, nowMs);
+  if (quoteFreshness.reason !== null) escalate('caution');
+  checks.push(quoteFreshness.check);
+  if (quoteFreshness.reason !== null) reasons.push(quoteFreshness.reason);
+  fees.feeType = assessmentMarket.feeMetadata.feeType;
+  fees.feeMultiplier = assessmentMarket.feeMetadata.feeMultiplier;
+  fees.makerFee = assessmentMarket.feeMetadata.makerFee;
+
+  if (metadataWarnings.length > 0) {
     checks.push({
       id: 'metadata-completeness',
       status: 'caution',
-      detail: market.metadataWarnings.join('; '),
+      detail: metadataWarnings.join('; '),
     });
     reasons.push('supplemental market metadata is incomplete');
     verdict = 'CAUTION';
@@ -264,11 +387,14 @@ export async function assessKalshiGuard(
     });
   }
 
-  if (market.feeMetadata.feeType !== null && market.feeMetadata.feeMultiplier !== null) {
+  if (
+    assessmentMarket.feeMetadata.feeType !== null &&
+    assessmentMarket.feeMetadata.feeMultiplier !== null
+  ) {
     checks.push({
       id: 'fee-metadata',
       status: 'pass',
-      detail: `series fee schedule is ${market.feeMetadata.feeType} (multiplier ${market.feeMetadata.feeMultiplier})`,
+      detail: `series fee schedule is ${assessmentMarket.feeMetadata.feeType} (multiplier ${assessmentMarket.feeMetadata.feeMultiplier})`,
     });
   } else {
     escalate('caution');
@@ -280,25 +406,31 @@ export async function assessKalshiGuard(
     reasons.push('fee schedule unavailable');
   }
 
-  if (market.status === 'active') {
+  if (assessmentMarket.status === 'active') {
     checks.push({ id: 'lifecycle', status: 'pass', detail: 'market is active' });
   } else if (
-    ['closed', 'determined', 'disputed', 'amended', 'finalized', 'settled'].includes(market.status)
+    ['closed', 'determined', 'disputed', 'amended', 'finalized', 'settled'].includes(
+      assessmentMarket.status
+    )
   ) {
     escalate('block');
-    checks.push({ id: 'lifecycle', status: 'block', detail: `market is ${market.status}` });
-    reasons.push(`market ${market.status}`);
+    checks.push({
+      id: 'lifecycle',
+      status: 'block',
+      detail: `market is ${assessmentMarket.status}`,
+    });
+    reasons.push(`market ${assessmentMarket.status}`);
   } else {
     escalate('caution');
     checks.push({
       id: 'lifecycle',
       status: 'caution',
-      detail: `market status is ${market.status}`,
+      detail: `market status is ${assessmentMarket.status}`,
     });
     reasons.push('market lifecycle state is not a reviewed open state');
   }
 
-  if (market.marketType === 'scalar') {
+  if (assessmentMarket.marketType === 'scalar') {
     escalate('block');
     checks.push({
       id: 'market-type',
@@ -306,7 +438,7 @@ export async function assessKalshiGuard(
       detail: 'scalar market is outside the binary Yes/No guard scope',
     });
     reasons.push('scalar market is outside binary guard scope');
-  } else if (market.marketType === 'binary') {
+  } else if (assessmentMarket.marketType === 'binary') {
     checks.push({ id: 'market-type', status: 'pass', detail: 'market is binary' });
   } else {
     escalate('caution');
@@ -314,7 +446,7 @@ export async function assessKalshiGuard(
     reasons.push('market type unknown');
   }
 
-  const closeMs = market.closeTime ? Date.parse(market.closeTime) : NaN;
+  const closeMs = assessmentMarket.closeTime ? Date.parse(assessmentMarket.closeTime) : NaN;
   const secondsToClose = Number.isFinite(closeMs) ? Math.round((closeMs - nowMs) / 1000) : null;
   if (secondsToClose === null) {
     escalate('caution');
@@ -336,31 +468,34 @@ export async function assessKalshiGuard(
     checks.push({ id: 'close-timing', status: 'pass', detail: `${secondsToClose}s to close` });
   }
 
-  const yesProbability = midpoint(market.yesBid, market.yesAsk);
-  const noProbability = midpoint(market.noBid, market.noAsk);
+  const yesProbability = midpoint(assessmentMarket.yesBid, assessmentMarket.yesAsk);
+  const noProbability = midpoint(assessmentMarket.noBid, assessmentMarket.noAsk);
   const chosenSidePrice =
     input.action === 'buy_yes'
-      ? (market.yesAsk ?? yesProbability)
-      : (market.noAsk ?? noProbability);
+      ? (assessmentMarket.yesAsk ?? yesProbability)
+      : (assessmentMarket.noAsk ?? noProbability);
   const quotes: KalshiGuardResult['quotes'] = {
-    yesBid: market.yesBid,
-    yesAsk: market.yesAsk,
-    noBid: market.noBid,
-    noAsk: market.noAsk,
+    yesBid: assessmentMarket.yesBid,
+    yesAsk: assessmentMarket.yesAsk,
+    noBid: assessmentMarket.noBid,
+    noAsk: assessmentMarket.noAsk,
     yesProbability,
     noProbability,
     chosenSidePrice,
-    lastPrice: market.lastPrice,
-    volume: market.volume,
-    volume24h: market.volume24h,
-    openInterest: market.openInterest,
-    liquidity: market.liquidity,
-    orderbook: market.orderbook,
+    lastPrice: assessmentMarket.lastPrice,
+    volume: assessmentMarket.volume,
+    volume24h: assessmentMarket.volume24h,
+    openInterest: assessmentMarket.openInterest,
+    liquidity: assessmentMarket.liquidity,
+    orderbook: assessmentMarket.orderbook,
   };
 
-  const quoteValues = [market.yesBid, market.yesAsk, market.noBid, market.noAsk].filter(
-    (value): value is number => value !== null
-  );
+  const quoteValues = [
+    assessmentMarket.yesBid,
+    assessmentMarket.yesAsk,
+    assessmentMarket.noBid,
+    assessmentMarket.noAsk,
+  ].filter((value): value is number => value !== null);
   if (quoteValues.some((value) => !validProbability(value))) {
     escalate('caution');
     checks.push({
@@ -417,7 +552,7 @@ export async function assessKalshiGuard(
     });
   }
 
-  if (market.rulesPrimary || market.rulesSecondary) {
+  if (assessmentMarket.rulesPrimary || assessmentMarket.rulesSecondary) {
     checks.push({
       id: 'settlement-rules',
       status: 'pass',
@@ -433,11 +568,11 @@ export async function assessKalshiGuard(
     reasons.push('settlement rules unavailable');
   }
 
-  if (market.settlementSources.length > 0) {
+  if (assessmentMarket.settlementSources.length > 0) {
     checks.push({
       id: 'settlement-sources',
       status: 'pass',
-      detail: `${market.settlementSources.length} official settlement source(s) disclosed`,
+      detail: `${assessmentMarket.settlementSources.length} official settlement source(s) disclosed`,
     });
   } else {
     escalate('caution');
@@ -449,11 +584,11 @@ export async function assessKalshiGuard(
     reasons.push('settlement sources unavailable');
   }
 
-  if (market.orderbook !== null) {
+  if (assessmentMarket.orderbook !== null) {
     checks.push({
       id: 'orderbook',
       status: 'pass',
-      detail: `orderbook depth available (${market.orderbook.yesBids.length} Yes / ${market.orderbook.noBids.length} No levels)`,
+      detail: `orderbook depth available (${assessmentMarket.orderbook.yesBids.length} Yes / ${assessmentMarket.orderbook.noBids.length} No levels)`,
     });
   } else {
     escalate('caution');
@@ -476,24 +611,38 @@ export async function assessKalshiGuard(
   return result(input, nowMs, {
     verdict,
     market: {
-      ticker: market.ticker,
-      eventTicker: market.eventTicker,
-      seriesTicker: market.seriesTicker,
-      marketType: market.marketType,
-      title: market.title,
-      subtitle: market.subtitle,
-      status: market.status,
-      closeTime: market.closeTime,
-      expirationTime: market.expirationTime,
-      result: market.result,
-      rulesPresent: Boolean(market.rulesPrimary || market.rulesSecondary),
-      settlementSources: market.settlementSources,
+      ticker: assessmentMarket.ticker,
+      eventTicker: assessmentMarket.eventTicker,
+      seriesTicker: assessmentMarket.seriesTicker,
+      marketType: assessmentMarket.marketType,
+      title: assessmentMarket.title,
+      subtitle: assessmentMarket.subtitle,
+      status: assessmentMarket.status,
+      closeTime: assessmentMarket.closeTime,
+      expirationTime: assessmentMarket.expirationTime,
+      result: assessmentMarket.result,
+      rulesPresent: Boolean(assessmentMarket.rulesPrimary || assessmentMarket.rulesSecondary),
+      settlementSources: assessmentMarket.settlementSources,
     },
     quotes,
     fees,
-    timing: { evaluatedAtMs: nowMs, quoteRetrievedAt, secondsToClose },
+    timing: {
+      ...emptyTiming(nowMs),
+      quoteRetrievedAt,
+      quoteSourceType: quoteSnapshot === null ? null : 'kalshi_orderbook_websocket_snapshot',
+      quoteSourceTimestamp:
+        quoteSnapshot === null ? null : new Date(quoteSnapshot.sourceTimestampMs).toISOString(),
+      quoteSourceReceivedAt:
+        quoteSnapshot === null ? null : new Date(quoteSnapshot.receivedAtMs).toISOString(),
+      quoteSourceAgeMs:
+        quoteSnapshot === null ? null : Math.max(0, nowMs - quoteSnapshot.sourceTimestampMs),
+      quoteSourceClock: quoteSnapshot?.clock ?? null,
+      quoteSourceSequence: quoteSnapshot?.sequence ?? null,
+      quoteSourceSubscriptionId: quoteSnapshot?.subscriptionId ?? null,
+      secondsToClose,
+    },
     checks,
     reasons,
-    metadataWarnings: market.metadataWarnings,
+    metadataWarnings,
   });
 }

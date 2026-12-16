@@ -98,12 +98,10 @@ export const REGISTRY_ABI = [
 ] as const;
 
 function encodeFeedId(category: number, symbol: string): `0x${string}` {
-  const categoryByte = Buffer.from([category]);
-  const symbolBytes = Buffer.from(symbol + '/USD');
-  const buf = Buffer.alloc(21);
-  categoryByte.copy(buf, 0);
-  symbolBytes.copy(buf, 1);
-  return ('0x' + buf.toString('hex')) as `0x${string}`;
+  const bytes = new Uint8Array(21);
+  bytes[0] = category;
+  bytes.set(new TextEncoder().encode(`${symbol}/USD`).subarray(0, bytes.length - 1), 1);
+  return `0x${Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
 }
 
 export const FLARE_SYMBOL_TO_FEED_ID: Record<string, `0x${string}`> = {};

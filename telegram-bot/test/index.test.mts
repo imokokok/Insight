@@ -13,6 +13,13 @@ test('Insight commands parse case-insensitively with optional bot suffixes', () 
   });
 });
 
+test('localized scenario keyboard back labels return to the scenario menu', () => {
+  assert.deepEqual(commandOf('返回场景列表'), { command: 'menu', args: '' });
+  assert.deepEqual(commandOf('Back to scenarios'), { command: 'menu', args: '' });
+  assert.deepEqual(commandOf('  BACK TO SCENARIOS  '), { command: 'menu', args: '' });
+  assert.equal(commandOf('back'), null);
+});
+
 test('multi-outcome search args normalize supported venues and constrain testnet to HIP-4', () => {
   assert.deepEqual(parseMultiOutcomeSearchArgs('polymarket US election'), {
     venue: 'polymarket',

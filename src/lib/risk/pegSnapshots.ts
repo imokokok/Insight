@@ -16,11 +16,10 @@ export interface CachedPegSnapshots<T> {
 /**
  * Shared Data Cache for the stablecoin fan-out.
  *
- * Both the `/peg-risk` page render and `/api/stablecoin-depeg` read this entry,
- * so one recomputation serves every request inside the three-minute window
- * (across instances and route paths). The HTTP response for the metered API is
- * still forced to `private, no-store` by the handler's auth policy, so this
- * cache cannot bypass quota metering.
+ * The `/api/stablecoin-depeg` handler reads this entry, so one recomputation
+ * serves requests inside the three-minute window across instances. The HTTP
+ * response is still governed by the handler's auth policy, so this cache
+ * cannot bypass quota metering.
  */
 export const getStablecoinSnapshotsCached = unstable_cache(
   async (): Promise<CachedPegSnapshots<StablecoinDepegSnapshot>> => {
@@ -32,11 +31,8 @@ export const getStablecoinSnapshotsCached = unstable_cache(
 );
 
 /**
- * Shared Data Cache for the wrapped-asset fan-out, used by the page render.
- *
- * `/api/wrapped-assets` is a public endpoint, so it stays on the CDN layer
- * (`s-maxage=180`) instead of stacking this cache on top — two 180 s layers
- * would make a response up to six minutes old.
+ * Shared Data Cache for the wrapped-asset fan-out used by `/api/wrapped-assets`.
+ * The API route applies its own response cache policy around this shared entry.
  */
 export const getWrappedAssetSnapshotsCached = unstable_cache(
   async (): Promise<CachedPegSnapshots<WrappedAssetSnapshot>> => {

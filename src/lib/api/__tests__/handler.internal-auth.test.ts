@@ -65,7 +65,7 @@ describe('paid v1 internal-cookie isolation', () => {
     });
     const request = {
       method: 'GET',
-      nextUrl: new URL('https://www.oracleinsight.xyz/api/reports'),
+      nextUrl: new URL('https://www.oracleinsight.xyz/api/oracles/chainlink'),
       headers: new Headers({ cookie: '__internal=valid-signed-token' }),
       cookies: { get: () => ({ value: 'valid-signed-token' }) },
     } as never;
@@ -133,7 +133,7 @@ describe('paid v1 internal-cookie isolation', () => {
     });
     const request = {
       method: 'POST',
-      nextUrl: new URL('https://www.oracleinsight.xyz/api/reputation'),
+      nextUrl: new URL('https://www.oracleinsight.xyz/api/auth/delete-account'),
       headers: new Headers({ cookie: '__internal=valid-signed-token' }),
       cookies: { get: () => ({ value: 'valid-signed-token' }) },
     } as never;

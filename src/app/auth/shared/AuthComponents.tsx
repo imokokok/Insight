@@ -26,7 +26,7 @@ const authJourneys = {
     title: 'Your evidence, exactly where you left it.',
     description:
       'Sign in to return to your preferences, API access, credit wallet, and saved account controls.',
-    steps: ['Enter your credentials', 'Resume your workspace', 'Inspect your evidence'],
+    steps: ['Enter your credentials', 'Open your account', 'Continue with Insight'],
     record: 'Sign in',
     status: 'Existing account',
   },
@@ -36,7 +36,7 @@ const authJourneys = {
     title: 'Build your account around verifiable signals.',
     description:
       'Create an identity, confirm your email, then manage API keys, credits, and preferences in one place.',
-    steps: ['Create an account', 'Confirm your email', 'Set up your workspace'],
+    steps: ['Create an account', 'Confirm your email', 'Manage API access'],
     record: 'Create account',
     status: 'New access',
   },
@@ -45,7 +45,7 @@ const authJourneys = {
     label: 'Recover access',
     title: 'A clear path back to your account.',
     description:
-      'Request a reset link, follow the instructions in your email, and return to your Insight workspace.',
+      'Request a reset link, follow the instructions in your email, and return to your account.',
     steps: ['Request a reset link', 'Check your email', 'Choose a new password'],
     record: 'Recover access',
     status: 'Account recovery',
@@ -53,10 +53,10 @@ const authJourneys = {
   reset: {
     index: '04',
     label: 'Secure a new password',
-    title: 'One final step to reclaim your workspace.',
+    title: 'One final step to secure your account.',
     description:
-      'Choose a strong password for your account. Once saved, return to sign in and continue your work.',
-    steps: ['Reset link confirmed', 'Choose a new password', 'Return to your workspace'],
+      'Choose a strong password for your account. Once saved, sign in to continue using Insight.',
+    steps: ['Reset link confirmed', 'Choose a new password', 'Return to sign in'],
     record: 'New credentials',
     status: 'Recovery / final step',
   },
@@ -64,8 +64,7 @@ const authJourneys = {
     index: '05',
     label: 'Confirm your identity',
     title: 'Your account begins with a verified address.',
-    description:
-      'Email verification connects your account to a trusted address before you enter the Insight workspace.',
+    description: 'Email verification secures your Insight account and activates API access.',
     steps: ['Open your email', 'Confirm the link', 'Continue to Insight'],
     record: 'Email verification',
     status: 'Identity check',
@@ -103,7 +102,7 @@ export function AuthPageLayout({
         <div className="auth-brand-content relative z-10 flex w-full flex-col justify-between p-12 xl:p-16">
           <div className="auth-brand-header" aria-hidden="true">
             <span>Insight</span>
-            <span>Identity workspace / {content.index}</span>
+            <span>Account access / {content.index}</span>
           </div>
 
           <div className="auth-brand-story space-y-8">

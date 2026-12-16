@@ -1,6 +1,3 @@
-import { type ReactNode } from 'react';
-
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
 
 import Footer from '../Footer';
@@ -33,7 +30,7 @@ jest.mock('next/link', () => ({
     'aria-label': ariaLabel,
   }: {
     href: string;
-    children: ReactNode;
+    children: React.ReactNode;
     className?: string;
     'aria-label'?: string;
   }) => (
@@ -43,155 +40,101 @@ jest.mock('next/link', () => ({
   ),
 }));
 
-const createWrapper = () => {
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: {
-        retry: false,
-      },
-    },
-  });
-
-  return function Wrapper({ children }: { children: ReactNode }) {
-    return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
-  };
-};
-
-const renderFooter = () => {
-  return render(<Footer />, { wrapper: createWrapper() });
-};
+const renderFooter = () => render(<Footer />);
 
 describe('Footer', () => {
-  describe('Basic rendering', () => {
-    it('should render footer logo and brand', () => {
-      renderFooter();
+  it('renders the Insight brand and product positioning', () => {
+    renderFooter();
 
-      expect(screen.getByAltText('Insight Logo')).toBeInTheDocument();
-      expect(screen.getByText('Insight')).toBeInTheDocument();
-    });
-
-    it('should render tagline', () => {
-      renderFooter();
-
-      expect(
-        screen.getByText(/Oracle transparency and risk intelligence for DeFi/i)
-      ).toBeInTheDocument();
-    });
-
-    it('should render copyright info', () => {
-      renderFooter();
-
-      expect(screen.getByText(/© 2026 Insight\. All rights reserved\./i)).toBeInTheDocument();
-    });
+    expect(screen.getByAltText('Insight Logo')).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: 'Oracle evidence. Explainable assessment.' })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Oracle transparency and risk intelligence for DeFi teams/i)
+    ).toBeInTheDocument();
+    expect(screen.getByText(/© 2026 Insight\. All rights reserved\./i)).toBeInTheDocument();
   });
 
-  describe('Platform links', () => {
-    it.each([
-      ['Home', '/'],
-      ['Decision Integrity', '/decision-integrity'],
-      ['Oracle Evidence', '/price-insight?stage=observe'],
-      ['Compare & Assess', '/price-insight?stage=compare'],
-      ['Risk Tools', '/risk-intelligence'],
-      ['Oracle Directory', '/reputation'],
-      ['Daily Reports', '/reports'],
-      ['API', '/api'],
-      ['Pricing', '/pricing'],
-      ['AI Agents', '/ai'],
-    ])('should render %s link', (label, href) => {
-      renderFooter();
+  it.each([
+    ['Lending', '/solutions/lending'],
+    ['Perpetuals', '/solutions/perpetuals'],
+    ['DEX Swaps', '/solutions/dex-swaps'],
+    ['Prediction Markets · Limited Beta', '/solutions/prediction-markets'],
+  ])('links to the %s solution', (label, href) => {
+    renderFooter();
 
-      const link = screen.getByText(label).closest('a');
-      expect(link).toHaveAttribute('href', href);
-    });
+    expect(screen.getByRole('link', { name: label })).toHaveAttribute('href', href);
   });
 
-  describe('Risk tool links', () => {
-    it.each([
-      ['Position Stress Test', '/safety-check'],
-      ['Pre-Trade Assessment', '/decision-integrity#pre-trade'],
-      ['Peg Risk', '/peg-risk'],
-    ])('should render %s link', (label, href) => {
-      renderFooter();
+  it.each([
+    ['Developer overview', '/developers'],
+    ['REST API', '/api'],
+    ['AI / MCP', '/ai'],
+    ['Guard SDK', '/sdk'],
+    ['Agent Skills', '/developers#agent-skills'],
+    ['Documentation', '/docs'],
+  ])('links to %s developer resources', (label, href) => {
+    renderFooter();
 
-      const link = screen.getByText(label).closest('a');
-      expect(link).toHaveAttribute('href', href);
-    });
+    expect(screen.getByRole('link', { name: label })).toHaveAttribute('href', href);
   });
 
-  describe('Resource links', () => {
-    it('should render documentation link', () => {
-      renderFooter();
+  it.each([
+    ['Coverage', '/coverage'],
+    ['Evidence', '/evidence'],
+    ['Trust and methodology', '/trust'],
+    ['Verify a receipt', '/verify'],
+    ['Insight pricing', '/pricing'],
+  ])('links to %s resources', (label, href) => {
+    renderFooter();
 
-      const docsLink = screen.getByText('Documentation').closest('a');
-      expect(docsLink).toHaveAttribute('href', '/docs');
-    });
-
-    it('should render API reference link', () => {
-      renderFooter();
-
-      const apiLink = screen.getByText('API Reference').closest('a');
-      expect(apiLink).toHaveAttribute('href', '/docs/api');
-    });
-
-    it('should render AI / MCP docs link', () => {
-      renderFooter();
-
-      const mcpLink = screen.getByText('AI / MCP Docs').closest('a');
-      expect(mcpLink).toHaveAttribute('href', '/ai');
-    });
-
-    it('should render GitHub link as external', () => {
-      renderFooter();
-
-      const githubLink = screen.getByText('GitHub').closest('a');
-      expect(githubLink).toHaveAttribute('href', 'https://github.com/imokokok/Insight');
-      expect(githubLink).toHaveAttribute('target', '_blank');
-      expect(githubLink).toHaveAttribute('rel', 'noopener noreferrer');
-    });
+    expect(screen.getByRole('link', { name: label })).toHaveAttribute('href', href);
   });
 
-  describe('Social links', () => {
-    it.each([
-      ['Email', '/contact'],
-      ['Twitter', 'https://x.com/imokokok27'],
-      ['Discord', 'https://discord.gg/YSNgebjBqh'],
-      ['Telegram', 'https://t.me/+6_HoDnRoDK0zNWI1'],
-    ])('should render %s social link', (label, href) => {
-      renderFooter();
+  it.each([
+    ['Email', '/contact'],
+    ['Twitter', 'https://x.com/imokokok27'],
+    ['Discord', 'https://discord.gg/YSNgebjBqh'],
+    ['Telegram community', 'https://t.me/+6_HoDnRoDK0zNWI1'],
+  ])('renders the %s contact link', (label, href) => {
+    renderFooter();
 
-      const link = screen.getByLabelText(label);
-      expect(link).toBeInTheDocument();
-      expect(link).toHaveAttribute('href', href);
-    });
+    expect(screen.getByRole('link', { name: label })).toHaveAttribute('href', href);
   });
 
-  describe('Legal links', () => {
-    it.each([
-      ['Privacy Policy', '/privacy'],
-      ['Terms of Service', '/terms'],
-      ['Refund Policy', '/refund'],
-      ['Contact', '/contact'],
-    ])('should render %s link', (label, href) => {
-      renderFooter();
+  it('does not expose the Telegram Bot as a website entry point', () => {
+    renderFooter();
 
-      const link = screen.getByText(label).closest('a');
-      expect(link).toHaveAttribute('href', href);
-    });
+    expect(screen.queryByRole('link', { name: /Telegram Bot/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Telegram community' })).toHaveAttribute(
+      'href',
+      'https://t.me/+6_HoDnRoDK0zNWI1'
+    );
   });
 
-  describe('External link properties', () => {
-    it('should open external links in a new tab with proper security attributes', () => {
-      renderFooter();
+  it.each([
+    ['Privacy Policy', '/privacy'],
+    ['Terms of Service', '/terms'],
+    ['Refund Policy', '/refund'],
+    ['Contact', '/contact'],
+  ])('renders the %s legal link', (label, href) => {
+    renderFooter();
 
-      const externalLinks = screen
-        .getAllByRole('link')
-        .filter((link) => link.getAttribute('href')?.startsWith('http'));
+    expect(screen.getByRole('link', { name: label })).toHaveAttribute('href', href);
+  });
 
-      expect(externalLinks.length).toBeGreaterThan(0);
-      externalLinks.forEach((link) => {
-        expect(link).toHaveAttribute('target', '_blank');
-        expect(link).toHaveAttribute('rel', 'noopener noreferrer');
-      });
+  it('opens external links in a new tab with safe rel attributes', () => {
+    renderFooter();
+
+    const externalLinks = screen
+      .getAllByRole('link')
+      .filter((link) => link.getAttribute('href')?.startsWith('http'));
+
+    expect(externalLinks.length).toBeGreaterThan(0);
+    externalLinks.forEach((link) => {
+      expect(link).toHaveAttribute('target', '_blank');
+      expect(link).toHaveAttribute('rel', 'noopener noreferrer');
     });
   });
 });

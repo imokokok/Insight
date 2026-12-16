@@ -28,15 +28,78 @@
   font-weight: 700;
   letter-spacing: 0.1em;
 }
+.telegram-scenario-header-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.telegram-scenario-language-switch {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--gray-200);
+  border-radius: 999px;
+  background: #fff;
+}
+.telegram-scenario-language-switch button {
+  min-height: 30px;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 999px;
+  color: var(--gray-600);
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.telegram-scenario-language-switch button.is-active {
+  color: var(--primary-800);
+  background: var(--primary-50);
+}
+.telegram-scenario-language-switch button:focus-visible {
+  outline: 2px solid var(--primary-400);
+  outline-offset: 1px;
+}
 .telegram-scenario-info {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
   padding: 16px 18px;
-  border: 1px solid var(--info-200);
-  border-left: 4px solid var(--info-500);
+  border: 1px solid var(--gray-200);
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 4px 16px rgb(15 23 42 / 4%);
+}
+.telegram-scenario-info-icon {
+  display: grid;
+  flex: 0 0 38px;
+  width: 38px;
+  height: 38px;
+  place-items: center;
   border-radius: 12px;
-  background: var(--info-50);
+  color: var(--gray-700);
+  background: var(--gray-100);
+}
+.telegram-scenario-info-icon svg {
+  display: block;
+  width: 21px;
+  height: 21px;
+}
+.telegram-scenario-info-copy {
+  min-width: 0;
+  padding-top: 1px;
+}
+.telegram-scenario-info-copy strong {
+  display: block;
+  color: var(--ink);
+  font-size: 16px;
+  line-height: 1.4;
 }
 .telegram-scenario-info p {
-  margin: 6px 0 0;
+  margin: 4px 0 0;
   color: var(--gray-700);
   line-height: 1.55;
 }
@@ -60,6 +123,13 @@
 }
 .telegram-scenario-submit:hover {
   background: var(--primary-700);
+}
+.telegram-scenario-submit:disabled {
+  opacity: 0.58;
+  cursor: not-allowed;
+}
+.telegram-scenario-submit:disabled:hover {
+  background: var(--primary-600);
 }
 .telegram-scenario-submit:focus-visible,
 .telegram-scenario-card:focus-visible {

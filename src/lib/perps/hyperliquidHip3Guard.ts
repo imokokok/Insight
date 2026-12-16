@@ -2,7 +2,10 @@ import { z } from 'zod';
 
 import {
   getHyperliquidHip3MarketEvidence,
+  HyperliquidHip3MarketError,
   type HyperliquidHip3MarketEvidence,
+  type HyperliquidHip3MarginTier,
+  type HyperliquidHip3TradingStatus,
 } from '@/lib/dex/hyperliquidHip3Market';
 import {
   HYPERLIQUID_HIP3_MAX_NOTIONAL_USD,
@@ -68,7 +71,11 @@ export interface HyperliquidHip3PerpGuardResult {
     marginTableId: number | null;
     marginMode: 'strictIsolated' | 'noCross' | null;
     onlyIsolated: boolean | null;
-    tradingStatus: 'not_independently_verified';
+    tradingStatus: HyperliquidHip3TradingStatus;
+    tradingStatusSource: 'hyperliquid-info-metaAndAssetCtxs' | null;
+    tradingStatusObservedAt: string | null;
+    marginTiers: HyperliquidHip3MarginTier[] | null;
+    appliedMarginTier: HyperliquidHip3MarginTier | null;
     maxLeverage: number;
     maxLeverageSource: string;
     marginTierDetailsAvailable: boolean;
@@ -105,6 +112,19 @@ export interface HyperliquidHip3PerpGuardResult {
 
 type Hip3LeverageBand = ReturnType<typeof evaluatePerpGuardLeverageBand>;
 type Hip3OracleResult = Awaited<ReturnType<typeof preTradeSafetyCheck>>;
+
+function marginTierForNotional(
+  tiers: HyperliquidHip3MarginTier[] | null,
+  sizeUsd: number
+): HyperliquidHip3MarginTier | null {
+  if (!tiers) return null;
+  let applicable: HyperliquidHip3MarginTier | null = null;
+  for (const tier of tiers) {
+    if (tier.lowerBoundUsd >= sizeUsd) break;
+    applicable = tier;
+  }
+  return applicable;
+}
 
 function createHip3VenueEvidence(
   evidence: HyperliquidHip3MarketEvidence | null,
@@ -150,13 +170,31 @@ function evaluateHip3Verdict(input: {
   underlyingResult: Hip3OracleResult;
   marginResult: Hip3OracleResult;
   evidence: HyperliquidHip3MarketEvidence | null;
+  appliedMarginTier: HyperliquidHip3MarginTier | null;
+  effectiveLiveMaxLeverage: number | null;
   band: Hip3LeverageBand;
+  tradingStatus: HyperliquidHip3TradingStatus;
   venue: HyperliquidHip3PerpGuardResult['venue'];
   visibleSideDepthUsd: number | null;
 }): { verdict: PerpGuardVerdict; reasons: string[] } {
-  const { guardInput, profile, underlyingResult, marginResult, evidence, band, venue } = input;
+  const {
+    guardInput,
+    profile,
+    underlyingResult,
+    marginResult,
+    evidence,
+    band,
+    tradingStatus,
+    venue,
+  } = input;
   let verdict: PerpGuardVerdict = 'ALLOW';
   const reasons: string[] = [];
+  if (tradingStatus === 'halted_or_delisted') {
+    verdict = 'BLOCK';
+    reasons.push(
+      'Hyperliquid metadata reports this HIP-3 market is halted or delisted; it is not treated as tradable.'
+    );
+  }
   if (
     isBlockingOracleVerdict(underlyingResult.verdict) ||
     isBlockingOracleVerdict(marginResult.verdict)
@@ -188,15 +226,15 @@ function evaluateHip3Verdict(input: {
         'Declared notional exceeds the visible 20-level order-book depth on the order side.'
       );
     }
-    if (!evidence.market.marginTierDetailsAvailable) {
+    if (!input.appliedMarginTier) {
       verdict = escalatePerpGuardVerdict(verdict, 'CAUTION');
       reasons.push(
-        'The live HIP-3 response did not include the complete margin tier schedule; only the reviewed 3x leverage cap is applied.'
+        'The live HIP-3 response did not include a complete, validated margin tier schedule for the declared notional; only the reviewed leverage cap and live market maximum are applied.'
       );
     }
-    if (band.cappedByLive) {
+    if (band.cappedByLive && input.effectiveLiveMaxLeverage !== null) {
       reasons.push(
-        `Live venue max leverage ${venue.liveMaxLeverage}x is below the reviewed profile cap ${profile.maxLeverage}x; the guard uses the live limit.`
+        `The applicable live HIP-3 market or margin-tier limit ${input.effectiveLiveMaxLeverage}x is below the reviewed profile cap ${profile.maxLeverage}x; the guard uses the lower live limit.`
       );
     }
   } else {
@@ -211,9 +249,12 @@ function evaluateHip3Verdict(input: {
   reasons.push(
     'HIP-3 markets use deployer-operated oracles and independent margin settings; this assessment is not a liquidation prediction or execution approval.'
   );
-  reasons.push(
-    'A deployer or exchange trading-halt flag is not independently available in this evidence; delisting is checked, but users must verify operational status before acting.'
-  );
+  if (tradingStatus === 'unverified') {
+    verdict = escalatePerpGuardVerdict(verdict, 'CAUTION');
+    reasons.push(
+      'A trustworthy HIP-3 trading status was unavailable; the market remains CAUTION until venue status can be checked.'
+    );
+  }
   reasons.push(
     'Funding, open interest, and 24-hour volume are disclosed market context only; they do not change this guard verdict.'
   );
@@ -232,7 +273,7 @@ export async function assessHyperliquidHip3PerpGuard(
     dependencies.fetchVenueEvidence ??
     ((dex, coin) => getHyperliquidHip3MarketEvidence({ dex, coin }));
   const evaluatedAt = (dependencies.now ?? (() => new Date()))().toISOString();
-  const [underlyingResult, marginResult, evidence] = await Promise.all([
+  const [underlyingResult, marginResult, venueObservation] = await Promise.all([
     checkOracle({
       asset: profile.coin,
       chainId: HYPERLIQUID_HIP3_ORACLE_CHAIN_ID,
@@ -245,8 +286,30 @@ export async function assessHyperliquidHip3PerpGuard(
       action: 'swap',
       tradeAmountUsd: input.marginValueUsd,
     }),
-    fetchEvidence(profile.dex, profile.coin).catch(() => null),
+    fetchEvidence(profile.dex, profile.coin).then(
+      (evidence) =>
+        evidence
+          ? {
+              evidence,
+              tradingStatus: evidence.market.tradingStatus,
+              tradingStatusObservedAt: evidence.market.tradingStatusObservedAt,
+            }
+          : {
+              evidence: null,
+              tradingStatus: 'unverified' as const,
+              tradingStatusObservedAt: null,
+            },
+      (error: unknown) => ({
+        evidence: null,
+        tradingStatus: (error instanceof HyperliquidHip3MarketError
+          ? (error.tradingStatus ?? 'unverified')
+          : 'unverified') as HyperliquidHip3TradingStatus,
+        tradingStatusObservedAt:
+          error instanceof HyperliquidHip3MarketError ? error.tradingStatusObservedAt : null,
+      })
+    ),
   ]);
+  const { evidence, tradingStatus, tradingStatusObservedAt } = venueObservation;
 
   if (evidence && evidence.market.maxLeverage <= 0) {
     throw new Error('Hyperliquid HIP-3 returned an invalid live leverage limit');
@@ -260,11 +323,19 @@ export async function assessHyperliquidHip3PerpGuard(
     throw new Error('Hyperliquid HIP-3 market evidence identity mismatch');
   }
   const liveMaxLeverage = evidence?.market.maxLeverage ?? null;
+  const appliedMarginTier = marginTierForNotional(
+    evidence?.market.marginTiers ?? null,
+    input.sizeUsd
+  );
+  const effectiveLiveMaxLeverage =
+    liveMaxLeverage === null
+      ? null
+      : Math.min(liveMaxLeverage, appliedMarginTier?.maxLeverage ?? liveMaxLeverage);
   const band = evaluatePerpGuardLeverageBand(
     input.sizeUsd,
     input.marginValueUsd,
     profile.maxLeverage,
-    liveMaxLeverage
+    effectiveLiveMaxLeverage
   );
   const { venue, visibleSideDepthUsd } = createHip3VenueEvidence(
     evidence,
@@ -277,7 +348,10 @@ export async function assessHyperliquidHip3PerpGuard(
     underlyingResult,
     marginResult,
     evidence,
+    appliedMarginTier,
+    effectiveLiveMaxLeverage,
     band,
+    tradingStatus,
     venue,
     visibleSideDepthUsd,
   });
@@ -307,7 +381,13 @@ export async function assessHyperliquidHip3PerpGuard(
       marginTableId: evidence?.market.marginTableId ?? null,
       marginMode: evidence?.market.marginMode ?? null,
       onlyIsolated: evidence?.market.onlyIsolated ?? null,
-      tradingStatus: 'not_independently_verified',
+      tradingStatus,
+      tradingStatusSource:
+        tradingStatus === 'unverified' ? null : 'hyperliquid-info-metaAndAssetCtxs',
+      tradingStatusObservedAt:
+        tradingStatus === 'unverified' ? null : (tradingStatusObservedAt ?? null),
+      marginTiers: evidence?.market.marginTiers ?? null,
+      appliedMarginTier,
       maxLeverage: band.maxLeverage,
       maxLeverageSource: band.maxLeverageSource,
       marginTierDetailsAvailable: evidence?.market.marginTierDetailsAvailable ?? false,

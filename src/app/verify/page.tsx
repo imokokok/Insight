@@ -4,9 +4,9 @@ import VerifyClient from './VerifyClient';
 import type { Metadata } from 'next';
 
 export const metadata: Metadata = {
-  title: 'Verify a Receipt - Insight',
+  title: 'Verify an Insight Receipt — Insight',
   description:
-    'Verify an Insight Telegram assessment signature and trusted signer in your browser. Shared receipts disclose only the signed verdict and report hash, not the private assessment report.',
+    'Check a signed Insight receipt in your browser against the published signer key registry. Inspect validity, signer status, schema, scope, and the raw payload.',
 };
 
 export default async function VerifyPage({

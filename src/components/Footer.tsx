@@ -12,39 +12,36 @@ import {
   EmailIcon,
 } from './icons/SocialIcons';
 
-const PLATFORM_LINKS = [
-  ['Home', '/'],
-  ['Decision Integrity', '/decision-integrity'],
-  ['Oracle Evidence', '/price-insight?stage=observe'],
-  ['Compare & Assess', '/price-insight?stage=compare'],
-  ['Risk Tools', '/risk-intelligence'],
-  ['Oracle Directory', '/reputation'],
-  ['Daily Reports', '/reports'],
-  ['API', '/api'],
-  ['Pricing', '/pricing'],
-  ['AI Agents', '/ai'],
-  ['Guard SDK', '/sdk'],
-] as const;
-
-const RISK_TOOL_LINKS = [
-  ['Position Stress Test', '/safety-check'],
-  ['Pre-Trade Assessment', '/decision-integrity#pre-trade'],
-  ['Peg Risk', '/peg-risk'],
+const SOLUTION_LINKS = [
+  ['Lending', '/solutions/lending'],
+  ['Perpetuals', '/solutions/perpetuals'],
+  ['DEX Swaps', '/solutions/dex-swaps'],
+  ['Prediction Markets · Limited Beta', '/solutions/prediction-markets'],
 ] as const;
 
 const RESOURCE_LINKS = [
-  ['Documentation', '/docs', DocumentationIcon],
-  ['API Reference', '/docs/api', DocumentationIcon],
-  ['AI / MCP Docs', '/ai', DocumentationIcon],
-  ['Guard SDK Docs', '/docs/sdk', DocumentationIcon],
+  ['Coverage', '/coverage', DocumentationIcon],
+  ['Evidence', '/evidence', DocumentationIcon],
+  ['Trust and methodology', '/trust', DocumentationIcon],
+  ['Verify a receipt', '/verify', DocumentationIcon],
+  ['Insight pricing', '/pricing', DocumentationIcon],
   ['GitHub', 'https://github.com/imokokok/Insight', GitHubIcon],
+] as const;
+
+const DEVELOPER_LINKS = [
+  ['Developer overview', '/developers'],
+  ['REST API', '/api'],
+  ['AI / MCP', '/ai'],
+  ['Guard SDK', '/sdk'],
+  ['Agent Skills', '/developers#agent-skills'],
+  ['Documentation', '/docs'],
 ] as const;
 
 const SOCIAL_LINKS = [
   ['Email', '/contact', EmailIcon],
   ['Twitter', 'https://x.com/imokokok27', TwitterIcon],
   ['Discord', 'https://discord.gg/YSNgebjBqh', DiscordIcon],
-  ['Telegram', 'https://t.me/+6_HoDnRoDK0zNWI1', TelegramIcon],
+  ['Telegram community', 'https://t.me/+6_HoDnRoDK0zNWI1', TelegramIcon],
 ] as const;
 
 function FooterLinkGroup({
@@ -77,8 +74,8 @@ export default function Footer() {
     <footer className="evidence-footer">
       <div className="evidence-footer-frame">
         <div className="evidence-footer-ruler" aria-hidden="true">
-          <span>Insight / oracle evidence</span>
-          <span>Reference archive</span>
+          <span>Insight / Oracle intelligence</span>
+          <span>Evidence to decision</span>
           <span>2026</span>
         </div>
 
@@ -94,18 +91,17 @@ export default function Footer() {
             <span>Insight</span>
           </Link>
           <div>
-            <p className="instrument-label">The record continues</p>
-            <h2>Oracle insight. Verifiable evidence.</h2>
+            <p className="instrument-label">A clearer basis for decisions</p>
+            <h2>Oracle evidence. Explainable assessment.</h2>
             <p>
-              Oracle transparency and risk intelligence for DeFi protocols, operators, developers,
-              and autonomous agents.
+              Oracle transparency and risk intelligence for DeFi teams, applications, and agents.
             </p>
           </div>
         </div>
 
         <div className="evidence-footer-index">
-          <FooterLinkGroup index="01" title="Platform" links={PLATFORM_LINKS} />
-          <FooterLinkGroup index="02" title="Risk tools" links={RISK_TOOL_LINKS} />
+          <FooterLinkGroup index="01" title="Solutions" links={SOLUTION_LINKS} />
+          <FooterLinkGroup index="02" title="Developers" links={DEVELOPER_LINKS} />
 
           <nav className="evidence-footer-group" aria-label="Resources">
             <p>
@@ -169,7 +165,7 @@ export default function Footer() {
             <Link href="/refund">Refund Policy</Link>
             <Link href="/contact">Contact</Link>
           </nav>
-          <p>Verify critical values on-chain before execution.</p>
+          <p>Review the evidence and scope before relying on an assessment.</p>
         </div>
       </div>
     </footer>

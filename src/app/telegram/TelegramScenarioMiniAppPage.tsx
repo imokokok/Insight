@@ -1,5 +1,14 @@
 import { useEffect, useState } from 'react';
 
+import Script from 'next/script';
+
+import {
+  supportsTelegramPerpAccountRead,
+  supportsTelegramLendingPositionRead,
+  TELEGRAM_LENDING_CHAINS,
+  TELEGRAM_LENDING_PROTOCOLS,
+  TELEGRAM_PERP_VENUES,
+} from '@/lib/telegram/scenario-capabilities';
 import {
   TELEGRAM_DEX_NETWORKS,
   TELEGRAM_DEX_PROFILES,
@@ -13,60 +22,13 @@ import './telegram-defi-mini-app.css';
 
 type Scenario = 'base_lending' | 'hyperliquid_perps' | 'dex_swap';
 type TelegramWebApp = {
+  platform?: string;
   initDataUnsafe?: { user?: { language_code?: string } };
   ready?: () => void;
   expand?: () => void;
   sendData?: (data: string) => void;
 };
 
-type LendingProtocol = {
-  id: string;
-  chainId: number;
-  label: string;
-  ref?: 'marketId' | 'marketAddress' | 'dolomite';
-  supplyOnly?: boolean;
-};
-const LENDING_PROTOCOLS: readonly LendingProtocol[] = [
-  { id: 'aave-v3-base', chainId: 8453, label: 'Aave V3 · Base' },
-  { id: 'morpho-blue-base', chainId: 8453, label: 'Morpho Blue · Base', ref: 'marketId' },
-  { id: 'compound-v3-base', chainId: 8453, label: 'Compound V3 · Base' },
-  { id: 'moonwell-base', chainId: 8453, label: 'Moonwell · Base' },
-  { id: 'aave-v3-polygon', chainId: 137, label: 'Aave V3 · Polygon' },
-  { id: 'morpho-blue-polygon', chainId: 137, label: 'Morpho Blue · Polygon', ref: 'marketId' },
-  { id: 'aave-v3-arbitrum', chainId: 42161, label: 'Aave V3 · Arbitrum' },
-  { id: 'compound-v3-arbitrum', chainId: 42161, label: 'Compound V3 · Arbitrum' },
-  { id: 'morpho-blue-arbitrum', chainId: 42161, label: 'Morpho Blue · Arbitrum', ref: 'marketId' },
-  { id: 'euler-v2-arbitrum', chainId: 42161, label: 'Euler V2 · Arbitrum', ref: 'marketAddress' },
-  { id: 'dolomite-arbitrum', chainId: 42161, label: 'Dolomite · Arbitrum', ref: 'dolomite' },
-  {
-    id: 'fluid-vault-t1-arbitrum',
-    chainId: 42161,
-    label: 'Fluid T1 · Arbitrum',
-    ref: 'marketAddress',
-    supplyOnly: true,
-  },
-  { id: 'aave-v3-bnb', chainId: 56, label: 'Aave V3 · BNB Chain' },
-  { id: 'venus-core-bnb', chainId: 56, label: 'Venus Core · BNB Chain' },
-  { id: 'lista-moolah-bnb', chainId: 56, label: 'Lista Moolah · BNB Chain', ref: 'marketId' },
-  { id: 'euler-v2-base', chainId: 8453, label: 'Euler V2 · Base', ref: 'marketAddress' },
-  {
-    id: 'fluid-vault-t1-base',
-    chainId: 8453,
-    label: 'Fluid T1 · Base',
-    ref: 'marketAddress',
-    supplyOnly: true,
-  },
-  { id: 'morpho-blue-hyperevm', chainId: 999, label: 'Morpho Blue · HyperEVM', ref: 'marketId' },
-  { id: 'euler-v2-hyperevm', chainId: 999, label: 'Euler V2 · HyperEVM', ref: 'marketAddress' },
-  { id: 'hyperlend-core-hyperevm', chainId: 999, label: 'HyperLend Core · HyperEVM' },
-] as const;
-const LENDING_CHAINS = [
-  [8453, 'Base'],
-  [137, 'Polygon'],
-  [42161, 'Arbitrum'],
-  [56, 'BNB Chain'],
-  [999, 'HyperEVM'],
-] as const;
 const LENDING_ASSET_SUGGESTIONS: Record<number, string[]> = {
   8453: ['WETH', 'cbETH', 'cbBTC', 'USDC', 'USDbC', 'USDT', 'wstETH', 'weETH', 'EURC'],
   137: ['WETH', 'WBTC', 'WMATIC', 'USDC', 'USDT', 'DAI'],
@@ -86,38 +48,14 @@ const DEX_ROUTES = TELEGRAM_DEX_PROFILE_IDS.map(
 );
 const DEX_NETWORKS = TELEGRAM_DEX_NETWORKS;
 type DexNetwork = TelegramDexNetwork;
-const PERP_VENUES = [
-  {
-    id: 'hyperliquid-perps-mainnet',
-    label: 'Hyperliquid · Mainnet',
-    margin: 'USDC',
-    dex: undefined,
-    assets: ['BTC', 'ETH'],
-  },
-  {
-    id: 'hyperliquid-hip3-perps-mainnet',
-    label: 'Hyperliquid · HIP-3 · XYZ',
-    margin: 'USDC',
-    dex: 'xyz',
-    assets: ['AAPL', 'AMZN', 'TSLA', 'GOOGL', 'NVDA', 'COIN'],
-  },
-  {
-    id: 'synthetix-perps-v3-base',
-    label: 'Synthetix · Base',
-    margin: 'USDC',
-    dex: undefined,
-    assets: ['BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'PEPE'],
-  },
-  {
-    id: 'aster-perps-bnb-mainnet',
-    label: 'Aster · BNB Chain',
-    margin: 'USDT',
-    dex: undefined,
-    assets: ['BTC', 'ETH'],
-  },
-] as const;
+const LENDING_PROTOCOLS = TELEGRAM_LENDING_PROTOCOLS;
+const LENDING_CHAINS = TELEGRAM_LENDING_CHAINS;
+const PERP_VENUES = TELEGRAM_PERP_VENUES;
 const copy = {
   en: {
+    languageLabel: 'Mini App language',
+    englishLabel: 'English',
+    chineseLabel: '简体中文',
     eyebrow: 'INSIGHT TELEGRAM',
     title: 'Set up an assessment',
     intro:
@@ -173,9 +111,13 @@ const copy = {
     short: 'Short · benefits if price falls',
     supply: 'Supply',
     borrow: 'Borrow',
-    prepare: 'Review in Telegram',
-    notInTelegram: 'Open this page from the bot menu in Telegram to send your choices to the bot.',
-    sent: 'Sent to Telegram. Review your inputs and credit cost, then confirm to run the assessment.',
+    prepare: 'Send inputs to bot',
+    notInTelegram:
+      'Open this secure form from the Fill form button in your private chat with Insight Bot. It can send inputs back only from Telegram.',
+    telegramConnecting: 'Connecting to Telegram…',
+    telegramLoadError:
+      'Telegram could not be loaded. Close this page and reopen the form from the bot.',
+    sent: 'Inputs sent to Insight Bot. Review the parameters and credit cost in chat; the assessment starts only after you confirm.',
     amountHint:
       'Enter an amount greater than zero. USD values are your estimates; no wallet is read.',
     slippageHint: 'Enter a whole-number slippage limit within the supported range.',
@@ -221,6 +163,9 @@ const copy = {
       'Read-only assessment for information only. Not a prediction, financial advice, or approval to trade.',
   },
   zh: {
+    languageLabel: '语言',
+    englishLabel: 'English',
+    chineseLabel: '简体中文',
     eyebrow: 'INSIGHT TELEGRAM',
     title: '填写评估信息',
     intro: '选择评估场景并填写你的假设参数。Bot 会先展示参数和积分费用，确认后才运行评估。',
@@ -271,9 +216,12 @@ const copy = {
     short: '做空 · 价格下跌时获益',
     supply: '存入',
     borrow: '借款',
-    prepare: '返回 Telegram 审核',
-    notInTelegram: '请从 Telegram Bot 菜单打开此页面，再将选项发送回 Bot。',
-    sent: '已发送到 Telegram。请核对参数和积分费用，再确认运行评估。',
+    prepare: '发送参数到 Bot',
+    notInTelegram:
+      '请从 Insight Bot 私聊中的“填写表单”按钮打开此安全表单。只有在 Telegram 中打开时，参数才能发送回 Bot。',
+    telegramConnecting: '正在连接 Telegram…',
+    telegramLoadError: 'Telegram 接口加载失败。请关闭此页，再从 Bot 对话中的表单按钮重新打开。',
+    sent: '参数已发送到 Insight Bot。请在聊天中核对参数和积分费用；只有点击确认后才会开始评估。',
     amountHint: '请输入大于 0 的数值。美元估值由你填写；系统不会读取钱包。',
     slippageHint: '请输入支持范围内的整数滑点上限。',
     lendHint:
@@ -378,6 +326,9 @@ export function TelegramScenarioMiniAppPage() {
   const [maxQuoteAgeSeconds, setMaxQuoteAgeSeconds] = useState('');
   const [maxRouteSteps, setMaxRouteSteps] = useState('');
   const [notice, setNotice] = useState('');
+  const [telegramBridgeStatus, setTelegramBridgeStatus] = useState<
+    'loading' | 'ready' | 'unavailable' | 'error'
+  >('loading');
   const t = copy[language];
   const selectedDexProfile = TELEGRAM_DEX_PROFILES[profileId];
   const dexCallerPolicyFields = getTelegramDexCallerPolicyFields(profileId, dexExecutionMode);
@@ -386,15 +337,7 @@ export function TelegramScenarioMiniAppPage() {
   const selectedProtocol =
     LENDING_PROTOCOLS.find((protocol) => protocol.id === protocolId) ?? LENDING_PROTOCOLS[0];
   const selectedPerpVenue = PERP_VENUES.find((venue) => venue.id === perpVenueId) ?? PERP_VENUES[0];
-  const canReadLendingAccount = new Set([
-    'aave-v3-base',
-    'aave-v3-polygon',
-    'aave-v3-arbitrum',
-    'compound-v3-base',
-    'compound-v3-arbitrum',
-    'morpho-blue-base',
-    'venus-core-bnb',
-  ]).has(protocolId);
+  const canReadLendingAccount = supportsTelegramLendingPositionRead(protocolId);
   const protocolsForChain = LENDING_PROTOCOLS.filter((protocol) => protocol.chainId === chainId);
   const dexRoutesForNetwork = DEX_ROUTES.filter(([, , network]) => network === dexNetwork);
   const miniApp = typeof window !== 'undefined' ? window.Telegram?.WebApp : undefined;
@@ -407,11 +350,25 @@ export function TelegramScenarioMiniAppPage() {
     );
     const accountToken = params.get('accountReadToken');
     setAccountReadToken(accountToken && /^[a-f0-9]{24}$/.test(accountToken) ? accountToken : null);
-    const code = window.Telegram?.WebApp?.initDataUnsafe?.user?.language_code ?? navigator.language;
-    setLanguage(code.toLowerCase().startsWith('zh') ? 'zh' : 'en');
-    window.Telegram?.WebApp?.ready?.();
-    window.Telegram?.WebApp?.expand?.();
+    const requestedLanguage = params.get('lang')?.toLowerCase();
+    setLanguage(requestedLanguage === 'zh' ? 'zh' : 'en');
   }, []);
+
+  function onTelegramScriptReady() {
+    const webApp = window.Telegram?.WebApp;
+    webApp?.ready?.();
+    webApp?.expand?.();
+    const openedFromReplyKeyboard =
+      new URLSearchParams(window.location.search).get('tgLaunch') === 'keyboard';
+    setTelegramBridgeStatus(
+      openedFromReplyKeyboard &&
+        webApp?.platform &&
+        webApp.platform !== 'unknown' &&
+        typeof webApp.sendData === 'function'
+        ? 'ready'
+        : 'unavailable'
+    );
+  }
 
   function buildDexSwapPayload(): Record<string, unknown> | null {
     const slippage = Number(maxSlippageBps);
@@ -523,8 +480,8 @@ export function TelegramScenarioMiniAppPage() {
   }
 
   function submit() {
-    if (!miniApp?.sendData) {
-      setNotice(t.notInTelegram);
+    if (telegramBridgeStatus !== 'ready' || !miniApp?.sendData) {
+      setNotice(telegramBridgeStatus === 'error' ? t.telegramLoadError : t.notInTelegram);
       return;
     }
     if (accountReadToken) {
@@ -567,7 +524,7 @@ export function TelegramScenarioMiniAppPage() {
           ![collateralMarketId, loanMarketId, accountNumber].every((value) =>
             /^(?:0|[1-9][0-9]*)$/.test(value.trim())
           )) ||
-        (protocolId.startsWith('euler-v2-') &&
+        (selectedProtocol.collateralVaultRequiredForBorrow &&
           action === 'borrow' &&
           !/^0x[a-fA-F0-9]{40}$/.test(collateralVaultAddress.trim()))
       ) {
@@ -585,11 +542,7 @@ export function TelegramScenarioMiniAppPage() {
       };
       if (selectedProtocol.ref === 'marketId') input.marketId = marketId.trim();
       if (selectedProtocol.ref === 'marketAddress') input.marketAddress = marketAddress.trim();
-      if (
-        selectedProtocol.ref === 'marketAddress' &&
-        protocolId.startsWith('euler-v2-') &&
-        action === 'borrow'
-      )
+      if (selectedProtocol.collateralVaultRequiredForBorrow && action === 'borrow')
         input.collateralVaultAddress = collateralVaultAddress.trim();
       if (selectedProtocol.ref === 'dolomite')
         Object.assign(input, {
@@ -613,8 +566,12 @@ export function TelegramScenarioMiniAppPage() {
     } else {
       const size = positive(sizeUsd);
       const margin = positive(marginValueUsd);
-      const hip3 = perpVenueId === 'hyperliquid-hip3-perps-mainnet';
-      if (size === null || margin === null || (hip3 && (size > 250_000 || margin > 250_000))) {
+      const maxNotionalUsd = selectedPerpVenue.maxNotionalUsd;
+      if (
+        size === null ||
+        margin === null ||
+        (maxNotionalUsd !== undefined && (size > maxNotionalUsd || margin > maxNotionalUsd))
+      ) {
         setNotice(t.amountHint);
         return;
       }
@@ -639,7 +596,7 @@ export function TelegramScenarioMiniAppPage() {
           ...(selectedPerpVenue.dex ? { dex: selectedPerpVenue.dex } : {}),
           action: perpAction,
           assetSymbol,
-          marginAssetSymbol: selectedPerpVenue.margin,
+          marginAssetSymbol: selectedPerpVenue.marginAssetSymbol,
           sizeUsd: size,
           marginValueUsd: margin,
         },
@@ -660,11 +617,7 @@ export function TelegramScenarioMiniAppPage() {
         ? includeAccountRead && canReadLendingAccount
         : scenario === 'hyperliquid_perps' &&
           includeAccountRead &&
-          [
-            'hyperliquid-perps-mainnet',
-            'hyperliquid-hip3-perps-mainnet',
-            'aster-perps-bnb-mainnet',
-          ].includes(perpVenueId);
+          supportsTelegramPerpAccountRead(perpVenueId);
     if (accountReadRequested) payload.accountReadRequested = true;
     miniApp.sendData(JSON.stringify({ type: 'insight_telegram_scenario_v1', ...payload }));
     setNotice(t.sent);
@@ -672,17 +625,66 @@ export function TelegramScenarioMiniAppPage() {
 
   return (
     <main id="main-content" className="telegram-scenario-standalone">
+      <Script
+        src="https://telegram.org/js/telegram-web-app.js?65"
+        strategy="afterInteractive"
+        onReady={onTelegramScriptReady}
+        onError={() => setTelegramBridgeStatus('error')}
+      />
       <div className="lending-mini-app telegram-defi-mini-app" data-telegram-mini-app="true">
         <header className="telegram-scenario-page-header">
-          <p className="telegram-scenario-eyebrow">{t.eyebrow}</p>
+          <div className="telegram-scenario-header-top">
+            <p className="telegram-scenario-eyebrow">{t.eyebrow}</p>
+            <div
+              className="telegram-scenario-language-switch"
+              role="group"
+              aria-label={t.languageLabel}
+            >
+              <button
+                type="button"
+                aria-label={t.englishLabel}
+                aria-pressed={language === 'en'}
+                className={language === 'en' ? 'is-active' : undefined}
+                onClick={() => setLanguage('en')}
+              >
+                {t.englishLabel}
+              </button>
+              <button
+                type="button"
+                aria-label={t.chineseLabel}
+                aria-pressed={language === 'zh'}
+                className={language === 'zh' ? 'is-active' : undefined}
+                onClick={() => setLanguage('zh')}
+              >
+                {t.chineseLabel}
+              </button>
+            </div>
+          </div>
           <h1>{t.title}</h1>
           <p>{t.intro}</p>
         </header>
         <div className="telegram-scenario-notices">
           <section className="telegram-scenario-info" role="status">
-            <strong>{t.mode}</strong>
-            <p>{t.noWallet}</p>
+            <span className="telegram-scenario-info-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+                <path d="M12 3 5.5 6v5.1c0 4.5 2.7 8 6.5 9.9 3.8-1.9 6.5-5.4 6.5-9.9V6L12 3Z" />
+                <path d="m9 12 2 2 4-4" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </span>
+            <div className="telegram-scenario-info-copy">
+              <strong>{t.mode}</strong>
+              <p>{t.noWallet}</p>
+            </div>
           </section>
+          {telegramBridgeStatus !== 'ready' && (
+            <p className="telegram-scenario-status" role="status">
+              {telegramBridgeStatus === 'loading'
+                ? t.telegramConnecting
+                : telegramBridgeStatus === 'error'
+                  ? t.telegramLoadError
+                  : t.notInTelegram}
+            </p>
+          )}
         </div>
         {accountReadToken ? (
           <section
@@ -701,7 +703,12 @@ export function TelegramScenarioMiniAppPage() {
                 maxLength={42}
               />
             </label>
-            <button type="button" className="telegram-scenario-submit" onClick={submit}>
+            <button
+              type="button"
+              className="telegram-scenario-submit"
+              onClick={submit}
+              disabled={telegramBridgeStatus !== 'ready'}
+            >
               {t.addressSubmit}
             </button>
             {notice && (
@@ -969,7 +976,7 @@ export function TelegramScenarioMiniAppPage() {
                       >
                         {PERP_VENUES.map((venue) => (
                           <option value={venue.id} key={venue.id}>
-                            {venue.label} · {venue.margin}
+                            {venue.label} · {venue.marginAssetSymbol}
                           </option>
                         ))}
                       </select>
@@ -1010,7 +1017,7 @@ export function TelegramScenarioMiniAppPage() {
                       />
                     </label>
                     <label>
-                      {t.margin} ({selectedPerpVenue.margin})
+                      {t.margin} ({selectedPerpVenue.marginAssetSymbol})
                       <input
                         inputMode="decimal"
                         value={marginValueUsd}
@@ -1038,9 +1045,7 @@ export function TelegramScenarioMiniAppPage() {
                         onChange={(event) => setMaxOrderNotionalUsd(event.target.value)}
                       />
                     </label>
-                    {['hyperliquid-perps-mainnet', 'aster-perps-bnb-mainnet'].includes(
-                      perpVenueId
-                    ) && (
+                    {supportsTelegramPerpAccountRead(perpVenueId) && (
                       <label className="telegram-account-read-opt-in">
                         <input
                           type="checkbox"
@@ -1263,8 +1268,13 @@ export function TelegramScenarioMiniAppPage() {
                   </div>
                 </>
               )}
-              <button type="button" className="telegram-scenario-submit" onClick={submit}>
-                {t.prepare}
+              <button
+                type="button"
+                className="telegram-scenario-submit"
+                onClick={submit}
+                disabled={telegramBridgeStatus !== 'ready'}
+              >
+                {telegramBridgeStatus === 'loading' ? t.telegramConnecting : t.prepare}
               </button>
               {notice && (
                 <p className="telegram-scenario-status" role="status">

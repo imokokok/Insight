@@ -3,9 +3,9 @@
  *
  * Returns the most recently published daily report so external agents and
  * monitoring systems can consume the recurring digest without an account.
- * This is the machine-readable counterpart of the /reports page and the
- * polling surface behind the documented collection cadence claim: callers
- * poll this endpoint; Insight does not push.
+ * This is the machine-readable daily-report interface and the polling surface
+ * behind the documented collection cadence claim: callers poll this endpoint;
+ * Insight does not push.
  *
  * Resolution: today's report first, then walking back up to 7 days so a
  * temporarily failed publication cycle still serves the newest available

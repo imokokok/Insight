@@ -27,7 +27,11 @@ const COMMAND_PATTERN =
   /^\/(start|help|menu|usage|status|support|privacy|language|cancel|check|market|hip4|kalshi|multi|evidence-record|evidence|link|unlink|account|lending|perp|swap)(?:@[a-z0-9_]+)?(?:\s+([\s\S]*))?$/i;
 
 export function commandOf(text: string): { command: BotCommand; args: string } | null {
-  const match = COMMAND_PATTERN.exec(text.trim());
+  const normalizedText = text.trim();
+  if (normalizedText === '返回场景列表' || normalizedText.toLowerCase() === 'back to scenarios') {
+    return { command: 'menu', args: '' };
+  }
+  const match = COMMAND_PATTERN.exec(normalizedText);
   if (!match) return null;
   const command = match[1]?.toLowerCase();
   if (

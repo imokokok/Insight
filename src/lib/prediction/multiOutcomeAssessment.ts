@@ -116,6 +116,12 @@ const MAX_HYPERLIQUID_OUTCOMES = 100_000;
 const MAX_HYPERLIQUID_TEMPLATES = 500;
 const MAX_INFO_RESPONSE_BYTES = 20_000_000;
 const MAX_QUOTE_AGE_MS = 30_000;
+// At most 32 small L2 reads per group, with at most 8 requests active at once.
+const MAX_HIP4_GROUP_QUOTE_CANDIDATES = 16;
+const MAX_HIP4_GROUP_QUOTE_CONCURRENCY = 8;
+const MAX_HIP4_GROUP_QUOTE_RESPONSE_BYTES = 64 * 1024;
+const HIP4_GROUP_QUOTE_TIMEOUT_MS = 3_000;
+const MAX_HIP4_BOOK_LEVELS = 100;
 
 type CheckStatus = 'pass' | 'caution' | 'block';
 type Check = { id: string; status: CheckStatus; detail: string };
@@ -393,27 +399,128 @@ function hyperliquidInfoUrl(protocolId: Hip4ProtocolId): string {
 
 async function hyperliquidInfo(
   protocolId: Hip4ProtocolId,
-  body: Record<string, unknown>
+  body: Record<string, unknown>,
+  options: { timeoutMs?: number; maxResponseBytes?: number } = {}
 ): Promise<unknown> {
+  const timeoutMs = options.timeoutMs ?? 8_000;
+  const maxResponseBytes = options.maxResponseBytes ?? MAX_INFO_RESPONSE_BYTES;
   const response = await fetch(hyperliquidInfoUrl(protocolId), {
     method: 'POST',
     headers: { accept: 'application/json', 'content-type': 'application/json' },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(8_000),
+    signal: AbortSignal.timeout(timeoutMs),
     cache: 'no-store',
   });
   if (!response.ok) throw new Error(`Hyperliquid info API returned ${response.status}`);
   const contentLength = Number(response.headers.get('content-length'));
-  if (Number.isFinite(contentLength) && contentLength > MAX_INFO_RESPONSE_BYTES)
+  if (Number.isFinite(contentLength) && contentLength > maxResponseBytes)
     throw new Error('Hyperliquid info response exceeds the size bound');
-  const text = await response.text();
-  if (new TextEncoder().encode(text).byteLength > MAX_INFO_RESPONSE_BYTES)
-    throw new Error('Hyperliquid info response exceeds the size bound');
+  const text = await readBoundedResponseText(response, maxResponseBytes);
   try {
     return JSON.parse(text) as unknown;
   } catch {
     throw new Error('Hyperliquid info API returned invalid JSON');
   }
+}
+
+async function readBoundedResponseText(response: Response, maxBytes: number): Promise<string> {
+  if (!response.body || typeof response.body.getReader !== 'function') {
+    const text = await response.text();
+    if (new TextEncoder().encode(text).byteLength > maxBytes)
+      throw new Error('Hyperliquid info response exceeds the size bound');
+    return text;
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw new Error('Hyperliquid info response exceeds the size bound');
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+type Hip4BookQuote = { bid: number; ask: number; mid: number; time: number };
+
+function parseHip4BookQuote(value: unknown, coin: string): Hip4BookQuote | null {
+  if (
+    !isRecord(value) ||
+    value.coin !== coin ||
+    !Array.isArray(value.levels) ||
+    value.levels.length !== 2 ||
+    !Array.isArray(value.levels[0]) ||
+    !Array.isArray(value.levels[1]) ||
+    value.levels[0].length > MAX_HIP4_BOOK_LEVELS ||
+    value.levels[1].length > MAX_HIP4_BOOK_LEVELS
+  )
+    return null;
+
+  const parseLevels = (levels: unknown[], side: 'bid' | 'ask'): number[] | null => {
+    const prices: number[] = [];
+    for (const level of levels) {
+      if (!isRecord(level)) return null;
+      const price = probability(finite(level.px));
+      const size = finite(level.sz);
+      if (price === null || price <= 0 || size === null || size <= 0) return null;
+      const previous = prices.at(-1);
+      if (previous !== undefined && (side === 'bid' ? price >= previous : price <= previous))
+        return null;
+      prices.push(price);
+    }
+    return prices;
+  };
+
+  const bids = parseLevels(value.levels[0], 'bid');
+  const asks = parseLevels(value.levels[1], 'ask');
+  const time = finite(value.time);
+  const bid = bids?.[0];
+  const ask = asks?.[0];
+  if (
+    bid === undefined ||
+    ask === undefined ||
+    bid > ask ||
+    time === null ||
+    !Number.isSafeInteger(time) ||
+    time < 1
+  )
+    return null;
+  return { bid, ask, mid: (bid + ask) / 2, time };
+}
+
+async function mapBounded<T, R>(
+  values: T[],
+  concurrency: number,
+  mapper: (value: T) => Promise<R>
+): Promise<R[]> {
+  const results = new Array<R>(values.length);
+  let nextIndex = 0;
+  const workerCount = Math.min(concurrency, values.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      for (;;) {
+        const index = nextIndex++;
+        if (index >= values.length) return;
+        results[index] = await mapper(values[index]!);
+      }
+    })
+  );
+  return results;
 }
 
 function positiveId(value: unknown): number | null {
@@ -526,17 +633,14 @@ function parseHip4Templates(
   return result;
 }
 
-function hip4ContextMap(
-  value: unknown
-): Map<string, { mid: number | null; volume: number | null }> {
-  const output = new Map<string, { mid: number | null; volume: number | null }>();
+function hip4ContextMap(value: unknown): Map<string, { volume: number | null }> {
+  const output = new Map<string, { volume: number | null }>();
   if (!Array.isArray(value) || value.length < 2 || !Array.isArray(value[1])) return output;
   for (const entry of value[1]) {
     if (!isRecord(entry) || typeof entry.coin !== 'string' || !/^#\d{1,12}$/.test(entry.coin))
       continue;
-    const mid = probability(finite(entry.midPx));
     const volume = finite(entry.dayNtlVlm);
-    output.set(entry.coin, { mid, volume: volume !== null && volume >= 0 ? volume : null });
+    output.set(entry.coin, { volume: volume !== null && volume >= 0 ? volume : null });
   }
   return output;
 }
@@ -596,6 +700,50 @@ async function assessHyperliquidQuestion(input: MultiOutcomeAssessmentInput): Pr
     groupWarnings.push('question template role could not be verified');
   const settledIds = new Set(question.settledNamedOutcomes);
   const expectedIds = [...question.namedOutcomes, question.fallbackOutcome];
+  const quoteIds = expectedIds
+    .filter((outcomeId) => !settledIds.has(outcomeId) && outcomes.has(outcomeId))
+    .slice(0, MAX_HIP4_GROUP_QUOTE_CANDIDATES);
+  if (
+    expectedIds.filter((outcomeId) => !settledIds.has(outcomeId)).length >
+    MAX_HIP4_GROUP_QUOTE_CANDIDATES
+  )
+    groupWarnings.push(
+      `HIP-4 per-outcome L2 quote acquisition is capped at ${MAX_HIP4_GROUP_QUOTE_CANDIDATES} outcomes per assessment`
+    );
+
+  const quoteRequests = quoteIds.flatMap((outcomeId) => {
+    const side0 = 10 * outcomeId;
+    return [
+      { outcomeId, side: 0 as const, coin: `#${side0}` },
+      { outcomeId, side: 1 as const, coin: `#${side0 + 1}` },
+    ];
+  });
+  const quoteResults = await mapBounded(
+    quoteRequests,
+    MAX_HIP4_GROUP_QUOTE_CONCURRENCY,
+    async ({ coin }) => {
+      try {
+        const value = await hyperliquidInfo(
+          protocolId,
+          { type: 'l2Book', coin },
+          {
+            timeoutMs: HIP4_GROUP_QUOTE_TIMEOUT_MS,
+            maxResponseBytes: MAX_HIP4_GROUP_QUOTE_RESPONSE_BYTES,
+          }
+        );
+        return parseHip4BookQuote(value, coin);
+      } catch {
+        return null;
+      }
+    }
+  );
+  const quotes = new Map<number, [Hip4BookQuote | null, Hip4BookQuote | null]>();
+  quoteRequests.forEach(({ outcomeId, side }, index) => {
+    const current = quotes.get(outcomeId) ?? [null, null];
+    current[side] = quoteResults[index] ?? null;
+    quotes.set(outcomeId, current);
+  });
+
   const candidates: Candidate[] = expectedIds.map((outcomeId) => {
     const raw = outcomes.get(outcomeId);
     const isFallback = outcomeId === question.fallbackOutcome;
@@ -611,7 +759,9 @@ async function assessHyperliquidQuestion(input: MultiOutcomeAssessmentInput): Pr
         noAsk: null,
         yesPrice: settled ? 0 : null,
         noPrice: settled ? 1 : null,
-        quoteSource: settled ? 'hyperliquid-settled-named-outcome' : 'hyperliquid-spot-context',
+        quoteSource: settled
+          ? 'hyperliquid-settled-named-outcome'
+          : 'hyperliquid-info-l2Book-unavailable',
         observedAt: null,
         volume24h: null,
         rules: {
@@ -646,21 +796,27 @@ async function assessHyperliquidQuestion(input: MultiOutcomeAssessmentInput): Pr
       groupWarnings.push(`outcome ${outcomeId} template does not match its question`);
     const coin = `#${10 * outcomeId}`;
     const context = contexts.get(coin);
-    const yesPrice = settled ? 0 : (context?.mid ?? null);
+    const [yesQuote, noQuote] = quotes.get(outcomeId) ?? [null, null];
+    const quoteAvailable = !settled && yesQuote !== null && noQuote !== null;
+    const yesPrice = settled ? 0 : quoteAvailable ? yesQuote.mid : null;
     return {
       id: String(outcomeId),
       name: hip4DisplayName(raw, isFallback),
       lifecycle: settled ? 'settled' : 'open',
-      yesBid: null,
-      yesAsk: null,
-      noBid: null,
-      noAsk: null,
+      yesBid: quoteAvailable ? yesQuote.bid : null,
+      yesAsk: quoteAvailable ? yesQuote.ask : null,
+      noBid: quoteAvailable ? noQuote.bid : null,
+      noAsk: quoteAvailable ? noQuote.ask : null,
       yesPrice,
-      noPrice: yesPrice === null ? null : 1 - yesPrice,
+      noPrice: settled ? 1 : quoteAvailable ? noQuote.mid : null,
       quoteSource: settled
         ? 'hyperliquid-settled-named-outcome'
-        : 'hyperliquid-spotMetaAndAssetCtxs.midPx',
-      observedAt: null,
+        : quoteAvailable
+          ? 'hyperliquid-info-l2Book'
+          : 'hyperliquid-info-l2Book-unavailable',
+      observedAt: quoteAvailable
+        ? new Date(Math.min(yesQuote.time, noQuote.time)).toISOString()
+        : null,
       volume24h: context?.volume ?? null,
       rules: {
         primary: typeof raw.description === 'string' ? raw.description : null,
@@ -674,10 +830,9 @@ async function assessHyperliquidQuestion(input: MultiOutcomeAssessmentInput): Pr
       },
       rulesComplete: templateValid && fields !== null,
       warnings: [
-        ...(context?.mid === null || context === undefined
-          ? ['current midpoint is unavailable']
+        ...(!settled && !quoteAvailable
+          ? ['per-outcome L2 quote is unavailable, invalid, or outside the acquisition bound']
           : []),
-        ...(!settled ? ['bulk midpoint has no per-outcome timestamp or spread'] : []),
       ],
     };
   });
@@ -704,6 +859,7 @@ async function assessHyperliquidQuestion(input: MultiOutcomeAssessmentInput): Pr
     sourceUrls: [
       `${hyperliquidInfoUrl(protocolId)} (outcomeMeta)`,
       `${hyperliquidInfoUrl(protocolId)} (spotMetaAndAssetCtxs)`,
+      `${hyperliquidInfoUrl(protocolId)} (l2Book; up to ${MAX_HIP4_GROUP_QUOTE_CANDIDATES} outcomes)`,
       'https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/hip-4-deployer-actions',
     ],
     groupWarnings,

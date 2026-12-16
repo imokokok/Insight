@@ -27,7 +27,7 @@ export type MigrationDrift = {
   aheadInLedger: string[];
   /** Versions present in the repository but never recorded by the database. */
   behindInLedger: string[];
-  /** Same version, different migration name in the repository and the ledger. */
+  /** Informational name metadata difference; the migration version is the identity. */
   nameMismatches: MigrationNameMismatch[];
 };
 
@@ -115,11 +115,9 @@ export function compareMigrationLedger(
 }
 
 export function driftIsBlocking(drift: MigrationDrift): boolean {
-  return (
-    drift.aheadInLedger.length > 0 ||
-    drift.behindInLedger.length > 0 ||
-    drift.nameMismatches.length > 0
-  );
+  // Supabase compares migration versions (timestamps) in `migration list`.
+  // The ledger name is display metadata and cannot prove SQL content drift.
+  return drift.aheadInLedger.length > 0 || drift.behindInLedger.length > 0;
 }
 
 export function formatMigrationDrift(drift: MigrationDrift): string {
@@ -139,13 +137,15 @@ export function formatMigrationDrift(drift: MigrationDrift): string {
     lines.push('  Committed migrations that the database has not recorded as applied.');
   }
   if (drift.nameMismatches.length > 0) {
-    lines.push(`\nVersion/name mismatches: ${drift.nameMismatches.length}`);
+    lines.push(`\nMigration name metadata differs: ${drift.nameMismatches.length}`);
     for (const mismatch of drift.nameMismatches) {
       lines.push(
         `  ${mismatch.version}: repository "${mismatch.repository}", ledger "${mismatch.ledger}"`
       );
     }
-    lines.push('  Same version applied with different content is a silent overwrite risk.');
+    lines.push(
+      '  Supabase migration identity is the version; verify SQL provenance separately when needed.'
+    );
   }
   if (!driftIsBlocking(drift)) {
     lines.push('\nRepository and ledger are in sync.');

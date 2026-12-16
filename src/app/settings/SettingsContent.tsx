@@ -24,14 +24,6 @@ const ProfilePanel = dynamic(
   }
 );
 
-const TelegramConnectionCard = dynamic(
-  () =>
-    import('@/components/settings/TelegramConnectionCard').then(
-      (mod) => mod.TelegramConnectionCard
-    ),
-  { loading: () => <PanelLoadingSkeleton /> }
-);
-
 const PreferencesPanel = dynamic(
   () => import('@/components/settings').then((mod) => mod.PreferencesPanel),
   { loading: () => <PanelLoadingSkeleton /> }
@@ -175,7 +167,6 @@ export default function SettingsContent() {
               {activeTab === 'profile' && (
                 <div className="space-y-6">
                   <ProfilePanel />
-                  <TelegramConnectionCard />
                 </div>
               )}
               {activeTab === 'preferences' && <PreferencesPanel />}

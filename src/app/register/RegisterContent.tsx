@@ -158,7 +158,7 @@ export default function RegisterContent() {
       <div className="auth-record-heading mb-8">
         <span className="auth-form-kicker">02 / New account</span>
         <h1>Create your account.</h1>
-        <p>Set up access to API keys, credits, and your Insight workspace.</p>
+        <p>Set up API access, credits, and your account preferences.</p>
       </div>
 
       {displayError && (

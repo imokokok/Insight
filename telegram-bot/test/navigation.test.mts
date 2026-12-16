@@ -7,6 +7,7 @@ import {
   homeKeyboard,
   homeText,
   navigationPage,
+  scenarioFailureKeyboard,
   scenarioFormKeyboard,
 } from '../src/navigation.ts';
 
@@ -28,8 +29,7 @@ test('home exposes four equally prominent scenario entries and keeps account con
   assert.match(text, /Insight Market Assistant/);
   assert.match(homeText('zh'), /Insight 市场助手/);
   assert.match(text, /credits/);
-  assert.match(text, /prediction markets \(limited beta\)/i);
-  assert.match(homeText('zh'), /预测市场 Beta/);
+  assert.match(text, /Choose an assessment/);
   assert.doesNotMatch(text, /authorize|authorization/i);
   const home = homeKeyboard('en');
   const homeRows = home.inline_keyboard as Array<Array<Record<string, unknown>>>;
@@ -69,10 +69,9 @@ test('home exposes four equally prominent scenario entries and keeps account con
 
 test('each direct home scenario opens its own scope-led entry', () => {
   const urls = {
-    base_lending: 'https://www.oracleinsight.xyz/telegram/scenarios?scenario=base_lending',
-    hyperliquid_perps:
-      'https://www.oracleinsight.xyz/telegram/scenarios?scenario=hyperliquid_perps',
-    dex_swap: 'https://www.oracleinsight.xyz/telegram/scenarios?scenario=dex_swap',
+    base_lending: 'https://www.oracleinsight.xyz/telegram?scenario=base_lending',
+    hyperliquid_perps: 'https://www.oracleinsight.xyz/telegram?scenario=hyperliquid_perps',
+    dex_swap: 'https://www.oracleinsight.xyz/telegram?scenario=dex_swap',
   };
   for (const [scenario, callback] of [
     ['base_lending', 'scene:base_lending'],
@@ -81,11 +80,18 @@ test('each direct home scenario opens its own scope-led entry', () => {
   ] as const) {
     const page = navigationPage(callback, 'en', { scenarioUrls: urls })!;
     assert.match(page.text, /assessment|check/i);
-    const rows = page.replyMarkup.inline_keyboard as Array<Array<Record<string, unknown>>>;
+    assert.match(page.text, /form button below the input/i);
+    const rows = page.replyMarkup.keyboard as Array<Array<Record<string, unknown>>>;
     const webApp = rows[0]?.[0]?.web_app as { url?: string } | undefined;
     assert.ok(webApp?.url);
-    assert.equal(new URL(webApp.url).searchParams.get('scenario'), scenario);
-    assert.equal(rows[1]?.[0]?.callback_data, 'navigation:home');
+    const formUrl = new URL(webApp.url);
+    assert.equal(formUrl.searchParams.get('scenario'), scenario);
+    assert.equal(formUrl.searchParams.get('tgLaunch'), 'keyboard');
+    assert.equal(rows.length, 2);
+    assert.equal(rows[0]?.length, 1);
+    assert.equal(rows[1]?.[0]?.text, 'Back to scenarios');
+    assert.equal(page.replyMarkup.one_time_keyboard, true);
+    assert.equal('inline_keyboard' in page.replyMarkup, false);
   }
   const prediction = navigationPage('scenario:prediction', 'zh')!;
   assert.match(prediction.text, /市场结构与报价检查/);
@@ -104,6 +110,29 @@ test('account settings expose assessment history and optional reminder controls'
   assert.equal(
     (keyboard.inline_keyboard as Array<Array<Record<string, unknown>>>)[2]?.[0]?.text,
     '评估历史'
+  );
+});
+
+test('scenario failures offer a retry only after billing is confirmed safe', () => {
+  const retry = scenarioFailureKeyboard('dex_swap', 'zh', true);
+  assert.deepEqual(callbackDataRows(retry), [
+    'scene:dex_swap',
+    'account:status',
+    'navigation:home',
+  ]);
+  const retryRows = retry.inline_keyboard as Array<Array<Record<string, unknown>>>;
+  assert.equal(retryRows[0]?.[0]?.text, '重新打开 DEX 表单');
+  assert.ok(
+    retryRows
+      .flat()
+      .some((button) => button.url === 'https://www.oracleinsight.xyz/contact?source=telegram')
+  );
+
+  const billingUnclear = scenarioFailureKeyboard('dex_swap', 'en', false);
+  assert.deepEqual(callbackDataRows(billingUnclear), ['account:status', 'navigation:home']);
+  assert.equal(
+    (billingUnclear.inline_keyboard as Array<Array<Record<string, unknown>>>)[0]?.[0]?.text,
+    'Account & credits'
   );
 });
 
@@ -128,6 +157,7 @@ test('analysis menu groups DeFi scenarios and prediction venues under one Insigh
     .map((button) => button.text);
   assert.ok(localizedLabels.includes('预测市场结构'));
   const prediction = navigationPage('scenario:prediction', 'en')!;
+  const localizedPrediction = navigationPage('scenario:prediction', 'zh')!;
   assertNoDashPunctuation(prediction.text);
   assert.match(prediction.text, /structure and quote checks/i);
   assert.match(
@@ -140,8 +170,29 @@ test('analysis menu groups DeFi scenarios and prediction venues under one Insigh
     'market-venue:hyperliquid_hip4',
     'navigation:home',
   ]);
+  const predictionLinks = (
+    prediction.replyMarkup.inline_keyboard as Array<Array<Record<string, unknown>>>
+  )
+    .flat()
+    .filter((button) => typeof button.url === 'string');
+  assert.deepEqual(predictionLinks, [
+    {
+      text: 'Learn about market checks',
+      url: 'https://www.oracleinsight.xyz/solutions/prediction-markets',
+    },
+  ]);
+  const localizedPredictionLinks = (
+    localizedPrediction.replyMarkup.inline_keyboard as Array<Array<Record<string, unknown>>>
+  )
+    .flat()
+    .filter((button) => typeof button.url === 'string');
+  assert.deepEqual(localizedPredictionLinks, [
+    {
+      text: '了解市场检查范围',
+      url: 'https://www.oracleinsight.xyz/solutions/prediction-markets',
+    },
+  ]);
   assert.match(prediction.text, /venue-declared exclusive groups/);
-  const localizedPrediction = navigationPage('scenario:prediction', 'zh')!;
   assertNoDashPunctuation(localizedPrediction.text);
   assert.match(localizedPrediction.text, /市场结构与报价检查/);
   assert.match(localizedPrediction.text, /不构成预言机风险评估、不预测事件结果，也不判定最终结算/);
@@ -197,14 +248,43 @@ test('localized BotFather menus do not register action authorization commands', 
 test('scenario form buttons open the selected structured form without hiding its URL', () => {
   const keyboard = scenarioFormKeyboard(
     'hyperliquid_perps',
-    'https://www.oracleinsight.xyz/telegram/scenarios?scenario=hyperliquid_perps',
+    'https://www.oracleinsight.xyz/telegram?scenario=hyperliquid_perps',
     'zh'
   );
-  const rows = keyboard.inline_keyboard as Array<Array<Record<string, unknown>>>;
+  const rows = keyboard.keyboard as Array<Array<Record<string, unknown>>>;
 
-  assert.equal(rows[0]?.[0]?.text, '打开永续合约表单');
-  assert.deepEqual(rows[0]?.[0]?.web_app, {
-    url: 'https://www.oracleinsight.xyz/telegram/scenarios?scenario=hyperliquid_perps',
-  });
-  assert.equal(rows[1]?.[0]?.callback_data, 'product:insight');
+  assert.equal(rows[0]?.[0]?.text, '填写永续表单');
+  const webAppUrl = new URL((rows[0]?.[0]?.web_app as { url: string }).url);
+  assert.equal(webAppUrl.origin, 'https://www.oracleinsight.xyz');
+  assert.equal(webAppUrl.pathname, '/telegram');
+  assert.equal(webAppUrl.searchParams.get('scenario'), 'hyperliquid_perps');
+  assert.equal(webAppUrl.searchParams.get('tgLaunch'), 'keyboard');
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0]?.length, 1);
+  assert.equal(rows[1]?.[0]?.text, '返回场景列表');
+  assert.equal(keyboard.resize_keyboard, true);
+  assert.equal(keyboard.one_time_keyboard, true);
+  assert.equal('inline_keyboard' in keyboard, false);
+  assert.ok(commandMenu('zh').some(({ command }) => command === 'menu'));
+});
+
+test('one-time address forms keep their token and use the sendData-capable launch keyboard', () => {
+  const keyboard = scenarioFormKeyboard(
+    'base_lending',
+    'https://www.oracleinsight.xyz/telegram?scenario=base_lending&lang=zh&accountReadToken=aaaaaaaaaaaaaaaaaaaaaaaa',
+    'zh'
+  );
+  const rows = keyboard.keyboard as Array<Array<Record<string, unknown>>>;
+  const formUrl = new URL((rows[0]?.[0]?.web_app as { url: string }).url);
+
+  assert.equal(rows[0]?.[0]?.text, '填写借贷表单');
+  assert.equal(formUrl.searchParams.get('scenario'), 'base_lending');
+  assert.equal(formUrl.searchParams.get('lang'), 'zh');
+  assert.equal(formUrl.searchParams.get('accountReadToken'), 'a'.repeat(24));
+  assert.equal(formUrl.searchParams.get('tgLaunch'), 'keyboard');
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0]?.length, 1);
+  assert.equal(rows[1]?.[0]?.text, '返回场景列表');
+  assert.equal(keyboard.one_time_keyboard, true);
+  assert.equal('inline_keyboard' in keyboard, false);
 });

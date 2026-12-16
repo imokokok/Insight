@@ -5,8 +5,10 @@ import {
   type ReviewedAerodromeSlipstreamProfileId,
 } from '@/lib/dex/aerodromeSlipstream';
 import {
+  baseAgentSwapGuardDecisionHash,
   prepareBaseAgentSwapGuard,
   type BaseAgentSwapGuardProfileId,
+  type BaseAgentSwapGuardResult,
 } from '@/lib/dex/baseAgentSwapGuard';
 import { createBaseAgentSwapGuardDecision } from '@/lib/dex/baseAgentSwapGuardAttestation';
 import {
@@ -24,7 +26,10 @@ import {
   type TelegramDexProfile,
   type TelegramDexProfileId,
 } from '@/lib/telegram/scenario-profiles';
-import type { TelegramPreTradeCallerPolicy } from '@/lib/telegram/telegramPreTradeSchema';
+import {
+  TelegramPreTradeCallerPolicySchema,
+  type TelegramPreTradeCallerPolicy,
+} from '@/lib/telegram/telegramPreTradeSchema';
 
 const DECIMAL_AMOUNT = /^(?:0\.(?:0*[1-9][0-9]*)|[1-9][0-9]*(?:\.[0-9]+)?)$/;
 const EVM_ADDRESS = /^0x[a-fA-F0-9]{40}$/;
@@ -175,6 +180,61 @@ function absoluteOrNull(value: number | null | undefined): number | null {
 
 function nonNegativeOrNull(value: number | null | undefined): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, value) : null;
+}
+
+function bindGuardToSourceBlockTime(
+  guard: BaseAgentSwapGuardResult,
+  input: TelegramDexAssessmentInput,
+  nowUnixSeconds: number
+): BaseAgentSwapGuardResult {
+  if (!guard.market) return guard;
+
+  const timestamp = guard.market.block.timestamp;
+  const timestampMs = typeof timestamp === 'string' ? Date.parse(timestamp) : Number.NaN;
+  const timestampSeconds = Number.isFinite(timestampMs) ? Math.floor(timestampMs / 1_000) : null;
+  const sourceAgeSeconds = Number.isFinite(timestampMs)
+    ? Math.max(0, (nowUnixSeconds * 1_000 - timestampMs) / 1_000)
+    : null;
+  const invalidSourceTime =
+    timestampSeconds === null ||
+    sourceAgeSeconds === null ||
+    !Number.isFinite(guard.market.sourceFreshnessSeconds) ||
+    guard.market.sourceFreshnessSeconds < 0 ||
+    guard.market.sourceFreshnessSeconds > guard.policy.maxQuoteAgeSeconds ||
+    (Number.isFinite(timestampMs) && (timestampMs - nowUnixSeconds * 1_000) / 1_000 > 5) ||
+    (sourceAgeSeconds !== null && sourceAgeSeconds > guard.policy.maxQuoteAgeSeconds);
+  const validUntil =
+    timestampSeconds === null
+      ? null
+      : Math.min(input.deadlineUnixSeconds, timestampSeconds + guard.policy.maxQuoteAgeSeconds);
+  const expired = validUntil === null || validUntil <= nowUnixSeconds;
+  const block = invalidSourceTime || expired;
+  const verdict = block ? 'BLOCK' : guard.verdict;
+  const reasonCodes = block
+    ? [...new Set([...guard.reasonCodes, 'QUOTE_EXPIRED_OR_TIMESTAMP_INVALID'])]
+    : guard.reasonCodes;
+  const normalized: BaseAgentSwapGuardResult = {
+    ...guard,
+    verdict,
+    reasonCodes,
+    validUntil: block ? null : validUntil,
+    market: {
+      ...guard.market,
+      observedAt: Number.isFinite(timestampMs) ? new Date(timestampMs).toISOString() : timestamp,
+      quoteAgeSeconds: sourceAgeSeconds,
+      sourceFreshnessSeconds: sourceAgeSeconds ?? guard.market.sourceFreshnessSeconds,
+    },
+    transactionsToSign: block ? null : guard.transactionsToSign,
+    next: block
+      ? {
+          humanConfirmationRequired: true,
+          action: 'do_not_sign',
+          priorSeal: 'No authorization may be created from a BLOCK result.',
+        }
+      : guard.next,
+  };
+  const { decisionHash: _decisionHash, ...unsigned } = normalized;
+  return { ...normalized, decisionHash: baseAgentSwapGuardDecisionHash(unsigned) };
 }
 
 function guardOutputDecimals(
@@ -400,27 +460,37 @@ async function assessGuardedEvm(args: {
       maxQuoteAgeSeconds: args.policy.maxQuoteAgeSeconds,
     },
   });
-  if (guard.scope.profileId !== guardProfileId || guard.scope.chainId !== route.chainId)
+  const sourceBoundGuard = bindGuardToSourceBlockTime(
+    guard,
+    args.input,
+    Math.floor(Date.now() / 1_000)
+  );
+  if (
+    sourceBoundGuard.scope.profileId !== guardProfileId ||
+    sourceBoundGuard.scope.chainId !== route.chainId
+  )
     throw new Error('SCENARIO_INPUT_MISMATCH');
-  const guardDecision = await createBaseAgentSwapGuardDecision(guard);
+  const guardDecision = await createBaseAgentSwapGuardDecision(sourceBoundGuard);
+  const assessmentGuard = guardDecision.guard;
   const guardAttested = guardDecision.attestation !== null;
-  const verdict = guard.verdict === 'ALLOW' && !guardAttested ? 'CAUTION' : guard.verdict;
-  const quote = guard.market?.exactInput ?? null;
+  const verdict =
+    assessmentGuard.verdict === 'ALLOW' && !guardAttested ? 'CAUTION' : assessmentGuard.verdict;
+  const quote = assessmentGuard.market?.exactInput ?? null;
   const outputDecimals = guardOutputDecimals(
     profileConfig.venue,
     guardProfileId,
     args.input.direction
   );
   const referenceDeviationBps = maxFinite([
-    guard.oracleChecks?.source?.decisionPriceDeviationBps ?? null,
-    guard.oracleChecks?.destination?.decisionPriceDeviationBps ?? null,
+    assessmentGuard.oracleChecks?.source?.decisionPriceDeviationBps ?? null,
+    assessmentGuard.oracleChecks?.destination?.decisionPriceDeviationBps ?? null,
   ]);
   const twapDeviationBps = absoluteOrNull(quote?.twapDeviationBpsFromSpot);
   return {
     schema: 'insight.telegram-dex-readonly-assessment.v1',
     request: args.request,
     verdict,
-    evaluatedAt: guard.evaluatedAt,
+    evaluatedAt: assessmentGuard.evaluatedAt,
     scope: {
       chainId: route.chainId,
       venue: profileConfig.venue,
@@ -445,10 +515,10 @@ async function assessGuardedEvm(args: {
         ? rawAmountToDecimal(quote.amountOutMinimumRaw, outputDecimals)
         : null,
       priceImpactBps: quote?.priceImpactBps ?? null,
-      sourceFreshnessSeconds: guard.market?.sourceFreshnessSeconds ?? null,
-      quoteAgeSeconds: guard.market?.quoteAgeSeconds ?? null,
-      observedAt: guard.market?.observedAt ?? guard.market?.block.timestamp ?? null,
-      block: guard.market?.block ?? null,
+      sourceFreshnessSeconds: assessmentGuard.market?.sourceFreshnessSeconds ?? null,
+      quoteAgeSeconds: assessmentGuard.market?.sourceFreshnessSeconds ?? null,
+      observedAt: assessmentGuard.market?.block.timestamp ?? null,
+      block: assessmentGuard.market?.block ?? null,
       effectiveDestinationPerSource: quote?.effectiveDestinationPerSource ?? null,
     },
     priceIntegrity: {
@@ -463,7 +533,7 @@ async function assessGuardedEvm(args: {
       priceImpactBps: quote?.priceImpactBps ?? null,
       twapDeviationBps,
       referenceDeviationBps,
-      quoteAgeSeconds: nonNegativeOrNull(guard.market?.quoteAgeSeconds),
+      quoteAgeSeconds: nonNegativeOrNull(assessmentGuard.market?.sourceFreshnessSeconds),
       routeSteps: 1,
       enforced: {
         slippageBps: true,
@@ -475,17 +545,17 @@ async function assessGuardedEvm(args: {
       },
     }),
     guardSummary: {
-      schema: guard.schema,
-      verdict: guard.verdict,
-      reasonCodes: guard.reasonCodes,
-      evaluatedAt: guard.evaluatedAt,
-      validUntil: guard.validUntil,
-      scope: guard.scope,
-      policy: guard.policy,
-      market: guard.market,
-      oracleChecks: guard.oracleChecks,
-      decisionHash: guard.decisionHash,
-      callsPrepared: guardAttested && guard.transactionsToSign !== null,
+      schema: assessmentGuard.schema,
+      verdict: assessmentGuard.verdict,
+      reasonCodes: assessmentGuard.reasonCodes,
+      evaluatedAt: assessmentGuard.evaluatedAt,
+      validUntil: assessmentGuard.validUntil,
+      scope: assessmentGuard.scope,
+      policy: assessmentGuard.policy,
+      market: assessmentGuard.market,
+      oracleChecks: assessmentGuard.oracleChecks,
+      decisionHash: assessmentGuard.decisionHash,
+      callsPrepared: guardAttested && assessmentGuard.transactionsToSign !== null,
       attestationAvailable: guardAttested,
     },
     ...(guardAttested ? { baseAgentSwapGuardDecision: guardDecision } : {}),
@@ -496,8 +566,8 @@ async function assessGuardedEvm(args: {
       execution: guardAttested ? 'unsigned_calls_prepared' : 'calls_withheld',
     },
     reasons: [
-      ...guard.reasonCodes,
-      ...(!guardAttested && guard.verdict === 'ALLOW'
+      ...assessmentGuard.reasonCodes,
+      ...(!guardAttested && assessmentGuard.verdict === 'ALLOW'
         ? ['GUARD_ATTESTATION_UNAVAILABLE_CALLS_WITHHELD']
         : []),
     ],
@@ -507,7 +577,7 @@ async function assessGuardedEvm(args: {
         ? 'The returned approval and swap calls are unsigned and bound to a signed Guard decision. The bot does not connect to a wallet, authorize, sign, broadcast, or settle them.'
         : 'No exact call bytes are returned because a trusted Guard attestation was unavailable. No transaction was authorized, signed, or submitted.',
     ],
-    next: guard.next,
+    next: assessmentGuard.next,
   };
 }
 
@@ -556,6 +626,18 @@ async function assessQuoteOnlyEvm(args: {
     !Number.isFinite(evidence.twapDeviationBpsFromSpot)
   )
     throw new Error('SCENARIO_SOURCE_UNAVAILABLE');
+  const blockTimestampMs = Date.parse(evidence.block.timestamp);
+  const sourceAgeSeconds = Number.isFinite(blockTimestampMs)
+    ? (Date.now() - blockTimestampMs) / 1_000
+    : Number.NaN;
+  if (
+    !Number.isFinite(sourceAgeSeconds) ||
+    sourceAgeSeconds < -5 ||
+    sourceAgeSeconds > 60 ||
+    Math.abs(Math.max(0, sourceAgeSeconds) - evidence.sourceFreshnessSeconds) > 2
+  )
+    throw new Error('SCENARIO_SOURCE_UNAVAILABLE');
+  const boundedSourceAgeSeconds = Math.max(0, sourceAgeSeconds);
   return {
     schema: 'insight.telegram-dex-readonly-assessment.v1',
     request: args.request,
@@ -578,8 +660,9 @@ async function assessQuoteOnlyEvm(args: {
       amountIn: args.input.amountIn,
       estimatedAmountOut: evidence.quote.amountOut,
       priceImpactBps: evidence.quote.priceImpactBps,
-      sourceFreshnessSeconds: evidence.sourceFreshnessSeconds,
-      quoteAgeSeconds: evidence.sourceFreshnessSeconds,
+      sourceFreshnessSeconds: boundedSourceAgeSeconds,
+      quoteAgeSeconds: boundedSourceAgeSeconds,
+      observedAt: evidence.block.timestamp,
       block: evidence.block,
       routeSteps: 1,
     },
@@ -593,7 +676,7 @@ async function assessQuoteOnlyEvm(args: {
       priceImpactBps: evidence.quote.priceImpactBps,
       twapDeviationBps: Math.abs(evidence.twapDeviationBpsFromSpot),
       referenceDeviationBps: null,
-      quoteAgeSeconds: evidence.sourceFreshnessSeconds,
+      quoteAgeSeconds: boundedSourceAgeSeconds,
       routeSteps: 1,
       enforced: {
         slippageBps: false,
@@ -626,7 +709,21 @@ export async function createTelegramDexAssessment(args: {
   callerPolicy?: TelegramPreTradeCallerPolicy;
 }) {
   const input = TelegramDexAssessmentInputSchema.parse(args.input);
-  const suppliedPolicy = isDexPolicy(args.callerPolicy) ? args.callerPolicy : null;
+  const expectedMode = input.executionMode ?? 'quote_only';
+  const parsedCallerPolicy =
+    args.callerPolicy === undefined
+      ? undefined
+      : TelegramPreTradeCallerPolicySchema.safeParse(args.callerPolicy);
+  if (parsedCallerPolicy && !parsedCallerPolicy.success) throw new Error('CALLER_POLICY_INVALID');
+  const callerPolicy = parsedCallerPolicy?.data;
+  if (callerPolicy !== undefined && !isDexPolicy(callerPolicy))
+    throw new Error('CALLER_POLICY_SCENARIO_MISMATCH');
+  const suppliedPolicy = isDexPolicy(callerPolicy) ? callerPolicy : null;
+  if (
+    suppliedPolicy &&
+    (suppliedPolicy.profileId !== input.profileId || suppliedPolicy.executionMode !== expectedMode)
+  )
+    throw new Error('SCENARIO_INPUT_MISMATCH');
   const policy: TelegramDexGuardPolicy = {
     maxPriceImpactBps: suppliedPolicy?.maxPriceImpactBps ?? DEFAULT_POLICY.maxPriceImpactBps,
     maxTwapDeviationBps: suppliedPolicy?.maxTwapDeviationBps ?? DEFAULT_POLICY.maxTwapDeviationBps,

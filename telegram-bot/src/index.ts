@@ -66,12 +66,14 @@ import {
   homeKeyboard,
   homeText,
   navigationPage,
+  scenarioFailureKeyboard,
   scenarioFormKeyboard,
 } from './navigation.ts';
 import {
   lendingBasisSummary,
   multiOutcomeQuoteCaveat,
   predictionMarketConclusion,
+  scenarioAssessmentFailureMessage,
   scenarioFormInvalid,
   scenarioFormPrompt,
 } from './result-presentation.js';
@@ -143,6 +145,12 @@ type TelegramScenario = 'base_lending' | 'hyperliquid_perps' | 'dex_swap';
 
 const MAX_BODY_BYTES = 32 * 1024;
 const MAX_RESPONSE_BYTES = 512 * 1024;
+const SCENARIO_QUOTE_TTL_SECONDS = 10 * 60;
+const DEFAULT_INSIGHT_REQUEST_TIMEOUT_MS = 15_000;
+// Insight's scenario-assessment route has a 30s execution budget. Keep the
+// caller deadline below it while allowing the full risk/oracle assessment to
+// finish when it exceeds the bot's shorter default upstream budget.
+const INSIGHT_SCENARIO_ASSESSMENT_TIMEOUT_MS = 25_000;
 const PROTOCOL_ID = 'polymarket-prediction-mainnet';
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -375,6 +383,29 @@ async function sendTelegramMessage(
   }
 }
 
+async function deleteTelegramMessageQuietly(
+  env: Env,
+  chatId: number,
+  messageId: number
+): Promise<void> {
+  if (!env.TELEGRAM_BOT_TOKEN) return;
+  try {
+    const response = await fetch(
+      `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/deleteMessage`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ chat_id: chatId, message_id: messageId }),
+        signal: AbortSignal.timeout(3_000),
+      }
+    );
+    await readBoundedStream(response.body, 2 * 1024);
+  } catch {
+    // Removing Telegram's Web App service bubble is best-effort; the submitted
+    // form and its confirmation flow remain authoritative if deletion fails.
+  }
+}
+
 async function editTelegramMessage(
   env: Env,
   chatId: number,
@@ -420,6 +451,7 @@ async function renderNavigationMessage(
   replyMarkup: Record<string, unknown>
 ): Promise<void> {
   const edited =
+    'inline_keyboard' in replyMarkup &&
     message.message_id !== undefined &&
     (await editTelegramMessage(env, message.chat.id, message.message_id, text, replyMarkup));
   if (!edited) await sendTelegramMessage(env, message.chat.id, text, replyMarkup);
@@ -524,9 +556,12 @@ async function answerTelegramCallback(
   }
 }
 
-function scenarioMiniAppUrl(env: Env, scenario: TelegramScenario): string | null {
-  const rawUrl =
-    env.LENDING_MINI_APP_URL?.trim() || 'https://www.oracleinsight.xyz/telegram/scenarios';
+function scenarioMiniAppUrl(
+  env: Env,
+  scenario: TelegramScenario,
+  locale: 'en' | 'zh'
+): string | null {
+  const rawUrl = env.LENDING_MINI_APP_URL?.trim() || 'https://www.oracleinsight.xyz/telegram';
   const expectedOrigin = env.LENDING_MINI_APP_ORIGIN?.trim() || 'https://www.oracleinsight.xyz';
   try {
     const url = new URL(rawUrl);
@@ -543,17 +578,18 @@ function scenarioMiniAppUrl(env: Env, scenario: TelegramScenario): string | null
       return null;
     url.search = '';
     url.searchParams.set('scenario', scenario);
+    url.searchParams.set('lang', locale);
     return url.toString();
   } catch {
     return null;
   }
 }
 
-function scenarioNavigationOptions(env: Env) {
+function scenarioNavigationOptions(env: Env, locale: 'en' | 'zh') {
   const scenarioUrls = {
-    base_lending: scenarioMiniAppUrl(env, 'base_lending'),
-    hyperliquid_perps: scenarioMiniAppUrl(env, 'hyperliquid_perps'),
-    dex_swap: scenarioMiniAppUrl(env, 'dex_swap'),
+    base_lending: scenarioMiniAppUrl(env, 'base_lending', locale),
+    hyperliquid_perps: scenarioMiniAppUrl(env, 'hyperliquid_perps', locale),
+    dex_swap: scenarioMiniAppUrl(env, 'dex_swap', locale),
   };
   return {
     scenarioAvailability: {
@@ -979,6 +1015,16 @@ function scenarioInputSummary(
   return locale === 'zh'
     ? `兑换路线：${routeName}；方向：${input.direction === 'token1-to-token0' ? '第二种资产换第一种' : '第一种资产换第二种'}；输入数量（由你填写）：${String(input.amountIn)}；最大滑点：${String(input.maxSlippageBps)} 基点；评估模式：${executionDetails}；参数截止时间：${new Date(Number(input.deadlineUnixSeconds) * 1000).toISOString()}`
     : `Route: ${routeName}; direction: ${input.direction === 'token1-to-token0' ? 'second asset to first' : 'first asset to second'}; input amount (you entered): ${String(input.amountIn)}; maximum slippage: ${String(input.maxSlippageBps)} bps; mode: ${executionDetails}; request deadline: ${new Date(Number(input.deadlineUnixSeconds) * 1000).toISOString()}`;
+}
+
+function scenarioSummaryLines(summary: string, locale: 'en' | 'zh'): string {
+  const delimiter = locale === 'zh' ? '；' : '; ';
+  return summary
+    .split(delimiter)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => `• ${line}`)
+    .join('\n');
 }
 
 function marketSideKeyboard(): Record<string, unknown> {
@@ -1430,7 +1476,8 @@ async function fetchJson(
   env: Env,
   url: string,
   init: RequestInit,
-  maxBytes = MAX_RESPONSE_BYTES
+  maxBytes = MAX_RESPONSE_BYTES,
+  timeoutMs = DEFAULT_INSIGHT_REQUEST_TIMEOUT_MS
 ): Promise<unknown> {
   const service = url.includes('/.well-known/oracle-keys.json') ? 'KEY_REGISTRY' : 'INSIGHT';
   let response: Response;
@@ -1438,7 +1485,7 @@ async function fetchJson(
   try {
     response = await createInsightFetcher(env.INSIGHT_WEB)(url, {
       ...init,
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (error) {
     console.error(
@@ -1470,7 +1517,8 @@ async function signedInsightJson(
   env: Env,
   url: string,
   init: RequestInit,
-  maxBytes = MAX_RESPONSE_BYTES
+  maxBytes = MAX_RESPONSE_BYTES,
+  timeoutMs = DEFAULT_INSIGHT_REQUEST_TIMEOUT_MS
 ): Promise<unknown> {
   const pem = env.TELEGRAM_INTEGRATION_PRIVATE_KEY;
   if (!pem) throw new Error('TELEGRAM_ACCOUNT_SERVICE_UNAVAILABLE');
@@ -1496,7 +1544,7 @@ async function signedInsightJson(
   headers.set('x-telegram-key-id', 'telegram-ed25519-v1');
   headers.set('x-telegram-timestamp', timestamp);
   headers.set('x-telegram-signature', encodeBase64(signature));
-  return fetchJson(env, url, { ...init, headers }, maxBytes);
+  return fetchJson(env, url, { ...init, headers }, maxBytes, timeoutMs);
 }
 
 function decodeBase64(value: string): Uint8Array {
@@ -1512,7 +1560,6 @@ function encodeBase64(value: Uint8Array): string {
 
 function polymarketAssessmentFailure(error: unknown, locale: 'en' | 'zh' = 'en'): string {
   const message = error instanceof Error ? error.message : '';
-  const code = safeOperationalErrorCode(error);
   const failure =
     locale === 'zh'
       ? '当前无法生成或验证可信评估。没有发起交易，评估失败不会扣除用户积分；请稍后重试。'
@@ -1531,7 +1578,7 @@ function polymarketAssessmentFailure(error: unknown, locale: 'en' | 'zh' = 'en')
                     error,
                     'Could not return a trusted assessment right now. Please try again later.'
                   );
-  return `${failure}\n${locale === 'zh' ? '失败代码' : 'Failure code'}: ${code}`;
+  return failure;
 }
 
 type TelegramAccountStatus = {
@@ -2184,15 +2231,21 @@ async function assessLinkedScenario(
   )
     throw new Error('BOT_UPSTREAM_URL_INVALID');
   const [response, registry] = await Promise.all([
-    signedInsightJson(env, new URL('/api/telegram/scenario-assessment', base).toString(), {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', accept: 'application/json' },
-      body: JSON.stringify({
-        telegramUserId: String(telegramUserId),
-        updateId,
-        request: apiRequest,
-      }),
-    }),
+    signedInsightJson(
+      env,
+      new URL('/api/telegram/scenario-assessment', base).toString(),
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({
+          telegramUserId: String(telegramUserId),
+          updateId,
+          request: apiRequest,
+        }),
+      },
+      MAX_RESPONSE_BYTES,
+      INSIGHT_SCENARIO_ASSESSMENT_TIMEOUT_MS
+    ),
     fetchJson(env, registryUrl.toString(), { headers: { accept: 'application/json' } }),
   ]);
   if (
@@ -3609,6 +3662,13 @@ export default {
     const messageText = message.text ?? '';
     if (message.web_app_data && (message.chat.id <= 0 || message.from?.id !== message.chat.id))
       return new Response('ok');
+    if (
+      message.web_app_data &&
+      message.message_id !== undefined &&
+      allowedChat(message.chat.id, env.ALLOWED_CHAT_IDS)
+    ) {
+      await deleteTelegramMessageQuietly(env, message.chat.id, message.message_id);
+    }
     const miniAppPayload = message.web_app_data
       ? parseScenarioMiniAppData(message.web_app_data.data)
       : null;
@@ -3777,7 +3837,7 @@ export default {
         );
         return new Response('ok');
       }
-      const page = navigationPage(callbackData, locale, scenarioNavigationOptions(env));
+      const page = navigationPage(callbackData, locale, scenarioNavigationOptions(env, locale));
       if (page) {
         await env.STATE.getByName(String(message.chat.id)).consumePredictionMarketSearchContext(
           message.chat.id,
@@ -4568,7 +4628,7 @@ export default {
           await answerTelegramCallback(env, callback.id, 'Unknown scenario.');
           return new Response('ok');
         }
-        const url = scenarioMiniAppUrl(env, target);
+        const url = scenarioMiniAppUrl(env, target, locale);
         if (!url) {
           await answerTelegramCallback(env, callback.id);
           await sendTelegramMessage(
@@ -4685,17 +4745,7 @@ export default {
           locale === 'zh'
             ? `服务：Insight ${sceneName} 只读检查\n本次价格：${cost} 积分 · 当前可用：${available}\n\n先填写必要参数。提交后，Bot 会再次核对费用和余额并展示确认卡；只有你再次确认后才读取本次评估所需的最新数据。不会连接钱包、授权、签名或提交交易。`
             : `Service: Insight ${sceneName} read-only check\nCurrent price: ${cost} credits · available: ${available}\n\nEnter only the required inputs. After submission, the bot checks price and balance again and shows a confirmation card. Fresh assessment data is read only after that final confirmation. No wallet connection, authorization, signing, or transaction submission.`,
-          {
-            inline_keyboard: [
-              [
-                {
-                  text: locale === 'zh' ? `打开${sceneName}表单` : `Open ${sceneName} form`,
-                  web_app: { url },
-                },
-              ],
-              [{ text: locale === 'zh' ? '取消' : 'Cancel', callback_data: 'menu:cancel' }],
-            ],
-          }
+          scenarioFormKeyboard(target, url, locale)
         );
         return new Response('ok');
       } else if (callbackData.startsWith('scenario-confirm:')) {
@@ -4709,14 +4759,18 @@ export default {
           return new Response('ok');
         }
         const state = env.STATE.getByName(String(message.chat.id));
-        const defaultScenarioUrl = scenarioMiniAppUrl(env, 'base_lending');
+        const defaultScenarioUrl = scenarioMiniAppUrl(env, 'base_lending', locale);
         const addressStep = await state.confirmScenarioAccountRead(
           token,
           message.chat.id,
           Math.floor(Date.now() / 1000)
         );
         if (addressStep) {
-          if (!defaultScenarioUrl) {
+          const addressScenario =
+            addressStep.scenario === 'base_lending' || addressStep.scenario === 'hyperliquid_perps'
+              ? addressStep.scenario
+              : null;
+          if (!addressScenario || !defaultScenarioUrl) {
             state.releaseScenarioAccountRead(token, message.chat.id, Math.floor(Date.now() / 1000));
             await answerTelegramCallback(
               env,
@@ -4735,7 +4789,7 @@ export default {
             return new Response('ok');
           }
           const url = new URL(defaultScenarioUrl);
-          url.searchParams.set('scenario', addressStep.scenario);
+          url.searchParams.set('scenario', addressScenario);
           url.searchParams.set('accountReadToken', token);
           await answerTelegramCallback(
             env,
@@ -4750,17 +4804,7 @@ export default {
             locale === 'zh'
               ? '已确认评估。请在 Mini App 中重新输入公开地址；Bot 不会在确认报价中保存地址。地址只用于本次读取。'
               : 'Assessment confirmed. Re-enter the public address in the Mini App. The bot does not store it in the confirmation quote; it is used only for this read.',
-            {
-              inline_keyboard: [
-                [
-                  {
-                    text: locale === 'zh' ? '输入公开地址' : 'Enter public address',
-                    web_app: { url: url.toString() },
-                  },
-                ],
-                [{ text: locale === 'zh' ? '取消' : 'Cancel', callback_data: 'menu:cancel' }],
-              ],
-            }
+            scenarioFormKeyboard(addressScenario, url.toString(), locale)
           );
           return new Response('ok');
         }
@@ -5803,6 +5847,8 @@ export default {
             : 'Usage: /market polymarket <terms>, /market kalshi <terms>, or /market hip4 [--testnet] <terms>. Search distinguishes single contracts, venue-declared exclusive groups, related markets, and unknown relationships. Single contracts can be assessed individually; only confirmed exclusive groups can be assessed together. /multi remains available for compatibility.';
       }
     } else if (command.command === 'scenario-run' && confirmedScenario) {
+      let duplicateUpdate = false;
+      let refundConfirmed = false;
       try {
         const account = await telegramAccountStatus(env, message.chat.id);
         const currentCost = account.scenarioAssessmentCostCredits;
@@ -5845,9 +5891,7 @@ export default {
             scenario: confirmedScenario.scenario,
           })
         );
-        const duplicateUpdate =
-          code === 'INSIGHT_HTTP_409' || code === 'TELEGRAM_UPDATE_ALREADY_CHARGED';
-        let refundConfirmed = false;
+        duplicateUpdate = code === 'INSIGHT_HTTP_409' || code === 'TELEGRAM_UPDATE_ALREADY_CHARGED';
         if (duplicateUpdate) {
           // A conflict means this idempotency key may already belong to a prior
           // successful assessment. Never refund it as compensation for a replay.
@@ -5868,27 +5912,17 @@ export default {
           ? locale === 'zh'
             ? '这个 Telegram 更新编号已处理过，本次没有重复评估或冲正原扣费。请重新打开场景表单并生成新的确认。'
             : 'This Telegram update was already handled. No duplicate assessment was run and the earlier charge was not reversed. Reopen the scenario form to create a fresh confirmation.'
-          : refundConfirmed
-            ? code === 'SCENARIO_PRICE_CHANGED'
-              ? locale === 'zh'
-                ? '评估价格已变化，本次没有扣费。请重新打开场景表单并确认新价格。'
-                : 'The assessment price changed. Nothing was charged. Reopen the scenario form to review and confirm the new price.'
-              : code === 'CREDIT_EXHAUSTED'
-                ? locale === 'zh'
-                  ? '当前可用积分不足，本次没有扣费。使用 /account 查看余额后再试。'
-                  : 'Available credits are insufficient. Nothing was charged; check /account and try again after topping up.'
-                : code === 'TELEGRAM_ACCOUNT_NOT_LINKED'
-                  ? locale === 'zh'
-                    ? 'Insight 账户绑定已失效，本次没有扣费。使用 /link 重新绑定后再试。'
-                    : 'The Insight account link is no longer active. Nothing was charged; use /link and try again.'
-                  : locale === 'zh'
-                    ? `无法生成或验证可信评估（${code}）。系统已确认本次没有扣费或已完成冲正；请稍后重试。`
-                    : `A trusted assessment could not be produced or verified (${code}). The system confirmed that no charge remains for this attempt; please retry later.`
-            : locale === 'zh'
-              ? `无法生成或验证可信评估（${code}），系统暂时无法确认冲正。请先用 /account 查看余额，再联系支持；不要重复提交。`
-              : `A trusted assessment could not be produced or verified (${code}), and the system could not confirm the reversal. Check /account and contact support before retrying.`;
+          : scenarioAssessmentFailureMessage(code, refundConfirmed, locale);
       }
-      replyMarkup = localizedMenu(locale, env);
+      const failedScenario =
+        confirmedScenario.scenario === 'base_lending' ||
+        confirmedScenario.scenario === 'hyperliquid_perps' ||
+        confirmedScenario.scenario === 'dex_swap'
+          ? confirmedScenario.scenario
+          : null;
+      replyMarkup = failedScenario
+        ? scenarioFailureKeyboard(failedScenario, locale, refundConfirmed && !duplicateUpdate)
+        : localizedMenu(locale, env);
     } else if (command.command === 'kalshi') {
       if (!validKalshiInput || !kalshiTicker) {
         reply =
@@ -6158,7 +6192,7 @@ export default {
           : command.command === 'perp'
             ? 'hyperliquid_perps'
             : 'dex_swap';
-      const formUrl = scenarioMiniAppUrl(env, scenarioForForm);
+      const formUrl = scenarioMiniAppUrl(env, scenarioForForm, locale);
       if (!command.args) {
         reply = formUrl
           ? scenarioFormPrompt(locale)
@@ -6206,10 +6240,6 @@ export default {
             const accountReadRequested =
               'accountReadRequested' in scenarioCommand &&
               scenarioCommand.accountReadRequested === true;
-            const quoteTtl =
-              accountReadRequested || scenarioCommand.scenario === 'dex_swap'
-                ? 10 * 60
-                : 7 * 86_400;
             const storedRequest = {
               ...scenarioCommand.request,
               ...(accountReadRequested ? { accountReadRequested: true } : {}),
@@ -6220,7 +6250,7 @@ export default {
               scenarioCommand.scenario,
               JSON.stringify(storedRequest),
               cost,
-              now + quoteTtl,
+              now + SCENARIO_QUOTE_TTL_SECONDS,
               now
             );
             const scenarioName =
@@ -6246,8 +6276,8 @@ export default {
             );
             reply =
               locale === 'zh'
-                ? `请核对你的参数：\n${inputSummary}\n${callerLimits}\n\n确认进行 ${scenarioName} 只读评估？费用 ${cost} 积分；当前可用余额 ${account.balance! - account.frozen!}。仅在成功生成可信结果后扣费。点击确认后才读取最新数据；${accountReadRequested ? '确认后会在 Mini App 中再次请你输入公开地址，确认报价不保存地址；' : ''}${scenarioCommand.scenario === 'dex_swap' ? 'DEX 参数截止时间为确认后 10 分钟；这不是评估数据持续新鲜的承诺；' : accountReadRequested ? '本次确认 10 分钟后过期；' : '确认按钮 7 天后过期；'}机器人不会连接钱包、签名、创建授权或提交交易。`
-                : `Review your inputs:\n${inputSummary}\n${callerLimits}\n\nConfirm the ${scenarioName} read-only assessment? Cost: ${cost} credits; available: ${account.balance! - account.frozen!}. Credits are charged only after a trusted result is produced. Current data is fetched after confirmation; ${accountReadRequested ? 'after confirming, the Mini App asks you to enter the public address again; it is not saved in the quote. ' : ''}${scenarioCommand.scenario === 'dex_swap' ? 'DEX parameter deadline is 10 minutes after confirmation; this does not promise that assessment data stay fresh. ' : accountReadRequested ? 'This confirmation expires in 10 minutes. ' : 'This button expires in 7 days. '}The bot will not connect to a wallet, sign, authorize, or submit transactions.`;
+                ? `确认评估参数\n${scenarioName}\n${scenarioSummaryLines(inputSummary, locale)}\n\n${scenarioSummaryLines(callerLimits, locale)}\n\n费用：${cost} 积分 · 当前可用：${account.balance! - account.frozen!}\n只有确认后才读取最新数据；仅在成功生成可信结果后扣费。${accountReadRequested ? '确认后需在 Mini App 中再次输入公开地址，地址不会保存在报价中。' : ''}${scenarioCommand.scenario === 'dex_swap' ? 'DEX 表单中的参数截止时间不代表评估数据持续新鲜。' : ''}此确认 10 分钟后过期。Bot 只读，不连接钱包、不签名、不授权、不提交交易。`
+                : `Review assessment inputs\n${scenarioName}\n${scenarioSummaryLines(inputSummary, locale)}\n\n${scenarioSummaryLines(callerLimits, locale)}\n\nCost: ${cost} credits · available: ${account.balance! - account.frozen!}\nFresh data is fetched only after confirmation; credits are charged only after a trusted result is produced. ${accountReadRequested ? 'After confirming, re-enter the public address in the Mini App; it is not stored in the quote. ' : ''}${scenarioCommand.scenario === 'dex_swap' ? 'The DEX form deadline does not guarantee assessment data freshness. ' : ''}This confirmation expires in 10 minutes. The bot is read-only: no wallet connection, signing, authorization, or transaction submission.`;
             replyMarkup = {
               inline_keyboard: [
                 [
@@ -6517,7 +6547,7 @@ export default {
           shareStart.scenario === 'prediction_market'
             ? 'scenario:prediction'
             : `scene:${shareStart.scenario}`;
-        const page = navigationPage(callbackData, locale, scenarioNavigationOptions(env));
+        const page = navigationPage(callbackData, locale, scenarioNavigationOptions(env, locale));
         reply = page?.text ?? homeText(locale);
         replyMarkup = page?.replyMarkup ?? homeKeyboard(locale);
       } else {
@@ -7006,8 +7036,8 @@ export default {
                     : 'Your account link is not available yet. Use /link and confirm it on the official Insight website.'
                   : !refundConfirmed
                     ? locale === 'zh'
-                      ? `评估失败（${failureCode}），当前无法确认扣费冲正。请先用 /account 查看余额并联系支持；不要重新提交。`
-                      : `Assessment failed (${failureCode}) and the charge reversal is unconfirmed. Check /account and contact support before retrying; do not resubmit.`
+                      ? '评估未能完成，当前无法确认扣费冲正。请先用 /account 查看余额并联系 /support；不要重新提交。'
+                      : 'The assessment could not be completed and the charge reversal is unconfirmed. Check /account and contact /support before retrying; do not resubmit.'
                     : reason === 'POLYMARKET_PRICE_MOVED' && confirmedAssessment
                       ? await (async () => {
                           const cost = linkedAccount?.assessmentCostCredits;

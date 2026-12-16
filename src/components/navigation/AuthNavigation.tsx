@@ -126,13 +126,7 @@ export function AuthNavigation({
             href="/login"
             className="inline-flex items-center justify-center rounded-sm border border-transparent bg-transparent px-3 py-1.5 text-sm font-medium text-gray-600 transition-colors duration-200 hover:border-gray-200 hover:bg-white/70 hover:text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2"
           >
-            Login
-          </Link>
-          <Link
-            href="/register"
-            className="inline-flex items-center justify-center rounded-sm border border-primary-700 bg-primary-700 px-3 py-1.5 text-sm font-medium text-white transition-colors duration-200 hover:border-slate-950 hover:bg-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2"
-          >
-            Register
+            Sign in
           </Link>
         </div>
       ) : null}

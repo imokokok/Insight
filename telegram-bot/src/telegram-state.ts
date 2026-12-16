@@ -31,6 +31,24 @@ import {
 } from './telegram-assessment-history.ts';
 import { decideUpdateReservation } from './update-reservation.js';
 
+// Alarm scheduling runs during initialization and on normal commands. Keep the
+// candidates in VALUES rows instead of a long UNION ALL compound SELECT, which
+// production Durable Object SQLite rejects with SQLITE_ERROR.
+const NEXT_EXPIRY_SQL = `SELECT MIN(column1) AS expires_at FROM (VALUES
+  ((SELECT MIN(expires_at) FROM source_evidence)),
+  ((SELECT MIN(expires_at) FROM scenario_quotes)),
+  ((SELECT MIN(expires_at) FROM assessment_quotes)),
+  ((SELECT MIN(expires_at) FROM multi_outcome_selections)),
+  ((SELECT MIN(expires_at) FROM prediction_market_search_context)),
+  ((SELECT MIN(expires_at) FROM prediction_market_event_selections)),
+  ((SELECT MIN(expires_at) FROM event_market_selections)),
+  ((SELECT MIN(link_expires_at) FROM action_handoffs WHERE token IS NOT NULL)),
+  ((SELECT MIN(retention_expires_at) FROM action_handoffs)),
+  ((SELECT MIN(retention_expires_at) FROM scenario_assessments)),
+  ((SELECT MIN(retention_expires_at) FROM telegram_assessment_reminders)),
+  ((SELECT MIN(next_attempt_at) FROM telegram_assessment_reminders WHERE status IN ('PENDING', 'DELIVERING')))
+) AS expiry_candidates`;
+
 type CheckCommand = 'check' | 'other';
 type Reservation = 'reserved' | 'duplicate' | 'in_progress' | 'rate_limited';
 type ScenarioRequestValue = string | number | boolean | null;
@@ -318,9 +336,7 @@ export class TelegramBotState extends DurableObject<Env> {
       const nextExpiry = ctx.storage.sql
         .exec<{
           expires_at: number;
-        }>(
-          "SELECT MIN(expires_at) AS expires_at FROM (SELECT expires_at FROM source_evidence UNION ALL SELECT expires_at FROM scenario_quotes UNION ALL SELECT expires_at FROM assessment_quotes UNION ALL SELECT expires_at FROM multi_outcome_selections UNION ALL SELECT expires_at FROM prediction_market_search_context UNION ALL SELECT expires_at FROM prediction_market_event_selections UNION ALL SELECT expires_at FROM event_market_selections UNION ALL SELECT link_expires_at AS expires_at FROM action_handoffs WHERE token IS NOT NULL UNION ALL SELECT retention_expires_at AS expires_at FROM action_handoffs UNION ALL SELECT retention_expires_at AS expires_at FROM scenario_assessments UNION ALL SELECT retention_expires_at AS expires_at FROM telegram_assessment_reminders UNION ALL SELECT next_attempt_at AS expires_at FROM telegram_assessment_reminders WHERE status IN ('PENDING', 'DELIVERING'))"
-        )
+        }>(NEXT_EXPIRY_SQL)
         .toArray()[0]?.expires_at;
       if (typeof nextExpiry === 'number') await ctx.storage.setAlarm(nextExpiry * 1000);
     });
@@ -769,9 +785,7 @@ export class TelegramBotState extends DurableObject<Env> {
     const nextExpiry = this.ctx.storage.sql
       .exec<{
         expires_at: number;
-      }>(
-        "SELECT MIN(expires_at) AS expires_at FROM (SELECT expires_at FROM source_evidence UNION ALL SELECT expires_at FROM scenario_quotes UNION ALL SELECT expires_at FROM assessment_quotes UNION ALL SELECT expires_at FROM multi_outcome_selections UNION ALL SELECT expires_at FROM prediction_market_search_context UNION ALL SELECT expires_at FROM prediction_market_event_selections UNION ALL SELECT expires_at FROM event_market_selections UNION ALL SELECT link_expires_at AS expires_at FROM action_handoffs WHERE token IS NOT NULL UNION ALL SELECT retention_expires_at AS expires_at FROM action_handoffs UNION ALL SELECT retention_expires_at AS expires_at FROM scenario_assessments UNION ALL SELECT retention_expires_at AS expires_at FROM telegram_assessment_reminders UNION ALL SELECT next_attempt_at AS expires_at FROM telegram_assessment_reminders WHERE status IN ('PENDING', 'DELIVERING'))"
-      )
+      }>(NEXT_EXPIRY_SQL)
       .toArray()[0]?.expires_at;
     const reminderAlarmAt = nextTelegramAssessmentReminderAlarmAtFromSql(
       this.ctx.storage.sql,
@@ -1317,7 +1331,7 @@ export class TelegramBotState extends DurableObject<Env> {
       !Number.isSafeInteger(now) ||
       !Number.isSafeInteger(expiresAt) ||
       expiresAt <= now ||
-      expiresAt > now + 7 * 86_400
+      expiresAt > now + 10 * 60
     )
       throw new TypeError('Invalid Telegram scenario quote');
     const parsed: unknown = JSON.parse(requestJson);
@@ -1331,7 +1345,6 @@ export class TelegramBotState extends DurableObject<Env> {
       Array.isArray(input) ||
       'accountAddress' in input ||
       (quote.accountReadRequested !== undefined && quote.accountReadRequested !== true) ||
-      (quote.accountReadRequested === true && expiresAt > now + 10 * 60) ||
       (quote.accountReadRequested === true &&
         (!['base_lending', 'hyperliquid_perps'].includes(scenario) || quote.scenario !== scenario))
     ) {

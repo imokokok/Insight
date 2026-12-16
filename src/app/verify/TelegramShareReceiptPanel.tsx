@@ -4,7 +4,6 @@ import { useEffect, useState, type ReactNode } from 'react';
 
 import { CheckCircle2, Loader2, ShieldCheck, XCircle } from 'lucide-react';
 
-import { insightTelegramShareStartUrl } from '@/lib/telegram/botLink';
 import {
   decodeTelegramShareReceipt,
   verifyTelegramShareReceipt,
@@ -19,7 +18,7 @@ type PanelState =
 
 const labels = {
   en: {
-    eyebrow: 'INSIGHT TELEGRAM · SIGNED RECEIPT',
+    eyebrow: 'INSIGHT · SIGNED RECEIPT',
     title: 'Verify a shared assessment',
     intro:
       'This privacy-safe receipt contains only signed scenario or market identifiers, verdict, report hash, and signer. It does not contain the full assessment report or account inputs.',
@@ -38,7 +37,6 @@ const labels = {
     validUntil: 'Verification window ends (UTC)',
     limitations:
       'The signature proves that the signer committed to the displayed assessment scope, verdict, and report hash. The underlying report, reasons, and source data are not included here, so this card cannot verify or display those details. Prediction-market checks cover venue structure and quotes only; they do not assess oracle risk, forecast event outcomes, or determine final settlement. The verification window is not a data-freshness guarantee or transaction authorization.',
-    botAction: 'Open Insight Bot to assess this scenario',
     noRegistry:
       'The signature is valid, but the published key registry could not establish signer trust. Do not treat this as a fully trusted Insight receipt.',
     scenarios: {
@@ -57,7 +55,7 @@ const labels = {
     verdicts: ['ALLOW', 'CAUTION', 'BLOCK'],
   },
   zh: {
-    eyebrow: 'INSIGHT TELEGRAM · 签名收据',
+    eyebrow: 'INSIGHT · 签名收据',
     title: '核验分享的评估',
     intro:
       '这份隐私安全的收据仅包含签名覆盖的场景或市场标识、判断、报告摘要和签名方，不包含完整评估报告或账户输入。',
@@ -76,7 +74,6 @@ const labels = {
     validUntil: '核验窗口截止（UTC）',
     limitations:
       '签名证明签名方承诺了所展示的评估范围、判断和报告摘要。此处不含底层报告、原因和来源数据，因此这张卡片无法核验或展示这些细节。预测市场检查仅覆盖平台结构与报价，不评估预言机风险、不预测事件结果，也不判断最终结算。核验窗口不代表数据持续新鲜，也不构成交易授权。',
-    botAction: '在 Insight Bot 中评估此场景',
     noRegistry:
       '签名本身有效，但公开密钥注册表无法确认签名方可信。请勿将其视为已完整信任的 Insight 收据。',
     scenarios: {
@@ -224,12 +221,6 @@ export default function TelegramShareReceiptPanel({
             <p className="border-l-2 border-blue-600 bg-blue-50 px-5 py-4 text-sm leading-6 text-slate-700">
               {copy.limitations}
             </p>
-            <a
-              href={insightTelegramShareStartUrl(result.scenario ?? 'prediction_market')}
-              className="inline-flex min-h-11 items-center justify-center bg-blue-700 px-5 py-3 text-sm font-semibold text-white hover:bg-blue-800"
-            >
-              {copy.botAction}
-            </a>
           </section>
         )}
       </div>
