@@ -1,14 +1,10 @@
 /**
- * Turso persistence for the settlement-evidence layer.
+ * Neon persistence for the settlement-evidence layer.
  *
- * Lives inside the same Turso database as the raw price stream (schema v6) so
- * a single scheduled job can read oracle-consensus snapshots and write
- * settlement tables with one client. All writes are idempotent upserts — a
- * retried or overlapping Actions run produces the same rows.
+ * Settlement reads and writes use Neon only. Schema provisioning is handled
+ * separately; this runtime never creates or falls back to another database.
  */
 
-import { getTursoPriceClient } from '@/lib/turso/price/client';
-import { ensureTursoPriceSchema } from '@/lib/turso/price/schema';
 import { createLogger } from '@/lib/utils/logger';
 
 import { KRAKEN_CANDLE_INTERVAL_SECONDS, KRAKEN_CANDLE_VENUE } from './krakenCandles';
@@ -26,6 +22,7 @@ import {
 } from './types';
 
 const logger = createLogger('SettlementRepository');
+let oracleConsensusUnavailableLogged = false;
 
 interface RawWatchRow {
   market_slug: string;
@@ -71,8 +68,10 @@ function mapWatchRow(row: RawWatchRow): SettlementMarketWatchRow {
 
 type SettlementWriteStatement = { sql: string; args: (string | number | null)[] };
 
-export type SettlementWriteBackend = 'neon' | 'turso';
-export type SettlementWriteFallbackReason =
+export type SettlementWriteBackend = 'neon';
+// Retained in the observer shape for compatibility; Neon-only writes never fall back.
+export type SettlementWriteFallbackReason = null;
+export type SettlementWriteFailureReason =
   | 'neon_unconfigured'
   | 'neon_configuration_error'
   | 'neon_write_error'
@@ -81,8 +80,9 @@ export type SettlementWriteFallbackReason =
 export interface SettlementWriteMetric {
   writer: 'market_watch' | 'window_candles' | 'evidence_packs';
   backend: SettlementWriteBackend;
-  fallback: boolean;
+  fallback: false;
   fallbackReason: SettlementWriteFallbackReason;
+  failureReason: SettlementWriteFailureReason;
   requestedRows: number;
   elapsedMs: number;
   success: boolean;
@@ -93,65 +93,60 @@ export type SettlementWriteObserver = (metric: SettlementWriteMetric) => void;
 async function writeSettlementStatements(
   writer: SettlementWriteMetric['writer'],
   statements: SettlementWriteStatement[],
-  writeTurso: () => Promise<void>,
   observer?: SettlementWriteObserver
 ): Promise<void> {
   if (statements.length === 0) return;
   const startedAtMs = Date.now();
-  let backend: SettlementWriteBackend = 'turso';
-  let fallbackReason: SettlementWriteFallbackReason = null;
+  let failureReason: SettlementWriteFailureReason = null;
   let success = false;
 
   try {
-    let neonSql: ReturnType<typeof getNeonSettlementSql> = null;
+    let neonSql: ReturnType<typeof getNeonSettlementSql>;
     try {
       neonSql = getNeonSettlementSql();
     } catch (error) {
-      fallbackReason = 'neon_configuration_error';
-      logger.warn('Neon settlement configuration failed; falling back to Turso', {
-        error: error instanceof Error ? error.message : String(error),
-      });
+      failureReason = 'neon_configuration_error';
+      throw error;
     }
 
-    if (neonSql) {
-      try {
-        // Keep one HTTP transaction per logical writer batch.
-        await neonSql.transaction(
-          statements.map((statement) =>
-            neonSql.query(toPgPlaceholders(statement.sql), statement.args)
-          )
-        );
-        backend = 'neon';
-      } catch (error) {
-        fallbackReason = 'neon_write_error';
-        logger.warn('Neon settlement write failed; falling back to Turso', {
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
-    } else if (fallbackReason === null) {
-      fallbackReason = 'neon_unconfigured';
+    if (!neonSql) {
+      failureReason = 'neon_unconfigured';
+      throw new Error('NEON_SETTLEMENT_DATABASE_URL is required for settlement writes.');
     }
 
-    if (backend === 'turso') await writeTurso();
-    success = true;
+    try {
+      // Keep one HTTP transaction per logical writer batch.
+      await neonSql.transaction(
+        statements.map((statement) =>
+          neonSql.query(toPgPlaceholders(statement.sql), statement.args)
+        )
+      );
+      success = true;
+    } catch (error) {
+      failureReason = 'neon_write_error';
+      throw error;
+    }
+  } catch (error) {
+    logger.warn('Neon settlement write failed; no fallback was attempted', {
+      writer,
+      failureReason,
+    });
+    throw error;
   } finally {
     if (observer) {
       try {
         observer({
           writer,
-          backend,
-          fallback:
-            fallbackReason === 'neon_configuration_error' || fallbackReason === 'neon_write_error',
-          fallbackReason,
+          backend: 'neon',
+          fallback: false,
+          fallbackReason: null,
+          failureReason,
           requestedRows: statements.length,
           elapsedMs: Math.max(0, Date.now() - startedAtMs),
           success,
         });
-      } catch (error) {
-        logger.warn('Settlement write metrics observer failed', {
-          writer,
-          error: error instanceof Error ? error.message : String(error),
-        });
+      } catch {
+        logger.warn('Settlement write metrics observer failed', { writer });
       }
     }
   }
@@ -160,28 +155,32 @@ async function writeSettlementStatements(
 type SettlementReadArgs = (string | number | null)[];
 
 /**
- * Read settlement-table rows from Neon when the read migration flag is on,
- * otherwise from Turso. Returns raw row objects either way so the mapping
- * helpers stay backend-agnostic. Only the three settlement tables are routed
- * here — the raw price stream (`price_snapshots`) stays on Turso.
+ * Read settlement rows from Neon. The read gate and database configuration
+ * are required; missing prerequisites fail closed instead of routing to
+ * another database.
  */
 async function readSettlementRows(
   sql: string,
   args: SettlementReadArgs
 ): Promise<Record<string, unknown>[]> {
   const neonSql = getNeonSettlementReadSql();
-  if (neonSql) {
-    return (await neonSql.query(toPgPlaceholders(sql), args)) as Record<string, unknown>[];
+  if (!neonSql) {
+    if (process.env.NEON_SETTLEMENT_READ_ENABLED !== 'true') {
+      throw new Error('NEON_SETTLEMENT_READ_ENABLED must be true for settlement reads.');
+    }
+    throw new Error('NEON_SETTLEMENT_DATABASE_URL is required for settlement reads.');
   }
-  const client = getTursoPriceClient();
-  await ensureTursoPriceSchema(client);
-  const result = await client.execute({ sql, args });
-  return result.rows as unknown as Record<string, unknown>[];
+  return (await neonSql.query(toPgPlaceholders(sql), args)) as Record<string, unknown>[];
 }
 
+/**
+ * Settlement table schemas are provisioned outside the runtime. Validate that
+ * Neon is configured without issuing DDL or touching another database.
+ */
 export async function ensureSettlementEvidenceSchema(): Promise<void> {
-  const client = getTursoPriceClient();
-  await ensureTursoPriceSchema(client);
+  if (!getNeonSettlementSql()) {
+    throw new Error('NEON_SETTLEMENT_DATABASE_URL is required for settlement evidence.');
+  }
 }
 
 export async function upsertWatchMarkets(
@@ -226,16 +225,7 @@ export async function upsertWatchMarkets(
       row.updatedAtMs,
     ],
   }));
-  await writeSettlementStatements(
-    'market_watch',
-    statements,
-    async () => {
-      const client = getTursoPriceClient();
-      await ensureTursoPriceSchema(client);
-      await client.batch(statements, 'write');
-    },
-    onWriteMetrics
-  );
+  await writeSettlementStatements('market_watch', statements, onWriteMetrics);
   return rows.length;
 }
 
@@ -300,16 +290,7 @@ export async function upsertSettlementCandles({
       nowMs,
     ],
   }));
-  await writeSettlementStatements(
-    'window_candles',
-    statements,
-    async () => {
-      const client = getTursoPriceClient();
-      await ensureTursoPriceSchema(client);
-      await client.batch(statements, 'write');
-    },
-    onWriteMetrics
-  );
+  await writeSettlementStatements('window_candles', statements, onWriteMetrics);
   return statements.length;
 }
 
@@ -369,31 +350,37 @@ export interface OracleConsensusObservation {
 }
 
 /**
- * Oracle-consensus observations for one asset within a time range, read from
- * the platform's own raw snapshot stream. Returns one observation per slot
- * (the slot-level consensus is stored once per provider row; the median of
- * successful rows in the slot is already the consensus — we take the
- * highest-frequency consensus value per slot). Empty when the raw stream has
- * no coverage (e.g. legacy write mode) — the evidence engine treats that as
- * "oracle not available for this window", never as a verdict.
+ * Read oracle-consensus observations from Neon only when that source has been
+ * explicitly migrated. Until then, forward-only mode returns no observations
+ * and leaves the corresponding evidence fields null; it never reads legacy
+ * Turso data. Configuration, gate, and query failures in Neon mode propagate.
  */
 export async function getOracleConsensusObservations(
   asset: string,
   fromMs: number,
   toMs: number
 ): Promise<OracleConsensusObservation[]> {
-  const client = getTursoPriceClient();
-  await ensureTursoPriceSchema(client);
-  const result = await client.execute({
-    sql: `SELECT slot_ms, consensus_price_e8
-          FROM price_snapshots
-          WHERE symbol = ? AND slot_ms >= ? AND slot_ms <= ?
-            AND is_success = 1 AND consensus_price_e8 IS NOT NULL
-          ORDER BY slot_ms ASC`,
-    args: [asset.toUpperCase(), fromMs, toMs],
-  });
+  const sourceMode =
+    process.env.NEON_SETTLEMENT_ORACLE_SOURCE_MODE?.trim() || 'forward-only-unavailable';
+  if (sourceMode === 'forward-only-unavailable') {
+    if (!oracleConsensusUnavailableLogged) {
+      logger.warn('Oracle-consensus source is not migrated; evidence will omit oracle fields', {
+        sourceMode,
+      });
+      oracleConsensusUnavailableLogged = true;
+    }
+    return [];
+  }
+  if (sourceMode !== 'neon') {
+    throw new Error('NEON_SETTLEMENT_ORACLE_SOURCE_MODE must be neon or forward-only-unavailable.');
+  }
+
+  const rows = await readSettlementRows(
+    'SELECT slot_ms, consensus_price_e8 FROM price_snapshots WHERE symbol = ? AND slot_ms >= ? AND slot_ms <= ? AND is_success = 1 AND consensus_price_e8 IS NOT NULL ORDER BY slot_ms ASC',
+    [asset.toUpperCase(), fromMs, toMs]
+  );
   const bySlot = new Map<number, number[]>();
-  for (const row of result.rows) {
+  for (const row of rows) {
     const slotMs = toNumber(row.slot_ms as number);
     const price = Number(row.consensus_price_e8 as string);
     if (slotMs === null || !Number.isFinite(price) || price <= 0) continue;
@@ -449,16 +436,7 @@ export async function upsertEvidencePack({
       nowMs,
     ],
   };
-  await writeSettlementStatements(
-    'evidence_packs',
-    [statement],
-    async () => {
-      const client = getTursoPriceClient();
-      await ensureTursoPriceSchema(client);
-      await client.execute(statement);
-    },
-    onWriteMetrics
-  );
+  await writeSettlementStatements('evidence_packs', [statement], onWriteMetrics);
 }
 
 function mapStoredPack(row: Record<string, unknown>): SettlementEvidencePack & {
