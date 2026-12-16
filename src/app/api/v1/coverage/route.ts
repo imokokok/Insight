@@ -36,6 +36,25 @@ function hasApiCredential(request: NextRequest): boolean {
   return Boolean(request.headers.get('x-api-key') ?? request.headers.get('authorization'));
 }
 
+function coverageCachePolicy(freshnessDeadlineMs: number | null | undefined) {
+  if (freshnessDeadlineMs === null || freshnessDeadlineMs === undefined) {
+    return { preset: 'semiStatic' } as const;
+  }
+  if (!Number.isSafeInteger(freshnessDeadlineMs) || freshnessDeadlineMs < 0) {
+    return { preset: 'noStore' } as const;
+  }
+
+  // Keep HTTP caches inside the D1 publication and source-cutoff freshness
+  // window. A small margin accounts for response construction and transit.
+  const remainingSeconds = Math.floor((freshnessDeadlineMs - Date.now() - 1_000) / 1_000);
+  if (remainingSeconds < 1) return { preset: 'noStore' } as const;
+  const sharedMaxAge = Math.min(300, remainingSeconds);
+  const browserMaxAge = Math.min(120, sharedMaxAge);
+  return {
+    header: `public, s-maxage=${sharedMaxAge}, max-age=${browserMaxAge}, stale-while-revalidate=0`,
+  };
+}
+
 export const GET = createApiHandler(
   async (request: NextRequest, context) => {
     const query = context.validated!.query as z.infer<typeof CoverageQuerySchema>;
@@ -242,15 +261,14 @@ export const GET = createApiHandler(
 
     return createCachedJsonResponse(
       ApiResponseBuilder.success(payload, { requestId: context.requestId }),
-      { preset: diagnostic ? 'noStore' : 'semiStatic' }
+      diagnostic ? { preset: 'noStore' } : coverageCachePolicy(registry.freshnessDeadlineMs)
     );
   },
   {
     // Registry aggregation is the public discovery surface: it is a cheap
-    // read over the feed registry and already cached (semiStatic) when no
-    // diagnostic ran. Live probes and cross-chain evidence collection hit
-    // external provider endpoints, so those stay behind the authenticated,
-    // credit-metered path.
+    // read over the process cache and its HTTP cache is capped by D1 freshness.
+    // Live probes and cross-chain evidence collection hit external provider
+    // endpoints, so those stay behind the authenticated, credit-metered path.
     middlewares: {
       logging: true,
       auth: { required: false },

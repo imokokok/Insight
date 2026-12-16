@@ -1,6 +1,7 @@
+import { readActiveFeedRegistryFromWorkerIfBound } from '@/lib/d1/feedRegistry';
 import { type OracleFeed } from '@/lib/supabase/queries';
 import { getTursoPriceClient, readTursoFeedRegistryPolicy } from '@/lib/turso/price/client';
-import { canonicalRegistry, readTursoFeedRegistry } from '@/lib/turso/price/controlPlaneRepository';
+import { readTursoFeedRegistry } from '@/lib/turso/price/controlPlaneRepository';
 import { ensureTursoPriceSchema } from '@/lib/turso/price/schema';
 import { createLogger } from '@/lib/utils/logger';
 import { Blockchain } from '@/types/oracle';
@@ -11,9 +12,8 @@ import { extractBaseSymbol } from './oracleDataUtils';
 const logger = createLogger('DynamicFeedResolver');
 
 const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
-// A registry outage used to be represented as an empty registry, which made
-// the snapshot collector retry the same failed read for every feed. Keep the
-// Turso failure closed and bound repeated reads while it remains unavailable.
+// Keep an unavailable D1 registry distinct from a valid empty registry and
+// bound repeated reads while the authoritative version remains unavailable.
 const REGISTRY_FAILURE_BACKOFF_MS = 30_000;
 
 interface FeedCacheEntry {
@@ -22,6 +22,8 @@ interface FeedCacheEntry {
   /** Case-insensitive index into `feeds`, for O(1) lookup/resolution. */
   lookup: Map<string, OracleFeed>;
   timestamp: number;
+  /** D1 snapshot freshness deadline; null preserves the Turso pre-cutover policy. */
+  freshnessDeadlineMs: number | null;
 }
 
 const providerCaches = new Map<string, FeedCacheEntry>();
@@ -39,6 +41,7 @@ interface AllFeedsCacheEntry {
   symbols: string[];
   chainCountByProvider: Map<string, number>;
   timestamp: number;
+  freshnessDeadlineMs: number | null;
 }
 
 let allFeedsCache: AllFeedsCacheEntry | null = null;
@@ -48,10 +51,19 @@ let registryFailureUntilMs = 0;
 
 function isAllFeedsCacheStale(): boolean {
   if (!allFeedsCache) return true;
-  return Date.now() - allFeedsCache.timestamp > CACHE_TTL_MS;
+  const nowMs = Date.now();
+  return (
+    nowMs - allFeedsCache.timestamp > CACHE_TTL_MS ||
+    (allFeedsCache.freshnessDeadlineMs !== null && nowMs > allFeedsCache.freshnessDeadlineMs)
+  );
 }
 
-function buildAllFeedsCacheEntry(feeds: OracleFeed[], timestamp: number): AllFeedsCacheEntry {
+function buildAllFeedsCacheEntry(
+  feeds: OracleFeed[],
+  timestamp: number,
+  versionHash: string,
+  freshnessDeadlineMs: number | null = null
+): AllFeedsCacheEntry {
   const providerSet = new Set<string>();
   const symbolSet = new Set<string>();
   const chainCountByProvider = new Map<string, Set<number>>();
@@ -74,7 +86,7 @@ function buildAllFeedsCacheEntry(feeds: OracleFeed[], timestamp: number): AllFee
 
   return {
     feeds,
-    registryVersionHash: canonicalRegistry(feeds).versionHash,
+    registryVersionHash: versionHash,
     providers: Array.from(providerSet).sort(),
     symbols: Array.from(symbolSet).sort(),
     chainCountByProvider: new Map(
@@ -84,6 +96,7 @@ function buildAllFeedsCacheEntry(feeds: OracleFeed[], timestamp: number): AllFee
       ])
     ),
     timestamp,
+    freshnessDeadlineMs,
   };
 }
 
@@ -98,17 +111,31 @@ function hydrateFeedCaches(entry: AllFeedsCacheEntry): void {
     grouped.set(feed.provider, providerFeeds);
   }
   for (const [provider, providerFeeds] of grouped) {
-    providerCaches.set(provider, buildProviderCache(providerFeeds, entry.timestamp));
+    providerCaches.set(
+      provider,
+      buildProviderCache(providerFeeds, entry.timestamp, entry.freshnessDeadlineMs)
+    );
   }
 }
 
 /**
- * The registry snapshot in Turso is authoritative. Its age is reported for
- * operations, but it remains usable during a Supabase outage; a registry
- * refresh must never depend on reading Supabase successfully.
+ * D1 becomes authoritative as soon as its Worker binding is installed. Until
+ * the binding exists, retain the current Turso registry reader for a safe
+ * pre-cutover deployment. A configured but unhealthy D1 binding fails closed
+ * and never falls back to Turso or Supabase.
  */
-async function loadAuthoritativeTursoFeedRegistry(): Promise<AllFeedsCacheEntry | null> {
+async function loadAuthoritativeFeedRegistry(): Promise<AllFeedsCacheEntry | null> {
   try {
+    const d1Snapshot = await readActiveFeedRegistryFromWorkerIfBound();
+    if (d1Snapshot) {
+      return buildAllFeedsCacheEntry(
+        d1Snapshot.feeds,
+        Date.now(),
+        d1Snapshot.versionHash,
+        d1Snapshot.freshnessDeadlineMs
+      );
+    }
+
     const client = getTursoPriceClient();
     await ensureTursoPriceSchema(client);
     const snapshot = await readTursoFeedRegistry(client);
@@ -127,10 +154,10 @@ async function loadAuthoritativeTursoFeedRegistry(): Promise<AllFeedsCacheEntry 
         maxAgeMs,
       });
     }
-    return buildAllFeedsCacheEntry(snapshot.feeds, Date.now());
+    return buildAllFeedsCacheEntry(snapshot.feeds, Date.now(), snapshot.versionHash);
   } catch (error) {
     logger.warn(
-      'Failed to load authoritative Turso feed registry',
+      'Failed to load authoritative feed registry',
       error instanceof Error ? error : undefined
     );
     return null;
@@ -151,7 +178,7 @@ async function loadAllActiveFeeds(): Promise<AllFeedsCacheEntry | null> {
   const generation = cacheGeneration;
   const fetchPromise: Promise<AllFeedsCacheEntry | null> = (async () => {
     try {
-      const entry = await loadAuthoritativeTursoFeedRegistry();
+      const entry = await loadAuthoritativeFeedRegistry();
       if (!entry) {
         registryFailureUntilMs = Date.now() + REGISTRY_FAILURE_BACKOFF_MS;
         return null;
@@ -160,12 +187,12 @@ async function loadAllActiveFeeds(): Promise<AllFeedsCacheEntry | null> {
       if (generation === cacheGeneration) {
         hydrateFeedCaches(entry);
       }
-      logger.debug(`Loaded ${entry.feeds.length} active feeds from authoritative Turso registry`);
+      logger.debug(`Loaded ${entry.feeds.length} active feeds from authoritative registry`);
       return entry;
     } catch (error) {
       registryFailureUntilMs = Date.now() + REGISTRY_FAILURE_BACKOFF_MS;
       logger.warn(
-        'Failed to load all active feeds from authoritative Turso registry',
+        'Failed to load all active feeds from authoritative registry',
         error instanceof Error ? error : undefined
       );
       return null;
@@ -206,7 +233,11 @@ function hasCanonicalCasing(symbol: string): boolean {
   return symbol !== symbol.toUpperCase();
 }
 
-function buildProviderCache(feeds: OracleFeed[], timestamp: number): FeedCacheEntry {
+function buildProviderCache(
+  feeds: OracleFeed[],
+  timestamp: number,
+  freshnessDeadlineMs: number | null = null
+): FeedCacheEntry {
   const map = new Map<string, OracleFeed>();
   const lookup = new Map<string, OracleFeed>();
   for (const feed of feeds) {
@@ -217,13 +248,17 @@ function buildProviderCache(feeds: OracleFeed[], timestamp: number): FeedCacheEn
       lookup.set(key, feed);
     }
   }
-  return { feeds: map, lookup, timestamp };
+  return { feeds: map, lookup, timestamp, freshnessDeadlineMs };
 }
 
 function isCacheStale(provider: string): boolean {
   const cache = providerCaches.get(provider);
   if (!cache) return true;
-  return Date.now() - cache.timestamp > CACHE_TTL_MS;
+  const nowMs = Date.now();
+  return (
+    nowMs - cache.timestamp > CACHE_TTL_MS ||
+    (cache.freshnessDeadlineMs !== null && nowMs > cache.freshnessDeadlineMs)
+  );
 }
 
 async function loadFeedsForProvider(provider: string): Promise<Map<string, OracleFeed>> {
@@ -234,21 +269,23 @@ async function loadFeedsForProvider(provider: string): Promise<Map<string, Oracl
     if (cached?.timestamp === allFeedsCache.timestamp) return cached.feeds;
     const entry = buildProviderCache(
       allFeedsCache.feeds.filter((feed) => feed.provider === provider),
-      allFeedsCache.timestamp
+      allFeedsCache.timestamp,
+      allFeedsCache.freshnessDeadlineMs
     );
     providerCaches.set(provider, entry);
     return entry.feeds;
   }
 
   // Batch collection and provider-specific adapters share the same authoritative
-  // Turso registry so no runtime provider lookup reaches Supabase.
+  // configured authoritative registry so provider lookup does not reach Supabase.
   const allFeeds = await loadAllActiveFeeds();
   if (allFeeds) {
     const cached = providerCaches.get(provider);
     if (cached?.timestamp === allFeeds.timestamp) return cached.feeds;
     return buildProviderCache(
       allFeeds.feeds.filter((feed) => feed.provider === provider),
-      allFeeds.timestamp
+      allFeeds.timestamp,
+      allFeeds.freshnessDeadlineMs
     ).feeds;
   }
   const cache = providerCaches.get(provider);
@@ -411,7 +448,8 @@ export async function getAllActiveFeedRowsWithStatus(): Promise<{
  * previously called `getActiveFeeds(provider)` N times = N DB queries)
  * pay a single DB round-trip instead.
  *
- * Returns an empty Map when the DB is unreachable.
+ * Returns an empty Map when the authoritative registry is unavailable. Callers that need
+ * to distinguish that case must use getAllActiveFeedsByProviderWithStatus.
  */
 export async function getAllActiveFeedsByProvider(): Promise<Map<string, OracleFeed[]>> {
   return (await getAllActiveFeedsByProviderWithStatus()).feeds;
@@ -423,10 +461,13 @@ export async function getAllActiveFeedsByProviderWithStatus(): Promise<{
   feeds: Map<string, OracleFeed[]>;
   errored: boolean;
   registryVersionHash: string | null;
+  freshnessDeadlineMs?: number | null;
 }> {
   const entry = await loadAllActiveFeeds();
   const result = new Map<string, OracleFeed[]>();
-  if (!entry) return { feeds: result, errored: true, registryVersionHash: null };
+  if (!entry) {
+    return { feeds: result, errored: true, registryVersionHash: null, freshnessDeadlineMs: null };
+  }
   for (const feed of entry.feeds) {
     if (feed.provider === 'twap-token') continue;
     let list = result.get(feed.provider);
@@ -436,7 +477,12 @@ export async function getAllActiveFeedsByProviderWithStatus(): Promise<{
     }
     list.push(feed);
   }
-  return { feeds: result, errored: false, registryVersionHash: entry.registryVersionHash };
+  return {
+    feeds: result,
+    errored: false,
+    registryVersionHash: entry.registryVersionHash,
+    freshnessDeadlineMs: entry.freshnessDeadlineMs,
+  };
 }
 
 /**
