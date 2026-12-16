@@ -9,6 +9,27 @@ import { createWorkersCacheConfig } from '@vinext/cloudflare/cache/config';
 
 const cache = await createWorkersCacheConfig();
 
+const insightTimeseriesDatabaseId = process.env.CLOUDFLARE_D1_INSIGHT_TIMESERIES_ID;
+if (
+  insightTimeseriesDatabaseId &&
+  !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+    insightTimeseriesDatabaseId
+  )
+) {
+  throw new Error('CLOUDFLARE_D1_INSIGHT_TIMESERIES_ID must be a D1 database UUID');
+}
+
+// Never let Wrangler auto-provision a database from a name-only binding.
+// The binding appears only when an operator supplies a verified database ID.
+const insightTimeseriesBinding = insightTimeseriesDatabaseId
+  ? {
+      INSIGHT_TIMESERIES: bindings.d1({
+        id: insightTimeseriesDatabaseId,
+        name: 'insight-timeseries',
+      }),
+    }
+  : {};
+
 export default defineConfig({
   worker: defineWorker({
     ...cache,
@@ -49,6 +70,7 @@ export default defineConfig({
         process.env.SUPABASE_ARCHIVE_URL ?? 'https://oikujlppvmbpaucxgelv.supabase.co'
       ),
       INSIGHT_RELEASE_SHA: bindings.text(process.env.GITHUB_SHA ?? 'local'),
+      ...insightTimeseriesBinding,
       ASSETS: bindings.assets(),
     },
   }),
