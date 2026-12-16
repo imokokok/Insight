@@ -20,6 +20,20 @@ export const FEED_REGISTRY_DEFAULT_MAX_AGE_MS = 24 * 60 * 60 * 1_000;
 export const FEED_REGISTRY_MAX_ROW_METADATA_BYTES = 32 * 1_024;
 export const FEED_REGISTRY_MAX_CANONICAL_BYTES = 16 * 1_024 * 1_024;
 
+type FeedRegistryWorkerBindingResolver = () => unknown | Promise<unknown>;
+
+let feedRegistryWorkerBindingResolver: FeedRegistryWorkerBindingResolver | undefined;
+
+/** Install the Worker-only binding lookup from the Worker entrypoint. */
+export function installFeedRegistryWorkerBindingResolver(
+  resolver: FeedRegistryWorkerBindingResolver
+): void {
+  if (typeof resolver !== 'function') {
+    throw new TypeError('feed registry Worker binding resolver must be a function');
+  }
+  feedRegistryWorkerBindingResolver = resolver;
+}
+
 const MAX_METADATA_DEPTH = 32;
 const MAX_METADATA_NODES_PER_ROW = 10_000;
 
@@ -991,25 +1005,15 @@ export async function readActiveFeedRegistry(
  * another source after a configured D1 registry becomes unhealthy.
  */
 export async function readActiveFeedRegistryFromWorkerIfBound(): Promise<ActiveFeedRegistrySnapshot | null> {
-  let workerModule: { env?: unknown };
+  if (!feedRegistryWorkerBindingResolver) return null;
+
+  let binding: unknown;
   try {
-    workerModule = (await import('cloudflare:workers')) as { env?: unknown };
+    binding = await feedRegistryWorkerBindingResolver();
   } catch (error) {
-    // Node-based development/tests and pre-Worker hosts do not expose this
-    // module. They remain on the current authoritative Turso reader.
-    const code =
-      error && typeof error === 'object' && 'code' in error
-        ? (error as { code?: unknown }).code
-        : undefined;
-    if (code === 'ERR_UNSUPPORTED_ESM_URL_SCHEME' || code === 'ERR_MODULE_NOT_FOUND') return null;
     throw new FeedRegistryUnavailableError('Worker runtime bindings failed to load', error);
   }
-  if (!workerModule.env || typeof workerModule.env !== 'object') {
-    return null;
-  }
-  const workerEnv = workerModule.env as Record<string, unknown>;
-  if (!Object.prototype.hasOwnProperty.call(workerEnv, FEED_REGISTRY_BINDING_NAME)) return null;
-  const binding = workerEnv[FEED_REGISTRY_BINDING_NAME];
+  if (binding === undefined || binding === null) return null;
   if (
     !binding ||
     typeof binding !== 'object' ||
