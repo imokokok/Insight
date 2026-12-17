@@ -19,7 +19,7 @@ const logger = createLogger('position-importer');
  * on-chain reader:
  *  - poolDataProvider  → Aave V3 (and Aave-V3 forks such as Spark)
  *  - comet             → Compound V3
- *  - comptroller       → Compound V2 forks (Venus, BENQI)
+ *  - comptroller       → Compound V2 fork (Venus)
  *  - morpho            → Morpho Blue
  */
 export async function importPosition(
