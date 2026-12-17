@@ -36,6 +36,7 @@ import {
   parseHip4OutcomeArgs,
   parseMultiOutcomeSearchArgs,
   type BotCommand,
+  type MultiOutcomeVenue,
 } from './command-parser.ts';
 import { verifyInsightHyperliquidOutcomeDecision } from './hyperliquid-outcome-assessment.ts';
 import { createInsightFetcher } from './insight-fetch.js';
@@ -150,6 +151,10 @@ const INSIGHT_SCENARIO_ASSESSMENT_TIMEOUT_MS = 25_000;
 const PROTOCOL_ID = 'polymarket-prediction-mainnet';
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isSupportedMultiOutcomeVenue(venue: string): venue is MultiOutcomeVenue {
+  return venue === 'polymarket' || venue === 'hyperliquid_hip4';
 }
 
 async function readBoundedText(request: Request, maxBytes: number): Promise<string | null> {
@@ -3819,6 +3824,16 @@ export default {
           );
           return new Response('ok');
         }
+        if (!isSupportedMultiOutcomeVenue(quote.venue)) {
+          await answerTelegramCallback(
+            env,
+            callback.id,
+            locale === 'zh'
+              ? '此市场选项已不受支持，请重新搜索。'
+              : 'This market choice is no longer supported. Search again.'
+          );
+          return new Response('ok');
+        }
         const venueLabel = quote.venue === 'polymarket' ? 'Polymarket' : 'Hyperliquid HIP-4';
         await sendTelegramMessage(
           env,
@@ -3944,7 +3959,6 @@ export default {
           );
           command = { command: 'check', args: selection.eventId };
         } else if (selection.venue === 'hyperliquid_hip4') {
-        } else if (selection.venue === 'hyperliquid_hip4') {
           await answerTelegramCallback(
             env,
             callback.id,
@@ -3973,6 +3987,15 @@ export default {
               args: `${selection.eventId}${selection.network === 'testnet' ? ' --testnet' : ''}`,
             };
           }
+        } else {
+          await answerTelegramCallback(
+            env,
+            callback.id,
+            locale === 'zh'
+              ? '此市场选项已不受支持，请重新搜索。'
+              : 'This market choice is no longer supported. Search again.'
+          );
+          return new Response('ok');
         }
       }
       if (hip4SideMatch) {
@@ -4778,8 +4801,10 @@ export default {
             : null;
           if (marketSearchPageToken && !pageRequest)
             throw new Error('MARKET_DISCOVERY_CURSOR_EXPIRED');
+          if (pageRequest && !isSupportedMultiOutcomeVenue(pageRequest.venue))
+            throw new Error('PREDICTION_VENUE_UNSUPPORTED');
           const request = marketSearchRequest ?? {
-            venue: pageRequest!.venue,
+            venue: pageRequest!.venue as MultiOutcomeVenue,
             network: pageRequest!.network,
             query: pageRequest!.query,
           };
@@ -5117,6 +5142,8 @@ export default {
               : 'This confirmation was used or expired. Search again and review a fresh quote.';
         } else {
           try {
+            if (!isSupportedMultiOutcomeVenue(quote.venue))
+              throw new Error('PREDICTION_VENUE_UNSUPPORTED');
             const account = await telegramAccountStatus(env, message.chat.id);
             const currentCost = account.assessmentCostCredits;
             const available = Math.max(0, (account.balance ?? 0) - (account.frozen ?? 0));
@@ -5218,8 +5245,10 @@ export default {
             ? await object.consumeMultiOutcomeSearchPage(multiPageToken, message.chat.id, now)
             : null;
           if (multiPageToken && !pageRequest) throw new Error('MARKET_DISCOVERY_CURSOR_EXPIRED');
+          if (pageRequest && !isSupportedMultiOutcomeVenue(pageRequest.venue))
+            throw new Error('PREDICTION_VENUE_UNSUPPORTED');
           const request = multiSearchRequest ?? {
-            venue: pageRequest!.venue,
+            venue: pageRequest!.venue as MultiOutcomeVenue,
             network: pageRequest!.network,
             query: pageRequest!.query,
           };
