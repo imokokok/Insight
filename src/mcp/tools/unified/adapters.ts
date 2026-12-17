@@ -32,10 +32,6 @@ import {
   type PreparedExecution,
   type PreparedExecutionPayload,
 } from '@/lib/execution/adapters';
-import {
-  type BasePerpOrderEnvelope,
-  type BasePerpOrderEnvelopeRequest,
-} from '@/lib/perps/basePerpOrderEnvelope';
 import { BNB_PERP_GUARD_ASTER_PROTOCOL_ID } from '@/lib/perps/bnbPerpGuard';
 import {
   type BnbPerpOrderEnvelope,
@@ -297,7 +293,7 @@ export async function routeCheckTradeSafety(
   if (isEvmChain(chain) && (args.action === 'open_perp' || args.action === 'close_perp')) {
     if (chain === CHAIN_ID.HYPEREVM) {
       throw new Error(
-        '[unavailable:ecosystem_absent] check_trade_safety: HyperEVM (chain 999) has no perpetual execution surface in its ecosystem; Hyperliquid perpetuals execute on HyperCore, so pass chain_id "hyperliquid". No Base guard is substituted.'
+        '[unavailable:ecosystem_absent] check_trade_safety: HyperEVM (chain 999) has no perpetual execution surface in its ecosystem; Hyperliquid perpetuals execute on HyperCore, so pass chain_id "hyperliquid". No other perp guard is substituted.'
       );
     }
     if (chain === CHAIN_ID.BSC) {
@@ -320,22 +316,9 @@ export async function routeCheckTradeSafety(
         context
       );
     }
-    if (chain !== CHAIN_ID.BASE) {
-      throw new Error(
-        `[unavailable:not_integrated] check_trade_safety: chain ${chain} has no wired perpetual guard on this MCP surface; refusing to fall back to the Base Synthetix guard.`
-      );
-    }
-    const perpGuard = guard ?? {
-      ...buildPerpGuard(args),
-      protocolId: args.protocol_id ?? 'synthetix-perps-v3-base',
-    };
-    return exactTransaction
-      ? callLegacy(
-          'base_perp_guard_exact_call',
-          { guard: perpGuard, transaction: exactTransaction },
-          context
-        )
-      : callLegacy('base_perp_guard', perpGuard, context);
+    throw new Error(
+      `[unavailable:not_integrated] check_trade_safety: chain ${chain} has no wired perpetual guard on this MCP surface; no substitute venue is selected.`
+    );
   }
 
   if (
@@ -1014,10 +997,9 @@ function mapPerpAdapterFailure(toolName: string, venue: string, error: unknown):
   return describeWireFailure('rejected', 'invalid_request', toolName, venue, error);
 }
 
-type PerpOrderVenue = 'synthetix-perps-v3-base' | 'aster-perps-bnb-mainnet' | 'solana_drift';
+type PerpOrderVenue = 'aster-perps-bnb-mainnet' | 'solana_drift';
 
 const PERP_ORDER_ADAPTER_ID: Record<PerpOrderVenue, string> = {
-  'synthetix-perps-v3-base': 'insight.evm.synthetix-perps-v3-order.v1',
   'aster-perps-bnb-mainnet': 'insight.venue.aster-perps-order.v1',
   solana_drift: 'insight.solana.drift-perp-order.v1',
 };
@@ -1029,17 +1011,6 @@ interface PerpArtifactSpec {
 }
 
 const PERP_ARTIFACT_SPEC: Record<PerpOrderVenue, PerpArtifactSpec> = {
-  'synthetix-perps-v3-base': {
-    payloadKind: 'evm-transaction',
-    label:
-      'EVM calldata for the Synthetix Perps V3 commitOrder call; the caller signs it in a local wallet. This is not a signed, broadcast, or on-chain-confirmed order.',
-    requires: [
-      'Local wallet signing of the unsigned transaction; the caller controls nonce and broadcast.',
-      'Margins already deposited into the declared Synthetix account; the envelope does not move collateral.',
-      'Reference price is Insight cross-oracle consensus, not the Synthetix mark price; acceptablePrice is derived from that consensus plus slippage.',
-      'Quote window is not an on-chain execution deadline: commitOrder calldata carries no expiry field, so a transaction submitted after validForSeconds is not rejected on-chain. Insight does not cover that case.',
-    ],
-  },
   'aster-perps-bnb-mainnet': {
     payloadKind: 'venue-rest-order',
     label:
@@ -1130,33 +1101,6 @@ export async function routePreparePerpOrder(
         },
         context
       );
-    case 'synthetix-perps-v3-base': {
-      const request: BasePerpOrderEnvelopeRequest = {
-        chain: 'eip155:8453',
-        market: args.market,
-        side: args.side === 'buy' ? 'long' : 'short',
-        quantity: args.quantity,
-        leverage: args.leverage,
-        maxSlippageBps: args.max_slippage_bps,
-        orderType: args.order_type,
-        limitPrice: args.limit_price,
-        accountId: args.account_id,
-        accountOwner: args.account_owner,
-        settlementStrategyId: 0,
-        validForSeconds: args.valid_for_seconds,
-      };
-      try {
-        const prepared = await executionAdapterRegistry.preflight<
-          BasePerpOrderEnvelopeRequest,
-          BasePerpOrderEnvelope
-        >(PERP_ORDER_ADAPTER_ID[args.venue], request);
-        return renderPerpArtifact(args.venue, prepared);
-      } catch (error) {
-        const rejected = completeRejectedEvidence(error);
-        if (rejected) return rejectedVerdictResult(args.venue, rejected);
-        throw mapPerpAdapterFailure('prepare_perp_order', args.venue, error);
-      }
-    }
     case 'aster-perps-bnb-mainnet': {
       const request: BnbPerpOrderEnvelopeRequest = {
         chain: 'eip155:56',

@@ -22,8 +22,6 @@ import {
   BaseDexVenueIntegrationJsonSchema,
   BaseLendingGuardExactJsonSchema,
   BaseLendingGuardJsonSchema,
-  BasePerpGuardExactJsonSchema,
-  BasePerpGuardJsonSchema,
   BnbPerpGuardJsonSchema,
   HyperEvmLendingGuardExactJsonSchema,
   HyperEvmLendingGuardJsonSchema,
@@ -338,16 +336,6 @@ const JSON_SCHEMA_MAP: Record<
     required?: string[];
   },
   base_lending_guard_exact_call: BaseLendingGuardExactJsonSchema.toJSONSchema() as {
-    type: 'object';
-    properties?: Record<string, unknown>;
-    required?: string[];
-  },
-  base_perp_guard: BasePerpGuardJsonSchema.toJSONSchema() as {
-    type: 'object';
-    properties?: Record<string, unknown>;
-    required?: string[];
-  },
-  base_perp_guard_exact_call: BasePerpGuardExactJsonSchema.toJSONSchema() as {
     type: 'object';
     properties?: Record<string, unknown>;
     required?: string[];

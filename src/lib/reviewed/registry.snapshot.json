@@ -341,17 +341,6 @@
       }
     },
     {
-      "profileId": "synthetix-perps-v3-base",
-      "family": "perp",
-      "chain": "base",
-      "status": "ACTIVE",
-      "activityStatus": "UNKNOWN",
-      "check": {
-        "kind": "evm-code",
-        "addresses": ["0x0A2AF931eFFd34b81ebcc57E3d3c9B1E1dE1C9Ce"]
-      }
-    },
-    {
       "profileId": "aster-perps-bnb-mainnet",
       "family": "perp",
       "chain": "bnb",
