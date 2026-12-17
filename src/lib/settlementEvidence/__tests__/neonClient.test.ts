@@ -1,19 +1,20 @@
 /**
- * Neon settlement read-path gating (`getNeonSettlementReadSql`).
+ * Neon settlement client configuration and read-path gating.
  *
- * Reads stay on Turso unless the read migration flag is explicitly enabled AND
- * a connection string is configured. The flag defaults off so a half-migrated
- * Neon table can never silently serve partial data.
+ * Repository callers treat a disabled read gate or missing configuration as
+ * an explicit failure; these helpers never select another database.
  */
 
 import {
   getNeonSettlementReadSql,
+  getNeonSettlementSql,
+  readNeonSettlementConfig,
   resetNeonSettlementClientForTests,
   toPgPlaceholders,
 } from '../neonClient';
 
 jest.mock('@neondatabase/serverless', () => ({
-  neon: jest.fn(() => ({ query: jest.fn() })),
+  neon: jest.fn(() => ({ query: jest.fn(), transaction: jest.fn() })),
 }));
 
 beforeEach(() => {
@@ -25,6 +26,35 @@ describe('toPgPlaceholders', () => {
     expect(toPgPlaceholders('SELECT * FROM t WHERE a = ? AND b = ?')).toBe(
       'SELECT * FROM t WHERE a = $1 AND b = $2'
     );
+  });
+});
+
+describe('readNeonSettlementConfig', () => {
+  it('returns null when the database URL is missing or blank', () => {
+    expect(readNeonSettlementConfig({})).toBeNull();
+    expect(readNeonSettlementConfig({ NEON_SETTLEMENT_DATABASE_URL: '  ' })).toBeNull();
+  });
+
+  it('trims the configured database URL', () => {
+    expect(
+      readNeonSettlementConfig({
+        NEON_SETTLEMENT_DATABASE_URL: '  postgres://u:p@ep.example.neon.tech/db  ',
+      })
+    ).toEqual({ connectionString: 'postgres://u:p@ep.example.neon.tech/db' });
+  });
+});
+
+describe('getNeonSettlementSql', () => {
+  it('returns null when Neon is not configured', () => {
+    expect(getNeonSettlementSql({})).toBeNull();
+  });
+
+  it('returns a client when Neon is configured', () => {
+    expect(
+      getNeonSettlementSql({
+        NEON_SETTLEMENT_DATABASE_URL: 'postgres://u:p@ep.example.aws.neon.tech/db',
+      })
+    ).not.toBeNull();
   });
 });
 

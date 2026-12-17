@@ -1,13 +1,12 @@
 /**
- * Neon (Postgres) persistence for the settlement-evidence layer.
+ * Neon (Postgres) client for settlement evidence.
  *
- * The settlement tables are migrating off Turso (which is near its quota) onto
- * a serverless Postgres. Writes run Neon-first with a Turso fallback; reads
- * stay on Turso until the historical rows are migrated and
- * `NEON_SETTLEMENT_READ_ENABLED` is flipped on. The `neon()` HTTP query
- * function is used because it is pure `fetch`: it works identically from the
- * committed Node cron bundles and from the Cloudflare Workers runtime, with no
- * WebSocket proxy or native binary.
+ * Settlement writes target Neon only. Reads require the explicit
+ * NEON_SETTLEMENT_READ_ENABLED gate and a configured database URL; repository
+ * callers fail closed when either prerequisite is missing. This client never
+ * selects or falls back to Turso. The neon() HTTP query function is pure fetch,
+ * so it works in Node cron bundles and Cloudflare Workers without a WebSocket
+ * proxy or native binary.
  */
 
 import { neon, type NeonQueryFunction } from '@neondatabase/serverless';
@@ -36,12 +35,11 @@ export function getNeonSettlementSql(
 }
 
 /**
- * Read-path client. Returns the Neon query function only when the read
- * migration flag is explicitly enabled AND a connection string is configured.
- * Reads default to Turso — the flag is flipped only after the historical
- * settlement rows have been copied across, so a half-migrated read never
- * silently returns partial data.
+ * Read-path client. Returns null unless the Neon read gate is explicitly
+ * enabled and a connection string is configured. Repository callers treat
+ * null as an error and never route reads to another database.
  */
+
 export function getNeonSettlementReadSql(
   env: NodeJS.ProcessEnv = process.env
 ): NeonQueryFunction<false, false> | null {
