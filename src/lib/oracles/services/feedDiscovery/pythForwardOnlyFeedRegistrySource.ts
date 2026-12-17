@@ -36,7 +36,27 @@ const MAX_EVIDENCE_BYTES = 32 * 1_024 * 1_024;
 const MAX_CONFIDENCE_RATIO = 0.2;
 const REQUEST_TIMEOUT_MS = 10_000;
 const SOURCE_IDENTITY =
-  'pyth.chain-rpc/reviewed-sponsored-feedset/solana-mainnet-beta/hyperevm-999';
+  'pyth.chain-rpc/reviewed-active-market-feedset/solana-mainnet-beta/hyperevm-999';
+const DOCUMENTED_PYTH_SOLANA_ALIASES = new Set([
+  'SOL/USD',
+  'MSOL/USD',
+  'USDC/USD',
+  'USDT/USD',
+  'JLP/USD',
+  'JUPSOL/SOL.RR',
+  'LBTC/USD',
+  'JITOSOL/USD',
+  'JITOSOL/SOL.RR',
+  'MSOL/SOL.RR',
+  'EURC/USD',
+  'XAU/USD',
+]);
+const DOCUMENTED_PYTH_HYPEREVM_ALIASES = new Set([
+  'KHYPE/HYPE.RR',
+  'KHYPE/USD',
+  'USDT0/USD',
+  'HYPE/USD',
+]);
 const PINNED_HYPEREVM_FEED_IDS: Partial<
   Record<(typeof PYTH_HYPEREVM_SPONSORED_FEEDS)[number]['alias'], `0x${string}`>
 > = {
@@ -163,10 +183,13 @@ function pinnedHyperEvmFeedId(feed: (typeof PYTH_HYPEREVM_SPONSORED_FEEDS)[numbe
   return feedId.slice(2).toLowerCase();
 }
 
-function pythFeedSetRevision(): string {
+function pythFeedSetRevision(
+  solanaFeeds: readonly (typeof PYTH_SOLANA_SPONSORED_FEEDS)[number][],
+  hyperEvmFeeds: readonly (typeof PYTH_HYPEREVM_SPONSORED_FEEDS)[number][]
+): string {
   const reviewedFeedSet = [
-    ...PYTH_SOLANA_SPONSORED_FEEDS.map((feed) => `solana:${feed.id.toLowerCase()}`),
-    ...PYTH_HYPEREVM_SPONSORED_FEEDS.map((feed) => `hyperevm:${pinnedHyperEvmFeedId(feed)}`),
+    ...solanaFeeds.map((feed) => `solana:${feed.id.toLowerCase()}`),
+    ...hyperEvmFeeds.map((feed) => `hyperevm:${pinnedHyperEvmFeedId(feed)}`),
   ].sort();
   return `feedset-${sha256Hex(new TextEncoder().encode(JSON.stringify(reviewedFeedSet)))}`;
 }
@@ -350,14 +373,47 @@ async function readHyperEvmPrice(
 }
 
 export interface CollectPythForwardOnlyFeedRegistryOptions {
+  /** Exact feed identities bound to reviewed active markets and consumers. */
+  activeMarketFeedKeys: readonly string[];
   nowMs?: number;
   signal?: AbortSignal;
 }
 
-/** Build one bounded public-source snapshot, with every unavailable feed excluded. */
+/** Build a bounded snapshot only for documented feeds bound to active markets. */
 export async function collectPythForwardOnlyFeedRegistrySnapshot(
-  options: CollectPythForwardOnlyFeedRegistryOptions = {}
+  options: CollectPythForwardOnlyFeedRegistryOptions
 ): Promise<ForwardOnlyFeedSnapshot> {
+  if (!options || !Array.isArray(options.activeMarketFeedKeys)) {
+    throw new Error('Pyth collection requires an active-market feed-key list');
+  }
+  const activeMarketFeedKeys = new Set<string>();
+  for (const key of options.activeMarketFeedKeys) {
+    if (typeof key !== 'string' || key.trim().length === 0 || key.length > 512) {
+      throw new Error('Pyth active-market feed key is invalid');
+    }
+    activeMarketFeedKeys.add(key);
+  }
+  if (activeMarketFeedKeys.size === 0) {
+    throw new Error('Pyth collection is deferred until active-market and consumer bindings exist');
+  }
+
+  const solanaNetworkId = 'solana:mainnet-beta';
+  const hyperNetworkId = `hyperevm:${PYTH_HYPEREVM_CHAIN_ID}`;
+  const solanaFeeds = PYTH_SOLANA_SPONSORED_FEEDS.filter(
+    (feed) =>
+      DOCUMENTED_PYTH_SOLANA_ALIASES.has(feed.alias.toUpperCase()) &&
+      activeMarketFeedKeys.has(`pyth:${solanaNetworkId}:${feed.id.toLowerCase()}`)
+  );
+  const hyperEvmFeeds = PYTH_HYPEREVM_SPONSORED_FEEDS.filter(
+    (feed) =>
+      DOCUMENTED_PYTH_HYPEREVM_ALIASES.has(feed.alias.toUpperCase()) &&
+      activeMarketFeedKeys.has(`pyth:${hyperNetworkId}:${pinnedHyperEvmFeedId(feed)}`)
+  );
+  const pythCandidateCount = solanaFeeds.length + hyperEvmFeeds.length;
+  if (pythCandidateCount === 0) {
+    throw new Error('No documented Pyth feed is bound to an active market and consumer');
+  }
+
   const collectionStartedAtMs = options.nowMs ?? Date.now();
   if (!Number.isSafeInteger(collectionStartedAtMs) || collectionStartedAtMs < 0) {
     throw new Error('Pyth collection clock is invalid');
@@ -365,8 +421,6 @@ export async function collectPythForwardOnlyFeedRegistrySnapshot(
   const evidence = new EvidenceBundle();
   const activeRows: ForwardOnlyFeedRow[] = [];
   const excludedCandidates: ForwardOnlyExcludedCandidate[] = [];
-  const pythCandidateCount =
-    PYTH_SOLANA_SPONSORED_FEEDS.length + PYTH_HYPEREVM_SPONSORED_FEEDS.length;
 
   const solanaService = new PythSolanaOnChainService({
     endpoints: () => [SOLANA_MAINNET_RPC_URL],
@@ -375,9 +429,9 @@ export async function collectPythForwardOnlyFeedRegistrySnapshot(
   });
   let solanaReadings: PythSolanaPriceData[] = [];
   let solanaUnavailable = false;
-  if (PYTH_SOLANA_SPONSORED_FEEDS.length > 0) {
+  if (solanaFeeds.length > 0) {
     try {
-      solanaReadings = await solanaService.getPrices(PYTH_SOLANA_SPONSORED_FEEDS, options.signal);
+      solanaReadings = await solanaService.getPrices(solanaFeeds, options.signal);
     } catch {
       solanaUnavailable = true;
       evidence.addLocalResult('solana-mainnet-rpc-unavailable', 'source_unavailable');
@@ -386,8 +440,8 @@ export async function collectPythForwardOnlyFeedRegistrySnapshot(
   const solanaById = new Map(
     solanaReadings.map((reading) => [reading.feedId.slice(2).toLowerCase(), reading])
   );
-  for (const feed of PYTH_SOLANA_SPONSORED_FEEDS) {
-    const networkId = 'solana:mainnet-beta';
+  for (const feed of solanaFeeds) {
+    const networkId = solanaNetworkId;
     const feedId = feed.id.toLowerCase();
     if (solanaUnavailable) {
       excludedCandidates.push(exclusion('pyth', networkId, feedId, 'source_unavailable'));
@@ -402,7 +456,6 @@ export async function collectPythForwardOnlyFeedRegistrySnapshot(
     activeRows.push(solanaRow(feed, reading));
   }
 
-  const hyperNetworkId = `hyperevm:${PYTH_HYPEREVM_CHAIN_ID}`;
   let hyperEvmAvailable = false;
   try {
     const chainId = await fetchJsonRpc(evidence, 'eth_chainId', [], options.signal);
@@ -412,7 +465,7 @@ export async function collectPythForwardOnlyFeedRegistrySnapshot(
   } catch {
     evidence.addLocalResult('hyperevm-mainnet-rpc-unavailable', 'source_unavailable');
   }
-  for (const feed of PYTH_HYPEREVM_SPONSORED_FEEDS) {
+  for (const feed of hyperEvmFeeds) {
     const feedId = pinnedHyperEvmFeedId(feed);
     if (!hyperEvmAvailable) {
       excludedCandidates.push(exclusion('pyth', hyperNetworkId, feedId, 'source_unavailable'));
@@ -453,7 +506,7 @@ export async function collectPythForwardOnlyFeedRegistrySnapshot(
     providerId: 'pyth',
     state: 'complete',
     sourceIdentity: SOURCE_IDENTITY,
-    sourceRevision: pythFeedSetRevision(),
+    sourceRevision: pythFeedSetRevision(solanaFeeds, hyperEvmFeeds),
     observedAtUtc: asOfUtc,
     sourceCutoffUtc,
     candidateCount: pythCandidateCount,

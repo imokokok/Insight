@@ -13,6 +13,9 @@ import { createLogger } from '@/lib/utils/logger';
 import type { ExecutionContext, ScheduledController } from '@cloudflare/workers-types';
 
 const logger = createLogger('ForwardOnlyFeedRegistryPublisher');
+// 0164 has no active-market/consumer binding table. Keep scheduled collection
+// closed until a reviewed, complete binding list can be read and persisted.
+const ACTIVE_MARKET_FEED_KEYS: readonly string[] = [];
 
 installFeedRegistryWorkerBindingResolver(() => env.INSIGHT_TIMESERIES);
 
@@ -21,6 +24,16 @@ export async function scheduled(
   runtimeEnv: { INSIGHT_TIMESERIES: ForwardOnlyD1Database },
   _context: ExecutionContext
 ): Promise<void> {
+  if (ACTIVE_MARKET_FEED_KEYS.length === 0) {
+    console.warn(
+      JSON.stringify({
+        event: 'forward_only_feed_registry_skipped',
+        reason: 'active_market_consumer_bindings_unavailable',
+      })
+    );
+    return;
+  }
+
   const scheduledForUtc = new Date(controller.scheduledTime).toISOString();
   const run = {
     runId: `feed-registry-${controller.scheduledTime}`,
@@ -33,7 +46,9 @@ export async function scheduled(
 
   let snapshot;
   try {
-    snapshot = await collectPythForwardOnlyFeedRegistrySnapshot();
+    snapshot = await collectPythForwardOnlyFeedRegistrySnapshot({
+      activeMarketFeedKeys: ACTIVE_MARKET_FEED_KEYS,
+    });
   } catch (error) {
     await failFeedRegistryRun(database, run, 'source_unavailable', Date.now());
     console.error(

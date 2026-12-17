@@ -35,7 +35,6 @@ export default defineConfig({
     triggers: [
       triggers.fetch({ pattern: 'oracleinsight.xyz/*', zone: 'oracleinsight.xyz' }),
       triggers.fetch({ pattern: 'www.oracleinsight.xyz/*', zone: 'oracleinsight.xyz' }),
-      triggers.scheduled({ schedule: '0 * * * *' }),
     ],
     workersDev: false,
     entrypoint: 'src/worker.ts',
