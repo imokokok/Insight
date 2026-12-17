@@ -3,10 +3,14 @@ import { bytesToHex } from '@noble/hashes/utils';
 import { z } from 'zod';
 
 import {
+  createForwardOnlyOmissionArtifactBytes,
   FORWARD_ONLY_FEED_PROVIDER_IDS,
+  FORWARD_ONLY_OMISSION_SOURCE_REVISION,
   FORWARD_ONLY_SOURCE_SCHEMA_VERSION,
+  parseForwardOnlyOmissionIdentity,
 } from '@/lib/oracles/services/feedDiscovery/forwardOnlyFeedSourceContract';
 import type {
+  ForwardOnlyFeedProviderId,
   ForwardOnlyFeedSnapshot,
   ForwardOnlyProviderManifestEntry,
   ForwardOnlyFeedRow,
@@ -304,6 +308,10 @@ function sha256Hex(text: string): string {
   return bytesToHex(sha256(new TextEncoder().encode(text)));
 }
 
+function sha256BytesHex(bytes: Uint8Array): string {
+  return bytesToHex(sha256(bytes));
+}
+
 function assertId(value: unknown, field: string): asserts value is string {
   if (typeof value !== 'string' || value !== value.trim() || !SAFE_ID.test(value)) {
     fail('invalid-input', `${field} is not a safe stable identifier`);
@@ -359,20 +367,15 @@ function validateSnapshot(
   if (snapshot.rowCount !== snapshot.activeRows.length)
     fail('count-mismatch', 'rowCount does not match active rows');
 
+  const omittedProviders = new Set<ForwardOnlyFeedProviderId>();
   const providerManifest = snapshot.providerManifest.map((entry, ordinal) => {
     if (!entry || entry.providerId !== FORWARD_ONLY_FEED_PROVIDER_IDS[ordinal]) {
       fail('provider-set-incomplete', 'provider manifest order or membership is invalid');
     }
     assertId(entry.sourceIdentity, 'sourceIdentity');
     assertId(entry.sourceRevision, 'sourceRevision');
-    parseUtc(entry.observedAtUtc, 'observedAtUtc');
-    parseUtc(entry.sourceCutoffUtc, 'provider sourceCutoffUtc');
-    if (
-      Date.parse(entry.observedAtUtc) > asOfMs ||
-      Date.parse(entry.sourceCutoffUtc) > Date.parse(entry.observedAtUtc)
-    ) {
-      fail('future-source-time', 'provider observation or cutoff is invalid');
-    }
+    const observedAtUtc = parseUtc(entry.observedAtUtc, 'observedAtUtc');
+    const providerCutoffUtc = parseUtc(entry.sourceCutoffUtc, 'provider sourceCutoffUtc');
     for (const field of ['candidateCount', 'includedCount', 'excludedCount'] as const) {
       if (!isSafeInteger(entry[field]) || entry[field] < 0)
         fail('invalid-count', `${field} is invalid`);
@@ -386,6 +389,35 @@ function validateSnapshot(
     ) {
       fail('invalid-source-hash', 'provider response hash is invalid');
     }
+    const omission = parseForwardOnlyOmissionIdentity(entry.sourceIdentity);
+    if (omission.state === 'invalid') {
+      fail('invalid-input', 'provider omission identity is invalid');
+    }
+    if (omission.state === 'omitted') {
+      const omissionBytes = createForwardOnlyOmissionArtifactBytes({
+        providerId: entry.providerId,
+        reasonCode: omission.reasonCode,
+        asOfUtc,
+        sourceCutoffUtc,
+      });
+      if (
+        entry.sourceRevision !== FORWARD_ONLY_OMISSION_SOURCE_REVISION ||
+        observedAtUtc !== asOfUtc ||
+        providerCutoffUtc !== sourceCutoffUtc ||
+        entry.candidateCount !== 0 ||
+        entry.includedCount !== 0 ||
+        entry.excludedCount !== 0 ||
+        entry.sourceResponseSha256 !== sha256BytesHex(omissionBytes)
+      ) {
+        fail('invalid-omission-evidence', 'provider omission declaration is inconsistent');
+      }
+      omittedProviders.add(entry.providerId);
+    } else if (
+      Date.parse(observedAtUtc) > asOfMs ||
+      Date.parse(providerCutoffUtc) > Date.parse(observedAtUtc)
+    ) {
+      fail('future-source-time', 'provider observation or cutoff is invalid');
+    }
     return { ...entry };
   });
   const providerIndex = new Map(
@@ -398,6 +430,9 @@ function validateSnapshot(
     if (!row || typeof row !== 'object') fail('invalid-row', 'active row is invalid');
     if (!providerIndex.has(row.providerId))
       fail('invalid-row', 'active row has an unsupported provider');
+    if (omittedProviders.has(row.providerId)) {
+      fail('invalid-row', 'an omitted provider cannot have an active row');
+    }
     assertId(row.networkId, 'networkId');
     assertId(row.naturalKey, 'naturalKey');
     const key = JSON.stringify([row.providerId, row.networkId, row.naturalKey]);
@@ -430,6 +465,9 @@ function validateSnapshot(
   const excludedCandidates = snapshot.excludedCandidates.map((candidate) => {
     if (!candidate || typeof candidate !== 'object' || !providerIndex.has(candidate.providerId)) {
       fail('invalid-exclusion', 'excluded candidate has an unsupported provider');
+    }
+    if (omittedProviders.has(candidate.providerId)) {
+      fail('invalid-exclusion', 'an omitted provider cannot have excluded candidates');
     }
     assertId(candidate.networkId, 'networkId');
     assertId(candidate.naturalKey, 'naturalKey');

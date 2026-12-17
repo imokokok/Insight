@@ -9,14 +9,12 @@ import { createWorkersCacheConfig } from '@vinext/cloudflare/cache/config';
 
 const cache = await createWorkersCacheConfig();
 
+const INSIGHT_TIMESERIES_DATABASE_ID = '393f8622-5292-4709-98f8-300e19502fb2';
 const insightTimeseriesDatabaseId = process.env.CLOUDFLARE_D1_INSIGHT_TIMESERIES_ID;
-if (
-  insightTimeseriesDatabaseId &&
-  !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
-    insightTimeseriesDatabaseId
-  )
-) {
-  throw new Error('CLOUDFLARE_D1_INSIGHT_TIMESERIES_ID must be a D1 database UUID');
+if (insightTimeseriesDatabaseId && insightTimeseriesDatabaseId !== INSIGHT_TIMESERIES_DATABASE_ID) {
+  throw new Error(
+    'CLOUDFLARE_D1_INSIGHT_TIMESERIES_ID must match the pinned Insight production database'
+  );
 }
 
 // Never let Wrangler auto-provision a database from a name-only binding.
@@ -24,7 +22,7 @@ if (
 const insightTimeseriesBinding = insightTimeseriesDatabaseId
   ? {
       INSIGHT_TIMESERIES: bindings.d1({
-        id: insightTimeseriesDatabaseId,
+        id: INSIGHT_TIMESERIES_DATABASE_ID,
         name: 'insight-timeseries',
       }),
     }
@@ -37,6 +35,7 @@ export default defineConfig({
     triggers: [
       triggers.fetch({ pattern: 'oracleinsight.xyz/*', zone: 'oracleinsight.xyz' }),
       triggers.fetch({ pattern: 'www.oracleinsight.xyz/*', zone: 'oracleinsight.xyz' }),
+      triggers.scheduled({ schedule: '0 * * * *' }),
     ],
     workersDev: false,
     entrypoint: 'src/worker.ts',
