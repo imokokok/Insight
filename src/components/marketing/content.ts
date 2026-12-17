@@ -809,12 +809,6 @@ export const SCENARIO_PAGES: Record<string, MarketingPageContent> = {
               'Supported checks can compare the stated resolution source and lifecycle with the selected outcome’s venue price, book quote, size, and remaining window.',
           },
           {
-            eyebrow: 'Kalshi · read-only',
-            title: 'Published rules, lifecycle, and quote context',
-            description:
-              'Insight reads supported Kalshi market data; this integration does not submit orders or perform write actions.',
-          },
-          {
             eyebrow: 'Hyperliquid HIP-4',
             title: 'Supported outcome-market structure',
             description:
@@ -830,7 +824,7 @@ export const SCENARIO_PAGES: Record<string, MarketingPageContent> = {
           eyebrow: 'Assessment boundary',
           title: 'Insight does not predict the event or decide its final outcome.',
           description:
-            'This limited beta is venue-specific. Insight does not establish event truth, produce an independent event probability, create oracle consensus, or determine final settlement. Kalshi support is read-only; use the venue’s published rules and final record.',
+            'This limited beta is venue-specific. Insight does not establish event truth, produce an independent event probability, create oracle consensus, or determine final settlement.',
           action: { href: '/coverage', label: 'Review coverage and evidence' },
         },
       },

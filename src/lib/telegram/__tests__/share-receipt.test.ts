@@ -6,10 +6,6 @@ import {
   HYPERLIQUID_OUTCOME_TYPES,
 } from '../../../../telegram-bot/src/hyperliquid-outcome-assessment';
 import {
-  KALSHI_GUARD_DOMAIN,
-  KALSHI_GUARD_TYPES,
-} from '../../../../telegram-bot/src/kalshi-assessment';
-import {
   MULTI_OUTCOME_ASSESSMENT_DOMAIN,
   MULTI_OUTCOME_ASSESSMENT_TYPES,
 } from '../../../../telegram-bot/src/multi-outcome-assessment';
@@ -46,12 +42,7 @@ const signer = privateKeyToAccount(`0x${'47'.repeat(32)}` as `0x${string}`);
 const now = 1_800_000_000;
 
 async function signedMarketDecision(
-  family:
-    | 'kalshi_guard'
-    | 'polymarket_guard'
-    | 'polymarket_outcome'
-    | 'hip4_outcome'
-    | 'multi_outcome'
+  family: 'polymarket_guard' | 'polymarket_outcome' | 'hip4_outcome' | 'multi_outcome'
 ) {
   const common = {
     assessmentHash: `0x${'cd'.repeat(32)}` as `0x${string}`,
@@ -63,22 +54,11 @@ async function signedMarketDecision(
   let type: string;
   let data: Record<string, unknown>;
   let typedData:
-    | ReturnType<typeof kalshiTypedData>
     | ReturnType<typeof polymarketGuardTypedData>
     | ReturnType<typeof polymarketOutcomeTypedData>
     | ReturnType<typeof hip4TypedData>
     | ReturnType<typeof multiOutcomeTypedData>;
   switch (family) {
-    case 'kalshi_guard':
-      type = 'KalshiGuardDecision';
-      data = {
-        ...common,
-        protocolId: 'kalshi-prediction-mainnet',
-        marketTicker: 'TEST-MARKET',
-        action: 'buy_yes',
-      };
-      typedData = kalshiTypedData(data);
-      break;
     case 'polymarket_guard':
       type = 'PolymarketGuardDecision';
       data = {
@@ -119,12 +99,6 @@ async function signedMarketDecision(
     data,
   };
   switch (family) {
-    case 'kalshi_guard':
-      return {
-        schema: 'insight.kalshi-guard-decision.v1',
-        guard: { sensitiveReason: 'do not share' },
-        attestation,
-      };
     case 'polymarket_guard':
       return {
         schema: 'insight.polymarket-guard-decision.v1',
@@ -162,24 +136,6 @@ async function signedMarketDecision(
         },
       };
   }
-}
-
-function kalshiTypedData(data: Record<string, unknown>) {
-  return {
-    domain: KALSHI_GUARD_DOMAIN,
-    types: KALSHI_GUARD_TYPES,
-    primaryType: 'KalshiGuardDecision' as const,
-    message: {
-      assessmentHash: data.assessmentHash as `0x${string}`,
-      protocolId: String(data.protocolId),
-      marketTicker: String(data.marketTicker),
-      action: String(data.action),
-      verdict: Number(data.verdict) as 0 | 1 | 2,
-      issuedAt: BigInt(Number(data.issuedAt)),
-      validUntil: BigInt(Number(data.validUntil)),
-      schemaVersion: 1n,
-    },
-  };
 }
 
 function polymarketGuardTypedData(data: Record<string, unknown>) {
@@ -398,7 +354,6 @@ describe('Telegram scenario share receipt', () => {
 
   it('shares and verifies every fixed prediction-market signature family without private report data', async () => {
     const families = [
-      'kalshi_guard',
       'polymarket_guard',
       'polymarket_outcome',
       'hip4_outcome',
@@ -428,7 +383,7 @@ describe('Telegram scenario share receipt', () => {
   });
 
   it('rejects tampered signed prediction identifiers and unknown signature families', async () => {
-    const decision = await signedMarketDecision('kalshi_guard');
+    const decision = await signedMarketDecision('polymarket_guard');
     const encoded = encodeTelegramShareReceipt(decision)!;
     const receipt = decodeTelegramShareReceipt(encoded)!;
     if (!('family' in receipt)) throw new Error('Prediction receipt expected');
@@ -436,7 +391,7 @@ describe('Telegram scenario share receipt', () => {
       ...receipt,
       attestation: {
         ...receipt.attestation,
-        data: { ...receipt.attestation.data, action: 'buy_no' },
+        data: { ...receipt.attestation.data, action: 'buy_down' },
       },
     };
     await expect(

@@ -8,12 +8,8 @@ import {
 } from '../src/command-parser.ts';
 
 test('/market is the unified venue-aware search command and accepts HIP-4 testnet', () => {
-  assert.deepEqual(commandOf('/market kalshi US election'), {
-    command: 'market',
-    args: 'kalshi US election',
-  });
-  assert.deepEqual(parseMultiOutcomeSearchArgs('kalshi US election'), {
-    venue: 'kalshi',
+  assert.deepEqual(parseMultiOutcomeSearchArgs('polymarket US election'), {
+    venue: 'polymarket',
     query: 'US election',
     network: 'mainnet',
   });
@@ -22,6 +18,8 @@ test('/market is the unified venue-aware search command and accepts HIP-4 testne
     query: 'BTC price',
     network: 'testnet',
   });
+  assert.equal(commandOf('/unsupported TEST-MARKET'), null);
+  assert.equal(parseMultiOutcomeSearchArgs('unsupportedvenue US election'), null);
 });
 
 test('/multi remains accepted as a compatibility alias', () => {

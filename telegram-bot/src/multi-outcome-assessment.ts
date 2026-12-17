@@ -34,7 +34,7 @@ const MAX_CLOCK_SKEW_SECONDS = 5;
 
 export type MultiOutcomeAssessmentInput = {
   kind: 'multi_outcome';
-  venue: 'polymarket' | 'kalshi' | 'hyperliquid_hip4';
+  venue: 'polymarket' | 'hyperliquid_hip4';
   groupId: string;
   network: 'mainnet' | 'testnet';
 };
@@ -60,11 +60,7 @@ export type PredictionMarketRelationship =
 
 export type PredictionMarketDiscoveryEvent = MultiOutcomeDiscoveryGroup & {
   relationship: PredictionMarketRelationship;
-  groupDefinition:
-    | 'neg_risk'
-    | 'kalshi_mutually_exclusive'
-    | 'hip4_question_including_fallback'
-    | null;
+  groupDefinition: 'neg_risk' | 'hip4_question_including_fallback' | null;
 };
 
 export type PredictionMarketDiscoveryPage = {
@@ -95,7 +91,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function expectedNetwork(input: MultiOutcomeAssessmentInput): string {
   if (input.venue === 'polymarket') return 'polygon-mainnet';
-  if (input.venue === 'kalshi') return 'kalshi-mainnet';
   return input.network === 'testnet' ? 'hyperliquid-testnet' : 'hyperliquid-mainnet';
 }
 
@@ -128,9 +123,7 @@ export function parseMultiOutcomeDiscoveryResponse(
     const validGroupId =
       expected.venue === 'polymarket'
         ? /^[a-z0-9][a-z0-9_-]{1,199}$/i.test(groupId)
-        : expected.venue === 'kalshi'
-          ? /^[A-Za-z0-9._:-]{1,256}$/.test(groupId)
-          : /^(0|[1-9][0-9]{0,11})$/.test(groupId);
+        : /^(0|[1-9][0-9]{0,11})$/.test(groupId);
     if (
       !isRecord(event) ||
       event.venue !== expected.venue ||
@@ -140,12 +133,9 @@ export function parseMultiOutcomeDiscoveryResponse(
       typeof event.title !== 'string' ||
       !event.title.trim() ||
       event.title.length > 2_000 ||
-      (event.candidateCount !== null &&
-        (!Number.isSafeInteger(event.candidateCount) ||
-          (event.candidateCount as number) < 2 ||
-          (event.candidateCount as number) > 100_000)) ||
-      (expected.venue === 'kalshi' && event.candidateCount !== null) ||
-      (expected.venue !== 'kalshi' && event.candidateCount === null)
+      !Number.isSafeInteger(event.candidateCount) ||
+      (event.candidateCount as number) < 2 ||
+      (event.candidateCount as number) > 100_000
     ) {
       return null;
     }
@@ -158,9 +148,8 @@ export function parseMultiOutcomeDiscoveryResponse(
   }
   const cursor = response.nextCursor;
   if (
-    (cursor !== undefined &&
-      (typeof cursor !== 'string' || cursor.length < 1 || cursor.length > 4_096)) ||
-    (expected.venue === 'kalshi' && response.hasMore && typeof cursor !== 'string')
+    cursor !== undefined &&
+    (typeof cursor !== 'string' || cursor.length < 1 || cursor.length > 4_096)
   ) {
     return null;
   }
@@ -181,9 +170,7 @@ function parsePredictionMarketDiscoveryEvent(
   const validGroupId =
     venue === 'polymarket'
       ? /^[a-z0-9][a-z0-9_-]{1,199}$/i.test(groupId)
-      : venue === 'kalshi'
-        ? /^[A-Za-z0-9._:-]{1,256}$/.test(groupId)
-        : /^(0|[1-9][0-9]{0,11})$/.test(groupId);
+      : /^(0|[1-9][0-9]{0,11})$/.test(groupId);
   const count = value.candidateCount;
   const relationship = value.relationship;
   const groupDefinition = value.groupDefinition;
@@ -199,11 +186,7 @@ function parsePredictionMarketDiscoveryEvent(
     return null;
 
   const exclusiveDefinition =
-    venue === 'polymarket'
-      ? 'neg_risk'
-      : venue === 'kalshi'
-        ? 'kalshi_mutually_exclusive'
-        : 'hip4_question_including_fallback';
+    venue === 'polymarket' ? 'neg_risk' : 'hip4_question_including_fallback';
   let validRelationship = false;
   switch (relationship) {
     case 'single_market':
@@ -214,7 +197,7 @@ function parsePredictionMarketDiscoveryEvent(
       break;
     case 'unknown':
       validRelationship =
-        venue !== 'hyperliquid_hip4' && (count as number) >= 2 && groupDefinition === null;
+        venue === 'polymarket' && (count as number) >= 2 && groupDefinition === null;
       break;
     case 'mutually_exclusive':
       validRelationship = (count as number) >= 2 && groupDefinition === exclusiveDefinition;

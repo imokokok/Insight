@@ -652,7 +652,7 @@ export const BAZAAR_BNB_PERP_GUARD_DISCOVERY_EXTENSION = declareDiscoveryExtensi
   },
 });
 
-/** Marketplace contract for the chain-neutral Polymarket/Kalshi prediction gate. */
+/** Marketplace contract for the chain-neutral Polymarket prediction gate. */
 export const BAZAAR_PREDICTION_GUARD_DISCOVERY_EXTENSION = declareDiscoveryExtension({
   input: {
     protocolId: 'polymarket-prediction-mainnet',
@@ -664,17 +664,13 @@ export const BAZAAR_PREDICTION_GUARD_DISCOVERY_EXTENSION = declareDiscoveryExten
     properties: {
       protocolId: {
         type: 'string',
-        enum: ['polymarket-prediction-mainnet', 'kalshi-prediction-mainnet'],
+        enum: ['polymarket-prediction-mainnet'],
         description: 'Reviewed prediction venue identifier',
       },
       action: { type: 'string', enum: ['buy_up', 'buy_down', 'buy_yes', 'buy_no'] },
       marketSlug: {
         type: 'string',
         description: 'Required for Polymarket; machine-parseable Gamma market slug',
-      },
-      marketTicker: {
-        type: 'string',
-        description: 'Required for Kalshi; official market ticker',
       },
     },
     required: ['protocolId', 'action'],
@@ -1386,7 +1382,7 @@ export async function buildX402HttpServer(
     ),
     [X402_PREDICTION_GUARD_ROUTE]: routeConfigFor(
       cfg,
-      'Prediction Guard: a read-only screening gate for one reviewed Polymarket or Kalshi market entry. Polymarket assessments use a fresh CLOB top-of-book quote for the selected outcome and fail closed when the quote is unavailable or stale. Cross-oracle consensus is deliberately not applied to event markets; settlement evidence limits are disclosed. Kalshi settlement is official-API-declared and not independently recomputable. It never signs, submits, or authorizes an order.'
+      'Prediction Guard: a read-only screening gate for one reviewed Polymarket market entry. Assessments use a fresh CLOB top-of-book quote for the selected outcome and fail closed when the quote is unavailable or stale. Cross-oracle consensus is deliberately not applied to event markets; settlement evidence limits are disclosed. It never signs, submits, or authorizes an order.'
     ),
     [X402_LOOPSCALE_VAULT_DEPOSIT_ROUTE]: routeConfigWithoutDiscovery(
       cfg,

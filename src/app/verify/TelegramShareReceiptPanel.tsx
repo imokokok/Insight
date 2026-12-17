@@ -45,7 +45,6 @@ const labels = {
       dex_swap: 'DEX quote scenario',
     },
     families: {
-      kalshi_guard: 'Kalshi market structure and quote check',
       polymarket_guard: 'Polymarket binary market structure and quote check',
       polymarket_outcome: 'Polymarket market structure and selected-outcome quote check',
       hip4_outcome: 'Hyperliquid HIP-4 market structure and quote check',
@@ -82,7 +81,6 @@ const labels = {
       dex_swap: 'DEX 报价情景',
     },
     families: {
-      kalshi_guard: 'Kalshi 市场结构与报价检查',
       polymarket_guard: 'Polymarket 二元市场结构与报价检查',
       polymarket_outcome: 'Polymarket 市场结构与所选结果报价检查',
       hip4_outcome: 'Hyperliquid HIP-4 市场结构与报价检查',

@@ -45,7 +45,7 @@ const SCENARIO_COVERAGE = [
     index: '04',
     title: 'Prediction markets',
     status: 'Limited Beta',
-    scope: 'Polymarket, Kalshi · read-only, and Hyperliquid HIP-4 profiles',
+    scope: 'Polymarket and Hyperliquid HIP-4 profiles',
     checks:
       'Supported market identity and rules, lifecycle, venue quotes, available order-book context, and timing.',
     boundary: 'A venue quote is not an event forecast. Insight does not decide final settlement.',
