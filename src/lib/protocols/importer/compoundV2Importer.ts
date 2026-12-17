@@ -12,7 +12,7 @@ import type { ProtocolConfig } from '../protocolRegistry';
 
 const logger = createLogger('compound-v2-importer');
 
-// Compound V2-style comptroller (Venus, BENQI are Compound V2 forks).
+// Compound V2-style comptroller (Venus).
 const COMPTROLLER_ABI = [
   {
     type: 'function',
@@ -111,17 +111,11 @@ async function callCToken<T>(
   }) as T;
 }
 
-// Native-gas markets (qAVAX on BENQI, vBNB on Venus) have no `underlying()`
+// The native-gas vBNB market has no `underlying()`
 // contract. Derive the symbol from the cToken ticker by stripping the protocol
 // prefix.
 function nativeSymbolFromCToken(cTokenSymbol: string): string | null {
-  const map: Record<string, string> = {
-    qAVAX: 'AVAX',
-    vBNB: 'BNB',
-    cETH: 'ETH',
-    cAVAX: 'AVAX',
-  };
-  return map[cTokenSymbol] ?? null;
+  return cTokenSymbol === 'vBNB' ? 'BNB' : null;
 }
 
 export async function importCompoundV2Position(

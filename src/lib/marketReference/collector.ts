@@ -1,7 +1,7 @@
 /**
  * Market-reference collector — the external truth layer.
  *
- * Fetches authorized market references for the nine-symbol USD universe below
+ * Fetches authorized market references for the eight-symbol USD universe below
  * every 15 minutes from GitHub Actions (`market-reference-collect.yml`),
  * writing one row per (symbol, exchange, snapshot_ts) into
  * `market_reference_snapshots` (migration 0038).
@@ -52,7 +52,7 @@ import { createLogger } from '@/lib/utils/logger';
 const logger = createLogger('MarketReference');
 
 /** Bump when the fetch/row semantics change; pinned for reproducibility. */
-export const COLLECTOR_VERSION = '1.10.0'; // 1.10.0: three authorized sources and nine-symbol scope
+export const COLLECTOR_VERSION = '1.11.0'; // 1.11.0: remove undocumented ADA, keep eight-symbol scope
 
 /** Quote currency for all rows. */
 export const MARKET_REFERENCE_QUOTE = 'USD';
@@ -65,7 +65,6 @@ export const MARKET_REFERENCE_SYMBOLS = [
   'USDC',
   'USDT',
   'SOL',
-  'ADA',
   'XRP',
   'HYPE',
 ] as const;
@@ -84,7 +83,6 @@ const KRAKEN_PAIRS: Record<string, string> = {
   USDC: 'USDCUSD',
   USDT: 'USDTZUSD',
   SOL: 'SOLUSD',
-  ADA: 'ADAUSD',
   XRP: 'XRPUSD',
   HYPE: 'HYPEUSD',
 };
