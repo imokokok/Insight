@@ -7,6 +7,8 @@ const MAX_FUTURE_SKEW_MS = 1_000;
 const MAX_FRAME_BYTES = 64 * 1024;
 const MAX_CONTROL_MESSAGES = 8;
 const MAX_BOOK_LEVELS = 100;
+const MAX_BATCH_TICKERS = 101;
+const MAX_TOTAL_STREAM_BYTES = 2_000_000;
 
 export type KalshiRealtimeQuoteSnapshot = {
   marketTicker: string;
@@ -102,7 +104,8 @@ export function parseKalshiRealtimeQuoteSnapshot(
 export function isKalshiRealtimeQuoteFresh(
   snapshot: KalshiRealtimeQuoteSnapshot,
   expectedTicker: string,
-  evaluatedAtMs: number
+  evaluatedAtMs: number,
+  maxAgeMs = MAX_SNAPSHOT_AGE_MS
 ): boolean {
   const sourceAgeMs = evaluatedAtMs - snapshot.sourceTimestampMs;
   const receiveAgeMs = evaluatedAtMs - snapshot.receivedAtMs;
@@ -114,10 +117,12 @@ export function isKalshiRealtimeQuoteFresh(
     validSequenceNumber(snapshot.sequence) &&
     validSequenceNumber(snapshot.subscriptionId) &&
     Number.isFinite(evaluatedAtMs) &&
+    Number.isFinite(maxAgeMs) &&
+    maxAgeMs > 0 &&
     sourceAgeMs >= -MAX_FUTURE_SKEW_MS &&
-    sourceAgeMs <= MAX_SNAPSHOT_AGE_MS &&
+    sourceAgeMs <= maxAgeMs &&
     receiveAgeMs >= -MAX_FUTURE_SKEW_MS &&
-    snapshot.receivedAtMs - snapshot.sourceTimestampMs <= MAX_SNAPSHOT_AGE_MS
+    snapshot.receivedAtMs - snapshot.sourceTimestampMs <= maxAgeMs
   );
 }
 
@@ -225,21 +230,25 @@ function boundedTimeout(value: number | undefined, fallback: number): number {
     : fallback;
 }
 
-/**
- * Open one authenticated, market-filtered Kalshi orderbook stream and stop at
- * its initial full snapshot. Missing credentials and every verification error
- * are handled by the caller as unavailable evidence.
- */
-export async function fetchKalshiRealtimeQuoteSnapshot(
-  ticker: string,
+/** Open one authenticated Kalshi orderbook stream and collect bounded snapshots. */
+export async function fetchKalshiRealtimeQuoteSnapshots(
+  tickers: string[],
   options: KalshiRealtimeQuoteOptions = {}
-): Promise<KalshiRealtimeQuoteSnapshot | null> {
+): Promise<Map<string, KalshiRealtimeQuoteSnapshot>> {
+  if (tickers.length === 0) return new Map();
+  if (tickers.length > MAX_BATCH_TICKERS) {
+    throw new RangeError('Kalshi real-time quote market count exceeds the assessment bound');
+  }
+  const requestedTickers = tickers.map((ticker) => ticker.trim());
+  if (
+    requestedTickers.some((ticker) => !/^[A-Za-z0-9._:-]{1,256}$/.test(ticker)) ||
+    new Set(requestedTickers).size !== requestedTickers.length
+  ) {
+    throw new TypeError('Kalshi market tickers are invalid or duplicated');
+  }
   const apiKeyId = options.apiKeyId?.trim() || process.env.KALSHI_API_KEY_ID?.trim();
   const privateKeyPem = options.privateKeyPem ?? process.env.KALSHI_PRIVATE_KEY_PEM;
-  if (!apiKeyId || !privateKeyPem) return null;
-  if (!/^[A-Za-z0-9._:-]{1,256}$/.test(ticker)) {
-    throw new TypeError('Kalshi market ticker is invalid');
-  }
+  if (!apiKeyId || !privateKeyPem) return new Map();
 
   const now = options.now ?? Date.now;
   const timestamp = String(Math.floor(now()));
@@ -277,67 +286,111 @@ export async function fetchKalshiRealtimeQuoteSnapshot(
 
   let snapshotTimer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const frame = await new Promise<unknown>((resolve, reject) => {
-      let settled = false;
-      let controlMessages = 0;
-      const finish = (callback: () => void) => {
-        if (settled) return;
-        settled = true;
-        if (snapshotTimer !== undefined) clearTimeout(snapshotTimer);
-        callback();
-      };
-      snapshotTimer = setTimeout(
-        () => finish(() => reject(new Error('Kalshi real-time quote snapshot timed out'))),
-        snapshotTimeoutMs
-      );
-      socket.addEventListener('message', (event: MessageEvent) => {
-        if (settled) return;
-        if (
-          typeof event.data !== 'string' ||
-          new TextEncoder().encode(event.data).byteLength > MAX_FRAME_BYTES
-        ) {
-          finish(() => reject(new Error('Kalshi real-time quote frame is invalid')));
-          return;
-        }
-        let parsed: unknown;
-        try {
-          parsed = JSON.parse(event.data) as unknown;
-        } catch {
-          finish(() => reject(new Error('Kalshi real-time quote frame is invalid')));
-          return;
-        }
-        if (isRecord(parsed) && parsed.type === 'orderbook_snapshot') {
-          finish(() => resolve(parsed));
-        } else if (isRecord(parsed) && parsed.type === 'error') {
-          finish(() => reject(new Error('Kalshi rejected the orderbook subscription')));
-        } else if (++controlMessages > MAX_CONTROL_MESSAGES) {
-          finish(() => reject(new Error('Kalshi orderbook snapshot was not received')));
-        }
-      });
-      socket.addEventListener('error', () =>
-        finish(() => reject(new Error('Kalshi real-time quote stream failed')))
-      );
-      socket.addEventListener('close', () =>
-        finish(() => reject(new Error('Kalshi real-time quote stream closed before snapshot')))
-      );
-      try {
-        socket.send(
-          JSON.stringify({
-            id: 1,
-            cmd: 'subscribe',
-            params: { channels: ['orderbook_delta'], market_ticker: ticker },
-          })
+    const expectedTickers = new Set(requestedTickers);
+    const snapshots = await new Promise<Map<string, KalshiRealtimeQuoteSnapshot>>(
+      (resolve, reject) => {
+        let settled = false;
+        let controlMessages = 0;
+        let totalStreamBytes = 0;
+        const collected = new Map<string, KalshiRealtimeQuoteSnapshot>();
+        const finish = (callback: () => void) => {
+          if (settled) return;
+          settled = true;
+          if (snapshotTimer !== undefined) clearTimeout(snapshotTimer);
+          callback();
+        };
+        snapshotTimer = setTimeout(
+          () => finish(() => reject(new Error('Kalshi real-time quote snapshot timed out'))),
+          snapshotTimeoutMs
         );
-      } catch {
-        finish(() => reject(new Error('Kalshi orderbook subscription failed')));
+        socket.addEventListener('message', (event: MessageEvent) => {
+          if (settled) return;
+          if (typeof event.data !== 'string') {
+            finish(() => reject(new Error('Kalshi real-time quote frame is invalid')));
+            return;
+          }
+          const frameBytes = new TextEncoder().encode(event.data).byteLength;
+          if (frameBytes > MAX_FRAME_BYTES) {
+            finish(() => reject(new Error('Kalshi real-time quote frame is invalid')));
+            return;
+          }
+          totalStreamBytes += frameBytes;
+          if (totalStreamBytes > MAX_TOTAL_STREAM_BYTES) {
+            finish(() =>
+              reject(new Error('Kalshi real-time quote stream exceeded its byte bound'))
+            );
+            return;
+          }
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(event.data) as unknown;
+          } catch {
+            finish(() => reject(new Error('Kalshi real-time quote frame is invalid')));
+            return;
+          }
+          if (isRecord(parsed) && parsed.type === 'orderbook_snapshot' && isRecord(parsed.msg)) {
+            const ticker = parsed.msg.market_ticker;
+            if (typeof ticker !== 'string' || !expectedTickers.has(ticker)) {
+              finish(() =>
+                reject(new Error('Kalshi returned a snapshot for an unrequested market'))
+              );
+              return;
+            }
+            if (collected.has(ticker)) {
+              finish(() => reject(new Error('Kalshi returned a duplicate orderbook snapshot')));
+              return;
+            }
+            try {
+              const snapshot = parseKalshiRealtimeQuoteSnapshot(parsed, ticker, now());
+              const firstSnapshot = collected.values().next().value as
+                | KalshiRealtimeQuoteSnapshot
+                | undefined;
+              if (
+                firstSnapshot !== undefined &&
+                snapshot.subscriptionId !== firstSnapshot.subscriptionId
+              ) {
+                finish(() => reject(new Error('Kalshi snapshots do not share one subscription')));
+                return;
+              }
+              collected.set(ticker, snapshot);
+            } catch {
+              finish(() => reject(new Error('Kalshi real-time quote snapshot is invalid')));
+              return;
+            }
+            if (collected.size === expectedTickers.size) finish(() => resolve(collected));
+          } else if (isRecord(parsed) && parsed.type === 'error') {
+            finish(() => reject(new Error('Kalshi rejected the orderbook subscription')));
+          } else if (isRecord(parsed) && parsed.type === 'orderbook_delta') {
+            // We only need the initial full books; deltas are discarded before closing the stream.
+          } else if (++controlMessages > MAX_CONTROL_MESSAGES) {
+            finish(() => reject(new Error('Kalshi orderbook snapshots were not received')));
+          }
+        });
+        socket.addEventListener('error', () =>
+          finish(() => reject(new Error('Kalshi real-time quote stream failed')))
+        );
+        socket.addEventListener('close', () =>
+          finish(() => reject(new Error('Kalshi real-time quote stream closed before snapshots')))
+        );
+        try {
+          socket.send(
+            JSON.stringify({
+              id: 1,
+              cmd: 'subscribe',
+              params: {
+                channels: ['orderbook_delta'],
+                ...(requestedTickers.length === 1
+                  ? { market_ticker: requestedTickers[0] }
+                  : { market_tickers: requestedTickers }),
+              },
+            })
+          );
+        } catch {
+          finish(() => reject(new Error('Kalshi orderbook subscription failed')));
+        }
       }
-    });
-    const receivedAtMs = now();
-    const snapshot = parseKalshiRealtimeQuoteSnapshot(frame, ticker, receivedAtMs);
-    if (!isKalshiRealtimeQuoteFresh(snapshot, ticker, receivedAtMs)) {
-      throw new Error('Kalshi real-time quote snapshot is stale');
-    }
-    return snapshot;
+    );
+    return snapshots;
   } finally {
     if (snapshotTimer !== undefined) clearTimeout(snapshotTimer);
     try {
@@ -348,4 +401,20 @@ export async function fetchKalshiRealtimeQuoteSnapshot(
       // The stream may already have closed while delivering its final frame.
     }
   }
+}
+
+/** Preserve the single-market API used by the Kalshi guard. */
+export async function fetchKalshiRealtimeQuoteSnapshot(
+  ticker: string,
+  options: KalshiRealtimeQuoteOptions = {}
+): Promise<KalshiRealtimeQuoteSnapshot | null> {
+  const snapshots = await fetchKalshiRealtimeQuoteSnapshots([ticker], options);
+  const snapshot = snapshots.get(ticker) ?? null;
+  if (
+    snapshot !== null &&
+    !isKalshiRealtimeQuoteFresh(snapshot, ticker, (options.now ?? Date.now)())
+  ) {
+    throw new Error('Kalshi real-time quote snapshot is stale');
+  }
+  return snapshot;
 }
