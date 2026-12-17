@@ -141,8 +141,7 @@ function withRealtimeChecks(
       : 'ALLOW';
   const sources = [...assessment.sources];
   const websocketUrl = 'https://external-api-ws.kalshi.com/trade-api/ws/v2';
-  if (candidateRows.some((row) => row.observedAt !== null) && !sources.includes(websocketUrl))
-    sources.push(websocketUrl);
+  if (candidateRows.some((row) => row.observedAt !== null)) sources.push(websocketUrl);
 
   return {
     ...assessment,
