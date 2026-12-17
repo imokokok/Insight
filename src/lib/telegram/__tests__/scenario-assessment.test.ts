@@ -255,7 +255,7 @@ describe('Telegram scenario contract', () => {
   it('accepts each supported perpetual Guard venue only with its margin asset', () => {
     const common = { action: 'open_long', sizeUsd: 600, marginValueUsd: 300 };
     const cases = [
-      { protocolId: 'synthetix-perps-v3-base', assetSymbol: 'SOL', marginAssetSymbol: 'USDC' },
+      { protocolId: 'synthetix-perps-mainnet', assetSymbol: '1000PEPE', marginAssetSymbol: 'USDT' },
       { protocolId: 'aster-perps-bnb-mainnet', assetSymbol: 'BTC', marginAssetSymbol: 'USDT' },
     ];
     for (const input of cases)
