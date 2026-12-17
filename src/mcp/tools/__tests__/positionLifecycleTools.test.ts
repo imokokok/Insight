@@ -66,7 +66,7 @@ describe('positionLifecycleBeginTool', () => {
           method: 'POST',
           url: '/g',
           authorization: 'Bearer <lifecycleToken>',
-          body: { family: 'base_perp', params: '{}' },
+          body: { family: 'hyperliquid_perp', params: '{}' },
           budget: 4,
         },
         receipt: {
@@ -100,7 +100,7 @@ describe('positionLifecycleBeginTool', () => {
 describe('positionLifecycleGuardTool', () => {
   it('dispatches one bundled assessment and reports budget usage', async () => {
     mockGuard.mockResolvedValueOnce({
-      family: 'base_perp',
+      family: 'hyperliquid_perp',
       result: { verdict: 'ALLOW' },
       guard: { used: 2, budget: 4 },
       expiresAt: '2026-01-02T00:00:00Z',
@@ -108,18 +108,18 @@ describe('positionLifecycleGuardTool', () => {
 
     const result = await positionLifecycleGuardTool.handler({
       ...TOKEN_ARGS,
-      family: 'base_perp',
+      family: 'hyperliquid_perp',
       params: { action: 'open', notionalUsd: 1000 },
     });
 
     expect(mockGuard).toHaveBeenCalledWith(
       'lc-1',
       'plc_abc',
-      'base_perp',
+      'hyperliquid_perp',
       { action: 'open', notionalUsd: 1000 },
       undefined
     );
-    expect(result).toContain('Bundled guard (base_perp): lc-1');
+    expect(result).toContain('Bundled guard (hyperliquid_perp): lc-1');
     expect(result).toContain('Guard budget: 2/4 used');
     expect(result).toContain('"verdict":"ALLOW"');
   });
@@ -146,7 +146,7 @@ describe('positionLifecycleGuardTool', () => {
     mockGuard.mockRejectedValueOnce(new PositionLifecycleError('GUARD_BUDGET_REACHED'));
 
     await expect(
-      positionLifecycleGuardTool.handler({ ...TOKEN_ARGS, family: 'base_perp', params: {} })
+      positionLifecycleGuardTool.handler({ ...TOKEN_ARGS, family: 'hyperliquid_perp', params: {} })
     ).rejects.toThrow('exhausted its guard budget');
   });
 });

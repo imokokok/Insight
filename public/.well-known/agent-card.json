@@ -85,8 +85,8 @@
     },
     {
       "id": "perp_guards",
-      "name": "Perp guards (Base, BNB, Solana, Hyperliquid)",
-      "description": "Pre-trade decision-input integrity gates for opening a perp position on four reviewed venues: Synthetix Perps V3 on Base (oracle integrity for underlying and USDC margin, leverage vs reviewed market caps, exact commitOrder call binding with optional EIP-712 decision attestation), Aster on BNB Chain (oracle-integrity tier, no attestation or exact-order layer by design), Hyperliquid HyperCore (exact unsigned IOC exchange-envelope binding), and Drift v2 on Solana. Drift's reviewed profile is STALE: first-hand on-chain verification (2026-11-05) found the AMM frozen since 2026-04-01 and the venue migrated to Velocity, so Drift position openings hard-BLOCK by default and no decision attestation is signed. Never signs or broadcasts an order. REST x402: $0.02 USDC per complete decision (C3); the MCP trade_guard prepare_perp_order op is $0.040.",
+      "name": "Perp guards (BNB, Solana, Hyperliquid)",
+      "description": "Pre-trade decision-input integrity gates for opening a perp position on three reviewed venues: Aster on BNB Chain (oracle-integrity tier, no attestation or exact-order layer by design), Hyperliquid HyperCore (exact unsigned IOC exchange-envelope binding), and Drift v2 on Solana. Drift's reviewed profile is STALE: first-hand on-chain verification (2026-11-05) found the AMM frozen since 2026-04-01 and the venue migrated to Velocity, so Drift position openings hard-BLOCK by default and no decision attestation is signed. Never signs or broadcasts an order. REST x402: $0.02 USDC per complete decision (C3); the MCP trade_guard prepare_perp_order op is $0.040.",
       "tags": [
         "defi",
         "perps",

@@ -21,7 +21,6 @@ import { usdToCredits } from './plans';
 
 /** The guard families a bundled assessment may target, chosen per call. */
 export const POSITION_LIFECYCLE_GUARD_FAMILIES = [
-  'base_perp',
   'hyperliquid_perp',
   'bnb_perp',
   'base_lending',
