@@ -36,19 +36,15 @@ import {
   parseHip4OutcomeArgs,
   parseMultiOutcomeSearchArgs,
   type BotCommand,
+  type MultiOutcomeVenue,
 } from './command-parser.ts';
 import { verifyInsightHyperliquidOutcomeDecision } from './hyperliquid-outcome-assessment.ts';
 import { createInsightFetcher } from './insight-fetch.js';
-import { verifyInsightKalshiGuardDecision } from './kalshi-assessment.js';
 import {
-  fetchKalshiEventChoice,
-  fetchKalshiMarketReference,
-  kalshiTickerFromReference,
   fetchMarketReference,
   fetchPolymarketEventChoice,
   fetchPolymarketMarketChoice,
   type MarketReference,
-  type KalshiMarketReference,
   type PolymarketEventChoice,
   type PolymarketEventMarketChoice,
   type PolymarketMarketChoice,
@@ -155,6 +151,10 @@ const INSIGHT_SCENARIO_ASSESSMENT_TIMEOUT_MS = 25_000;
 const PROTOCOL_ID = 'polymarket-prediction-mainnet';
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isSupportedMultiOutcomeVenue(venue: string): venue is MultiOutcomeVenue {
+  return venue === 'polymarket' || venue === 'hyperliquid_hip4';
 }
 
 async function readBoundedText(request: Request, maxBytes: number): Promise<string | null> {
@@ -1133,38 +1133,6 @@ function eventMarketSelectionKeyboard(
   };
 }
 
-function kalshiSideKeyboard(token: string, locale: 'en' | 'zh'): Record<string, unknown> {
-  return {
-    inline_keyboard: [
-      [
-        {
-          text: locale === 'zh' ? '评估 YES' : 'Assess YES',
-          callback_data: 'kalshi-select:' + token + ':yes',
-        },
-        {
-          text: locale === 'zh' ? '评估 NO' : 'Assess NO',
-          callback_data: 'kalshi-select:' + token + ':no',
-        },
-      ],
-      [{ text: locale === 'zh' ? '取消' : 'Cancel', callback_data: 'menu:cancel' }],
-    ],
-  };
-}
-
-function kalshiConfirmationKeyboard(token: string, locale: 'en' | 'zh'): Record<string, unknown> {
-  return {
-    inline_keyboard: [
-      [
-        {
-          text: locale === 'zh' ? '确认并评估' : 'Confirm assessment',
-          callback_data: 'kalshi-confirm:' + token,
-        },
-      ],
-      [{ text: locale === 'zh' ? '取消' : 'Cancel', callback_data: 'menu:cancel' }],
-    ],
-  };
-}
-
 function polymarketReference(raw: string): PolymarketReference | null {
   const value = raw.trim();
   if (/^[0-9]{1,100}$/.test(value)) return { kind: 'market', value, allowEventFallback: false };
@@ -1202,16 +1170,6 @@ function directPolymarketLinkCommand(text: string): { command: 'check'; args: st
   if (text.length > 2_000 || !polymarketReference(text)) return null;
   if (!/^https:\/\/(?:www\.)?polymarket\.com\/(?:event|market)\//i.test(text.trim())) return null;
   return { command: 'check', args: text.trim() };
-}
-
-function directKalshiLinkCommand(text: string): { command: 'kalshi'; args: string } | null {
-  if (text.length > 2_000 || !/^https:\/\/(?:www\.)?kalshi\.com\/markets\//i.test(text.trim()))
-    return null;
-  try {
-    return { command: 'kalshi', args: kalshiTickerFromReference(text.trim()) };
-  } catch {
-    return null;
-  }
 }
 
 function parseCheckArgs(raw: string): { market: string | null; outcome: string | null } {
@@ -1356,91 +1314,6 @@ async function issueAssessmentQuote(
   return { text: quoteText, keyboard: confirmationKeyboard(token, locale) };
 }
 
-async function issueKalshiQuote(
-  state: TelegramBotStateStub,
-  telegramUserId: number,
-  reference: KalshiMarketReference,
-  side: 'yes' | 'no',
-  cost: number,
-  linked: boolean,
-  available: number,
-  locale: 'en' | 'zh',
-  retrievedAt: string
-): Promise<{ text: string; keyboard: Record<string, unknown> }> {
-  const now = Math.floor(Date.now() / 1_000);
-  const expiresAt = now + 120;
-  const reviewBy = new Date(expiresAt * 1_000).toISOString();
-  const token = Array.from(crypto.getRandomValues(new Uint8Array(12)), (byte) =>
-    byte.toString(16).padStart(2, '0')
-  ).join('');
-  await state.createAssessmentQuote(
-    token,
-    telegramUserId,
-    reference.ticker,
-    side,
-    cost,
-    reference.chosenSidePrice,
-    reference.tickSize,
-    expiresAt,
-    now
-  );
-  const yesBid =
-    reference.yesBid === null ? 'n/a' : String(Math.round(reference.yesBid * 100)) + '¢';
-  const yesAsk =
-    reference.yesAsk === null ? 'n/a' : String(Math.round(reference.yesAsk * 100)) + '¢';
-  const noBid = reference.noBid === null ? 'n/a' : String(Math.round(reference.noBid * 100)) + '¢';
-  const noAsk = reference.noAsk === null ? 'n/a' : String(Math.round(reference.noAsk * 100)) + '¢';
-  const close = reference.closeTime ?? (locale === 'zh' ? '未提供' : 'not provided');
-  const quote = String(Math.round(reference.chosenSidePrice * 100)) + '¢';
-  const text = linked
-    ? locale === 'zh'
-      ? [
-          'Kalshi 市场评估报价',
-          safeField(reference.title, 220),
-          `代码：${reference.ticker} · 结果：${side.toUpperCase()} · 参考价：${quote}`,
-          `YES 买价/卖价：${yesBid} / ${yesAsk} · NO 买价/卖价：${noBid} / ${noAsk}`,
-          `市场收盘时间（UTC）：${close}`,
-          `Insight 读取报价时间（UTC）：${retrievedAt} · 场所报价源时间戳未提供`,
-          `积分费用：${cost} · 可用积分：${available}`,
-          `请在此时间前确认（UTC）：${reviewBy}`,
-          '确认后会重新读取报价和评估数据。若报价变动超过 1¢，需要重新确认。',
-        ].join('\n')
-      : [
-          'Kalshi market assessment quote',
-          safeField(reference.title, 220),
-          `Ticker: ${reference.ticker} · outcome: ${side.toUpperCase()} · reference price: ${quote}`,
-          `YES bid/ask: ${yesBid} / ${yesAsk} · NO bid/ask: ${noBid} / ${noAsk}`,
-          `Market close (UTC): ${close}`,
-          `Quote read by Insight (UTC): ${retrievedAt} · venue source timestamp not provided`,
-          `Credit cost: ${cost} · available credits: ${available}`,
-          `Confirm by (UTC): ${reviewBy}`,
-          'The quote and assessment data are fetched again after you confirm. A move greater than 1¢ requires a new confirmation.',
-        ].join('\n')
-    : locale === 'zh'
-      ? [
-          'Kalshi 赞助试用报价',
-          safeField(reference.title, 220),
-          `代码：${reference.ticker} · 结果：${side.toUpperCase()} · 参考价：${quote}`,
-          `YES 买价/卖价：${yesBid} / ${yesAsk} · NO 买价/卖价：${noBid} / ${noAsk}`,
-          `市场收盘时间（UTC）：${close}`,
-          `Insight 读取报价时间（UTC）：${retrievedAt} · 场所报价源时间戳未提供`,
-          '你的费用：0 积分（由试用额度承担）',
-          `请在此时间前确认（UTC）：${reviewBy}`,
-          '每个 Telegram 账户仅一次；确认后会重新读取报价和评估数据。',
-        ].join('\n')
-      : [
-          'Kalshi sponsored trial quote',
-          safeField(reference.title, 220),
-          `Ticker: ${reference.ticker} · outcome: ${side.toUpperCase()} · reference price: ${quote}`,
-          `YES bid/ask: ${yesBid} / ${yesAsk} · NO bid/ask: ${noBid} / ${noAsk}`,
-          `Market close (UTC): ${close}`,
-          `Quote read by Insight (UTC): ${retrievedAt} · venue source timestamp not provided`,
-          'Your cost: 0 credits (covered by the trial budget)',
-          `Confirm by (UTC): ${reviewBy}`,
-          'One per Telegram account; the quote and assessment data are fetched again after confirmation.',
-        ].join('\n');
-  return { text, keyboard: kalshiConfirmationKeyboard(token, locale) };
-}
 async function sendTelegramEvidenceRecord(
   env: Env,
   chatId: number,
@@ -1768,7 +1641,7 @@ function predictionMarketDiscoveryKeyboard(
   selections: Array<{
     token: string;
     eventToken: string | null;
-    venue: 'polymarket' | 'kalshi' | 'hyperliquid_hip4';
+    venue: 'polymarket' | 'hyperliquid_hip4';
     title: string;
     relationship: 'single_market' | 'mutually_exclusive' | 'related_markets' | 'unknown';
     candidateCount: number | null;
@@ -2809,39 +2682,6 @@ async function assessLinkedPolymarketMarket(
   return { decision: response.data, chargedCredits };
 }
 
-async function assessLinkedKalshi(
-  env: Env,
-  telegramUserId: number,
-  updateId: number,
-  ticker: string,
-  action: 'buy_yes' | 'buy_no'
-): Promise<{ decision: unknown; chargedCredits: number }> {
-  const endpoint = new URL('/api/telegram/assessment', insightBase(env));
-  const response = await signedInsightJson(env, endpoint.toString(), {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', accept: 'application/json' },
-    body: JSON.stringify({
-      telegramUserId: String(telegramUserId),
-      updateId,
-      input: { protocolId: 'kalshi-prediction-mainnet', marketTicker: ticker, action },
-    }),
-  });
-  if (!isRecord(response) || response.success !== true || !('data' in response)) {
-    const code =
-      isRecord(response) && typeof response.code === 'string'
-        ? response.code
-        : 'TELEGRAM_ASSESSMENT_UNAVAILABLE';
-    throw new Error(code);
-  }
-  const chargedCredits =
-    isRecord(response.billing) && typeof response.billing.chargedCredits === 'number'
-      ? response.billing.chargedCredits
-      : 0;
-  if (!Number.isSafeInteger(chargedCredits) || chargedCredits <= 0)
-    throw new Error('TELEGRAM_ASSESSMENT_BILLING_INVALID');
-  return { decision: response.data, chargedCredits };
-}
-
 async function assessLinkedHyperliquidOutcome(
   env: Env,
   telegramUserId: number,
@@ -2883,199 +2723,6 @@ async function assessLinkedHyperliquidOutcome(
   if (!Number.isSafeInteger(chargedCredits) || chargedCredits <= 0)
     throw new Error('TELEGRAM_ASSESSMENT_BILLING_INVALID');
   return { decision: response.data, chargedCredits };
-}
-
-// eslint-disable-next-line complexity -- Preserve the existing linked-account billing and verification sequence while migrating the Worker.
-async function checkKalshiGuard(
-  env: Env,
-  ticker: string,
-  side: 'yes' | 'no',
-  linked: { telegramUserId: number; updateId: number } | undefined,
-  reference: MarketReference | undefined,
-  locale: 'en' | 'zh'
-): Promise<{ report: string; decision: unknown }> {
-  if (!linked && !env.INSIGHT_API_KEY) throw new Error('BOT_CONFIGURATION_INCOMPLETE');
-  const base = insightBase(env);
-  const registryUrl = new URL(env.INSIGHT_KEY_REGISTRY_URL ?? '', base);
-  if (
-    registryUrl.origin !== base.origin ||
-    registryUrl.pathname !== '/.well-known/oracle-keys.json'
-  )
-    throw new Error('BOT_UPSTREAM_URL_INVALID');
-  const action = side === 'yes' ? 'buy_yes' : 'buy_no';
-  const endpoint = new URL('/api/v1/safety/prediction-guard/kalshi-attestation', base);
-  endpoint.search = new URLSearchParams({
-    protocolId: 'kalshi-prediction-mainnet',
-    action,
-    marketTicker: ticker,
-  }).toString();
-  const [response, registry] = await Promise.all([
-    linked
-      ? assessLinkedKalshi(env, linked.telegramUserId, linked.updateId, ticker, action)
-      : fetchJson(env, endpoint.toString(), {
-          headers: { 'X-API-Key': env.INSIGHT_API_KEY ?? '', accept: 'application/json' },
-        }),
-    fetchJson(env, registryUrl.toString(), { headers: { accept: 'application/json' } }),
-  ]);
-  if (!isRecord(registry)) throw new Error('KEY_REGISTRY_INVALID');
-  const decision = isRecord(response) && 'decision' in response ? response.decision : response;
-  const verified = await verifyInsightKalshiGuardDecision(
-    decision,
-    { marketTicker: ticker, action },
-    registry as KeyRegistry
-  );
-  const guard = verified.guard as typeof verified.guard & { evidenceContract?: unknown };
-  if (
-    !isValidInsightScenarioEvidenceContract(guard.evidenceContract, {
-      scenario: 'kalshi',
-      input: { protocolId: 'kalshi-prediction-mainnet', marketTicker: ticker, action },
-    })
-  )
-    throw new Error('SCENARIO_EVIDENCE_INVALID');
-  const quotes = isRecord(guard.quotes) ? guard.quotes : {};
-  const market = isRecord(guard.market) ? guard.market : {};
-  const fees = isRecord(guard.fees) ? guard.fees : {};
-  const checks = Array.isArray(guard.checks) ? guard.checks.filter(isRecord) : [];
-  const counts = checks.reduce<{ pass: number; caution: number; block: number }>(
-    (result, check) => {
-      if (check.status === 'pass') result.pass++;
-      else if (check.status === 'caution') result.caution++;
-      else if (check.status === 'block') result.block++;
-      return result;
-    },
-    { pass: 0, caution: 0, block: 0 }
-  );
-  const price =
-    typeof quotes.chosenSidePrice === 'number' && Number.isFinite(quotes.chosenSidePrice)
-      ? Math.round(quotes.chosenSidePrice * 100) + '¢'
-      : 'n/a';
-  if (
-    reference &&
-    typeof quotes.chosenSidePrice === 'number' &&
-    exceedsOnePriceTick(reference.price, quotes.chosenSidePrice, reference.tickSize)
-  ) {
-    throw new Error('KALSHI_PRICE_MOVED');
-  }
-  const verdict = ['ALLOW', 'CAUTION', 'BLOCK'].includes(String(guard.verdict))
-    ? String(guard.verdict)
-    : 'UNKNOWN';
-  const reasons = assessmentReasons(guard.reasons, checks);
-  const close =
-    typeof market.closeTime === 'string'
-      ? market.closeTime
-      : locale === 'zh'
-        ? '未提供'
-        : 'not provided';
-  const feeText =
-    typeof fees.feeType === 'string' ? fees.feeType : locale === 'zh' ? '未提供' : 'not provided';
-  const rulesPresent = market.rulesPresent === true;
-  const evaluatedAt =
-    typeof guard.evaluatedAt === 'string' && Number.isFinite(Date.parse(guard.evaluatedAt))
-      ? new Date(guard.evaluatedAt).toISOString()
-      : 'n/a';
-  const evidenceLine = scenarioEvidenceSummary(guard.evidenceContract, locale);
-  const reasonText = reasons.length
-    ? `${locale === 'zh' ? '主要原因' : 'Main reasons'}: ${reasons.join(locale === 'zh' ? '；' : '; ')}`
-    : locale === 'zh'
-      ? '主要原因：服务未返回单独的理由详情。'
-      : 'Main reasons: the service returned no separate reason details.';
-  const report =
-    locale === 'zh'
-      ? [
-          predictionMarketConclusion(verdict, locale),
-          '本次检查：Kalshi · ' +
-            safeField(market.title, 220) +
-            ' · ' +
-            side.toUpperCase() +
-            ' · ' +
-            safeField(market.ticker, 256),
-          reasonText,
-          '场所参考价：' +
-            price +
-            ' · YES 买/卖：' +
-            (typeof quotes.yesBid === 'number' ? Math.round(quotes.yesBid * 100) + '¢' : '未知') +
-            ' / ' +
-            (typeof quotes.yesAsk === 'number' ? Math.round(quotes.yesAsk * 100) + '¢' : '未知') +
-            ' · NO 买/卖：' +
-            (typeof quotes.noBid === 'number' ? Math.round(quotes.noBid * 100) + '¢' : '未知') +
-            ' / ' +
-            (typeof quotes.noAsk === 'number' ? Math.round(quotes.noAsk * 100) + '¢' : '未知'),
-          '市场状态：' +
-            safeField(market.status) +
-            ' · 收盘：' +
-            close +
-            ' · 规则说明：' +
-            (rulesPresent ? '可用' : '缺失') +
-            ' · 费用类型：' +
-            safeField(feeText),
-          '检查统计：' +
-            counts.pass +
-            ' 项满足，' +
-            counts.caution +
-            ' 项提示，' +
-            counts.block +
-            ' 项阻断 · 评估完成时间（UTC）：' +
-            evaluatedAt,
-          ...(evidenceLine ? [evidenceLine] : ['证据来源和采集时间：服务未提供。']),
-          'Insight 签名与可信密钥验证：通过',
-          '报价和结算元数据由 Kalshi API 提供，未独立核验最终结算。这不是预测或交易建议；机器人不下单。',
-        ].join('\n')
-      : [
-          predictionMarketConclusion(verdict, locale),
-          'This check: Kalshi · ' +
-            safeField(market.title, 220) +
-            ' · ' +
-            side.toUpperCase() +
-            ' · ' +
-            safeField(market.ticker, 256),
-          reasonText,
-          'Venue reference: ' +
-            price +
-            ' · YES bid/ask: ' +
-            (typeof quotes.yesBid === 'number' ? Math.round(quotes.yesBid * 100) + '¢' : 'n/a') +
-            ' / ' +
-            (typeof quotes.yesAsk === 'number' ? Math.round(quotes.yesAsk * 100) + '¢' : 'n/a') +
-            ' · NO bid/ask: ' +
-            (typeof quotes.noBid === 'number' ? Math.round(quotes.noBid * 100) + '¢' : 'n/a') +
-            ' / ' +
-            (typeof quotes.noAsk === 'number' ? Math.round(quotes.noAsk * 100) + '¢' : 'n/a'),
-          'Market status: ' +
-            safeField(market.status) +
-            ' · close: ' +
-            close +
-            ' · rules: ' +
-            (rulesPresent ? 'available' : 'missing') +
-            ' · fee type: ' +
-            safeField(feeText),
-          'Checks: ' +
-            counts.pass +
-            ' met, ' +
-            counts.caution +
-            ' caution, ' +
-            counts.block +
-            ' blocked · assessment completed (UTC): ' +
-            evaluatedAt,
-          ...(evidenceLine
-            ? [evidenceLine]
-            : ['Evidence sources and collection times were not provided.']),
-          'Insight signature and trusted key verification: passed',
-          'Kalshi supplies quotes and API-declared settlement metadata; settlement is not independently verified. No forecast, trade recommendation, or order is produced.',
-        ].join('\n');
-  const chargedCredits =
-    isRecord(response) && typeof response.chargedCredits === 'number'
-      ? response.chargedCredits
-      : isRecord(response) &&
-          isRecord(response.billing) &&
-          typeof response.billing.chargedCredits === 'number'
-        ? response.billing.chargedCredits
-        : 0;
-  return {
-    report:
-      chargedCredits > 0
-        ? report + (locale === 'zh' ? '\n扣除积分：' : '\nCredits charged: ') + chargedCredits
-        : report,
-    decision,
-  };
 }
 
 async function checkHyperliquidOutcomeGuard(
@@ -3233,7 +2880,7 @@ function guardFromResponse(value: unknown): Record<string, unknown> | null {
 
 function safeOperationalErrorCode(error: unknown): string {
   const message = error instanceof Error ? error.message : '';
-  return /^(?:INSIGHT|TELEGRAM|SYNTHETIX|KEY_REGISTRY|SCENARIO|ATTESTATION|POLYMARKET|KALSHI|MARKET|CREDIT|BOT)_[A-Z0-9_]{1,72}$/.test(
+  return /^(?:INSIGHT|TELEGRAM|SYNTHETIX|KEY_REGISTRY|SCENARIO|ATTESTATION|POLYMARKET|MARKET|CREDIT|BOT)_[A-Z0-9_]{1,72}$/.test(
     message
   )
     ? message
@@ -3721,9 +3368,7 @@ export default {
                   : ('swap' as const),
             args: 'mini-app',
           }
-        : (commandOf(messageText) ??
-          directPolymarketLinkCommand(messageText) ??
-          directKalshiLinkCommand(messageText));
+        : (commandOf(messageText) ?? directPolymarketLinkCommand(messageText));
     let confirmedAssessment: {
       slug: string;
       side: string;
@@ -3739,13 +3384,6 @@ export default {
       cost: number;
     } | null = null;
     let confirmedEvidence: { marketId: string; cost: number } | null = null;
-    let confirmedKalshi: {
-      ticker: string;
-      side: 'yes' | 'no';
-      cost: number;
-      referencePrice: number;
-      tickSize: number;
-    } | null = null;
     let confirmedHip4Quote: {
       outcomeId: number;
       network: 'mainnet' | 'testnet';
@@ -3819,11 +3457,9 @@ export default {
         );
         return new Response('ok');
       }
-      const marketVenueMatch = /^market-venue:(polymarket|kalshi|hyperliquid_hip4)$/.exec(
-        callbackData
-      );
+      const marketVenueMatch = /^market-venue:(polymarket|hyperliquid_hip4)$/.exec(callbackData);
       if (marketVenueMatch) {
-        const venue = marketVenueMatch[1] as 'polymarket' | 'kalshi' | 'hyperliquid_hip4';
+        const venue = marketVenueMatch[1] as 'polymarket' | 'hyperliquid_hip4';
         const now = Math.floor(Date.now() / 1_000);
         await env.STATE.getByName(String(message.chat.id)).setPredictionMarketSearchContext(
           message.chat.id,
@@ -3833,24 +3469,15 @@ export default {
           now
         );
         await answerTelegramCallback(env, callback.id);
-        const venueName =
-          venue === 'polymarket'
-            ? 'Polymarket'
-            : venue === 'kalshi'
-              ? 'Kalshi'
-              : 'Hyperliquid HIP-4';
+        const venueName = venue === 'polymarket' ? 'Polymarket' : 'Hyperliquid HIP-4';
         const directInput =
           venue === 'polymarket'
             ? locale === 'zh'
               ? '直接发送事件或市场链接'
               : 'Send an event or market link directly'
-            : venue === 'kalshi'
-              ? locale === 'zh'
-                ? '发送市场链接或 /kalshi <ticker>'
-                : 'Send a market link or use /kalshi <ticker>'
-              : locale === 'zh'
-                ? '用 /market hip4 [--testnet] <关键词> 搜索问题组和单个 outcome；也可用 /hip4 <outcomeId> 直接选择。'
-                : 'Use /market hip4 [--testnet] <terms> to find question groups and individual outcomes, or /hip4 <outcomeId> directly.';
+            : locale === 'zh'
+              ? '用 /market hip4 [--testnet] <关键词> 搜索问题组和单个 outcome；也可用 /hip4 <outcomeId> 直接选择。'
+              : 'Use /market hip4 [--testnet] <terms> to find question groups and individual outcomes, or /hip4 <outcomeId> directly.';
         await sendTelegramMessage(
           env,
           message.chat.id,
@@ -4053,7 +3680,6 @@ export default {
         return new Response('ok');
       }
       if (callbackData === 'venue:polymarket') callbackData = 'market:generic:menu';
-      else if (callbackData === 'venue:kalshi') callbackData = 'market:kalshi:menu';
       else if (callbackData === 'account:usage' || callbackData === 'account:privacy') {
         await answerTelegramCallback(env, callback.id);
         command = { command: callbackData.endsWith(':usage') ? 'usage' : 'privacy', args: '' };
@@ -4096,25 +3722,14 @@ export default {
         );
         return new Response('ok');
       }
-      if (callbackData === 'market:kalshi:menu') {
-        await answerTelegramCallback(env, callback.id);
-        await sendTelegramMessage(
-          env,
-          message.chat.id,
-          locale === 'zh'
-            ? '发送 Kalshi 市场链接或 /kalshi <ticker> 评估单个合约；使用 /market kalshi <关键词> 搜索单个合约、互斥结果组或关联市场。只有 Kalshi 明确标记为互斥的事件才可整组评估。审核费用并确认后才会运行评估。'
-            : 'Send a Kalshi market link or use /kalshi <ticker> to assess one contract; use /market kalshi <terms> to find single contracts, exclusive groups, and related markets. Only events Kalshi explicitly marks as mutually exclusive can be assessed as a group. Review the cost and confirm before assessment.'
-        );
-        return new Response('ok');
-      }
       if (callbackData === 'venue:multi') {
         await answerTelegramCallback(env, callback.id);
         await sendTelegramMessage(
           env,
           message.chat.id,
           locale === 'zh'
-            ? '预测市场评估支持 Polymarket、Kalshi 和 Hyperliquid HIP-4。用 /market <平台> <关键词> 搜索单个合约、平台明确的互斥结果组、关联市场和关系待核验事件；HIP-4 单个 outcome 可用 /hip4 <outcomeId> 选择。只有平台明确声明互斥的结果组可整组评估。费用会先展示，确认后才运行。评估不会预测结果、判断最终结算或执行交易。'
-            : 'Prediction-market assessment supports Polymarket, Kalshi, and Hyperliquid HIP-4. Use /market <venue> <terms> to find single contracts, venue-declared exclusive groups, related markets, and unknown relationships. Select a HIP-4 individual outcome with /hip4 <outcomeId>. Only venue-declared exclusive groups can be assessed together. Review the cost before confirming. Assessments do not forecast outcomes, determine final settlement, or execute trades.'
+            ? '预测市场评估支持 Polymarket 与 Hyperliquid HIP-4。用 /market <平台> <关键词> 搜索单个合约、平台明确的互斥结果组、关联市场和关系待核验事件；HIP-4 单个 outcome 可用 /hip4 <outcomeId> 选择。只有平台明确声明互斥的结果组可整组评估。费用会先展示，确认后才运行。评估不会预测结果、判断最终结算或执行交易。'
+            : 'Prediction-market assessment supports Polymarket and Hyperliquid HIP-4. Use /market <venue> <terms> to find single contracts, venue-declared exclusive groups, related markets, and unknown relationships. Select a HIP-4 individual outcome with /hip4 <outcomeId>. Only venue-declared exclusive groups can be assessed together. Review the cost before confirming. Assessments do not forecast outcomes, determine final settlement, or execute trades.'
         );
         return new Response('ok');
       }
@@ -4209,12 +3824,17 @@ export default {
           );
           return new Response('ok');
         }
-        const venueLabel =
-          quote.venue === 'polymarket'
-            ? 'Polymarket'
-            : quote.venue === 'kalshi'
-              ? 'Kalshi'
-              : 'Hyperliquid HIP-4';
+        if (!isSupportedMultiOutcomeVenue(quote.venue)) {
+          await answerTelegramCallback(
+            env,
+            callback.id,
+            locale === 'zh'
+              ? '此市场选项已不受支持，请重新搜索。'
+              : 'This market choice is no longer supported. Search again.'
+          );
+          return new Response('ok');
+        }
+        const venueLabel = quote.venue === 'polymarket' ? 'Polymarket' : 'Hyperliquid HIP-4';
         await sendTelegramMessage(
           env,
           message.chat.id,
@@ -4338,95 +3958,6 @@ export default {
             locale === 'zh' ? '正在读取事件和候选市场。' : 'Loading the event and its markets.'
           );
           command = { command: 'check', args: selection.eventId };
-        } else if (selection.venue === 'kalshi') {
-          await answerTelegramCallback(
-            env,
-            callback.id,
-            locale === 'zh' ? '正在读取事件合约。' : 'Loading event contracts.'
-          );
-          try {
-            const event = await fetchKalshiEventChoice(selection.eventId);
-            const now = Math.floor(Date.now() / 1_000);
-            const eventToken = randomStateToken();
-            const marketChoices = event.markets.map((market) => ({
-              id: market.ticker,
-              slug: market.ticker,
-              question: market.title,
-              label: market.title,
-            }));
-            await state.createEventMarketSelection(
-              eventToken,
-              message.chat.id,
-              event.eventTicker,
-              event.title,
-              marketChoices,
-              now + 600,
-              now,
-              'kalshi'
-            );
-            let groupToken: string | null = null;
-            if (event.mutuallyExclusive === true) {
-              groupToken = randomStateToken();
-              await state.createMultiOutcomeSelections(
-                message.chat.id,
-                [
-                  {
-                    token: groupToken,
-                    venue: 'kalshi',
-                    network: 'mainnet',
-                    groupId: event.eventTicker,
-                    title: event.title,
-                    candidateCount: null,
-                    expiresAt: now + 300,
-                  },
-                ],
-                now
-              );
-            }
-            const page = await state.getEventMarketSelectionPage(
-              eventToken,
-              message.chat.id,
-              0,
-              now
-            );
-            if (!page) throw new Error('KALSHI_EVENT_MARKET_PAGE_INVALID');
-            const relation =
-              event.mutuallyExclusive === true
-                ? locale === 'zh'
-                  ? 'Kalshi 明确将本事件标记为互斥结果组。'
-                  : 'Kalshi explicitly marks this event as mutually exclusive.'
-                : event.mutuallyExclusive === false
-                  ? locale === 'zh'
-                    ? 'Kalshi 未将本事件标记为互斥；以下合约需逐个评估。'
-                    : 'Kalshi does not mark this event as mutually exclusive; assess contracts individually.'
-                  : locale === 'zh'
-                    ? '平台没有提供互斥关系标记；以下合约需逐个评估。'
-                    : 'The venue does not provide an exclusivity marker; assess contracts individually.';
-            await sendTelegramMessage(
-              env,
-              message.chat.id,
-              locale === 'zh'
-                ? `${safeField(event.title, 220)}\n${event.markets.length} 个开放 YES/NO 合约。${relation}选择一个合约查看报价与费用。`
-                : `${safeField(event.title, 220)}\n${event.markets.length} open YES/NO contracts. ${relation}Choose one contract to review its quote and cost.`,
-              eventMarketSelectionKeyboard(
-                eventToken,
-                page.page,
-                page.pageCount,
-                page.markets,
-                locale,
-                groupToken
-              )
-            );
-          } catch {
-            await sendTelegramMessage(
-              env,
-              message.chat.id,
-              locale === 'zh'
-                ? '暂时无法读取该 Kalshi 事件的开放合约。没有发起评估；请直接发送具体市场 ticker。'
-                : 'The open contracts for this Kalshi event could not be loaded. No assessment was started; send a specific market ticker instead.'
-            );
-          }
-          return new Response('ok');
         } else if (selection.venue === 'hyperliquid_hip4') {
           await answerTelegramCallback(
             env,
@@ -4456,6 +3987,15 @@ export default {
               args: `${selection.eventId}${selection.network === 'testnet' ? ' --testnet' : ''}`,
             };
           }
+        } else {
+          await answerTelegramCallback(
+            env,
+            callback.id,
+            locale === 'zh'
+              ? '此市场选项已不受支持，请重新搜索。'
+              : 'This market choice is no longer supported. Search again.'
+          );
+          return new Response('ok');
         }
       }
       if (hip4SideMatch) {
@@ -4473,33 +4013,6 @@ export default {
           command: 'hip4',
           args: `${outcomeId}${hip4SideMatch[1] === 'testnet' ? ' --testnet' : ''} --side ${hip4SideMatch[3]}`,
         };
-      }
-      const kalshiSelectMatch = /^kalshi-select:([a-f0-9]{24}):(yes|no)$/.exec(callbackData);
-      if (kalshiSelectMatch) {
-        const selection = await env.STATE.getByName(
-          String(message.chat.id)
-        ).consumeKalshiMarketSelection(
-          kalshiSelectMatch[1]!,
-          message.chat.id,
-          kalshiSelectMatch[2] as 'yes' | 'no',
-          Math.floor(Date.now() / 1_000)
-        );
-        if (!selection) {
-          await answerTelegramCallback(
-            env,
-            callback.id,
-            locale === 'zh'
-              ? '市场选项已过期，请重新发送链接。'
-              : 'The market choice expired. Send the link again.'
-          );
-          return new Response('ok');
-        }
-        await answerTelegramCallback(
-          env,
-          callback.id,
-          locale === 'zh' ? '正在读取报价和账户信息。' : 'Checking the quote and account.'
-        );
-        command = { command: 'kalshi', args: selection.ticker + ' ' + selection.side };
       }
       const eventPageMatch = /^market:event:([a-f0-9]{24}):page:([0-9]{1,2})$/.exec(callbackData);
       const eventMarketMatch = /^market:event:([a-f0-9]{24}):select:([0-9]{1,2}):([0-7])$/.exec(
@@ -4534,10 +4047,7 @@ export default {
               ? '已选择市场，正在读取 Yes/No 选项。'
               : 'Market selected. Loading its Yes/No outcomes.'
           );
-          command =
-            market.venue === 'kalshi'
-              ? { command: 'kalshi', args: market.id }
-              : { command: 'check', args: market.id };
+          command = { command: 'check', args: market.id };
         } else {
           const page = await state.getEventMarketSelectionPage(
             token,
@@ -4939,47 +4449,7 @@ export default {
           command: 'check',
           args: `${confirmedAssessment.slug} ${confirmedAssessment.side}`,
         };
-      } else if (callbackData.startsWith('kalshi-confirm:')) {
-        const token = callbackData.slice('kalshi-confirm:'.length);
-        if (!/^[a-f0-9]{24}$/.test(token)) {
-          await answerTelegramCallback(
-            env,
-            callback.id,
-            locale === 'zh'
-              ? '确认按钮无效，请重新开始。'
-              : 'This confirmation is invalid. Please start again.'
-          );
-          return new Response('ok');
-        }
-        const quote = await env.STATE.getByName(String(message.chat.id)).consumeAssessmentQuote(
-          token,
-          message.chat.id,
-          Math.floor(Date.now() / 1_000)
-        );
-        if (!quote || !['yes', 'no'].includes(quote.side)) {
-          await answerTelegramCallback(
-            env,
-            callback.id,
-            locale === 'zh'
-              ? '此确认已使用或过期，请重新报价。'
-              : 'This confirmation was used or expired. Request a fresh quote.'
-          );
-          return new Response('ok');
-        }
-        confirmedKalshi = {
-          ticker: quote.slug,
-          side: quote.side as 'yes' | 'no',
-          cost: quote.cost,
-          referencePrice: quote.referencePrice,
-          tickSize: quote.tickSize,
-        };
-        confirmationReceivedAtMs = Date.now();
-        await answerTelegramCallback(
-          env,
-          callback.id,
-          locale === 'zh' ? '已确认，正在评估。' : 'Confirmed. Assessment is starting.'
-        );
-        command = { command: 'kalshi', args: quote.slug + ' ' + quote.side };
+      } else if (callbackData.startsWith('hip4-confirm:')) {
       } else if (callbackData.startsWith('hip4-confirm:')) {
         const token = callbackData.slice('hip4-confirm:'.length);
         const quote = /^[a-f0-9]{24}$/.test(token)
@@ -5046,8 +4516,6 @@ export default {
         hip4SideMatch
       ) {
         // These callbacks continue through the same bounded reservation path as /multi.
-      } else if (kalshiSelectMatch) {
-        // The selected Kalshi side has already been validated above.
       } else {
         await answerTelegramCallback(
           env,
@@ -5104,22 +4572,17 @@ export default {
         } catch {
           /* respond with the safe supported-entry guidance below */
         }
-        const supportedHost = [
-          'polymarket.com',
-          'www.polymarket.com',
-          'kalshi.com',
-          'www.kalshi.com',
-        ].includes(host);
+        const supportedHost = ['polymarket.com', 'www.polymarket.com'].includes(host);
         await sendTelegramMessage(
           env,
           message.chat.id,
           supportedHost
             ? locale === 'zh'
-              ? '这个链接路径不在已审核范围内。请发送 Polymarket event/market 或 Kalshi markets 链接，或使用 /menu 选择场景；未读取链接内容。'
-              : 'This link path is outside the reviewed routes. Send a Polymarket event/market or Kalshi markets link, or use /menu. The link was not fetched.'
+              ? '这个链接路径不在已审核范围内。请发送 Polymarket event/market 链接，或使用 /menu 选择场景；未读取链接内容。'
+              : 'This link path is outside the reviewed routes. Send a Polymarket event/market link or use /menu. The link was not fetched.'
             : locale === 'zh'
-              ? '为保护账户，Bot 只解析已审核的 Polymarket 和 Kalshi 市场链接。HIP-4 请用 /market hip4 <关键词> 搜索，或用 /hip4 <outcomeId> 选择；此链接未被访问。'
-              : 'For account safety, the bot only parses reviewed Polymarket and Kalshi market links. HIP-4 is reached through /market hip4 <terms> or /hip4 <outcomeId>; this link was not visited.',
+              ? '为保护账户，Bot 只解析已审核的 Polymarket 市场链接。HIP-4 请用 /market hip4 <关键词> 搜索，或用 /hip4 <outcomeId> 选择；此链接未被访问。'
+              : 'For account safety, the bot only parses reviewed Polymarket market links. HIP-4 is reached through /market hip4 <terms> or /hip4 <outcomeId>; this link was not visited.',
           localizedMenu(locale, env)
         );
       }
@@ -5164,7 +4627,6 @@ export default {
         command.command === 'lending' ||
         command.command === 'perp' ||
         command.command === 'swap' ||
-        command.command === 'kalshi' ||
         command.command === 'hip4' ||
         command.command === 'multi' ||
         command.command === 'market') &&
@@ -5181,7 +4643,6 @@ export default {
     }
     if (
       (command.command === 'check' ||
-        command.command === 'kalshi' ||
         command.command === 'hip4' ||
         command.command === 'multi' ||
         command.command === 'market' ||
@@ -5217,26 +4678,6 @@ export default {
           }
         : normalizedMarket;
     const requestedSlug = requestedReference?.value ?? null;
-    const kalshiArgs =
-      command.command === 'kalshi' ? command.args.split(/\s+/).filter(Boolean) : [];
-    const kalshiTicker =
-      kalshiArgs.length >= 1 && kalshiArgs.length <= 2
-        ? (() => {
-            try {
-              return kalshiTickerFromReference(kalshiArgs[0]!);
-            } catch {
-              return null;
-            }
-          })()
-        : null;
-    const kalshiSide =
-      kalshiArgs.length === 2 && ['yes', 'no'].includes(kalshiArgs[1]!.toLowerCase())
-        ? (kalshiArgs[1]!.toLowerCase() as 'yes' | 'no')
-        : null;
-    const validKalshiInput =
-      command.command === 'kalshi' &&
-      Boolean(kalshiTicker) &&
-      (kalshiArgs.length === 1 || kalshiSide !== null);
     const validMarketLookup =
       command.command === 'check' && Boolean(requestedReference && !requestedSide);
     const validCheck =
@@ -5296,7 +4737,6 @@ export default {
       validCheck ||
         validMarketLookup ||
         validEvidence ||
-        validKalshiInput ||
         validMultiOutcomeRequest ||
         validPredictionMarketRequest ||
         validHip4Request ||
@@ -5361,8 +4801,10 @@ export default {
             : null;
           if (marketSearchPageToken && !pageRequest)
             throw new Error('MARKET_DISCOVERY_CURSOR_EXPIRED');
+          if (pageRequest && !isSupportedMultiOutcomeVenue(pageRequest.venue))
+            throw new Error('PREDICTION_VENUE_UNSUPPORTED');
           const request = marketSearchRequest ?? {
-            venue: pageRequest!.venue,
+            venue: pageRequest!.venue as MultiOutcomeVenue,
             network: pageRequest!.network,
             query: pageRequest!.query,
           };
@@ -5426,12 +4868,7 @@ export default {
               now
             );
           }
-          const venueLabel =
-            request.venue === 'polymarket'
-              ? 'Polymarket'
-              : request.venue === 'kalshi'
-                ? 'Kalshi'
-                : 'Hyperliquid HIP-4';
+          const venueLabel = request.venue === 'polymarket' ? 'Polymarket' : 'Hyperliquid HIP-4';
           const counts = page.events.reduce(
             (summary, event) => {
               summary[event.relationship]++;
@@ -5474,8 +4911,8 @@ export default {
       } else {
         reply =
           locale === 'zh'
-            ? '用法：/market polymarket <关键词>、/market kalshi <关键词>、/market hip4 [--testnet] <关键词>。搜索会区分单合约、互斥结果组、关联市场和关系未知事件。'
-            : 'Usage: /market polymarket <terms>, /market kalshi <terms>, or /market hip4 [--testnet] <terms>. Search classifies single contracts, exclusive groups, related markets, and unknown relationships.';
+            ? '用法：/market polymarket <关键词> 或 /market hip4 [--testnet] <关键词>。搜索会区分单合约、互斥结果组、关联市场和关系未知事件。'
+            : 'Usage: /market polymarket <terms> or /market hip4 [--testnet] <terms>. Search classifies single contracts, exclusive groups, related markets, and unknown relationships.';
       }
     } else if (command.command === 'hip4') {
       if (hip4QuestionRequest) {
@@ -5705,6 +5142,8 @@ export default {
               : 'This confirmation was used or expired. Search again and review a fresh quote.';
         } else {
           try {
+            if (!isSupportedMultiOutcomeVenue(quote.venue))
+              throw new Error('PREDICTION_VENUE_UNSUPPORTED');
             const account = await telegramAccountStatus(env, message.chat.id);
             const currentCost = account.assessmentCostCredits;
             const available = Math.max(0, (account.balance ?? 0) - (account.frozen ?? 0));
@@ -5806,8 +5245,10 @@ export default {
             ? await object.consumeMultiOutcomeSearchPage(multiPageToken, message.chat.id, now)
             : null;
           if (multiPageToken && !pageRequest) throw new Error('MARKET_DISCOVERY_CURSOR_EXPIRED');
+          if (pageRequest && !isSupportedMultiOutcomeVenue(pageRequest.venue))
+            throw new Error('PREDICTION_VENUE_UNSUPPORTED');
           const request = multiSearchRequest ?? {
-            venue: pageRequest!.venue,
+            venue: pageRequest!.venue as MultiOutcomeVenue,
             network: pageRequest!.network,
             query: pageRequest!.query,
           };
@@ -5843,12 +5284,7 @@ export default {
               now
             );
           }
-          const venueLabel =
-            request.venue === 'polymarket'
-              ? 'Polymarket'
-              : request.venue === 'kalshi'
-                ? 'Kalshi'
-                : 'Hyperliquid HIP-4';
+          const venueLabel = request.venue === 'polymarket' ? 'Polymarket' : 'Hyperliquid HIP-4';
           reply = page.groups.length
             ? locale === 'zh'
               ? `${venueLabel} 事件搜索\n关键词：${safeField(request.query, 100)}\n找到 ${page.groups.length} 个由平台明确标记为互斥的结果组。选择整组后，Bot 会核对账户和费用；确认前不会读取评估数据或扣费。其他事件请直接发送具体市场链接或 ticker，按单个 Yes/No 合约评估。`
@@ -5877,8 +5313,8 @@ export default {
       } else {
         reply =
           locale === 'zh'
-            ? '用法：/market polymarket <关键词>、/market kalshi <关键词>、/market hip4 [--testnet] <关键词>。搜索会区分单个合约、平台明确声明互斥的结果组、关联市场和关系待核验事件。单个合约可独立评估；只有明确互斥组可以整组评估。/multi 仍可用于兼容旧版调用。'
-            : 'Usage: /market polymarket <terms>, /market kalshi <terms>, or /market hip4 [--testnet] <terms>. Search distinguishes single contracts, venue-declared exclusive groups, related markets, and unknown relationships. Single contracts can be assessed individually; only confirmed exclusive groups can be assessed together. /multi remains available for compatibility.';
+            ? '用法：/market polymarket <关键词> 或 /market hip4 [--testnet] <关键词>。搜索会区分单个合约、平台明确声明互斥的结果组、关联市场和关系待核验事件。单个合约可独立评估；只有明确互斥组可以整组评估。/multi 仍可用于兼容旧版调用。'
+            : 'Usage: /market polymarket <terms> or /market hip4 [--testnet] <terms>. Search distinguishes single contracts, venue-declared exclusive groups, related markets, and unknown relationships. Single contracts can be assessed individually; only confirmed exclusive groups can be assessed together. /multi remains available for compatibility.';
       }
     } else if (command.command === 'scenario-run' && confirmedScenario) {
       let duplicateUpdate = false;
@@ -5957,264 +5393,6 @@ export default {
       replyMarkup = failedScenario
         ? scenarioFailureKeyboard(failedScenario, locale, refundConfirmed && !duplicateUpdate)
         : localizedMenu(locale, env);
-    } else if (command.command === 'kalshi') {
-      if (!validKalshiInput || !kalshiTicker) {
-        reply =
-          locale === 'zh'
-            ? '用法：/kalshi <Kalshi 市场链接或 ticker> [yes|no]。也可以直接发送 Kalshi 市场链接。'
-            : 'Usage: /kalshi <Kalshi market link or ticker> [yes|no]. You can also send a Kalshi market link directly.';
-        replyMarkup = localizedMenu(locale, env);
-      } else {
-        const selectedSide = confirmedKalshi?.side ?? kalshiSide;
-        try {
-          const quoteReference = await fetchKalshiMarketReference(
-            kalshiTicker,
-            selectedSide ?? 'yes'
-          );
-          const quoteRetrievedAt = new Date().toISOString();
-          if (!selectedSide) {
-            const token = Array.from(crypto.getRandomValues(new Uint8Array(12)), (byte) =>
-              byte.toString(16).padStart(2, '0')
-            ).join('');
-            const now = Math.floor(Date.now() / 1_000);
-            await object.createKalshiMarketSelection(
-              token,
-              message.chat.id,
-              quoteReference.ticker,
-              quoteReference.title,
-              now + 300,
-              now
-            );
-            const yesBid =
-              quoteReference.yesBid === null
-                ? 'n/a'
-                : String(Math.round(quoteReference.yesBid * 100)) + '¢';
-            const yesAsk =
-              quoteReference.yesAsk === null
-                ? 'n/a'
-                : String(Math.round(quoteReference.yesAsk * 100)) + '¢';
-            const noBid =
-              quoteReference.noBid === null
-                ? 'n/a'
-                : String(Math.round(quoteReference.noBid * 100)) + '¢';
-            const noAsk =
-              quoteReference.noAsk === null
-                ? 'n/a'
-                : String(Math.round(quoteReference.noAsk * 100)) + '¢';
-            reply =
-              locale === 'zh'
-                ? `Kalshi 二元市场只读预览\n${safeField(quoteReference.title, 220)}\nTicker：${quoteReference.ticker}\nYES 买/卖：${yesBid} / ${yesAsk} · NO 买/卖：${noBid} / ${noAsk}\nInsight 读取时间（UTC）：${quoteRetrievedAt} · 场所报价源时间戳未提供\n\n请选择要评估的市场一侧。报价和费用确认前会再次核对；此预览不是评估结果。`
-                : `Kalshi binary market read-only preview\n${safeField(quoteReference.title, 220)}\nTicker: ${quoteReference.ticker}\nYES bid/ask: ${yesBid} / ${yesAsk} · NO bid/ask: ${noBid} / ${noAsk}\nQuote read by Insight (UTC): ${quoteRetrievedAt} · venue source timestamp not provided\n\nChoose a side. The quote and cost will be checked again before confirmation; this preview is not an assessment.`;
-            replyMarkup = kalshiSideKeyboard(token, locale);
-          } else {
-            const account = await telegramAccountStatus(env, message.chat.id);
-            const cost = account.assessmentCostCredits;
-            const available = Math.max(0, (account.balance ?? 0) - (account.frozen ?? 0));
-            if (!Number.isSafeInteger(cost) || !cost) {
-              reply =
-                locale === 'zh'
-                  ? '暂时无法核实评估价格；没有发起评估，请稍后重试。'
-                  : 'The assessment price could not be verified. No assessment ran; please retry later.';
-            } else if (!account.linked && env.ALLOWED_CHAT_IDS?.trim() === '*') {
-              reply =
-                locale === 'zh'
-                  ? '赞助试用仅在封闭白名单试点中开放。请绑定 Insight 账户后使用自己的积分。'
-                  : 'Sponsored assessments are limited to the closed allowlisted pilot. Link your Insight account to use your credits.';
-            } else if (account.linked && available < cost) {
-              reply =
-                locale === 'zh'
-                  ? '可用积分不足。本次需要 ' +
-                    cost +
-                    '，当前可用 ' +
-                    available +
-                    '。使用 /account 查看余额。'
-                  : 'Not enough available credits. This assessment needs ' +
-                    cost +
-                    '; available: ' +
-                    available +
-                    '. Use /account to review your balance.';
-            } else if (!confirmedKalshi) {
-              const quote = await issueKalshiQuote(
-                object,
-                message.chat.id,
-                quoteReference,
-                selectedSide,
-                cost,
-                account.linked,
-                available,
-                locale,
-                quoteRetrievedAt
-              );
-              reply = quote.text;
-              replyMarkup = quote.keyboard;
-            } else if (
-              confirmedKalshi.ticker !== quoteReference.ticker ||
-              confirmedKalshi.cost !== cost
-            ) {
-              const quote = await issueKalshiQuote(
-                object,
-                message.chat.id,
-                quoteReference,
-                selectedSide,
-                cost,
-                account.linked,
-                available,
-                locale,
-                quoteRetrievedAt
-              );
-              reply =
-                locale === 'zh'
-                  ? '市场或评估费用已变化，旧确认已作废。请核对新报价：\n\n' + quote.text
-                  : 'The market or assessment price changed; the old confirmation is void. Review this updated quote:\n\n' +
-                    quote.text;
-              replyMarkup = quote.keyboard;
-            } else if (
-              exceedsOnePriceTick(
-                confirmedKalshi.referencePrice,
-                quoteReference.chosenSidePrice,
-                Math.min(confirmedKalshi.tickSize, quoteReference.tickSize)
-              )
-            ) {
-              const quote = await issueKalshiQuote(
-                object,
-                message.chat.id,
-                quoteReference,
-                selectedSide,
-                cost,
-                account.linked,
-                available,
-                locale,
-                quoteRetrievedAt
-              );
-              reply =
-                locale === 'zh'
-                  ? 'Kalshi 报价变化超过 1¢，旧确认已作废。请审核新报价：\n\n' + quote.text
-                  : 'The Kalshi quote moved by more than 1¢; the old confirmation is void. Review the new quote:\n\n' +
-                    quote.text;
-              replyMarkup = quote.keyboard;
-            } else if (account.linked) {
-              linkedAssessmentForRefund = {
-                telegramUserId: message.chat.id,
-                updateId: update.update_id,
-              };
-              const checked = await checkKalshiGuard(
-                env,
-                quoteReference.ticker,
-                selectedSide,
-                { telegramUserId: message.chat.id, updateId: update.update_id },
-                {
-                  price: confirmedKalshi.referencePrice,
-                  tickSize: confirmedKalshi.tickSize,
-                },
-                locale
-              );
-              reply = checked.report;
-              evidenceDocument = {
-                recordId: update.update_id,
-                value: {
-                  schema: 'insight.kalshi-guard-assessment-report.v1',
-                  decision: checked.decision,
-                },
-              };
-              successfulPolymarketAssessment = true;
-              expandableAssessmentResult = true;
-            } else {
-              const globalBudget = env.STATE.getByName('sponsored-trial-global-v1');
-              if (
-                !globalBudget.reserveSponsoredTrialBudget(
-                  update.update_id,
-                  cost,
-                  Math.floor(Date.now() / 1000)
-                )
-              ) {
-                reply =
-                  locale === 'zh'
-                    ? '本月赞助试点额度已用完或暂不可用。没有发起评估；请绑定 Insight 账户使用自己的积分。'
-                    : 'The monthly sponsored pilot budget is exhausted or unavailable. No assessment ran; link your Insight account to use your credits.';
-              } else {
-                reservedSponsoredBudget = true;
-                const trial = await object.reservePolymarketTrial(
-                  message.chat.id,
-                  update.update_id,
-                  Math.floor(Date.now() / 1000)
-                );
-                if (trial === 'used')
-                  reply =
-                    locale === 'zh'
-                      ? '你的赞助评估已使用。使用 /link 绑定 Insight 账户后，可使用自己的积分继续。'
-                      : 'Your sponsored assessment has been used. Link your Insight account with /link to continue using your credits.';
-                else if (trial === 'in_progress')
-                  reply =
-                    locale === 'zh'
-                      ? '赞助评估仍在处理中，请等待结果后重试。'
-                      : 'A sponsored assessment is already processing. Wait for its result before trying again.';
-                else {
-                  reservedFreeTrial = true;
-                  const checked = await checkKalshiGuard(
-                    env,
-                    quoteReference.ticker,
-                    selectedSide,
-                    undefined,
-                    {
-                      price: confirmedKalshi.referencePrice,
-                      tickSize: confirmedKalshi.tickSize,
-                    },
-                    locale
-                  );
-                  reply = checked.report;
-                  evidenceDocument = {
-                    recordId: update.update_id,
-                    value: {
-                      schema: 'insight.kalshi-guard-assessment-report.v1',
-                      decision: checked.decision,
-                    },
-                  };
-                  successfulPolymarketAssessment = true;
-                  expandableAssessmentResult = true;
-                  reply +=
-                    locale === 'zh'
-                      ? '\n赞助试点：未扣除你的积分。'
-                      : '\nSponsored pilot: no user credits were charged.';
-                }
-              }
-            }
-          }
-        } catch (error) {
-          const code = safeOperationalErrorCode(error);
-          console.error(JSON.stringify({ event: 'telegram_kalshi_assessment_failed', code }));
-          if (linkedAssessmentForRefund) {
-            try {
-              await refundUndeliveredAssessment(env, message.chat.id, update.update_id);
-              linkedAssessmentForRefund = null;
-            } catch (refundError) {
-              console.error(
-                JSON.stringify({
-                  event: 'telegram_kalshi_refund_failed',
-                  code: safeOperationalErrorCode(refundError),
-                })
-              );
-            }
-          }
-          if (reservedSponsoredBudget)
-            env.STATE.getByName('sponsored-trial-global-v1').releaseSponsoredTrialBudget(
-              update.update_id,
-              Math.floor(Date.now() / 1000)
-            );
-          if (reservedFreeTrial) {
-            object.releasePolymarketTrial(message.chat.id, update.update_id);
-            reservedFreeTrial = false;
-          }
-          reply =
-            code === 'KALSHI_PRICE_MOVED' && confirmedKalshi
-              ? locale === 'zh'
-                ? '评估期间 Kalshi 报价发生变化，本次没有扣费。请重新发送 /kalshi 查看当前报价并再次确认。'
-                : 'The Kalshi quote moved during assessment. Nothing was charged; send /kalshi again to review and confirm the current quote.'
-              : locale === 'zh'
-                ? '无法生成或验证可信的 Kalshi 评估；没有接受订单或发起交易。若积分冲正未确认，请先使用 /account 查看余额。'
-                : 'A trusted Kalshi assessment could not be produced or verified. No order or transaction was submitted. If a credit reversal is unconfirmed, check /account before retrying.';
-        }
-        if (!replyMarkup) replyMarkup = localizedMenu(locale, env);
-      }
     } else if (
       command.command === 'lending' ||
       command.command === 'perp' ||
@@ -6538,8 +5716,8 @@ export default {
       if (command.command === 'help') {
         reply =
           locale === 'zh'
-            ? '使用 /menu 选择场景评估或预测市场。可直接发送 Polymarket 或 Kalshi 市场链接；HIP-4 请用 /market hip4 <关键词> 搜索，或用 /hip4 <outcomeId> 选择单个 outcome。搜索会识别单个合约、互斥结果组、关联市场和关系待核验事件；只有平台明确声明互斥的组可整组评估。确认前会显示积分费用；只有确认后才运行评估。Bot 与 Insight API 共用账户积分；API Key 月度预算是额外限制。使用 /account 查看积分，/status 检查账户服务，/support 联系支持。Bot 不连接钱包、不签署交易，也不下单。'
-            : 'Use /menu to choose a scenario assessment or prediction market. Send a supported Polymarket or Kalshi market link, or search any venue with /market <venue> <terms>. HIP-4 supports /market hip4 [--testnet] <terms> and /hip4 <outcomeId> [--testnet]; choose a Question group or an individual outcome, then review the venue-defined side and quote before confirming. Only venue-declared exclusive groups can be assessed together. The bot and Insight API share account credits; API key monthly budgets are additional limits. Use /account for credits, /status for account-service status, and /support for help. The bot does not connect a wallet or place trades.';
+            ? '使用 /menu 选择场景评估或预测市场。可直接发送 Polymarket 市场链接；HIP-4 请用 /market hip4 <关键词> 搜索，或用 /hip4 <outcomeId> 选择单个 outcome。搜索会识别单个合约、互斥结果组、关联市场和关系待核验事件；只有平台明确声明互斥的组可整组评估。确认前会显示积分费用；只有确认后才运行评估。Bot 与 Insight API 共用账户积分；API Key 月度预算是额外限制。使用 /account 查看积分，/status 检查账户服务，/support 联系支持。Bot 不连接钱包、不签署交易，也不下单。'
+            : 'Use /menu to choose a scenario assessment or prediction market. Send a supported Polymarket market link or search with /market polymarket <terms> or /market hip4 [--testnet] <terms>. HIP-4 also supports /hip4 <outcomeId> [--testnet]; choose a Question group or an individual outcome, then review the venue-defined side and quote before confirming. Only venue-declared exclusive groups can be assessed together. The bot and Insight API share account credits; API key monthly budgets are additional limits. Use /account for credits, /status for account-service status, and /support for help. The bot does not connect a wallet or place trades.';
         replyMarkup = homeKeyboard(locale);
       } else if (command.command === 'cancel') {
         await env.STATE.getByName(String(message.chat.id)).clearPendingAssessmentState(

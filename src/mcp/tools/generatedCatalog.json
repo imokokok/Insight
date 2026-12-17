@@ -785,7 +785,6 @@
         "family": {
           "type": "string",
           "enum": [
-            "base_perp",
             "bnb_perp",
             "hyperliquid_perp",
             "solana_perp",

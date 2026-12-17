@@ -1,25 +1,16 @@
 import {
-  assessKalshiGuard,
-  KalshiGuardInputSchema,
-  type KalshiGuardInput,
-  type KalshiGuardResult,
-} from './kalshiGuard';
-import {
   assessPolymarketGuard,
   PolymarketGuardInputSchema,
   type PolymarketGuardInput,
   type PolymarketGuardResult,
 } from './polymarketGuard';
 
-export const PredictionGuardInputSchema = PolymarketGuardInputSchema.or(KalshiGuardInputSchema);
-export type PredictionGuardInput = PolymarketGuardInput | KalshiGuardInput;
-export type PredictionGuardResult = PolymarketGuardResult | KalshiGuardResult;
+export const PredictionGuardInputSchema = PolymarketGuardInputSchema;
+export type PredictionGuardInput = PolymarketGuardInput;
+export type PredictionGuardResult = PolymarketGuardResult;
 
 export async function assessPredictionGuard(
   input: PredictionGuardInput
 ): Promise<PredictionGuardResult> {
-  if (input.protocolId === 'polymarket-prediction-mainnet') {
-    return assessPolymarketGuard(input);
-  }
-  return assessKalshiGuard(input);
+  return assessPolymarketGuard(input);
 }

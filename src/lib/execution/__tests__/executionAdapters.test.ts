@@ -99,7 +99,6 @@ describe('execution adapter core', () => {
       .map((adapter) => adapter.id);
     expect(ids).toEqual(
       expect.arrayContaining([
-        'insight.evm.synthetix-perps-v3-order.v1',
         'insight.venue.aster-perps-order.v1',
         'insight.solana.drift-perp-order.v1',
         'insight.solana.jupiter-swap.v1',

@@ -331,21 +331,6 @@ const HyperliquidPerpOrderInputSchema = z.object({
   builder_fee: Snapshot.optional(),
 });
 
-const BasePerpOrderInputSchema = z.object({
-  venue: z.literal('synthetix-perps-v3-base'),
-  market: z.enum(['BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'PEPE']),
-  side: z.enum(['buy', 'sell']).describe('buy maps to open_long, sell to open_short'),
-  quantity: z.string().min(1).describe('Exact base-asset quantity decimal string'),
-  leverage: z.number().finite().positive().max(100),
-  max_slippage_bps: z.number().int().min(0).max(10_000),
-  order_type: z.enum(['market', 'limit']).optional(),
-  limit_price: z.string().min(1).optional(),
-  account_id: z.union([z.string().regex(/^[1-9][0-9]*$/), z.number().int().positive().safe()]),
-  account_owner: z.string().regex(/^0x[0-9a-fA-F]{40}$/),
-  settlement_strategy_id: z.literal(0).optional(),
-  valid_for_seconds: z.number().int().min(5).max(120).optional(),
-});
-
 const BnbPerpOrderInputSchema = z.object({
   venue: z.literal('aster-perps-bnb-mainnet'),
   market: z.enum(['BTC', 'ETH']),
@@ -376,7 +361,6 @@ const SolanaDriftPerpOrderInputSchema = z.object({
 
 export const PreparePerpOrderInputSchema = z.discriminatedUnion('venue', [
   HyperliquidPerpOrderInputSchema,
-  BasePerpOrderInputSchema,
   BnbPerpOrderInputSchema,
   SolanaDriftPerpOrderInputSchema,
 ]);
@@ -424,7 +408,6 @@ export const PositionLifecycleStepInputSchema = z.object({
   lifecycle_token: z.string().min(1).describe('One-time plc_ token from the purchase'),
   family: z
     .enum([
-      'base_perp',
       'bnb_perp',
       'hyperliquid_perp',
       'solana_perp',

@@ -23,7 +23,7 @@
  *   - jupiter-polymarket-embedded  entry Solana, settlement Polygon
  *   - jupiter-forecast-native       Solana entry + settlement, evidence UNVERIFIED
  *   - solana-native                entry + settlement Solana (UNVERIFIED)
- *   - offchain-regulated           Kalshi / Coinbase distribution (no chain)
+ *   - offchain-regulated           regulated off-chain market (no chain)
  *   - unknown                      cannot be classified -> fail closed
  *
  * Everything here is a pure, offline classification over declared metadata.
@@ -234,7 +234,7 @@ export const VENUE_CHAIN_DESCRIPTORS: Record<VenueClass, VenueChainDescriptor> =
 
   'offchain-regulated': {
     venueClass: 'offchain-regulated',
-    label: 'Off-chain regulated market (Kalshi / Coinbase distribution)',
+    label: 'Off-chain regulated market',
     entryChain: 'offchain',
     settlementChain: 'offchain',
     entryIsSettlement: true,
@@ -257,8 +257,7 @@ export const VENUE_CHAIN_DESCRIPTORS: Record<VenueClass, VenueChainDescriptor> =
       conclusion:
         'Off-chain settlement has no on-chain evidence and cannot be independently recomputed; fail closed rather than claiming verifiability.',
     },
-    notes:
-      'Coinbase pushed Kalshi markets to all 50 US states in Jan 2026. Distribution scale does not create on-chain settlement evidence.',
+    notes: 'Distribution scale does not create on-chain settlement evidence.',
   },
 
   unknown: {
@@ -360,7 +359,7 @@ export function classifyVenueChain(input: VenueChainInput): VenueChainClassifica
   if (/\bjupiter\b/.test(text) && /polymarket|gamma-api\.polymarket/.test(text)) {
     return classification('jupiter-polymarket-embedded', 'jupiter entry keyword');
   }
-  if (/\bkalshi\b|\bcoinbase\b/.test(text)) {
+  if (/\boff[- ]chain regulated market\b/.test(text)) {
     return classification('offchain-regulated', 'offchain regulated keyword');
   }
   if (

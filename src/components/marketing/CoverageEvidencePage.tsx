@@ -24,7 +24,7 @@ const SCENARIO_COVERAGE = [
     index: '02',
     title: 'Perpetuals',
     status: 'Reviewed profiles',
-    scope: 'Base · Synthetix Perps V3; Hyperliquid · BTC, ETH, and HYPE IOC preflight',
+    scope: 'Synthetix Exchange · Ethereum Mainnet; Hyperliquid and other reviewed venue profiles',
     checks:
       'Underlying and margin prices, declared leverage against the selected cap, and venue-specific order-book context where supported.',
     boundary: 'The guard does not reproduce a venue’s liquidation engine or submit orders.',
@@ -45,7 +45,7 @@ const SCENARIO_COVERAGE = [
     index: '04',
     title: 'Prediction markets',
     status: 'Limited Beta',
-    scope: 'Polymarket, Kalshi · read-only, and Hyperliquid HIP-4 profiles',
+    scope: 'Polymarket and Hyperliquid HIP-4 profiles',
     checks:
       'Supported market identity and rules, lifecycle, venue quotes, available order-book context, and timing.',
     boundary: 'A venue quote is not an event forecast. Insight does not decide final settlement.',

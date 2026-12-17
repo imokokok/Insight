@@ -337,35 +337,6 @@ export const BaseLendingGuardExactJsonSchema = z
   })
   .strict();
 
-/** Wire schema for the Base Synthetix Perps V3 pre-trade gate. */
-export const BasePerpGuardJsonSchema = z.object({
-  protocolId: z.enum(['synthetix-perps-v3-base']),
-  action: z.enum(['open_long', 'open_short']),
-  assetSymbol: z.string().regex(/^[A-Za-z][A-Za-z0-9.-]{0,15}$/),
-  marginAssetSymbol: z.literal('USDC'),
-  sizeUsd: z.number().positive().max(1_000_000_000_000),
-  marginValueUsd: z.number().positive().max(1_000_000_000_000),
-});
-
-/** Wire schema for exact-call Base Perp Guard decision evidence. */
-export const BasePerpGuardExactJsonSchema = z
-  .object({
-    guard: BasePerpGuardJsonSchema,
-    transaction: z
-      .object({
-        chainId: z.literal(8453),
-        from: z.string().regex(/^0x[a-fA-F0-9]{40}$/),
-        to: z.string().regex(/^0x[a-fA-F0-9]{40}$/),
-        data: z.string().regex(/^0x(?:[a-fA-F0-9]{2})+$/),
-        nonce: z.union([z.string().regex(/^0$|^[1-9][0-9]*$/), z.number().int().nonnegative()]),
-        value: z
-          .union([z.string().regex(/^0$|^[1-9][0-9]*$/), z.number().int().nonnegative()])
-          .optional(),
-      })
-      .strict(),
-  })
-  .strict();
-
 /** Wire schema for the BNB Smart Chain Aster perp pre-trade gate. */
 export const BnbPerpGuardJsonSchema = z.object({
   protocolId: z.enum(['aster-perps-bnb-mainnet']),
@@ -955,7 +926,6 @@ export const PositionLifecycleGuardJsonSchema = z.object({
   lifecycleToken: z.string().describe('The one-time lifecycle token (plc_<hex>)'),
   family: z
     .enum([
-      'base_perp',
       'bnb_perp',
       'hyperliquid_perp',
       'solana_perp',

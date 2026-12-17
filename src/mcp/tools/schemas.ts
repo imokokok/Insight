@@ -865,7 +865,6 @@ export const PositionLifecycleGuardInputSchema = z.object({
     .describe('The one-time lifecycle token returned by position_lifecycle_begin (plc_<hex>)'),
   family: z
     .enum([
-      'base_perp',
       'bnb_perp',
       'hyperliquid_perp',
       'solana_perp',
