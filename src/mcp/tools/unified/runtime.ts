@@ -24,7 +24,6 @@ import {
   verifyBaseAgentSwapGuardSettlementTool,
 } from '../baseAgentSwapGuardTools';
 import { baseLendingGuardExactCallTool, baseLendingGuardTool } from '../baseLendingGuardTools';
-import { basePerpGuardExactCallTool, basePerpGuardTool } from '../basePerpGuardTools';
 import { getOraclePricesBatchTool, getPriceHistoryTool } from '../batchTools';
 import { bnbPerpGuardTool } from '../bnbPerpGuardTools';
 import { getCrossChainSpreadsTool } from '../crossChainTools';
@@ -161,8 +160,6 @@ const LEGACY_IMPLEMENTATION_TOOLS: McpToolDefinition[] = [
   verifyHyperliquidPerpExecutionTool,
   baseLendingGuardTool,
   baseLendingGuardExactCallTool,
-  basePerpGuardTool,
-  basePerpGuardExactCallTool,
   bnbPerpGuardTool,
   hyperliquidPerpGuardTool,
   hyperliquidPerpGuardExactCallTool,

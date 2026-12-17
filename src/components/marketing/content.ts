@@ -343,59 +343,7 @@ export const SCENARIO_PAGES: Record<string, MarketingPageContent> = {
     title: 'Check the price legs and leverage behind a perpetual order.',
     description:
       'Insight assesses underlying and margin prices separately, compares caller-declared size and margin with the selected market’s reviewed leverage cap, and returns the checks and reasons your order policy needs.',
-    actions: [
-      { href: '#assessment-example', label: 'See a perpetual assessment' },
-      { href: '/docs/api', label: 'View developer documentation' },
-    ],
-    showcase: {
-      id: 'assessment-example',
-      eyebrow: 'Perpetual assessment walkthrough',
-      title: 'An ETH long proposal with explicit leverage math.',
-      description:
-        'This fixed Base Synthetix example shows how declared size and margin become effective leverage, while underlying and margin oracle legs remain separate.',
-      exampleName: 'Fixed validation example · not live',
-      request: [
-        { label: 'Market profile', value: 'Synthetix Perps V3 · Base', source: 'Reviewed profile' },
-        { label: 'Action', value: 'Open ETH long', source: 'Caller input' },
-        { label: 'Declared position size', value: '$25,000', source: 'Caller input' },
-        { label: 'Declared margin value', value: '$5,000 USDC', source: 'Caller input' },
-      ],
-      evidence: [
-        { label: 'Underlying oracle', value: 'PASS', detail: 'ETH price leg' },
-        { label: 'Margin oracle', value: 'PASS', detail: 'USDC price leg' },
-        {
-          label: 'Effective leverage',
-          value: '5×',
-          detail: 'Calculated from declared size and margin',
-        },
-        { label: 'Reviewed market cap', value: '25×', detail: 'Selected ETH market profile' },
-      ],
-      checks: [
-        {
-          label: 'Leverage against profile cap',
-          status: 'PASS',
-          detail: '5× effective leverage against a 25× reviewed cap',
-        },
-        {
-          label: 'Oracle integrity',
-          status: 'PASS',
-          detail: 'Both price legs pass in this fixed example',
-        },
-        {
-          label: 'Order submission',
-          status: 'REVIEWED',
-          detail: 'Not performed by Insight',
-        },
-      ],
-      result: {
-        verdict: 'ALLOW',
-        summary: 'The reviewed checks pass for this declared proposal.',
-        reason:
-          'ALLOW describes this fixed assessment scope. Your order policy and user authorization still control what happens next.',
-      },
-      notice:
-        'Fixed validation fixture, not live prices, an account position, or an order recommendation.',
-    },
+    actions: [{ href: '/docs/api', label: 'View developer documentation' }],
     sections: [
       {
         index: '01',
@@ -421,7 +369,7 @@ export const SCENARIO_PAGES: Record<string, MarketingPageContent> = {
           {
             title: 'Optional liquidity context',
             description:
-              'Where supported and requested, the Base ETH profile can attach spot/TWAP and declared-size impact evidence. It is disclosed context, not oracle consensus.',
+              'Where supported and requested, a reviewed profile can attach spot/TWAP and declared-size impact evidence. It is disclosed context, not oracle consensus.',
           },
         ],
       },
@@ -459,12 +407,6 @@ export const SCENARIO_PAGES: Record<string, MarketingPageContent> = {
         cardColumns: 2,
         cards: [
           {
-            eyebrow: 'Base · Synthetix Perps V3',
-            title: 'Reviewed markets with USDC margin',
-            description:
-              'The reviewed set includes BTC, ETH, SOL, XRP, DOGE, and PEPE. The guard evaluates declared size and margin against the selected market cap.',
-          },
-          {
             eyebrow: 'Hyperliquid',
             title: 'IOC preflight for BTC, ETH, or HYPE',
             description:
@@ -486,7 +428,7 @@ export const SCENARIO_PAGES: Record<string, MarketingPageContent> = {
           eyebrow: 'Support boundary',
           title: 'A market guard does not reproduce every venue’s liquidation engine.',
           description:
-            'Venue, asset, and order support is profile-specific. The Base risk check does not model the venue’s mark-price or liquidation engine; Hyperliquid preflight has its own documented bounds. Insight never receives keys, signs, or submits an order.',
+            'Venue, asset, and order support is profile-specific. The risk checks do not model every venue’s mark-price or liquidation engine; Hyperliquid preflight has its own documented bounds. Insight never receives keys, signs, or submits an order.',
           action: { href: '/coverage', label: 'Review coverage and evidence' },
         },
       },
