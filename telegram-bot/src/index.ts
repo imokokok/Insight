@@ -1,6 +1,7 @@
 /* eslint-disable max-lines -- Preserve the migrated Worker protocol and billing flow intact; route extraction should be a separate behavior-preserving change. */
 import { keccak256, toBytes } from 'viem';
 
+import { SYNTHETIX_MAINNET_PERPS_PROTOCOL_ID } from '../../src/lib/perps/synthetixMainnetConstants.ts';
 import { verifyInsightTelegramScenarioAssessment } from '../../src/lib/telegram/bot-verification.ts';
 import {
   INSIGHT_TELEGRAM_SUPPORT_EMAIL,
@@ -987,15 +988,28 @@ function scenarioInputSummary(
           ? '无法计算'
           : 'not available';
     const isHip3 = input.protocolId === 'hyperliquid-hip3-perps-mainnet';
+    const isSynthetix = input.protocolId === SYNTHETIX_MAINNET_PERPS_PROTOCOL_ID;
+    const marginAsset = String(input.marginAssetSymbol ?? 'USDC');
     const venueName = isHip3
       ? `Hyperliquid HIP-3 · ${String(input.dex).toUpperCase()}`
-      : String(input.protocolId);
+      : isSynthetix
+        ? 'Synthetix Exchange · Ethereum Mainnet'
+        : String(input.protocolId);
     const marketName = isHip3
       ? `${String(input.dex).toLowerCase()}:${String(input.assetSymbol).toUpperCase()}-PERP`
-      : `${String(input.assetSymbol)} perpetual`;
+      : isSynthetix
+        ? `${String(input.assetSymbol).toUpperCase()}-USDT`
+        : `${String(input.assetSymbol)} perpetual`;
+    const marginSummary = isSynthetix
+      ? locale === 'zh'
+        ? `保证金估值（由你填写，美元；USDT 结算参考）：$${String(input.marginValueUsd)}`
+        : `margin estimate (you entered, USD; USDT settlement reference): $${String(input.marginValueUsd)}`
+      : locale === 'zh'
+        ? `保证金（由你填写，${marginAsset}）：$${String(input.marginValueUsd)}`
+        : `margin (you entered, ${marginAsset}): $${String(input.marginValueUsd)}`;
     return locale === 'zh'
-      ? `交易场所：${venueName}；市场：${marketName}；方向：${input.action === 'open_short' ? '做空' : '做多'}；名义仓位（由你填写）：$${String(input.sizeUsd)}；保证金（由你填写，USDC）：$${String(input.marginValueUsd)}；估算杠杆：${leverage}×${isHip3 ? '；HIP-3 审查范围上限为 3× 与 $250,000 名义金额；缺少保证金阶梯时至少为 CAUTION' : ''}${accountReadRequested ? '；确认后仅读取该交易场所的公开账户状态' : ''}`
-      : `Venue: ${venueName}; market: ${marketName}; direction: ${input.action === 'open_short' ? 'short' : 'long'}; notional (you entered): $${String(input.sizeUsd)}; margin (you entered, USDC): $${String(input.marginValueUsd)}; estimated leverage: ${leverage}×${isHip3 ? '; reviewed HIP-3 scope is capped at 3× and $250,000 notional; missing margin tiers produce at least CAUTION' : ''}${accountReadRequested ? '; read this venue public account state after confirmation' : ''}`;
+      ? `交易场所：${venueName}；市场：${marketName}；方向：${input.action === 'open_short' ? '做空' : '做多'}；名义仓位（由你填写）：$${String(input.sizeUsd)}；${marginSummary}；估算杠杆：${leverage}×${isHip3 ? '；HIP-3 审查范围上限为 3× 与 $250,000 名义金额；缺少保证金阶梯时至少为 CAUTION' : ''}${accountReadRequested ? '；确认后仅读取该交易场所的公开账户状态' : ''}`
+      : `Venue: ${venueName}; market: ${marketName}; direction: ${input.action === 'open_short' ? 'short' : 'long'}; notional (you entered): $${String(input.sizeUsd)}; ${marginSummary}; estimated leverage: ${leverage}×${isHip3 ? '; reviewed HIP-3 scope is capped at 3× and $250,000 notional; missing margin tiers produce at least CAUTION' : ''}${accountReadRequested ? '; read this venue public account state after confirmation' : ''}`;
   }
   const dexProfile =
     typeof input.profileId === 'string' && Object.hasOwn(TELEGRAM_DEX_PROFILES, input.profileId)
@@ -2439,6 +2453,13 @@ async function assessLinkedScenario(
     requestInput?.protocolId === 'hyperliquid-hip3-perps-mainnet';
   const hip3Market = isHip3Scenario && isRecord(assessment.market) ? assessment.market : null;
   const hip3Venue = isHip3Scenario && isRecord(assessment.venue) ? assessment.venue : null;
+  const isSynthetixScenario =
+    scenario === 'hyperliquid_perps' &&
+    requestInput?.protocolId === SYNTHETIX_MAINNET_PERPS_PROTOCOL_ID;
+  const synthetixMarket =
+    isSynthetixScenario && isRecord(assessment.market) ? assessment.market : null;
+  const synthetixVenue =
+    isSynthetixScenario && isRecord(assessment.venue) ? assessment.venue : null;
   const formatMetric = (value: unknown, digits = 6) =>
     typeof value === 'number' && Number.isFinite(value) ? value.toPrecision(digits) : 'n/a';
   const assetPair =
@@ -2487,6 +2508,19 @@ async function assessLinkedScenario(
           locale === 'zh'
             ? `市场背景（仅披露，不改变本次判断）: funding ${formatMetric(hip3Venue.fundingRate, 6)} · open interest ${formatMetric(hip3Venue.openInterest, 5)} · 24 小时名义成交额 $${formatMetric(hip3Venue.dayNotionalVolume, 5)}`
             : `Market context (disclosed only; does not change this verdict): funding ${formatMetric(hip3Venue.fundingRate, 6)} · open interest ${formatMetric(hip3Venue.openInterest, 5)} · 24h notional volume $${formatMetric(hip3Venue.dayNotionalVolume, 5)}`,
+        ]
+      : []),
+    ...(synthetixMarket && synthetixVenue
+      ? [
+          locale === 'zh'
+            ? `Synthetix 市场参数: ${safeField(synthetixMarket.symbol, 32)} · 当前开放 ${synthetixMarket.isOpen === true ? '是' : synthetixMarket.isOpen === false ? '否' : '未知'} · 仅平仓 ${synthetixMarket.isCloseOnly === true ? '是' : synthetixMarket.isCloseOnly === false ? '否' : '未知'} · 本次名义金额适用的实时最高杠杆 ${formatMetric(synthetixMarket.maxLeverage, 4)}× · 参数来源 ${safeField(synthetixMarket.parameterSource, 48)}`
+            : `Synthetix market parameters: ${safeField(synthetixMarket.symbol, 32)} · open ${synthetixMarket.isOpen === true ? 'yes' : synthetixMarket.isOpen === false ? 'no' : 'unknown'} · close-only ${synthetixMarket.isCloseOnly === true ? 'yes' : synthetixMarket.isCloseOnly === false ? 'no' : 'unknown'} · live max leverage for this notional ${formatMetric(synthetixMarket.maxLeverage, 4)}× · source ${safeField(synthetixMarket.parameterSource, 48)}`,
+          locale === 'zh'
+            ? `Synthetix 实时数据: ${synthetixVenue.status === 'observed' ? '已读取' : '不可用'} · ${evidenceTimestamp(synthetixVenue.observedAt) ?? '时间未提供'} UTC · mark/index ${formatMetric(synthetixVenue.markPrice)} / ${formatMetric(synthetixVenue.indexPrice)} · 偏差 ${formatMetric(synthetixVenue.markIndexDeviationBps, 4)} bps · spread ${formatMetric(synthetixVenue.spreadBps, 4)} bps · 报价年龄 ${formatMetric(synthetixVenue.sourceFreshnessSeconds, 4)} 秒`
+            : `Synthetix live data: ${synthetixVenue.status === 'observed' ? 'observed' : 'unavailable'} · ${evidenceTimestamp(synthetixVenue.observedAt) ?? 'time not reported'} UTC · mark/index ${formatMetric(synthetixVenue.markPrice)} / ${formatMetric(synthetixVenue.indexPrice)} · deviation ${formatMetric(synthetixVenue.markIndexDeviationBps, 4)} bps · spread ${formatMetric(synthetixVenue.spreadBps, 4)} bps · price age ${formatMetric(synthetixVenue.sourceFreshnessSeconds, 4)}s`,
+          locale === 'zh'
+            ? `市场背景（仅披露）: 1 小时资金费率 ${formatMetric(synthetixVenue.estimatedFundingRate, 6)} · 下次结算 ${evidenceTimestamp(synthetixVenue.nextFundingTime) ?? '未提供'} UTC · 本方向前 20 档可见深度 $${formatMetric(synthetixVenue.visibleSideDepthUsd, 5)}（${formatMetric(synthetixVenue.visibleSideDepthLevels, 3)} 档）`
+            : `Market context (disclosed only): 1h estimated funding ${formatMetric(synthetixVenue.estimatedFundingRate, 6)} · next settlement ${evidenceTimestamp(synthetixVenue.nextFundingTime) ?? 'not reported'} UTC · visible top-20 depth on this side $${formatMetric(synthetixVenue.visibleSideDepthUsd, 5)} (${safeField(synthetixVenue.visibleSideDepthLevels, 3)} levels)`,
         ]
       : []),
     ...(routeLabel
@@ -3199,7 +3233,7 @@ function guardFromResponse(value: unknown): Record<string, unknown> | null {
 
 function safeOperationalErrorCode(error: unknown): string {
   const message = error instanceof Error ? error.message : '';
-  return /^(?:INSIGHT|TELEGRAM|KEY_REGISTRY|SCENARIO|ATTESTATION|POLYMARKET|KALSHI|MARKET|CREDIT|BOT)_[A-Z0-9_]{1,72}$/.test(
+  return /^(?:INSIGHT|TELEGRAM|SYNTHETIX|KEY_REGISTRY|SCENARIO|ATTESTATION|POLYMARKET|KALSHI|MARKET|CREDIT|BOT)_[A-Z0-9_]{1,72}$/.test(
     message
   )
     ? message

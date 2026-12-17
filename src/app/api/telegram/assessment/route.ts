@@ -10,6 +10,7 @@ import { attestHyperliquidOutcomeGuardResult } from '@/lib/prediction/hyperliqui
 import { KALSHI_GUARD_PROTOCOL_ID } from '@/lib/prediction/kalshi';
 import type { KalshiGuardResult } from '@/lib/prediction/kalshiGuard';
 import { attestKalshiGuardResult } from '@/lib/prediction/kalshiGuardAttestation';
+import { assessKalshiMultiOutcomeRealtime } from '@/lib/prediction/kalshiMultiOutcomeRealtime';
 import {
   MultiOutcomeAssessmentInputSchema,
   assessMultiOutcomeMarket,
@@ -166,7 +167,11 @@ export async function POST(request: Request) {
       decision = attestation ? { assessment, attestation } : null;
       verdict = assessment.verdict;
     } else if (multiOutcomeInput.success) {
-      const rawAssessment = await assessMultiOutcomeMarket(multiOutcomeInput.data);
+      const baselineAssessment = await assessMultiOutcomeMarket(multiOutcomeInput.data);
+      const rawAssessment =
+        multiOutcomeInput.data.venue === 'kalshi'
+          ? await assessKalshiMultiOutcomeRealtime(baselineAssessment)
+          : baselineAssessment;
       const assessment = {
         ...rawAssessment,
         evidenceContract: createTelegramAssessmentEvidenceContract({

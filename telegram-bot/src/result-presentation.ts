@@ -25,8 +25,8 @@ export function multiOutcomeQuoteCaveat(venue: unknown, locale: TelegramLocale):
       : 'HIP-4 values are bulk context midpoints without per-outcome timestamps or bid/ask spreads; they are not executable quotes.';
   if (venue === 'kalshi')
     return locale === 'zh'
-      ? 'Kalshi 事件快照未提供可验证的报价源时间；本地读取时间不代表报价新鲜度。'
-      : 'Kalshi event snapshots provide no verifiable quote-source time; local retrieval time does not establish quote freshness.';
+      ? 'Kalshi 事件报价源时间来自其 WebSocket 盘口快照（若可用）；REST 回退不提供报价源时间。此评估不独立验证结算结果。'
+      : 'Kalshi event quote-source times come from its WebSocket orderbook snapshots when available; REST fallback has no quote-source time. This assessment does not independently verify settlement.';
   return '';
 }
 

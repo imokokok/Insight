@@ -1,4 +1,5 @@
 import { hyperliquidHip3MarketProfile } from '../../src/lib/dex/hyperliquidHip3Profiles.ts';
+import { SYNTHETIX_MAINNET_PERPS_PROTOCOL_ID } from '../../src/lib/perps/synthetixMainnetConstants.ts';
 import {
   getTelegramLendingProtocol,
   getTelegramPerpVenue,
@@ -162,8 +163,9 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
       !venue ||
       (accountReadRequested && !supportsTelegramPerpAccountRead(protocolId)) ||
       !['open_long', 'open_short'].includes(String(input.action)) ||
-      !/^[A-Z][A-Z0-9.-]{0,15}$/.test(String(input.assetSymbol)) ||
-      !venue.assets.includes(String(input.assetSymbol).toUpperCase()) ||
+      !/^[A-Z0-9][A-Z0-9.-]{0,15}$/.test(String(input.assetSymbol)) ||
+      (protocolId !== SYNTHETIX_MAINNET_PERPS_PROTOCOL_ID &&
+        !venue.assets.includes(String(input.assetSymbol).toUpperCase())) ||
       input.marginAssetSymbol !== venue.marginAssetSymbol ||
       (venue.dex !== undefined &&
         (typeof input.dex !== 'string' ||
