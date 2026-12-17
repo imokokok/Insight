@@ -3,7 +3,7 @@ import {
   HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID,
   HYPERLIQUID_HIP3_REVIEWED_MARKETS,
 } from '../dex/hyperliquidHip3Profiles.ts';
-import { SYNTHETIX_MAINNET_PERPS_PROTOCOL_ID } from '../perps/synthetixMainnetConstants';
+import { SYNTHETIX_MAINNET_PERPS_PROTOCOL_ID } from '../perps/synthetixMainnetConstants.ts';
 
 /** Reviewed Telegram lending routes. The Mini App, parser, and assessment API share this registry. */
 const LENDING_PROTOCOL_CAPABILITIES = {
