@@ -35,7 +35,7 @@ Evidence and freshness → Scenario checks → Explainable assessment → Option
 | Lending            | Oracle-dependent collateral and debt inputs, protocol parameters, and projected position after an action | Supported markets and direct-call profiles vary by chain. Position inputs such as post-action LTV are caller-declared. |
 | Perpetuals         | Underlying and margin inputs, declared leverage, and supported order bindings                            | Insight does not model a venue's mark-price or liquidation engine. Order evidence is profile-specific.                 |
 | DEX swaps          | Source and destination prices, venue quote quality, execution thresholds, and supported call details     | Guarded swaps admit reviewed exact-call profiles; they do not cover arbitrary routes or transaction shapes.            |
-| Prediction markets | Market rules and lifecycle, quotes, resolution timing, and available source evidence                     | This is not oracle consensus or an assessment of event truth or probability. Kalshi support is read-only.              |
+| Prediction markets | Polymarket and Hyperliquid HIP-4 market rules, lifecycle, quotes, and available source evidence          | This is not oracle consensus or an assessment of event truth or probability.                                           |
 
 These are four scenario modules on one evidence and assessment foundation, not four separate products. **Pre-Trade Decision Intelligence** applies this evidence and assessment method to a proposed action across supported scenarios; it does not give Insight authority over the transaction.
 

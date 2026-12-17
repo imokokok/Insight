@@ -91,7 +91,6 @@ type Scenario =
   | 'dex_swap'
   | 'polymarket_market'
   | 'polymarket_binary'
-  | 'kalshi'
   | 'hyperliquid_outcome'
   | 'multi_outcome_market';
 type JsonRecord = Record<string, unknown>;
@@ -250,13 +249,6 @@ function inputSources(
       { path: '/input/action', kind: 'user_declared' },
     ];
   }
-  if (scenario === 'kalshi') {
-    return [
-      { path: '/input/protocolId', kind: 'reviewed_configuration' },
-      { path: '/input/marketTicker', kind: 'user_selected' },
-      { path: '/input/action', kind: 'user_declared' },
-    ];
-  }
   if (scenario === 'hyperliquid_outcome') {
     return [
       { path: '/input/protocolId', kind: 'reviewed_configuration' },
@@ -346,73 +338,10 @@ function polymarketBinaryObservations(
   ];
 }
 
-function kalshiObservations(assessment: JsonRecord, retrievedAt: string): ObservationRows {
-  const market = isRecord(assessment.market) ? assessment.market : {};
-  const timing = isRecord(assessment.timing) ? assessment.timing : {};
-  const snapshotRetrievedAt = validDate(timing.quoteRetrievedAt) ?? retrievedAt;
-  const quoteSourceTimestamp = validDate(timing.quoteSourceTimestamp);
-  const quoteSourceReceivedAt = validDate(timing.quoteSourceReceivedAt);
-  const realtimeTiming =
-    quoteSourceTimestamp && quoteSourceReceivedAt
-      ? observedTime(quoteSourceTimestamp, quoteSourceReceivedAt)
-      : { observedAt: null, freshnessSeconds: null };
-  const hasRealtimeQuoteTime = realtimeTiming.observedAt !== null;
-  return [
-    sourceRow(
-      'venue_market',
-      hasRealtimeQuoteTime ? 'kalshi-orderbook-websocket' : 'kalshi-public-api',
-      hasRealtimeQuoteTime ? quoteSourceReceivedAt! : snapshotRetrievedAt,
-      {
-        status:
-          typeof market.ticker === 'string' && market.ticker.length > 0
-            ? 'observed'
-            : 'unavailable',
-        ...realtimeTiming,
-      }
-    ),
-  ];
-}
-
 function multiOutcomeObservations(assessment: JsonRecord, retrievedAt: string): ObservationRows {
   const venue = typeof assessment.venue === 'string' ? assessment.venue : 'unknown';
   const fetchedAt = validDate(assessment.evaluatedAt) ?? retrievedAt;
-  if (venue !== 'kalshi')
-    return [sourceRow('venue_market', `prediction-market:${venue}`, fetchedAt)];
-  const restRetrievedAt = validDate(assessment.kalshiRestRetrievedAt) ?? fetchedAt;
-  const websocketRetrievedAt = validDate(assessment.kalshiWebSocketRetrievedAt) ?? fetchedAt;
-
-  const candidates = Array.isArray(assessment.candidates)
-    ? assessment.candidates.filter(isRecord)
-    : [];
-  const realtimeTimes = candidates.map((candidate) =>
-    candidate.quoteSource === 'kalshi-orderbook-websocket-snapshot'
-      ? validDate(candidate.observedAt)
-      : null
-  );
-  const realtimeReceivedTimes = candidates.map((candidate) =>
-    candidate.quoteSource === 'kalshi-orderbook-websocket-snapshot'
-      ? validDate(candidate.quoteReceivedAt)
-      : null
-  );
-  const completeRealtimeSet =
-    candidates.length >= 2 &&
-    realtimeTimes.every((value) => value !== null) &&
-    realtimeReceivedTimes.every((value) => value !== null);
-  const observedAt = completeRealtimeSet
-    ? new Date(Math.min(...realtimeTimes.map((value) => Date.parse(value!)))).toISOString()
-    : null;
-  const websocketTiming =
-    observedAt && completeRealtimeSet ? observedTime(observedAt, websocketRetrievedAt) : null;
-  return [
-    sourceRow('venue_market', 'kalshi-events-api', restRetrievedAt, {
-      status: candidates.length > 0 ? 'observed' : 'unavailable',
-    }),
-    sourceRow('venue_market', 'kalshi-orderbook-websocket', websocketRetrievedAt, {
-      status: completeRealtimeSet && websocketTiming?.observedAt ? 'observed' : 'unavailable',
-      observedAt: websocketTiming?.observedAt ?? null,
-      freshnessSeconds: websocketTiming?.freshnessSeconds ?? null,
-    }),
-  ];
+  return [sourceRow('venue_market', `prediction-market:${venue}`, fetchedAt)];
 }
 
 function lendingObservations(assessment: JsonRecord, retrievedAt: string): ObservationRows {
@@ -546,8 +475,6 @@ function sourceObservations(
       return polymarketMarketObservations(assessment, retrievedAt);
     case 'polymarket_binary':
       return polymarketBinaryObservations(assessment, retrievedAt);
-    case 'kalshi':
-      return kalshiObservations(assessment, retrievedAt);
     case 'hyperliquid_outcome': {
       const quotes = isRecord(assessment.quotes) ? assessment.quotes : {};
       const evaluatedAt = validDate(assessment.evaluatedAt) ?? retrievedAt;

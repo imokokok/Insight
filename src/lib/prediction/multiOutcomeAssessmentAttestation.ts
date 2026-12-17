@@ -30,7 +30,7 @@ export async function attestMultiOutcomeAssessment(assessment: Record<string, un
   const scope = assessment.scope as Record<string, unknown> | undefined;
   if (
     assessment.schema !== 'insight.multi-outcome-market-assessment.v1' ||
-    !['polymarket', 'kalshi', 'hyperliquid_hip4'].includes(String(assessment.venue)) ||
+    !['polymarket', 'hyperliquid_hip4'].includes(String(assessment.venue)) ||
     typeof assessment.network !== 'string' ||
     typeof group?.id !== 'string' ||
     !['ALLOW', 'CAUTION', 'BLOCK'].includes(String(assessment.verdict)) ||

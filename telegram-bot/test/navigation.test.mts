@@ -166,7 +166,6 @@ test('analysis menu groups DeFi scenarios and prediction venues under one Insigh
   );
   assert.deepEqual(callbackDataRows(prediction.replyMarkup), [
     'market-venue:polymarket',
-    'market-venue:kalshi',
     'market-venue:hyperliquid_hip4',
     'navigation:home',
   ]);
@@ -196,16 +195,6 @@ test('analysis menu groups DeFi scenarios and prediction venues under one Insigh
   assertNoDashPunctuation(localizedPrediction.text);
   assert.match(localizedPrediction.text, /市场结构与报价检查/);
   assert.match(localizedPrediction.text, /不构成预言机风险评估、不预测事件结果，也不判定最终结算/);
-  const kalshi = navigationPage('venue:kalshi', 'en')!;
-  assertNoDashPunctuation(kalshi.text);
-  assert.match(kalshi.text, /Kalshi/);
-  assert.match(kalshi.text, /structure and quote check/i);
-  assert.match(kalshi.text, /not event outcomes/i);
-  assert.match(kalshi.text, /\/kalshi <ticker>/);
-  assert.deepEqual(callbackDataRows(kalshi.replyMarkup), [
-    'scenario:prediction',
-    'navigation:home',
-  ]);
   const polymarket = navigationPage('venue:polymarket', 'zh')!;
   assert.match(polymarket.text, /市场结构与报价检查/);
   assert.match(polymarket.text, /不预测事件结果/);
@@ -227,7 +216,6 @@ test('localized BotFather menus do not register action authorization commands', 
         'check',
         'market',
         'hip4',
-        'kalshi',
         'multi',
         'evidence',
         'account',

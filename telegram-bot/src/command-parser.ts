@@ -11,7 +11,6 @@ export type BotCommand =
   | 'check'
   | 'market'
   | 'hip4'
-  | 'kalshi'
   | 'evidence'
   | 'evidence-record'
   | 'link'
@@ -24,7 +23,7 @@ export type BotCommand =
   | 'scenario-run';
 
 const COMMAND_PATTERN =
-  /^\/(start|help|menu|usage|status|support|privacy|language|cancel|check|market|hip4|kalshi|multi|evidence-record|evidence|link|unlink|account|lending|perp|swap)(?:@[a-z0-9_]+)?(?:\s+([\s\S]*))?$/i;
+  /^\/(start|help|menu|usage|status|support|privacy|language|cancel|check|market|hip4|multi|evidence-record|evidence|link|unlink|account|lending|perp|swap)(?:@[a-z0-9_]+)?(?:\s+([\s\S]*))?$/i;
 
 export function commandOf(text: string): { command: BotCommand; args: string } | null {
   const normalizedText = text.trim();
@@ -47,7 +46,6 @@ export function commandOf(text: string): { command: BotCommand; args: string } |
     command !== 'check' &&
     command !== 'market' &&
     command !== 'hip4' &&
-    command !== 'kalshi' &&
     command !== 'evidence' &&
     command !== 'evidence-record' &&
     command !== 'link' &&
@@ -90,7 +88,7 @@ export function parseHip4OutcomeArgs(raw: string): Hip4OutcomeArgs | null {
   return { outcomeId, network, sideIndex };
 }
 
-export type MultiOutcomeVenue = 'polymarket' | 'kalshi' | 'hyperliquid_hip4';
+export type MultiOutcomeVenue = 'polymarket' | 'hyperliquid_hip4';
 
 export type MultiOutcomeSearchArgs = {
   venue: MultiOutcomeVenue;
@@ -106,11 +104,9 @@ export function parseMultiOutcomeSearchArgs(raw: string): MultiOutcomeSearchArgs
   const venue: MultiOutcomeVenue | null =
     venueInput === 'polymarket' || venueInput === 'poly'
       ? 'polymarket'
-      : venueInput === 'kalshi'
-        ? 'kalshi'
-        : ['hip4', 'hyperliquid_hip4', 'hyperliquid'].includes(venueInput)
-          ? 'hyperliquid_hip4'
-          : null;
+      : ['hip4', 'hyperliquid_hip4', 'hyperliquid'].includes(venueInput)
+        ? 'hyperliquid_hip4'
+        : null;
   if (!venue) return null;
   let network: 'mainnet' | 'testnet' = 'mainnet';
   if (parts[0]?.toLowerCase() === '--testnet' || parts[0]?.toLowerCase() === 'testnet') {

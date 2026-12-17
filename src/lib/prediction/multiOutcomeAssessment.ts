@@ -7,13 +7,6 @@ import {
   HYPERLIQUID_HIP4_PROTOCOL_ID,
 } from './hyperliquidOutcomeGuard';
 import {
-  DEFAULT_KALSHI_BASE_URL,
-  discoverKalshiEvents,
-  discoverKalshiMutuallyExclusiveEvents,
-  fetchKalshiEvent,
-  type KalshiMarket,
-} from './kalshi';
-import {
   discoverPolymarketEvents,
   getPolymarketEventGroupBySlug,
   getPolymarketOrderBooks,
@@ -21,7 +14,7 @@ import {
   type NormalizedPolymarketMarket,
 } from './polymarketV2/market';
 
-export const MultiOutcomeVenueSchema = z.enum(['polymarket', 'kalshi', 'hyperliquid_hip4']);
+export const MultiOutcomeVenueSchema = z.enum(['polymarket', 'hyperliquid_hip4']);
 
 export const MultiOutcomeAssessmentInputSchema = z
   .object({
@@ -43,13 +36,6 @@ export const MultiOutcomeAssessmentInputSchema = z
         code: 'custom',
         path: ['groupId'],
         message: 'Invalid Polymarket event slug',
-      });
-    }
-    if (value.venue === 'kalshi' && !/^[A-Za-z0-9._:-]{1,256}$/.test(value.groupId)) {
-      context.addIssue({
-        code: 'custom',
-        path: ['groupId'],
-        message: 'Invalid Kalshi event ticker',
       });
     }
     if (value.venue === 'hyperliquid_hip4' && !/^(0|[1-9][0-9]{0,11})$/.test(value.groupId)) {
@@ -99,7 +85,7 @@ export type PredictionMarketRelationship =
   | 'unknown';
 
 export function classifyPredictionMarketRelationship(input: {
-  venue: 'polymarket' | 'kalshi' | 'hyperliquid_hip4';
+  venue: 'polymarket' | 'hyperliquid_hip4';
   marketCount: number | null;
   explicitlyExclusive: boolean | null;
 }): PredictionMarketRelationship {
@@ -316,73 +302,6 @@ async function assessPolymarketGroup(input: MultiOutcomeAssessmentInput): Promis
       `https://gamma-api.polymarket.com/events/slug/${encodeURIComponent(event.slug)}`,
       'https://clob.polymarket.com/books',
     ],
-    groupWarnings,
-  };
-}
-
-function kalshiCandidate(
-  market: KalshiMarket,
-  sources: Array<{ name: string | null; url: string | null }>
-): Candidate {
-  const yesBid = probability(market.yesBid ?? (market.noAsk === null ? null : 1 - market.noAsk));
-  const yesAsk = probability(market.yesAsk ?? (market.noBid === null ? null : 1 - market.noBid));
-  const yesPrice = midpoint(yesBid, yesAsk);
-  return {
-    id: market.ticker,
-    name: market.subtitle?.trim() || market.title,
-    lifecycle: ['active', 'open'].includes(market.status)
-      ? 'open'
-      : market.result
-        ? 'settled'
-        : 'closed',
-    yesBid,
-    yesAsk,
-    noBid: probability(market.noBid),
-    noAsk: probability(market.noAsk),
-    yesPrice,
-    noPrice: yesPrice === null ? null : 1 - yesPrice,
-    quoteSource: 'kalshi-event-market-snapshot',
-    observedAt: null,
-    volume24h: market.volume24h,
-    rules: {
-      primary: market.rulesPrimary,
-      secondary: market.rulesSecondary,
-      sources,
-    },
-    rulesComplete:
-      Boolean(market.rulesPrimary?.trim()) && sources.some((source) => Boolean(source.url)),
-    warnings: [],
-  };
-}
-
-async function assessKalshiGroup(input: MultiOutcomeAssessmentInput): Promise<GroupData> {
-  const event = await fetchKalshiEvent(input.groupId);
-  if (!event) throw new Error('Kalshi event was not found');
-  const markets = event.markets.slice(0, MAX_GROUP_CANDIDATES);
-  const candidates = markets.map((market) => kalshiCandidate(market, event.settlementSources));
-  const groupWarnings: string[] = [];
-  if (event.mutuallyExclusive !== true)
-    groupWarnings.push('Kalshi event is not declared mutually exclusive');
-  if (event.markets.length < 2) groupWarnings.push('event has fewer than two candidate markets');
-  if (event.markets.length > MAX_GROUP_CANDIDATES)
-    groupWarnings.push('event exceeds the 100-candidate assessment bound');
-  if (event.markets.some((market) => market.marketType !== 'binary'))
-    groupWarnings.push('event contains a non-binary market');
-  const names = new Set(candidates.map((candidate) => candidate.name.toLocaleLowerCase('en-US')));
-  if (names.size !== candidates.length) groupWarnings.push('candidate labels are not unique');
-  return {
-    venue: 'kalshi',
-    network: 'kalshi-mainnet',
-    groupId: event.eventTicker,
-    title: event.title,
-    category: event.category,
-    fetchedAt: new Date().toISOString(),
-    groupSemanticsVerified: event.mutuallyExclusive === true,
-    expectedCandidates: event.markets.length,
-    candidateSetComplete:
-      event.markets.length === markets.length && event.markets.length <= MAX_GROUP_CANDIDATES,
-    candidates,
-    sourceUrls: [`${DEFAULT_KALSHI_BASE_URL}/events/${encodeURIComponent(event.eventTicker)}`],
     groupWarnings,
   };
 }
@@ -1088,9 +1007,7 @@ export async function assessMultiOutcomeMarket(rawInput: MultiOutcomeAssessmentI
   const group =
     input.venue === 'polymarket'
       ? await assessPolymarketGroup(input)
-      : input.venue === 'kalshi'
-        ? await assessKalshiGroup(input)
-        : await assessHyperliquidQuestion(input);
+      : await assessHyperliquidQuestion(input);
   return assessGroup(group);
 }
 
@@ -1130,56 +1047,6 @@ export async function discoverMultiOutcomeMarketGroups(rawInput: MultiOutcomeDis
       events,
       hasMore: result.hasMore,
       fetchedAt: result.fetchedAt,
-    };
-  }
-  if (input.venue === 'kalshi') {
-    const result = input.includeRelated
-      ? await discoverKalshiEvents({
-          query: input.query,
-          limit: input.limit,
-          cursor: input.cursor,
-          exclusiveOnly: false,
-        })
-      : await discoverKalshiMutuallyExclusiveEvents({
-          query: input.query,
-          limit: input.limit,
-          cursor: input.cursor,
-        });
-    const events = result.events.map((event) => {
-      const marketCount: number | null =
-        'marketCount' in event &&
-        (event.marketCount === null || typeof event.marketCount === 'number')
-          ? event.marketCount
-          : null;
-      const mutuallyExclusive: boolean | null =
-        'mutuallyExclusive' in event &&
-        (event.mutuallyExclusive === null || typeof event.mutuallyExclusive === 'boolean')
-          ? event.mutuallyExclusive
-          : true;
-      const relationship = classifyPredictionMarketRelationship({
-        venue: 'kalshi',
-        marketCount,
-        explicitlyExclusive: mutuallyExclusive,
-      });
-      return {
-        venue: 'kalshi' as const,
-        network: 'kalshi-mainnet',
-        groupId: event.eventTicker,
-        title: event.title,
-        category: event.category,
-        candidateCount: marketCount,
-        relationship,
-        groupDefinition: relationship === 'mutually_exclusive' ? 'kalshi_mutually_exclusive' : null,
-      };
-    });
-    return {
-      venue: input.venue,
-      query: input.query,
-      events,
-      scanned: result.scanned,
-      nextCursor: result.nextCursor,
-      hasMore: Boolean(result.nextCursor),
-      fetchedAt: new Date().toISOString(),
     };
   }
   const protocolId =
