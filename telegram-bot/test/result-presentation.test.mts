@@ -31,9 +31,7 @@ test('lending result states whether it used user inputs or a public position rea
   assert.match(lendingBasisSummary('observed', 'en'), /not a complete account-risk analysis/);
 });
 
-test('multi-outcome cards disclose quote-source and settlement boundaries for Kalshi and HIP-4', () => {
-  assert.match(multiOutcomeQuoteCaveat('kalshi', 'zh'), /REST 回退不提供报价源时间/);
-  assert.match(multiOutcomeQuoteCaveat('kalshi', 'en'), /REST fallback has no quote-source time/);
+test('multi-outcome cards disclose the HIP-4 quote boundary', () => {
   assert.match(multiOutcomeQuoteCaveat('hyperliquid_hip4', 'en'), /not executable quotes/);
   assert.equal(multiOutcomeQuoteCaveat('polymarket', 'en'), '');
 });

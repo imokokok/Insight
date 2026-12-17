@@ -83,11 +83,10 @@ describe('detectPositions', () => {
 
     const detections = await detectPositions(ADDRESS);
     const aave = detections.find((d) => d.protocolId === 'aave-v3-ethereum')!;
-    const compound = detections.find((d) => d.protocolId === 'compound-v3-ethereum')!;
 
     expect(aave.hasPosition).toBe(true);
     expect(aave.position?.collaterals.length).toBe(2);
-    expect(compound.hasPosition).toBe(false);
+    expect(detections.find((d) => d.protocolId === 'compound-v3-ethereum')).toBeUndefined();
   });
 
   it('captures per-protocol scan errors without dropping the whole scan', async () => {

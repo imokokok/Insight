@@ -32,7 +32,7 @@ import {
 } from '@/lib/marketReference/collector';
 import { createServiceRoleClient } from '@/lib/supabase/server';
 
-const COLLECTOR_VERSION = 'backfill-1.7.0';
+const COLLECTOR_VERSION = 'backfill-1.8.0';
 
 const KRAKEN_PAIRS: Record<string, string> = {
   // Pair names mirror the active Kraken mappings in the live collector.
@@ -42,7 +42,6 @@ const KRAKEN_PAIRS: Record<string, string> = {
   USDC: 'USDCUSD',
   USDT: 'USDTZUSD',
   SOL: 'SOLUSD',
-  ADA: 'ADAUSD',
   XRP: 'XRPUSD',
   HYPE: 'HYPEUSD',
 };

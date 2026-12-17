@@ -1,12 +1,12 @@
 /**
  * @fileoverview Shared plumbing for perp order-envelope adapters.
  *
- * This module owns only venue-neutral pieces used by the Base (Synthetix) and
- * BNB (Aster) prepare adapters: the readiness vocabulary, typed failure
+ * This module owns only venue-neutral pieces used by perp prepare adapters:
+ * the readiness vocabulary, typed failure
  * classification, bounded upstream queries, exact decimal conversion, and a
  * reference fingerprint of the authoritative guard assessment. Risk rules
- * themselves stay in the existing venue guards (`basePerpGuard`,
- * `bnbPerpGuard`); these adapters never fork them.
+ * themselves stay in the existing venue guards; these adapters never fork
+ * them.
  */
 
 import { keccak256, type Hex } from 'viem';

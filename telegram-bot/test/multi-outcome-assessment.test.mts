@@ -52,30 +52,6 @@ test('discovery response parsing binds results to each requested venue and netwo
   assert.equal(poly?.groups[0]?.groupId, 'us-election-winner');
   assert.equal(poly?.nextCursor, null);
 
-  const kalshi = parseMultiOutcomeDiscoveryResponse(
-    {
-      success: true,
-      data: {
-        venue: 'kalshi',
-        query: 'fed rates',
-        events: [
-          {
-            venue: 'kalshi',
-            network: 'kalshi-mainnet',
-            groupId: 'FED-26JUN',
-            title: 'Fed rate decision',
-            candidateCount: null,
-            groupDefinition: 'kalshi_mutually_exclusive',
-          },
-        ],
-        nextCursor: 'bounded-cursor',
-        hasMore: true,
-      },
-    },
-    { venue: 'kalshi', network: 'mainnet', query: 'fed rates' }
-  );
-  assert.equal(kalshi?.nextCursor, 'bounded-cursor');
-
   const hip4 = parseMultiOutcomeDiscoveryResponse(
     {
       success: true,
@@ -99,29 +75,6 @@ test('discovery response parsing binds results to each requested venue and netwo
     { venue: 'hyperliquid_hip4', network: 'testnet', query: 'BTC' }
   );
   assert.equal(hip4?.groups[0]?.groupId, '0');
-  assert.equal(
-    parseMultiOutcomeDiscoveryResponse(
-      {
-        success: true,
-        data: {
-          venue: 'kalshi',
-          query: 'fed rates',
-          events: [
-            {
-              venue: 'kalshi',
-              network: 'hyperliquid-testnet',
-              groupId: 'FED-26JUN',
-              title: 'Wrong network',
-              candidateCount: null,
-            },
-          ],
-          hasMore: false,
-        },
-      },
-      { venue: 'kalshi', network: 'mainnet', query: 'fed rates' }
-    ),
-    null
-  );
 });
 
 test('unified discovery validates relationship labels before Telegram renders choices', () => {
@@ -143,24 +96,6 @@ test('unified discovery validates relationship labels before Telegram renders ch
       candidateCount: 4,
       relationship: 'mutually_exclusive',
       groupDefinition: 'neg_risk',
-    },
-    {
-      venue: 'kalshi',
-      network: 'kalshi-mainnet',
-      groupId: 'KX-BTC-RELATED',
-      title: 'Related BTC contracts',
-      candidateCount: 3,
-      relationship: 'related_markets',
-      groupDefinition: null,
-    },
-    {
-      venue: 'kalshi',
-      network: 'kalshi-mainnet',
-      groupId: 'KX-BTC-UNKNOWN',
-      title: 'BTC event without a relationship flag',
-      candidateCount: 2,
-      relationship: 'unknown',
-      groupDefinition: null,
     },
     {
       venue: 'hyperliquid_hip4',
@@ -192,16 +127,6 @@ test('unified discovery validates relationship labels before Telegram renders ch
     parsed?.events.map((event) => event.relationship),
     ['single_market', 'mutually_exclusive']
   );
-  assert.equal(
-    parsePredictionMarketDiscoveryResponse(
-      {
-        success: true,
-        data: { venue: 'kalshi', query: 'BTC', events: [events[2], events[3]], hasMore: false },
-      },
-      { venue: 'kalshi', network: 'mainnet', query: 'BTC' }
-    )?.events.length,
-    2
-  );
   assert.deepEqual(
     parsePredictionMarketDiscoveryResponse(
       {
@@ -209,7 +134,7 @@ test('unified discovery validates relationship labels before Telegram renders ch
         data: {
           venue: 'hyperliquid_hip4',
           query: 'BTC',
-          events: [events[4], events[5]],
+          events: [events[2], events[3]],
           hasMore: false,
         },
       },
@@ -218,24 +143,14 @@ test('unified discovery validates relationship labels before Telegram renders ch
     ['mutually_exclusive', 'single_market']
   );
 
-  const tampered = { ...events[2], relationship: 'mutually_exclusive' };
+  const tampered = { ...events[0], relationship: 'mutually_exclusive' };
   assert.equal(
     parsePredictionMarketDiscoveryResponse(
       {
         success: true,
-        data: { venue: 'kalshi', query: 'BTC', events: [tampered], hasMore: false },
+        data: { venue: 'polymarket', query: 'BTC', events: [tampered], hasMore: false },
       },
-      { venue: 'kalshi', network: 'mainnet', query: 'BTC' }
-    ),
-    null
-  );
-  assert.equal(
-    parsePredictionMarketDiscoveryResponse(
-      {
-        success: true,
-        data: { venue: 'kalshi', query: 'BTC', events: [events[3]], hasMore: true },
-      },
-      { venue: 'kalshi', network: 'mainnet', query: 'BTC' }
+      { venue: 'polymarket', network: 'mainnet', query: 'BTC' }
     ),
     null
   );

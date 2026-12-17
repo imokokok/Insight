@@ -150,13 +150,13 @@ function scenarioEntryPage(
 
 function predictionText(locale: TelegramLocale): string {
   return locale === 'zh'
-    ? '预测市场结构与报价检查 · Limited Beta\n选择 Polymarket、Kalshi 或 Hyperliquid HIP-4，查看已接入市场的平台关系、规则信息和可用报价；各平台覆盖范围及报价源时间以评估结果为准，未提供的数据会标为未知。HIP-4 支持搜索问题组或单个 outcome，也可用 /hip4 <outcomeId> 直接选择。只有平台明确声明互斥的结果组才会整组检查；本检查不构成预言机风险评估、不预测事件结果，也不判定最终结算。'
-    : 'Prediction-market structure and quote checks · Limited Beta\nChoose Polymarket, Kalshi, or Hyperliquid HIP-4 to review connected market relationships, venue-published rules, and available quotes. Coverage and quote-source timestamps are shown per assessment; unavailable source data is marked unknown. Search HIP-4 Questions or individual outcomes, or use /hip4 <outcomeId>. Only venue-declared exclusive groups are checked together. These checks are not oracle-risk assessments, outcome forecasts, or settlement determinations.';
+    ? '预测市场结构与报价检查 · Limited Beta\n选择 Polymarket 或 Hyperliquid HIP-4，查看已接入市场的平台关系、规则信息和可用报价；各平台覆盖范围及报价源时间以评估结果为准，未提供的数据会标为未知。HIP-4 支持搜索问题组或单个 outcome，也可用 /hip4 <outcomeId> 直接选择。只有平台明确声明互斥的结果组才会整组检查；本检查不构成预言机风险评估、不预测事件结果，也不判定最终结算。'
+    : 'Prediction-market structure and quote checks · Limited Beta\nChoose Polymarket or Hyperliquid HIP-4 to review connected market relationships, venue-published rules, and available quotes. Coverage and quote-source timestamps are shown per assessment; unavailable source data is marked unknown. Search HIP-4 Questions or individual outcomes, or use /hip4 <outcomeId>. Only venue-declared exclusive groups are checked together. These checks are not oracle-risk assessments, outcome forecasts, or settlement determinations.';
 }
 
 function predictionKeyboard(locale: TelegramLocale): Record<string, unknown> {
   return keyboard([
-    [button('Polymarket', 'market-venue:polymarket'), button('Kalshi', 'market-venue:kalshi')],
+    [button('Polymarket', 'market-venue:polymarket')],
     [button('Hyperliquid HIP-4', 'market-venue:hyperliquid_hip4')],
     [
       {
@@ -168,18 +168,11 @@ function predictionKeyboard(locale: TelegramLocale): Record<string, unknown> {
   ]);
 }
 
-function predictionVenuePage(
-  venue: 'polymarket' | 'kalshi',
-  locale: TelegramLocale
-): NavigationPage {
+function predictionVenuePage(locale: TelegramLocale): NavigationPage {
   const text =
-    venue === 'polymarket'
-      ? locale === 'zh'
-        ? 'Polymarket 市场结构与报价检查\n发送 event 或 market 链接，或使用 /check <链接|slug|ID>。选择开放市场和结果，核对报价与费用后确认。只检查支持的市场信息，不预测事件结果。'
-        : 'Polymarket structure and quote check\nSend an event or market link, or use /check <link|slug|ID>. Choose an open market and outcome, review the quote and cost, then confirm. Checks cover supported market information, not event outcomes.'
-      : locale === 'zh'
-        ? 'Kalshi 市场结构与报价检查\n发送市场链接或使用 /kalshi <ticker>。选择 YES 或 NO，核对报价与费用后确认。只检查支持的市场信息，不预测事件结果。'
-        : 'Kalshi structure and quote check\nSend a market link or use /kalshi <ticker>. Choose YES or NO, review the quote and cost, then confirm. Checks cover supported market information, not event outcomes.';
+    locale === 'zh'
+      ? 'Polymarket 市场结构与报价检查\n发送 event 或 market 链接，或使用 /check <链接|slug|ID>。选择开放市场和结果，核对报价与费用后确认。只检查支持的市场信息，不预测事件结果。'
+      : 'Polymarket structure and quote check\nSend an event or market link, or use /check <link|slug|ID>. Choose an open market and outcome, review the quote and cost, then confirm. Checks cover supported market information, not event outcomes.';
   return {
     text,
     replyMarkup: keyboard([[backButton(locale, 'prediction')], [backButton(locale)]]),
@@ -284,9 +277,7 @@ export function navigationPage(
     case 'scene:dex_swap':
       return scenarioEntryPage('dex_swap', locale, options.scenarioUrls?.dex_swap ?? null);
     case 'venue:polymarket':
-      return predictionVenuePage('polymarket', locale);
-    case 'venue:kalshi':
-      return predictionVenuePage('kalshi', locale);
+      return predictionVenuePage(locale);
     case 'product:account':
       return { text: accountText(locale), replyMarkup: accountKeyboard(locale) };
     case 'account:language':
@@ -310,7 +301,6 @@ export function commandMenu(
         { command: 'check', description: '评估 Polymarket 市场' },
         { command: 'market', description: '搜索或评估预测市场' },
         { command: 'hip4', description: '评估 HIP-4 单个 outcome' },
-        { command: 'kalshi', description: '评估 Kalshi 市场' },
         { command: 'multi', description: '兼容旧版多结果市场搜索' },
         { command: 'evidence', description: '获取已审核的 BLS 市场来源证据' },
         { command: 'account', description: '查看账户与积分' },
@@ -333,7 +323,6 @@ export function commandMenu(
         { command: 'check', description: 'Assess a Polymarket event or market' },
         { command: 'market', description: 'Search or assess prediction markets' },
         { command: 'hip4', description: 'Assess a HIP-4 outcome' },
-        { command: 'kalshi', description: 'Assess a Kalshi market' },
         { command: 'multi', description: 'Legacy multi-outcome market search' },
         { command: 'evidence', description: 'Request reviewed BLS market evidence' },
         { command: 'account', description: 'View your account and credits' },

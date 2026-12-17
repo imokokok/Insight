@@ -274,15 +274,6 @@ const GUARD_QUICKSTARTS = [
     decides: 'Aave V3, Morpho Blue, Compound V3, Moonwell on Base',
   },
   {
-    family: 'Base Perp Guard',
-    path: '/api/v1/safety/base-perp-guard',
-    method: 'GET',
-    query:
-      'protocolId=synthetix-perps-v3-base&action=open_long&assetSymbol=ETH&marginAssetSymbol=USDC&sizeUsd=25000&marginValueUsd=5000',
-    mcp: 'base_perp_guard · base_perp_guard_exact_call',
-    decides: 'Synthetix Perps V3 open: oracle integrity + leverage caps',
-  },
-  {
     family: 'Hyperliquid Perp Guard',
     path: '/api/v1/safety/hyperliquid-perp-guard',
     method: 'GET',

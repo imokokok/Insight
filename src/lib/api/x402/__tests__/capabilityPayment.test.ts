@@ -191,8 +191,8 @@ describe('x402 capability payment bindings', () => {
 
   it('resolves prepare_perp_order settlement from the venue chain, never below the BNB floor', () => {
     expect(
-      x402PaymentScopeForMcpTool('prepare_perp_order', { venue: 'synthetix-perps-v3-base' })
-    ).toEqual(X402_PAYMENT_SCOPE.base);
+      x402PaymentScopeForMcpTool('prepare_perp_order', { venue: 'unsupported-perp-venue' })
+    ).toBeNull();
     expect(
       x402PaymentScopeForMcpTool('prepare_perp_order', { venue: 'aster-perps-bnb-mainnet' })
     ).toEqual(X402_PAYMENT_SCOPE.bnb);

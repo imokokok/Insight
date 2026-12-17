@@ -26,8 +26,7 @@ const SYMBOL_NORMALIZATION: Record<string, string> = {
   USDC: 'USDC',
   LINK: 'LINK',
   ARB: 'ARB',
-  OP: 'OP',
-  // Compound V2 style markets (Venus / BENQI)
+  // Compound V2 style market (Venus)
   vBTC: 'BTCB',
   vETH: 'ETH',
   vBNB: 'BNB',
@@ -35,14 +34,6 @@ const SYMBOL_NORMALIZATION: Record<string, string> = {
   vUSDT: 'USDT',
   vDAI: 'DAI',
   vLINK: 'LINK',
-  qiBTC: 'BTC.b',
-  'qiBTC.b': 'BTC.b',
-  qiETH: 'ETH',
-  qiAVAX: 'AVAX',
-  qiUSDC: 'USDC',
-  qiUSDT: 'USDt',
-  qiDAI: 'DAI',
-  qiLINK: 'LINK',
 };
 
 function normalizeSymbol(rawSymbol: string): string {
@@ -55,7 +46,7 @@ export interface AssetRiskParam {
   maxLtv: number;
   collateralFactor: number;
   // cToken/aToken to underlying exchange rate. 1 for standard tokens;
-  // fetched on-chain for Compound V2 style cTokens (Venus, BENQI).
+  // fetched on-chain for the configured Compound V2 style market (Venus).
   exchangeRate: number;
 }
 
@@ -423,7 +414,7 @@ async function fetchCompoundV3RiskParams(
   }
 }
 
-// Compound V2 style ABI (Venus, BENQI)
+// Compound V2 style ABI (Venus)
 const COMPTROLLER_ABI = [
   {
     inputs: [],
@@ -465,13 +456,10 @@ const CTOKEN_EXCHANGE_RATE_ABI = [
   },
 ] as const;
 
-async function fetchCompoundV2RiskParams(
-  protocol: ProtocolConfig,
-  type: 'venus' | 'benqi'
-): Promise<ProtocolRiskParamsResult> {
+async function fetchVenusRiskParams(protocol: ProtocolConfig): Promise<ProtocolRiskParamsResult> {
   const comptroller = protocol.contracts?.comptroller;
   if (!comptroller) {
-    return buildFallbackResult(protocol, `Missing ${type} comptroller address`);
+    return buildFallbackResult(protocol, 'Missing Venus comptroller address');
   }
 
   try {
@@ -506,7 +494,7 @@ async function fetchCompoundV2RiskParams(
             data: marketResult as `0x${string}`,
           }) as [boolean, bigint, boolean];
 
-          // Try to read underlying; native market tokens (vBNB, qiAVAX) revert.
+          // Try to read underlying; the native vBNB market token can revert.
           let underlyingAddress: `0x${string}` | null = null;
           try {
             const underlyingCallData = encodeFunctionData({
@@ -552,7 +540,7 @@ async function fetchCompoundV2RiskParams(
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             logger.warn(
-              `Failed to read ${type} exchange rate for ${market}, defaulting to 1`,
+              `Failed to read Venus exchange rate for ${market}, defaulting to 1`,
               new Error(message)
             );
             exchangeRateMantissa = 10n ** 18n;
@@ -567,7 +555,7 @@ async function fetchCompoundV2RiskParams(
           };
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
-          logger.warn(`Failed to read ${type} market ${market}`, new Error(message));
+          logger.warn(`Failed to read Venus market ${market}`, new Error(message));
           return null;
         }
       })
@@ -610,7 +598,7 @@ async function fetchCompoundV2RiskParams(
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    logger.warn(`Failed to fetch ${type} risk params for ${protocol.id}`, new Error(message));
+    logger.warn(`Failed to fetch Venus risk params for ${protocol.id}`, new Error(message));
     return buildFallbackResult(protocol, message);
   }
 }
@@ -787,12 +775,8 @@ async function fetchProtocolRiskParams(
       return await fetchMorphoBlueRiskParams(protocol);
     }
     if (protocol.id === 'venus-bnb-chain') {
-      return await fetchCompoundV2RiskParams(protocol, 'venus');
+      return await fetchVenusRiskParams(protocol);
     }
-    if (protocol.id === 'benqi-avalanche') {
-      return await fetchCompoundV2RiskParams(protocol, 'benqi');
-    }
-
     return {
       protocolId: protocol.id,
       params: [],

@@ -5,10 +5,6 @@ import {
   HYPERLIQUID_OUTCOME_TYPES,
 } from '../../../telegram-bot/src/hyperliquid-outcome-assessment';
 import {
-  KALSHI_GUARD_DOMAIN,
-  KALSHI_GUARD_TYPES,
-} from '../../../telegram-bot/src/kalshi-assessment';
-import {
   MULTI_OUTCOME_ASSESSMENT_DOMAIN,
   MULTI_OUTCOME_ASSESSMENT_TYPES,
 } from '../../../telegram-bot/src/multi-outcome-assessment';
@@ -42,7 +38,6 @@ const SCENARIO_TYPES = {
 
 type JsonRecord = Record<string, unknown>;
 export type PredictionMarketShareFamily =
-  | 'kalshi_guard'
   | 'polymarket_guard'
   | 'polymarket_outcome'
   | 'hip4_outcome'
@@ -107,20 +102,6 @@ const MARKET_FAMILY_CONFIG: Record<
     label: { en: string; zh: string };
   }
 > = {
-  kalshi_guard: {
-    type: 'KalshiGuardDecision',
-    dataFields: [
-      'assessmentHash',
-      'protocolId',
-      'marketTicker',
-      'action',
-      'verdict',
-      'issuedAt',
-      'validUntil',
-      'schemaVersion',
-    ],
-    label: { en: 'Kalshi market structure and quote check', zh: 'Kalshi 市场结构与报价检查' },
-  },
   polymarket_guard: {
     type: 'PolymarketGuardDecision',
     dataFields: [
@@ -248,7 +229,7 @@ function isScenarioReceipt(value: unknown): value is ScenarioReceipt {
 }
 
 function validPredictionData(family: PredictionMarketShareFamily, data: JsonRecord): boolean {
-  const { dataFields, type } = MARKET_FAMILY_CONFIG[family];
+  const { dataFields } = MARKET_FAMILY_CONFIG[family];
   if (
     !exactKeys(data, dataFields) ||
     data.schemaVersion !== 1 ||
@@ -259,14 +240,6 @@ function validPredictionData(family: PredictionMarketShareFamily, data: JsonReco
   )
     return false;
 
-  if (family === 'kalshi_guard')
-    return (
-      type === 'KalshiGuardDecision' &&
-      data.protocolId === 'kalshi-prediction-mainnet' &&
-      typeof data.marketTicker === 'string' &&
-      /^[A-Za-z0-9._:-]{1,256}$/.test(data.marketTicker) &&
-      ['buy_yes', 'buy_no'].includes(String(data.action))
-    );
   if (family === 'polymarket_guard')
     return (
       data.protocolId === 'polymarket-prediction-mainnet' &&
@@ -293,8 +266,8 @@ function validPredictionData(family: PredictionMarketShareFamily, data: JsonReco
       ['buy_side_0', 'buy_side_1', 'sell_side_0', 'sell_side_1'].includes(String(data.action))
     );
   return (
-    ['polymarket', 'kalshi', 'hyperliquid_hip4'].includes(String(data.venue)) &&
-    ['polygon-mainnet', 'kalshi-mainnet', 'hyperliquid-mainnet', 'hyperliquid-testnet'].includes(
+    ['polymarket', 'hyperliquid_hip4'].includes(String(data.venue)) &&
+    ['polygon-mainnet', 'hyperliquid-mainnet', 'hyperliquid-testnet'].includes(
       String(data.network)
     ) &&
     typeof data.groupId === 'string' &&
@@ -363,8 +336,7 @@ function createPredictionReceipt(value: unknown): PredictionMarketReceipt | null
   if (!attestation || !data) return null;
 
   let family: PredictionMarketShareFamily | null = null;
-  if (decision.schema === 'insight.kalshi-guard-decision.v1') family = 'kalshi_guard';
-  else if (decision.schema === 'insight.polymarket-guard-decision.v1') family = 'polymarket_guard';
+  if (decision.schema === 'insight.polymarket-guard-decision.v1') family = 'polymarket_guard';
   else if (decision.schema === 'insight.hyperliquid-hip4-outcome-decision.v1')
     family = 'hip4_outcome';
   else if (isRecord(decision.assessment) && isRecord(decision.attestation)) {
@@ -576,22 +548,6 @@ function typedDataForReceipt(receipt: TelegramShareReceipt) {
     };
   }
   switch (receipt.family) {
-    case 'kalshi_guard':
-      return {
-        domain: KALSHI_GUARD_DOMAIN,
-        types: KALSHI_GUARD_TYPES,
-        primaryType: 'KalshiGuardDecision' as const,
-        message: {
-          assessmentHash: data.assessmentHash as `0x${string}`,
-          protocolId: String(data.protocolId),
-          marketTicker: String(data.marketTicker),
-          action: String(data.action),
-          verdict: Number(data.verdict) as 0 | 1 | 2,
-          issuedAt: BigInt(Number(data.issuedAt)),
-          validUntil: BigInt(Number(data.validUntil)),
-          schemaVersion: 1n,
-        },
-      };
     case 'polymarket_guard':
       return {
         domain: INSIGHT_POLYMARKET_GUARD_DOMAIN,
@@ -687,15 +643,13 @@ export async function verifyTelegramShareReceipt(
   const subject =
     receipt.schema === SCENARIO_SHARE_SCHEMA
       ? scenarioLabel(String(data.scenario), 'en')
-      : receipt.family === 'kalshi_guard'
-        ? String(data.marketTicker)
-        : receipt.family === 'polymarket_guard'
-          ? String(data.marketSlug)
-          : receipt.family === 'polymarket_outcome'
-            ? `${String(data.marketId)} · ${String(data.outcome)}`
-            : receipt.family === 'hip4_outcome'
-              ? `HIP-4 #${String(data.outcomeId)} · ${String(data.protocolId).endsWith('testnet') ? 'testnet' : 'mainnet'}`
-              : `${String(data.venue)} · ${String(data.groupId)}`;
+      : receipt.family === 'polymarket_guard'
+        ? String(data.marketSlug)
+        : receipt.family === 'polymarket_outcome'
+          ? `${String(data.marketId)} · ${String(data.outcome)}`
+          : receipt.family === 'hip4_outcome'
+            ? `HIP-4 #${String(data.outcomeId)} · ${String(data.protocolId).endsWith('testnet') ? 'testnet' : 'mainnet'}`
+            : `${String(data.venue)} · ${String(data.groupId)}`;
   const action =
     receipt.schema !== PREDICTION_SHARE_SCHEMA ||
     !('action' in data) ||

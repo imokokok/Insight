@@ -7,10 +7,6 @@ import {
   assessHyperliquidOutcomeGuard,
 } from '@/lib/prediction/hyperliquidOutcomeGuard';
 import { attestHyperliquidOutcomeGuardResult } from '@/lib/prediction/hyperliquidOutcomeGuardAttestation';
-import { KALSHI_GUARD_PROTOCOL_ID } from '@/lib/prediction/kalshi';
-import type { KalshiGuardResult } from '@/lib/prediction/kalshiGuard';
-import { attestKalshiGuardResult } from '@/lib/prediction/kalshiGuardAttestation';
-import { assessKalshiMultiOutcomeRealtime } from '@/lib/prediction/kalshiMultiOutcomeRealtime';
 import {
   MultiOutcomeAssessmentInputSchema,
   assessMultiOutcomeMarket,
@@ -41,7 +37,7 @@ export const runtime = 'nodejs';
 export const maxDuration = 30;
 const ASSESSMENT_COST = getEndpointCreditCost('/api/v1/safety/prediction-guard/attestation');
 
-type TelegramPredictionVenue = 'polymarket' | 'kalshi' | 'hyperliquid_hip4';
+type TelegramPredictionVenue = 'polymarket' | 'hyperliquid_hip4';
 
 function telegramPredictionBillingProduct(input: {
   isHip4Outcome: boolean;
@@ -50,8 +46,6 @@ function telegramPredictionBillingProduct(input: {
 }): string {
   if (input.isHip4Outcome || input.multiOutcomeVenue === 'hyperliquid_hip4')
     return 'hyperliquid_hip4';
-  if (input.multiOutcomeVenue === 'kalshi' || input.protocolId === KALSHI_GUARD_PROTOCOL_ID)
-    return 'kalshi';
   return 'polymarket_assessment';
 }
 
@@ -69,6 +63,16 @@ export async function POST(request: Request) {
   ) {
     return NextResponse.json(
       { success: false, message: 'Invalid Telegram assessment request' },
+      { status: 400 }
+    );
+  }
+  const rawInput =
+    body.input !== null && typeof body.input === 'object' && !Array.isArray(body.input)
+      ? (body.input as Record<string, unknown>)
+      : null;
+  if (rawInput?.venue === 'kalshi') {
+    return NextResponse.json(
+      { success: false, message: 'Unsupported prediction-market venue' },
       { status: 400 }
     );
   }
@@ -136,22 +140,17 @@ export async function POST(request: Request) {
   try {
     if (guardInput.success) {
       const guard = await assessPredictionGuard(guardInput.data);
-      const scenario =
-        guard.protocolId === KALSHI_GUARD_PROTOCOL_ID ? 'kalshi' : 'polymarket_binary';
       const guardWithEvidence = {
         ...guard,
         evidenceContract: createTelegramAssessmentEvidenceContract({
-          scenario,
+          scenario: 'polymarket_binary',
           input: guardInput.data,
           assessment: guard as unknown as Record<string, unknown>,
         }),
       };
-      decision =
-        guard.protocolId === KALSHI_GUARD_PROTOCOL_ID
-          ? await attestKalshiGuardResult(guardWithEvidence as KalshiGuardResult)
-          : await attestPolymarketGuardResult(
-              guardWithEvidence as unknown as PolymarketGuardResult
-            );
+      decision = await attestPolymarketGuardResult(
+        guardWithEvidence as unknown as PolymarketGuardResult
+      );
       verdict = guard.verdict;
     } else if (marketInput.success) {
       const rawAssessment = await assessPolymarketMarket(marketInput.data);
@@ -168,16 +167,12 @@ export async function POST(request: Request) {
       verdict = assessment.verdict;
     } else if (multiOutcomeInput.success) {
       const baselineAssessment = await assessMultiOutcomeMarket(multiOutcomeInput.data);
-      const rawAssessment =
-        multiOutcomeInput.data.venue === 'kalshi'
-          ? await assessKalshiMultiOutcomeRealtime(baselineAssessment)
-          : baselineAssessment;
       const assessment = {
-        ...rawAssessment,
+        ...baselineAssessment,
         evidenceContract: createTelegramAssessmentEvidenceContract({
           scenario: 'multi_outcome_market',
           input: multiOutcomeInput.data,
-          assessment: rawAssessment,
+          assessment: baselineAssessment,
         }),
       };
       const attestation = await attestMultiOutcomeAssessment(assessment);

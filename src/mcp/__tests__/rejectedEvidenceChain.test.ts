@@ -74,12 +74,12 @@ const COMPLETE_EVIDENCE = {
       participantCount: 6,
     },
   ],
-  risk_ruleset_version: 'base-perp-order/slippage-cap',
+  risk_ruleset_version: 'aster-perp-order/slippage-cap',
 };
 
-const BASE_ARGS = {
+const ASTER_ARGS = {
   op: 'prepare_perp_order',
-  venue: 'synthetix-perps-v3-base',
+  venue: 'aster-perps-bnb-mainnet',
   market: 'BTC',
   side: 'buy',
   quantity: '0.01',
@@ -87,11 +87,10 @@ const BASE_ARGS = {
   max_slippage_bps: 50,
   order_type: 'limit',
   limit_price: '120000',
-  account_id: '1',
-  account_owner: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+  client_order_id: 'evidence-test',
 };
 
-const GUARD_PRICE = getMcpToolCreditCharge('trade_guard', BASE_ARGS);
+const GUARD_PRICE = getMcpToolCreditCharge('trade_guard', ASTER_ARGS);
 
 const BNB_ARGS = {
   op: 'prepare_perp_order',
@@ -175,10 +174,10 @@ describe('trade_guard prepare_perp_order rejected-evidence chain', () => {
     expect(GUARD_PRICE).toBeGreaterThan(0);
   });
 
-  it('bills a Synthetix slippage rejection that carries all five items', async () => {
+  it('bills an Aster slippage rejection that carries all five items', async () => {
     mockPreflight.mockRejectedValue(slippageError(COMPLETE_EVIDENCE));
 
-    const { receipt, result } = await callToolWithResult('trade_guard', BASE_ARGS);
+    const { receipt, result } = await callToolWithResult('trade_guard', ASTER_ARGS);
     const body = JSON.parse(textOf(result)) as {
       decision: string;
       evidence: unknown;
@@ -186,7 +185,7 @@ describe('trade_guard prepare_perp_order rejected-evidence chain', () => {
     };
 
     expect(body.decision).toBe('rejected');
-    expect(body.venue).toBe('synthetix-perps-v3-base');
+    expect(body.venue).toBe('aster-perps-bnb-mainnet');
     expect(body.evidence).toEqual(COMPLETE_EVIDENCE);
     expect(result.isError).toBeFalsy();
     expect(receipt.status).toBe('charged');
@@ -209,7 +208,7 @@ describe('trade_guard prepare_perp_order rejected-evidence chain', () => {
     // The five items are present, but an invalid input never formed a verdict.
     mockPreflight.mockRejectedValue(slippageError(COMPLETE_EVIDENCE, 'INVALID_INPUT'));
 
-    const { receipt, result } = await callToolWithResult('trade_guard', BASE_ARGS);
+    const { receipt, result } = await callToolWithResult('trade_guard', ASTER_ARGS);
 
     // The gate returns a downgraded `unavailable` envelope, so the transport
     // error flag is cleared even though the refusal never formed a verdict.
@@ -226,7 +225,7 @@ describe('trade_guard prepare_perp_order rejected-evidence chain', () => {
   it('keeps an incomplete rejection at zero charge instead of guessing', async () => {
     mockPreflight.mockRejectedValue(slippageError({ ...COMPLETE_EVIDENCE, data_sources: [] }));
 
-    const { receipt } = await callToolWithResult('trade_guard', BASE_ARGS);
+    const { receipt } = await callToolWithResult('trade_guard', ASTER_ARGS);
 
     expect(receipt.status).toBe('waived');
     expect(receipt.costCredits).toBe(0);

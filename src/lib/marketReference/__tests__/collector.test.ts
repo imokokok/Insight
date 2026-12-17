@@ -7,7 +7,7 @@ import { collectMarketReference, MARKET_REFERENCE_SYMBOLS } from '@/lib/marketRe
 import { SOLANA_DEX_PRICE_MINTS } from '@/lib/marketReference/solanaDexSources';
 
 const MOCK_NOW = 1_752_000_000_000;
-const REQUIRED_SYMBOLS = ['BTC', 'ETH', 'WBTC', 'USDC', 'USDT', 'SOL', 'ADA', 'XRP', 'HYPE'];
+const REQUIRED_SYMBOLS = ['BTC', 'ETH', 'WBTC', 'USDC', 'USDT', 'SOL', 'XRP', 'HYPE'];
 const SOLANA_STABLECOINS = ['USDC', 'USDT'] as const;
 const RETIRED_SOURCE_URL = /coinbase|gemini|crypto\.com|bitstamp|bitfinex|binance|dexscreener/i;
 
@@ -59,7 +59,7 @@ function quarantinedRights(): Record<MarketReferenceVenue, MarketReferenceSource
 }
 
 describe('collectMarketReference', () => {
-  it('uses the exact nine-symbol universe and only the three authorized sources', async () => {
+  it('uses the exact eight-symbol universe and only the three authorized sources', async () => {
     const urls: string[] = [];
     const fetchImpl = jest.fn(async (url: RequestInfo | URL) => {
       const value = String(url);
@@ -80,8 +80,8 @@ describe('collectMarketReference', () => {
     expect(MARKET_REFERENCE_SYMBOLS).toEqual(REQUIRED_SYMBOLS);
     expect(summary.symbols).toEqual(REQUIRED_SYMBOLS);
     expect(summary.eligibleExchanges).toEqual(['kraken', 'geckoterminal', 'jupiter']);
-    expect(urls).toHaveLength(11);
-    expect(urls.filter((url) => url.includes('api.kraken.com'))).toHaveLength(9);
+    expect(urls).toHaveLength(10);
+    expect(urls.filter((url) => url.includes('api.kraken.com'))).toHaveLength(8);
     expect(urls.filter((url) => url.includes('api.geckoterminal.com'))).toHaveLength(1);
     expect(urls.filter((url) => url.includes('lite-api.jup.ag'))).toHaveLength(1);
     expect(urls.some((url) => RETIRED_SOURCE_URL.test(url))).toBe(false);
@@ -100,7 +100,7 @@ describe('collectMarketReference', () => {
     expect(
       solanaRows.every((row) => row.is_success && row.rights_scope === 'vendor-licensed')
     ).toBe(true);
-    expect(rows).toHaveLength(13);
+    expect(rows).toHaveLength(12);
   });
 
   it('uses Kraken for native SOL and reserves the DEX feeds for registered SPL symbols', async () => {

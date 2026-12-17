@@ -33,10 +33,6 @@ const packages = [
     archive: 'insight-solana-jupiter-swap-guard-skill-v0.1.0.zip',
   },
   {
-    directory: 'skills/insight-base-perp-guard',
-    archive: 'insight-base-perp-guard-skill-v0.1.0.zip',
-  },
-  {
     directory: 'skills/insight-hyperliquid-perp-guard',
     archive: 'insight-hyperliquid-perp-guard-skill-v0.1.0.zip',
   },

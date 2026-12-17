@@ -713,12 +713,6 @@ export const X402_EXECUTION_PREFLIGHT_ROUTE = '/api/v1/safety/preflight';
 export const X402_BASE_LENDING_GUARD_ROUTE = '/api/v1/safety/base-lending-guard';
 
 /**
- * Base-only Synthetix Perps V3 decision gate. GET returns the assessment;
- * POST binds one exact unsigned commitOrder call into a signed decision.
- */
-export const X402_BASE_PERP_GUARD_ROUTE = '/api/v1/safety/base-perp-guard';
-
-/**
  * Hyperliquid Perp decision gate. GET returns the assessment for one declared
  * HyperCore order intent; POST binds one exact unsigned exchange envelope into
  * a signed decision. Like every other guard route it must appear in the
@@ -758,7 +752,7 @@ export const X402_BNB_PERP_GUARD_ROUTE = '/api/v1/safety/bnb-perp-guard';
 
 /**
  * Chain-neutral prediction-market screening gate for the reviewed Polymarket
- * and Kalshi adapters. The assessment carries no execution authority, so x402
+ * adapter. The assessment carries no execution authority, so x402
  * quotes bind to the merchant-configured payment rail rather than a chain.
  */
 export const X402_PREDICTION_GUARD_ROUTE = '/api/v1/safety/prediction-guard';
@@ -817,7 +811,6 @@ export const X402_PAID_REST_ROUTE_PATHS = [
   X402_PRE_TRADE_ROUTE,
   X402_EXECUTION_PREFLIGHT_ROUTE,
   X402_BASE_LENDING_GUARD_ROUTE,
-  X402_BASE_PERP_GUARD_ROUTE,
   X402_HYPERLIQUID_PERP_GUARD_ROUTE,
   X402_HYPEREVM_LENDING_GUARD_ROUTE,
   X402_MULTICHAIN_EVM_LENDING_GUARD_ROUTE,

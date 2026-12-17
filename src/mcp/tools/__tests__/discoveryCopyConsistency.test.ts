@@ -106,7 +106,7 @@ describe('static discovery surfaces', () => {
       'insight-priorseal-integrated',
     ]);
     expect(catalog.products.find((product) => product.id === 'insight')?.capabilities).toHaveLength(
-      5
+      4
     );
     expect(
       catalog.products.find((product) => product.id === 'priorseal')?.capabilities
