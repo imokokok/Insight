@@ -12,14 +12,11 @@ import { BaseLendingProtocolIdSchema } from '@/lib/lending/baseLendingAction';
 import { assessBaseLendingGuard } from '@/lib/lending/baseLendingGuard';
 import { assessHyperEvmLendingGuard } from '@/lib/lending/hyperEvmLendingGuard';
 import { assessMultichainEvmLendingGuard } from '@/lib/lending/multichainEvmLendingGuard';
-import {
-  assessBasePerpGuard,
-  SYNTHETIX_PERPS_V3_BASE_PROTOCOL_ID,
-} from '@/lib/perps/basePerpGuard';
-import { fetchBasePerpLiquidityEvidence } from '@/lib/perps/basePerpLiquidityEvidence';
 import { assessBnbPerpGuard, BNB_PERP_GUARD_ASTER_PROTOCOL_ID } from '@/lib/perps/bnbPerpGuard';
 import { assessHyperliquidHip3PerpGuard } from '@/lib/perps/hyperliquidHip3Guard';
 import { assessHyperliquidPerpGuard } from '@/lib/perps/hyperliquidPerpGuard';
+import { SYNTHETIX_MAINNET_PERPS_PROTOCOL_ID } from '@/lib/perps/synthetixMainnetConstants';
+import { assessSynthetixMainnetPerpGuard } from '@/lib/perps/synthetixMainnetPerpGuard';
 import { importPosition } from '@/lib/protocols/importer';
 import { getBlockNumber } from '@/lib/protocols/importer/rpcClient';
 import { getProtocolById } from '@/lib/protocols/protocolRegistry';
@@ -172,7 +169,7 @@ const perps = z
       .regex(/^0x[a-fA-F0-9]{40}$/)
       .optional(),
     action: z.enum(['open_long', 'open_short']),
-    assetSymbol: z.string().regex(/^[A-Za-z][A-Za-z0-9.-]{0,15}$/),
+    assetSymbol: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9.-]{0,15}$/),
     marginAssetSymbol: z.enum(['USDC', 'USDT']),
     sizeUsd: z.number().finite().positive().max(1_000_000_000_000),
     marginValueUsd: z.number().finite().positive().max(1_000_000_000_000),
@@ -196,7 +193,10 @@ const perps = z
         message: 'Public account reads are not configured for the selected venue',
       });
     }
-    if (!venue.assets.includes(input.assetSymbol.toUpperCase())) {
+    if (
+      input.protocolId !== SYNTHETIX_MAINNET_PERPS_PROTOCOL_ID &&
+      !venue.assets.includes(input.assetSymbol.toUpperCase())
+    ) {
       context.addIssue({
         code: 'custom',
         path: ['assetSymbol'],
@@ -612,10 +612,10 @@ export async function createTelegramScenarioAssessment(raw: unknown) {
           ? await assessHyperliquidHip3PerpGuard(
               guardInput as Parameters<typeof assessHyperliquidHip3PerpGuard>[0]
             )
-          : input.protocolId === SYNTHETIX_PERPS_V3_BASE_PROTOCOL_ID
-            ? await assessBasePerpGuard(guardInput as Parameters<typeof assessBasePerpGuard>[0], {
-                fetchLiquidityEvidence: fetchBasePerpLiquidityEvidence,
-              })
+          : input.protocolId === SYNTHETIX_MAINNET_PERPS_PROTOCOL_ID
+            ? await assessSynthetixMainnetPerpGuard(
+                guardInput as Parameters<typeof assessSynthetixMainnetPerpGuard>[0]
+              )
             : await assessBnbPerpGuard(guardInput as Parameters<typeof assessBnbPerpGuard>[0]);
     assessment = {
       ...decision,
@@ -644,6 +644,11 @@ export async function createTelegramScenarioAssessment(raw: unknown) {
         ...(input.protocolId === HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID
           ? [
               'The deployer halt state is not independently verified by the available HIP-3 Info response; verify operational status with the DEX before acting.',
+            ]
+          : []),
+        ...(input.protocolId === SYNTHETIX_MAINNET_PERPS_PROTOCOL_ID
+          ? [
+              'Synthetix venue status, open-market configuration, live prices, funding, and the top 20 order-book levels come from its public Mainnet API. Margin and position size are caller estimates; displayed depth is not a fill or slippage simulation, and the bot does not read account collateral or liquidation state.',
             ]
           : []),
       ],
