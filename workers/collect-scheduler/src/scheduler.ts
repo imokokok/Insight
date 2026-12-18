@@ -20,7 +20,6 @@ export const DEFAULT_REF = 'main';
 export const T2_WORKFLOW_CADENCE = {
   'reputation-cron.yml': 2,
   'safety-outcome-cron.yml': 2,
-  'protocol-tvl-cron.yml': 4,
   'protocol-risk-params-cron.yml': 6,
 } as const;
 
