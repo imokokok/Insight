@@ -68,18 +68,21 @@ export interface ForwardOnlyExcludedCandidate {
 
 export interface ForwardOnlyProviderEvidence {
   providerId: ForwardOnlyFeedProviderId;
-  /** Stable, non-secret source locator; never include an authenticated URL. */
-  sourceIdentity: string;
-  /** Stable, non-secret revision identifier or content revision hash. */
-  sourceRevision: string;
-  /** UTC time at which the exact response bytes were observed. */
-  observedAtUtc: string;
-  /** UTC watermark for source data; this is not publication time. */
-  sourceCutoffUtc: string;
-  state: 'complete' | 'failed';
-  candidateCount: number;
-  /** Exact response bytes are hashed but never included in the returned manifest. */
-  responseBytes: Uint8Array;
+  state: 'complete' | 'omitted' | 'failed';
+  /** Required only when state is omitted; use a stable, non-secret reason code. */
+  omissionReason?: string;
+  /** Stable source locator; never include an authenticated URL. Required when complete. */
+  sourceIdentity?: string;
+  /** Source revision or evidence bundle content hash. Required when complete. */
+  sourceRevision?: string;
+  /** UTC time at which the exact evidence bytes were observed. Required when complete. */
+  observedAtUtc?: string;
+  /** UTC source-data watermark, not publication time. Required when complete. */
+  sourceCutoffUtc?: string;
+  /** Candidate count is zero for explicit omissions. */
+  candidateCount?: number;
+  /** Exact evidence bundle bytes, or a deterministic local omission declaration. */
+  responseBytes?: Uint8Array;
 }
 
 export interface BuildForwardOnlyFeedSnapshotInput {
@@ -156,6 +159,53 @@ const REASON_CODE_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const PROVIDER_SET = new Set<string>(FORWARD_ONLY_FEED_PROVIDER_IDS);
 const UTF8_ENCODER = new TextEncoder();
 const MAX_PROJECTION_DEPTH = 64;
+export const FORWARD_ONLY_OMISSION_SOURCE_REVISION = 'omission-v1';
+
+export type ForwardOnlyOmissionIdentity =
+  | { state: 'included' }
+  | { state: 'omitted'; reasonCode: string }
+  | { state: 'invalid' };
+
+/** Decode the reserved omission identity used by the schema-v1 manifest. */
+export function parseForwardOnlyOmissionIdentity(
+  sourceIdentity: string
+): ForwardOnlyOmissionIdentity {
+  if (!sourceIdentity.startsWith('omitted:')) return { state: 'included' };
+  const reasonCode = sourceIdentity.slice('omitted:'.length);
+  return REASON_CODE_PATTERN.test(reasonCode)
+    ? { state: 'omitted', reasonCode }
+    : { state: 'invalid' };
+}
+
+/**
+ * Deterministic bytes for an explicit omission. The legacy D1 column is named
+ * source_response_sha256; for omitted providers it stores this local declaration
+ * hash, never a hash represented as an upstream response.
+ */
+export function createForwardOnlyOmissionArtifactBytes(input: {
+  providerId: ForwardOnlyFeedProviderId;
+  reasonCode: string;
+  asOfUtc: string;
+  sourceCutoffUtc: string;
+}): Uint8Array {
+  return UTF8_ENCODER.encode(
+    JSON.stringify({
+      asOfUtc: input.asOfUtc,
+      kind: 'forward-only-provider-omission',
+      providerId: input.providerId,
+      reasonCode: input.reasonCode,
+      schemaVersion: FORWARD_ONLY_SOURCE_SCHEMA_VERSION,
+      sourceCutoffUtc: input.sourceCutoffUtc,
+    })
+  );
+}
+
+export function createOmittedForwardOnlyProviderEvidence(
+  providerId: ForwardOnlyFeedProviderId,
+  omissionReason: string
+): ForwardOnlyProviderEvidence {
+  return { providerId, state: 'omitted', omissionReason };
+}
 
 /**
  * Validate and freeze one provider-native source snapshot without touching a
@@ -199,19 +249,39 @@ export async function buildForwardOnlyFeedSnapshot(
   }
 
   const observations = new Map<ForwardOnlyFeedProviderId, NormalizedProviderEvidence>();
+  const omittedProviders = new Map<ForwardOnlyFeedProviderId, string>();
+  const seenProviders = new Set<ForwardOnlyFeedProviderId>();
   let evidenceBytes = 0;
 
   for (const rawObservation of providers) {
     const observation = requireRecord(rawObservation, 'provider evidence');
     const providerId = parseProviderId(observation.providerId);
-    if (observations.has(providerId)) {
+    if (seenProviders.has(providerId)) {
       fail('provider-set-incomplete', 'provider evidence contains a duplicate provider');
     }
-    if (observation.state !== 'complete') {
+    seenProviders.add(providerId);
+    if (observation.state === 'failed') {
       fail('provider-failed', 'every required provider probe must complete successfully');
     }
 
+    if (observation.state === 'omitted') {
+      if (
+        typeof observation.omissionReason !== 'string' ||
+        !REASON_CODE_PATTERN.test(observation.omissionReason)
+      ) {
+        fail('invalid-input', 'an omitted provider requires a stable reason code');
+      }
+      omittedProviders.set(providerId, observation.omissionReason);
+      continue;
+    }
+    if (observation.state !== 'complete') {
+      fail('provider-failed', 'provider evidence state is unsupported');
+    }
+
     const sourceIdentity = requireSafeId(observation.sourceIdentity, 'sourceIdentity');
+    if (parseForwardOnlyOmissionIdentity(sourceIdentity).state !== 'included') {
+      fail('invalid-input', 'a completed provider cannot use the reserved omission identity');
+    }
     const sourceRevision = requireSafeId(observation.sourceRevision, 'sourceRevision');
     const observedAtUtc = parseUtc(observation.observedAtUtc, 'observedAtUtc');
     const sourceCutoffUtc = parseUtc(observation.sourceCutoffUtc, 'sourceCutoffUtc');
@@ -239,6 +309,7 @@ export async function buildForwardOnlyFeedSnapshot(
 
     observations.set(providerId, {
       providerId,
+      state: 'complete',
       sourceIdentity,
       sourceRevision,
       observedAtUtc,
@@ -249,9 +320,12 @@ export async function buildForwardOnlyFeedSnapshot(
   }
 
   for (const providerId of FORWARD_ONLY_FEED_PROVIDER_IDS) {
-    if (!observations.has(providerId)) {
+    if (!observations.has(providerId) && !omittedProviders.has(providerId)) {
       fail('provider-set-incomplete', 'a required provider has no source evidence');
     }
+  }
+  if (observations.size === 0) {
+    fail('empty-active-projection', 'at least one provider source must be available');
   }
 
   const normalizedRows: ForwardOnlyFeedRow[] = [];
@@ -267,6 +341,9 @@ export async function buildForwardOnlyFeedSnapshot(
     const naturalKey = requireSafeId(row.naturalKey, 'naturalKey');
     if (!observations.has(providerId)) {
       fail('provider-set-incomplete', 'an active row has no provider evidence');
+    }
+    if (omittedProviders.has(providerId)) {
+      fail('provider-failed', 'an omitted provider cannot have active rows');
     }
     const key = makeNaturalKey(providerId, networkId, naturalKey);
     if (seenKeys.has(key))
@@ -285,6 +362,9 @@ export async function buildForwardOnlyFeedSnapshot(
     const naturalKey = requireSafeId(candidate.naturalKey, 'naturalKey');
     if (!observations.has(providerId)) {
       fail('provider-set-incomplete', 'an exclusion has no provider evidence');
+    }
+    if (omittedProviders.has(providerId)) {
+      fail('provider-failed', 'an omitted provider cannot have candidate exclusions');
     }
     if (
       typeof candidate.reasonCode !== 'string' ||
@@ -310,9 +390,47 @@ export async function buildForwardOnlyFeedSnapshot(
     fail('empty-active-projection', 'an empty active feed projection is not a successful snapshot');
   }
 
-  const manifest: ForwardOnlyProviderManifestEntry[] = [];
   let earliestCutoffMs = Number.POSITIVE_INFINITY;
+  for (const observation of observations.values()) {
+    earliestCutoffMs = Math.min(earliestCutoffMs, Date.parse(observation.sourceCutoffUtc));
+  }
+  if (!Number.isFinite(earliestCutoffMs)) {
+    fail('provider-set-incomplete', 'no completed provider source has a cutoff');
+  }
+  const sourceCutoffUtc = new Date(earliestCutoffMs).toISOString();
+  const manifest: ForwardOnlyProviderManifestEntry[] = [];
   for (const providerId of FORWARD_ONLY_FEED_PROVIDER_IDS) {
+    const omissionReason = omittedProviders.get(providerId);
+    if (omissionReason) {
+      if (
+        (includedByProvider.get(providerId) ?? 0) !== 0 ||
+        (excludedByProvider.get(providerId) ?? 0) !== 0
+      ) {
+        fail('count-mismatch', 'omitted provider has projected candidates');
+      }
+      const responseBytes = createForwardOnlyOmissionArtifactBytes({
+        providerId,
+        reasonCode: omissionReason,
+        asOfUtc,
+        sourceCutoffUtc,
+      });
+      evidenceBytes += responseBytes.byteLength;
+      if (!Number.isSafeInteger(evidenceBytes) || evidenceBytes > maxEvidenceBytes) {
+        fail('evidence-budget-exceeded', 'provider response bytes exceed maxEvidenceBytes');
+      }
+      manifest.push({
+        providerId,
+        sourceIdentity: `omitted:${omissionReason}`,
+        sourceRevision: FORWARD_ONLY_OMISSION_SOURCE_REVISION,
+        observedAtUtc: asOfUtc,
+        sourceCutoffUtc,
+        candidateCount: 0,
+        includedCount: 0,
+        excludedCount: 0,
+        sourceResponseSha256: await sha256Hex(responseBytes),
+      });
+      continue;
+    }
     const observation = observations.get(providerId);
     if (!observation) fail('provider-set-incomplete', 'a required provider has no source evidence');
     const includedCount = includedByProvider.get(providerId) ?? 0;
@@ -321,8 +439,6 @@ export async function buildForwardOnlyFeedSnapshot(
       fail('count-mismatch', 'provider candidate count differs from included and excluded counts');
     }
 
-    const cutoffMs = Date.parse(observation.sourceCutoffUtc);
-    earliestCutoffMs = Math.min(earliestCutoffMs, cutoffMs);
     manifest.push({
       providerId,
       sourceIdentity: observation.sourceIdentity,
@@ -338,7 +454,6 @@ export async function buildForwardOnlyFeedSnapshot(
 
   normalizedRows.sort(compareFeedRows);
   normalizedExclusions.sort(compareExcludedCandidates);
-  const sourceCutoffUtc = new Date(earliestCutoffMs).toISOString();
   const hashPayload = {
     schemaVersion: FORWARD_ONLY_SOURCE_SCHEMA_VERSION,
     asOfUtc,
@@ -363,6 +478,7 @@ export async function buildForwardOnlyFeedSnapshot(
 
 interface NormalizedProviderEvidence {
   providerId: ForwardOnlyFeedProviderId;
+  state: 'complete';
   sourceIdentity: string;
   sourceRevision: string;
   observedAtUtc: string;

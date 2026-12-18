@@ -14,10 +14,8 @@ const DEFILLAMA_SLUGS: Record<string, string> = {
   'aave-v3-ethereum': 'aave-v3',
   'aave-v3-arbitrum': 'aave-v3',
   'aave-v3-base': 'aave-v3',
-  'aave-v3-optimism': 'aave-v3',
   'aave-v3-polygon': 'aave-v3',
   // Compound V3 (multi-chain)
-  'compound-v3-ethereum': 'compound-v3',
   'compound-v3-arbitrum': 'compound-v3',
   'compound-v3-base': 'compound-v3',
   // Morpho Blue (multi-chain)
@@ -25,8 +23,6 @@ const DEFILLAMA_SLUGS: Record<string, string> = {
   'morpho-blue-base': 'morpho-blue',
   // Venus (multi-chain)
   'venus-bnb-chain': 'venus',
-  // BENQI
-  'benqi-avalanche': 'benqi',
   // Uniswap V3
   'uniswap-v3-ethereum': 'uniswap-v3',
 };
@@ -36,10 +32,8 @@ const CHAIN_NAME_MAP: Record<string, string> = {
   ethereum: 'Ethereum',
   arbitrum: 'Arbitrum',
   base: 'Base',
-  optimism: 'Optimism',
   polygon: 'Polygon',
   'bnb-chain': 'BSC',
-  avalanche: 'Avalanche',
 };
 
 interface DeFiLlamaProtocolResponse {
@@ -183,21 +177,27 @@ async function fetchProtocolTvl(
 
 export async function fetchAllProtocolTvls(): Promise<ProtocolTvlResult[]> {
   const results: ProtocolTvlResult[] = [];
+  // The scheduled TVL feed covers the lending deployments that supply
+  // protocol-state context. DEX integrations are route-scoped: their required
+  // inputs are exact quotes, TWAPs, and pool depth, not aggregate protocol TVL.
+  const activeTvlProtocols = PROTOCOL_REGISTRY.filter(
+    (protocol) => protocol.protocolType === 'lending'
+  );
 
   // Fetch unique slugs in parallel to avoid redundant DeFiLlama calls and
   // prevent one slow/hanging request from serially blocking the rest.
   const uniqueSlugs = [
-    ...new Set(PROTOCOL_REGISTRY.map((protocol) => DEFILLAMA_SLUGS[protocol.id]).filter(Boolean)),
+    ...new Set(activeTvlProtocols.map((protocol) => DEFILLAMA_SLUGS[protocol.id]).filter(Boolean)),
   ];
 
   logger.info(
-    `Fetching TVL data for ${PROTOCOL_REGISTRY.length} protocols (${uniqueSlugs.length} unique DeFiLlama slugs)`
+    `Fetching TVL data for ${activeTvlProtocols.length} lending protocols (${uniqueSlugs.length} unique DeFiLlama slugs)`
   );
   const startTime = Date.now();
   const dataBySlug = await fetchDefiLlamaProtocols(uniqueSlugs);
   logger.info(`DeFiLlama bulk fetch completed in ${Date.now() - startTime}ms`);
 
-  for (const protocol of PROTOCOL_REGISTRY) {
+  for (const protocol of activeTvlProtocols) {
     try {
       const slug = DEFILLAMA_SLUGS[protocol.id];
       const data = slug ? (dataBySlug.get(slug) ?? null) : null;

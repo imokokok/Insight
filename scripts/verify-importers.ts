@@ -14,7 +14,7 @@
  * (fixed in rpcClientWithFallback).
  *
  * Run: npx tsx scripts/verify-importers.ts [targetId ...]
- *   (optional args filter which targets run, e.g. `compound-v3-ethereum`)
+ *   (optional args filter which targets run, e.g. `aave-v3-ethereum`)
  */
 import './loadEnv';
 
@@ -192,19 +192,6 @@ const TARGETS: Target[] = [
       ),
   },
   {
-    id: 'compound-v3-ethereum',
-    discover: (p) =>
-      scanEventCandidates(
-        1,
-        p.contracts!.comet!,
-        eventSig('Supply(address,address,uint256)'),
-        'topic',
-        2, // onBehalf is the position holder, NOT `from` (topics[1])
-        8_000n,
-        3
-      ),
-  },
-  {
     id: 'compound-v3-base',
     discover: (p) =>
       scanEventCandidates(
@@ -246,10 +233,6 @@ const TARGETS: Target[] = [
   {
     id: 'venus-bnb-chain',
     discover: (p) => findComptrollerCandidates(56, p.contracts!.comptroller!, 5_000n, 4),
-  },
-  {
-    id: 'benqi-avalanche',
-    discover: (p) => findComptrollerCandidates(43114, p.contracts!.comptroller!, 2_000n, 4),
   },
 ];
 
