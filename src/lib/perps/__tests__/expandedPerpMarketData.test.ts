@@ -79,3 +79,18 @@ test('includes the US cash reference session for xyz indices', () => {
     cashSession: { calendar: 'NYSE_CORE', status: 'open', opensAt: '2026-03-09T13:30:00.000Z' },
   });
 });
+
+test('includes commodity benchmark hours without assuming the holiday calendar', () => {
+  const at = Date.parse('2026-03-09T15:00:00Z');
+  const data = [{ universe: [{ name: 'xyz:GOLD', szDecimals: 2, maxLeverage: 20 }] }, ctx];
+  const book = { ...snapshot, coin: 'xyz:GOLD', time: at };
+  expect(parseHyperliquidCandidate('GOLD', data, book, at, 'xyz')).toMatchObject({
+    benchmarkSession: { benchmark: 'COMEX GC', effectiveSession: 'unknown' },
+  });
+  expect(
+    parseHyperliquidCandidate('GOLD', data, book, at, 'xyz', {
+      source: 'dated exchange calendar',
+      dates: { '2026-03-09': 'regular' },
+    })
+  ).toMatchObject({ benchmarkSession: { effectiveSession: 'open' } });
+});
