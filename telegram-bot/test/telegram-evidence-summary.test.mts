@@ -143,7 +143,9 @@ test('prints full bounded market identity, RPC endpoint, contract and method', (
 
   const summary = formatTelegramEvidenceSummary(value, 'en');
   assert.ok(summary?.includes(marketId));
-  assert.ok(summary?.includes('https://eth.drpc.org'));
+  // Assert the exact rendered source token, not a URL substring, so the check
+  // cannot be satisfied by an attacker-controlled prefix or suffix host.
+  assert.ok(summary?.includes('https://eth.drpc.org/ ·'));
   assert.ok(summary?.includes(contractAddress));
   assert.ok(summary?.includes(method));
 });
