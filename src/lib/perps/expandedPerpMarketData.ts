@@ -1,5 +1,11 @@
 import { z } from 'zod';
 
+import {
+  COMMODITY_BENCHMARKS,
+  getCommoditySession,
+  type Commodity,
+  type CommodityCalendar,
+} from '../marketSessions/commoditySessions';
 import { usEquityCoreSession } from '../marketSessions/usEquityCoreSession';
 
 export const EXPANDED_PERP_CANDIDATES = {
@@ -80,7 +86,8 @@ export function parseHyperliquidCandidate(
   contexts: unknown,
   snapshot: unknown,
   nowMs = Date.now(),
-  venue: 'hyperliquid' | 'xyz' = 'hyperliquid'
+  venue: 'hyperliquid' | 'xyz' = 'hyperliquid',
+  commodityCalendar?: CommodityCalendar
 ) {
   assertCandidate(venue, asset);
   const coin = venue === 'xyz' ? `xyz:${asset}` : asset;
@@ -124,6 +131,15 @@ export function parseHyperliquidCandidate(
     // Cash-market hours are a reference for the index, not xyz trading hours.
     ...(venue === 'xyz' && (asset === 'SP500' || asset === 'XYZ100')
       ? { cashSession: usEquityCoreSession(new Date(nowMs)) }
+      : {}),
+    ...(venue === 'xyz' && Object.hasOwn(COMMODITY_BENCHMARKS, asset)
+      ? {
+          benchmarkSession: getCommoditySession(
+            asset as Commodity,
+            new Date(nowMs),
+            commodityCalendar
+          ),
+        }
       : {}),
     contextObservedAt: null,
   };
@@ -182,7 +198,8 @@ export function parseAsterCandidate(
 export async function readExpandedPerpMarket(
   venue: ExpandedPerpVenue,
   asset: string,
-  fetcher: typeof fetch = fetch
+  fetcher: typeof fetch = fetch,
+  commodityCalendar?: CommodityCalendar
 ) {
   assertCandidate(venue, asset);
   if (venue === 'hyperliquid' || venue === 'xyz') {
@@ -192,7 +209,14 @@ export async function readExpandedPerpMarket(
       json(fetcher, url, { type: 'metaAndAssetCtxs', ...(venue === 'xyz' ? { dex: 'xyz' } : {}) }),
       json(fetcher, url, { type: 'l2Book', coin }),
     ]);
-    return parseHyperliquidCandidate(asset, contexts, snapshot, Date.now(), venue);
+    return parseHyperliquidCandidate(
+      asset,
+      contexts,
+      snapshot,
+      Date.now(),
+      venue,
+      commodityCalendar
+    );
   }
   const base = 'https://fapi.asterdex.com/fapi/v1/';
   const [premium, exchange] = await Promise.all([
