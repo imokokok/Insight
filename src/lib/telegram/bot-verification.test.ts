@@ -3,9 +3,15 @@ import { privateKeyToAccount } from 'viem/accounts';
 
 import { canonicalJsonString } from '@/lib/utils/canonicalJson';
 
-import { verifyInsightTelegramScenarioAssessment } from './bot-verification';
-import { normalizeInsightScenarioRequest } from './evidence-contract';
+import { verifyInsightTelegramScenarioAssessment as verifyWithReplay } from './bot-verification';
+import {
+  normalizeInsightScenarioRequest,
+  summarizeTelegramAssessmentEvidence,
+} from './evidence-contract';
 import { evaluateTelegramPreTradeCallerPolicy } from './telegramPreTradeSchema';
+
+const verifyInsightTelegramScenarioAssessment: typeof verifyWithReplay = (input) =>
+  verifyWithReplay({ ...input, verifyEvidenceReplay: async () => true });
 
 const DOMAIN = { name: 'Insight Telegram Read-only Assessment', version: '1' } as const;
 const TYPES = {
@@ -30,16 +36,63 @@ const request = {
     loanSymbol: 'USDC',
     collateralValueUsd: '1000',
     debtValueUsd: '0',
+    marketId: 'base:aave-v3:WETH-USDC',
+    assetIds: [`eip155:8453/erc20:0x${'a'.repeat(40)}`, `eip155:8453/erc20:0x${'b'.repeat(40)}`],
   },
 };
 
-async function signedDecision(callerPolicy?: Record<string, unknown>) {
+async function signedDecision(
+  callerPolicy?: Record<string, unknown>,
+  evidenceStatus: 'VERIFIED' | 'SOURCE_REPORTED' = 'SOURCE_REPORTED',
+  verdictOverride?: 'ALLOW' | 'CAUTION'
+) {
   const decisionRequest = callerPolicy ? { ...request, callerPolicy } : request;
   const normalized = normalizeInsightScenarioRequest(decisionRequest)!;
   const evaluatedAt = new Date(now).toISOString();
+  const oracleEvidenceRows = (['collateral', 'loan'] as const).map((asset) => {
+    const provider = `insight-oracle:${asset}`;
+    const payload = JSON.stringify({ asset, priceUsd: asset === 'collateral' ? '3000' : '1' });
+    return {
+      kind: 'oracle_assessment',
+      provider,
+      status: evidenceStatus,
+      retrievedAt: evaluatedAt,
+      observedAt: evaluatedAt,
+      freshnessSeconds: 0,
+      chain: null,
+      attestation: null,
+      source: {
+        sourceType: 'http_api',
+        sourceId: provider,
+        endpoint: `https://api.insight.example/oracle/${asset}`,
+        contractAddress: null,
+        method: 'getAssetPrice',
+        schemaVersion: 'v1',
+        marketId: 'base:aave-v3:WETH-USDC',
+        assetIds: [
+          `eip155:8453/erc20:0x${'a'.repeat(40)}`,
+          `eip155:8453/erc20:0x${'b'.repeat(40)}`,
+        ],
+      },
+      rawEvidence: {
+        locator: null,
+        payload,
+        digestAlgorithm: 'keccak256',
+        digest: keccak256(toBytes(payload)),
+      },
+      maxAgeSeconds: 60,
+      verification: {
+        method: 'api_payload_replay',
+        status: 'passed',
+        reference: `https://api.insight.example/oracle/${asset}`,
+        independent: true,
+      },
+      requiredForAllow: true,
+    };
+  });
   const evidenceContract = {
-    schema: 'insight.telegram-assessment-evidence.v2',
-    version: 2,
+    schema: 'insight.telegram-assessment-evidence.v3',
+    version: 3,
     requestHash: keccak256(toBytes(canonicalJsonString(normalized))),
     request: normalized,
     evaluatedAt,
@@ -51,13 +104,41 @@ async function signedDecision(callerPolicy?: Record<string, unknown>) {
       {
         kind: 'protocol_parameters',
         provider: 'aave-v3-base',
-        status: 'observed',
+        status: evidenceStatus,
         retrievedAt: evaluatedAt,
-        observedAt: null,
-        freshnessSeconds: null,
+        observedAt: evaluatedAt,
+        freshnessSeconds: 0,
         chain: null,
         attestation: null,
+        source: {
+          sourceType: 'http_api',
+          sourceId: 'aave-v3-base',
+          endpoint: 'https://api.aave.com/v3/base/reserves',
+          contractAddress: null,
+          method: null,
+          schemaVersion: 'v3',
+          marketId: 'base:aave-v3:WETH-USDC',
+          assetIds: [
+            `eip155:8453/erc20:0x${'a'.repeat(40)}`,
+            `eip155:8453/erc20:0x${'b'.repeat(40)}`,
+          ],
+        },
+        rawEvidence: {
+          locator: null,
+          payload: '{"reserve":"WETH-USDC","ltv":0.8}',
+          digestAlgorithm: 'keccak256',
+          digest: keccak256(toBytes('{"reserve":"WETH-USDC","ltv":0.8}')),
+        },
+        maxAgeSeconds: 60,
+        verification: {
+          method: 'api_payload_replay',
+          status: 'passed',
+          reference: null,
+          independent: false,
+        },
+        requiredForAllow: true,
       },
+      ...oracleEvidenceRows,
     ],
     accountState: 'not_read',
     transactionAuthority: 'none',
@@ -66,9 +147,10 @@ async function signedDecision(callerPolicy?: Record<string, unknown>) {
     schema: 'insight.telegram-lending-readonly-assessment.v1',
     request: normalized,
     scope: { protocolId: 'aave-v3-base', chainId: 8453, transactionAuthority: 'none' },
-    verdict: 'ALLOW',
+    verdict: verdictOverride ?? 'CAUTION',
     projected: { ltv: 0.8 },
     evidenceContract,
+    evidenceReview: summarizeTelegramAssessmentEvidence(evidenceContract),
   };
   const callerPolicyResult = callerPolicy
     ? evaluateTelegramPreTradeCallerPolicy(callerPolicy, 'base_lending', baseAssessment)
@@ -76,7 +158,7 @@ async function signedDecision(callerPolicy?: Record<string, unknown>) {
   const assessment = callerPolicyResult
     ? {
         ...baseAssessment,
-        insightVerdict: 'ALLOW',
+        insightVerdict: verdictOverride ?? 'CAUTION',
         callerPolicyResult,
         verdict: callerPolicyResult.combinedVerdict,
       }
@@ -166,8 +248,8 @@ async function signedDexDecision(includeQuoteTimestamp = true) {
   const evaluatedAt = new Date(now).toISOString();
   const observedAt = new Date(now - 1_000).toISOString();
   const evidenceContract = {
-    schema: 'insight.telegram-assessment-evidence.v2',
-    version: 2,
+    schema: 'insight.telegram-assessment-evidence.v3',
+    version: 3,
     requestHash: keccak256(toBytes(canonicalJsonString(normalized))),
     request: normalized,
     evaluatedAt,
@@ -183,12 +265,44 @@ async function signedDexDecision(includeQuoteTimestamp = true) {
       {
         kind: 'onchain_quote',
         provider: 'aerodrome-slipstream',
-        status: 'observed',
+        status: 'UNMAPPED',
         retrievedAt: evaluatedAt,
-        observedAt,
-        freshnessSeconds: 1,
-        chain: null,
+        observedAt: includeQuoteTimestamp ? observedAt : null,
+        freshnessSeconds: includeQuoteTimestamp ? 1 : null,
+        chain: {
+          chainId: 8453,
+          blockNumber: '100',
+          blockHash: `0x${'2'.repeat(64)}`,
+          readWindow: null,
+        },
         attestation: null,
+        source: {
+          sourceType: 'evm_rpc',
+          sourceId: 'aerodrome-slipstream',
+          endpoint: null,
+          contractAddress: `0x${'c'.repeat(40)}`,
+          method: 'quoteExactInput',
+          schemaVersion: '1',
+          marketId: 'base:0xpool:100',
+          assetIds: [
+            `eip155:8453/erc20:0x${'a'.repeat(40)}`,
+            `eip155:8453/erc20:0x${'b'.repeat(40)}`,
+          ],
+        },
+        rawEvidence: {
+          locator: null,
+          payload: '{"amountIn":"0.1","blockNumber":"100"}',
+          digestAlgorithm: 'keccak256',
+          digest: keccak256(toBytes('{"amountIn":"0.1","blockNumber":"100"}')),
+        },
+        maxAgeSeconds: 60,
+        verification: {
+          method: 'chain_state_replay',
+          status: 'passed',
+          reference: 'https://archive.example.test/evm/8453/block/100',
+          independent: true,
+        },
+        requiredForAllow: true,
       },
     ],
     accountState: 'not_read',
@@ -208,7 +322,7 @@ async function signedDexDecision(includeQuoteTimestamp = true) {
     },
     quote,
     transactionIntent: { execution: 'not_performed' },
-    verdict: 'ALLOW',
+    verdict: 'CAUTION',
     policyMetrics: {
       slippageBps: 25,
       priceImpactBps: 40,
@@ -226,15 +340,17 @@ async function signedDexDecision(includeQuoteTimestamp = true) {
       },
     },
     evidenceContract,
+    evidenceReview: summarizeTelegramAssessmentEvidence(evidenceContract),
   };
+  const evidenceGatedVerdict = 'CAUTION';
   const callerPolicyResult = evaluateTelegramPreTradeCallerPolicy(
     dexRequest.callerPolicy,
     'dex_swap',
-    baseAssessment
+    { ...baseAssessment, verdict: evidenceGatedVerdict }
   );
   const assessment = {
     ...baseAssessment,
-    insightVerdict: 'ALLOW',
+    insightVerdict: evidenceGatedVerdict,
     callerPolicyResult,
     verdict: callerPolicyResult.combinedVerdict,
   };
@@ -243,6 +359,7 @@ async function signedDexDecision(includeQuoteTimestamp = true) {
   );
   const issuedAt = Math.floor(now / 1_000) - 5;
   const validUntil = issuedAt + 300;
+  const verdict = assessment.verdict === 'ALLOW' ? 0 : assessment.verdict === 'CAUTION' ? 1 : 2;
   const typedData = {
     domain: DOMAIN,
     types: TYPES,
@@ -250,7 +367,7 @@ async function signedDexDecision(includeQuoteTimestamp = true) {
     message: {
       assessmentHash,
       scenario: dexRequest.scenario,
-      verdict: 0,
+      verdict,
       issuedAt: BigInt(issuedAt),
       validUntil: BigInt(validUntil),
       schemaVersion: 2n,
@@ -265,7 +382,7 @@ async function signedDexDecision(includeQuoteTimestamp = true) {
       data: {
         assessmentHash,
         scenario: dexRequest.scenario,
-        verdict: 0,
+        verdict,
         issuedAt,
         validUntil,
         schemaVersion: 2,
@@ -316,7 +433,7 @@ describe('Insight Telegram scenario verifier', () => {
     const signed = await signedDecision(callerPolicy);
     const policyRequest = { ...request, callerPolicy };
     expect(signed.decision.assessment).toMatchObject({
-      insightVerdict: 'ALLOW',
+      insightVerdict: 'CAUTION',
       verdict: 'BLOCK',
       callerPolicyResult: { combinedVerdict: 'BLOCK', status: 'LIMIT_EXCEEDED' },
     });
@@ -340,7 +457,7 @@ describe('Insight Telegram scenario verifier', () => {
         keyRegistry: signed.keyRegistry,
         now,
       })
-    ).rejects.toThrow('SCENARIO_CALLER_POLICY_INVALID');
+    ).rejects.toThrow('SCENARIO_ATTESTATION_INVALID');
   });
 
   it('rejects request substitution and an untrusted signer', async () => {
@@ -376,6 +493,32 @@ describe('Insight Telegram scenario verifier', () => {
         decision,
         keyRegistry,
         now,
+      })
+    ).rejects.toThrow('SCENARIO_ATTESTATION_INVALID');
+  });
+
+  it('rejects a signed ALLOW when critical evidence is only source-reported', async () => {
+    const { decision, keyRegistry } = await signedDecision(undefined, 'SOURCE_REPORTED', 'ALLOW');
+
+    await expect(
+      verifyInsightTelegramScenarioAssessment({
+        request,
+        decision,
+        keyRegistry,
+        now,
+      })
+    ).rejects.toThrow('SCENARIO_ATTESTATION_INVALID');
+  });
+
+  it('rejects VERIFIED evidence from an adapter without a reviewed replay path', async () => {
+    const { decision, keyRegistry } = await signedDecision(undefined, 'VERIFIED');
+    await expect(
+      verifyWithReplay({
+        request,
+        decision,
+        keyRegistry,
+        now,
+        verifyEvidenceReplay: async () => false,
       })
     ).rejects.toThrow('SCENARIO_ATTESTATION_INVALID');
   });

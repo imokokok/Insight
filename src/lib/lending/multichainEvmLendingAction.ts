@@ -7,6 +7,7 @@ import {
   ARBITRUM_CHAIN_ID,
   BASE_CHAIN_ID,
   BNB_CHAIN_ID,
+  ETHEREUM_CHAIN_ID,
   HYPEREVM_CHAIN_ID,
   POLYGON_CHAIN_ID,
   aaveV3EvmMarket,
@@ -24,10 +25,12 @@ import {
   isFluidVaultT1ProtocolId,
   isListaMoolahProtocolId,
   isMorphoBlueEvmProtocolId,
+  isSparkLendEthereumProtocolId,
   isVenusNativeMarket,
   lendingProtocolChainId,
   LISTA_MOOLAH_BNB,
   morphoBlueEvmMarket,
+  SPARKLEND_ETHEREUM_MARKET,
   venusCoreMarketForSymbol,
   type MultichainEvmLendingChainId,
 } from './multichainEvmLendingProtocols';
@@ -40,6 +43,7 @@ const UintSchema = z.union([
 ]);
 
 export const MultichainEvmLendingChainIdSchema = z.union([
+  z.literal(ETHEREUM_CHAIN_ID),
   z.literal(POLYGON_CHAIN_ID),
   z.literal(ARBITRUM_CHAIN_ID),
   z.literal(BNB_CHAIN_ID),
@@ -47,6 +51,8 @@ export const MultichainEvmLendingChainIdSchema = z.union([
   z.literal(HYPEREVM_CHAIN_ID),
 ]);
 export const MultichainEvmLendingProtocolIdSchema = z.enum([
+  'aave-v3-ethereum',
+  'spark-lend-ethereum',
   'aave-v3-polygon',
   'aave-v3-arbitrum',
   'aave-v3-bnb',
@@ -738,6 +744,64 @@ export function decodeMultichainEvmLendingExactCall(
   const target = address(transaction.to);
   const value = BigInt(transaction.value);
   const calldataHash = keccak256(data);
+
+  if (isSparkLendEthereumProtocolId(expected.protocolId)) {
+    if (
+      transaction.chainId !== SPARKLEND_ETHEREUM_MARKET.chainId ||
+      target !== address(SPARKLEND_ETHEREUM_MARKET.pool) ||
+      value !== 0n ||
+      expected.collateralSymbol?.toUpperCase() !== 'WETH' ||
+      expected.loanSymbol?.toUpperCase() !== 'USDC'
+    ) {
+      throw new Error('Spark exact call is outside the reviewed Ethereum WETH/USDC market');
+    }
+    const decoded = decodeFunctionData({ abi: AAVE_POOL_ABI, data });
+    if (decoded.functionName !== expected.action) {
+      throw new Error('Exact call selector does not match the declared Spark lending action');
+    }
+    requireCanonicalCalldata(data, AAVE_POOL_ABI, decoded.functionName, decoded.args);
+    if (decoded.functionName === 'supply') {
+      const [asset, amount, onBehalfOf] = decoded.args;
+      if (
+        amount <= 0n ||
+        address(asset) !== SPARKLEND_ETHEREUM_MARKET.weth ||
+        address(onBehalfOf) !== address(transaction.from)
+      ) {
+        throw new Error('Spark supply must use positive WETH and credit only the sender');
+      }
+      return {
+        protocolId: expected.protocolId,
+        action: expected.action,
+        target,
+        calldataHash,
+        amount: amount.toString(),
+        account: address(onBehalfOf),
+        receiver: null,
+        asset: address(asset),
+        marketId: null,
+      };
+    }
+    const [asset, amount, interestRateMode, _referralCode, onBehalfOf] = decoded.args;
+    if (
+      amount <= 0n ||
+      address(asset) !== SPARKLEND_ETHEREUM_MARKET.usdc ||
+      interestRateMode !== 2n ||
+      address(onBehalfOf) !== address(transaction.from)
+    ) {
+      throw new Error('Spark borrow must use positive USDC, variable mode, and the sender account');
+    }
+    return {
+      protocolId: expected.protocolId,
+      action: expected.action,
+      target,
+      calldataHash,
+      amount: amount.toString(),
+      account: address(onBehalfOf),
+      receiver: address(onBehalfOf),
+      asset: address(asset),
+      marketId: null,
+    };
+  }
 
   if (isAaveV3EvmProtocolId(expected.protocolId)) {
     const market = aaveV3EvmMarket(expected.protocolId);

@@ -1,9 +1,14 @@
+import { AaveV3Ethereum } from '@aave-dao/aave-address-book';
 import { keccak256, toBytes } from 'viem';
 import { z } from 'zod';
 
+import { SPARKLEND_ETHEREUM_MARKET } from '../lending/multichainEvmLendingProtocols.ts';
+
+import { SOLANA_KAMINO_PILOT_IDENTITY } from './solana-kamino-identity.ts';
+
 const isoDateTime = z.string().datetime({ offset: true });
 
-export const TelegramAssessmentEvidenceContractSchema = z
+const TelegramAssessmentEvidenceContractV2Schema = z
   .object({
     schema: z.literal('insight.telegram-assessment-evidence.v2'),
     version: z.literal(2),
@@ -39,7 +44,7 @@ export const TelegramAssessmentEvidenceContractSchema = z
             freshnessSeconds: z.number().finite().nonnegative().nullable(),
             chain: z
               .object({
-                chainId: z.number().int().positive(),
+                chainId: z.number().int().nonnegative(),
                 blockNumber: z
                   .string()
                   .regex(/^(0|[1-9][0-9]*)$/)
@@ -81,9 +86,245 @@ export const TelegramAssessmentEvidenceContractSchema = z
   })
   .strict();
 
+type TelegramAssessmentEvidenceContractV2 = z.infer<
+  typeof TelegramAssessmentEvidenceContractV2Schema
+>;
+
+const TelegramEvidenceStatusSchema = z.enum([
+  'VERIFIED',
+  'SOURCE_REPORTED',
+  'UNAVAILABLE',
+  'STALE',
+  'UNMAPPED',
+  'CONFLICT',
+]);
+export type TelegramAssessmentEvidenceStatus = z.infer<typeof TelegramEvidenceStatusSchema>;
+
+function isSafeEvidenceUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return (
+      url.protocol === 'https:' &&
+      !url.username &&
+      !url.password &&
+      !url.hash &&
+      ![...url.searchParams.keys()].some((key) =>
+        /token|secret|signature|authorization|api[_-]?key/i.test(key)
+      )
+    );
+  } catch {
+    return false;
+  }
+}
+
+const TelegramEvidenceSourceSchema = z
+  .object({
+    sourceType: z.enum(['http_api', 'evm_rpc', 'solana_rpc', 'signed_attestation', 'unknown']),
+    sourceId: z.string().min(1).max(100),
+    endpoint: z.string().url().max(512).refine(isSafeEvidenceUrl).nullable(),
+    contractAddress: z.string().min(1).max(160).nullable(),
+    method: z.string().min(1).max(160).nullable(),
+    schemaVersion: z.string().min(1).max(80).nullable(),
+    marketId: z.string().min(1).max(256).nullable(),
+    assetIds: z.array(z.string().min(1).max(256)).max(16),
+  })
+  .strict();
+
+const TelegramEvidenceRawPayloadSchema = z
+  .object({
+    locator: z.string().url().max(512).refine(isSafeEvidenceUrl).nullable(),
+    payload: z.string().min(1).max(8_192).nullable(),
+    digestAlgorithm: z.literal('keccak256'),
+    digest: z
+      .string()
+      .regex(/^0x[\da-f]{64}$/i)
+      .nullable(),
+  })
+  .strict()
+  .refine(
+    (value) =>
+      (value.payload !== null && value.digest !== null) ||
+      (value.payload === null &&
+        (value.digest === null || (value.digest !== null && value.locator !== null)))
+  );
+
+const TelegramEvidenceVerificationSchema = z
+  .object({
+    method: z.enum([
+      'none',
+      'chain_state_replay',
+      'api_payload_replay',
+      'independent_benchmark',
+      'provider_attestation',
+    ]),
+    status: z.enum(['not_attempted', 'passed', 'failed']),
+    reference: z.string().min(1).max(512).nullable(),
+    independent: z.boolean(),
+  })
+  .strict();
+
+const TelegramEvidenceV3ObservationSchema =
+  TelegramAssessmentEvidenceContractV2Schema.shape.observations.element
+    .extend({
+      status: TelegramEvidenceStatusSchema,
+      source: TelegramEvidenceSourceSchema,
+      rawEvidence: TelegramEvidenceRawPayloadSchema,
+      maxAgeSeconds: z
+        .number()
+        .int()
+        .nonnegative()
+        .max(30 * 86_400)
+        .nullable(),
+      verification: TelegramEvidenceVerificationSchema,
+      requiredForAllow: z.boolean(),
+    })
+    .strict();
+
+const TelegramAssessmentEvidenceContractV3Schema =
+  TelegramAssessmentEvidenceContractV2Schema.extend({
+    schema: z.literal('insight.telegram-assessment-evidence.v3'),
+    version: z.literal(3),
+    observations: z.array(TelegramEvidenceV3ObservationSchema).min(1).max(24),
+  }).strict();
+
+export const TelegramAssessmentEvidenceContractSchema = z.union([
+  TelegramAssessmentEvidenceContractV3Schema,
+  TelegramAssessmentEvidenceContractV2Schema,
+]);
+
+export type TelegramAssessmentEvidenceContractV3 = z.infer<
+  typeof TelegramAssessmentEvidenceContractV3Schema
+>;
 export type TelegramAssessmentEvidenceContract = z.infer<
   typeof TelegramAssessmentEvidenceContractSchema
 >;
+
+const TelegramAssessmentSourceEvidenceInputSchema = z
+  .object({
+    kind: TelegramAssessmentEvidenceContractV2Schema.shape.observations.element.shape.kind,
+    provider: z.string().min(1).max(100),
+    retrievedAt: isoDateTime,
+    observedAt: isoDateTime.nullable(),
+    source: TelegramEvidenceSourceSchema,
+    rawPayload: z.string().min(1).max(8_192).nullable(),
+    payloadLocator: z.string().url().max(512).refine(isSafeEvidenceUrl).nullable(),
+    payloadDigest: z
+      .string()
+      .regex(/^0x[\da-f]{64}$/i)
+      .nullable(),
+    maxAgeSeconds: z
+      .number()
+      .int()
+      .nonnegative()
+      .max(30 * 86_400)
+      .nullable(),
+    verification: TelegramEvidenceVerificationSchema,
+  })
+  .strict()
+  .refine(
+    (value) =>
+      (value.rawPayload !== null && value.payloadDigest !== null) ||
+      (value.rawPayload === null && (value.payloadDigest === null || value.payloadLocator !== null))
+  );
+
+const REQUIRED_FOR_ALLOW_KINDS = new Set([
+  'protocol_parameters',
+  'oracle_assessment',
+  'venue_market',
+  'onchain_quote',
+]);
+const MAX_INLINE_EVIDENCE_BYTES = 24 * 1_024;
+
+function hasCompleteCriticalObservationCoverage(
+  contract: TelegramAssessmentEvidenceContractV3
+): boolean {
+  const scenario = contract.request.scenario;
+  const input = isRecord(contract.request.input) ? contract.request.input : {};
+  const criticalRows = contract.observations.filter((row) =>
+    REQUIRED_FOR_ALLOW_KINDS.has(row.kind)
+  );
+  const rowsOfKind = (kind: TelegramAssessmentEvidenceContractV3['observations'][number]['kind']) =>
+    criticalRows.filter((row) => row.kind === kind);
+  const hasExactProviders = (
+    kind: TelegramAssessmentEvidenceContractV3['observations'][number]['kind'],
+    providers: string[]
+  ) => {
+    const rows = rowsOfKind(kind);
+    return (
+      rows.length === providers.length &&
+      providers.every((provider) => rows.filter((row) => row.provider === provider).length === 1)
+    );
+  };
+
+  if (scenario === 'base_lending') {
+    if (typeof input.protocolId !== 'string') return false;
+    const isAavePilot = input.protocolId === 'aave-v3-ethereum';
+    const isSparkPilot = input.protocolId === 'spark-lend-ethereum';
+    const isKaminoPilot = input.protocolId === 'kamino-lend-main-usdc';
+    const oracleProviders = [
+      ...(isKaminoPilot
+        ? ['kamino-main-usdc-reserve:cached-price', 'coinbase-public-trades:usdc']
+        : isSparkPilot
+          ? [
+              'sparklend-ethereum-oracle:collateral',
+              'sparklend-ethereum-oracle:loan',
+              'coinbase-public-trades:collateral',
+              'coinbase-public-trades:loan',
+            ]
+          : isAavePilot
+            ? [
+                'aave-v3-ethereum-oracle:collateral',
+                'aave-v3-ethereum-oracle:loan',
+                'redstone-primary-prod:collateral',
+                'redstone-primary-prod:loan',
+              ]
+            : ['insight-oracle:collateral', 'insight-oracle:loan']),
+    ];
+    return (
+      criticalRows.length === oracleProviders.length + 1 &&
+      rowsOfKind('protocol_parameters').length === 1 &&
+      hasExactProviders('oracle_assessment', oracleProviders)
+    );
+  }
+
+  if (scenario === 'hyperliquid_perps') {
+    const protocolId = typeof input.protocolId === 'string' ? input.protocolId : null;
+    const venueRows = rowsOfKind('venue_market');
+    return (
+      protocolId !== null &&
+      venueRows.some((row) => row.provider === protocolId) &&
+      rowsOfKind('oracle_assessment').length === 2 &&
+      hasExactProviders('oracle_assessment', [
+        'insight-oracle:collateral',
+        'insight-oracle:loan',
+      ]) &&
+      criticalRows.every((row) => row.kind === 'venue_market' || row.kind === 'oracle_assessment')
+    );
+  }
+
+  if (scenario === 'dex_swap') {
+    return criticalRows.length === 1 && rowsOfKind('onchain_quote').length === 1;
+  }
+
+  return false;
+}
+
+export function hasRequiredTelegramEvidenceCoverage(value: unknown): boolean {
+  const parsed = TelegramAssessmentEvidenceContractV3Schema.safeParse(value);
+  return parsed.success && hasCompleteCriticalObservationCoverage(parsed.data);
+}
+
+export type TelegramAssessmentEvidenceReview = {
+  status: TelegramAssessmentEvidenceStatus;
+  allowEligible: boolean;
+  required: number;
+  verified: number;
+  reasons: Array<{
+    provider: string;
+    marketId: string | null;
+    status: TelegramAssessmentEvidenceStatus;
+  }>;
+};
 
 type Scenario =
   | 'base_lending'
@@ -97,6 +338,274 @@ type JsonRecord = Record<string, unknown>;
 
 function isRecord(value: unknown): value is JsonRecord {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function sourceIdentityMatchesRequest(
+  observation: TelegramAssessmentEvidenceContractV3['observations'][number],
+  request: JsonRecord
+): boolean {
+  const input = isRecord(request.input) ? request.input : {};
+  const { source } = observation;
+  const weth = AaveV3Ethereum.ASSETS.WETH.UNDERLYING.toLowerCase();
+  const usdc = AaveV3Ethereum.ASSETS.USDC.UNDERLYING.toLowerCase();
+  const aaveMarketId = `eip155:1/aave-v3:${AaveV3Ethereum.POOL.toLowerCase()}:${weth}:${usdc}`;
+  if (isKaminoUsdcRequest(input)) return kaminoSourceIdentityMatches(observation);
+  if (isSparkWethUsdcRequest(input)) return sparkSourceIdentityMatches(observation);
+  if (isAaveWethUsdcRequest(input) && source.marketId === aaveMarketId) {
+    return aaveSourceIdentityMatches(observation, weth, usdc);
+  }
+  return selectedSourceIdentityMatches(observation, input);
+}
+
+function isKaminoUsdcRequest(input: JsonRecord): boolean {
+  return (
+    input.protocolId === 'kamino-lend-main-usdc' &&
+    input.chainId === 0 &&
+    input.action === 'supply' &&
+    typeof input.collateralSymbol === 'string' &&
+    input.collateralSymbol.toUpperCase() === 'USDC' &&
+    typeof input.loanSymbol === 'string' &&
+    input.loanSymbol.toUpperCase() === 'USDC'
+  );
+}
+
+function kaminoSourceIdentityMatches(
+  observation: TelegramAssessmentEvidenceContractV3['observations'][number]
+): boolean {
+  const { source } = observation;
+  const expectedMarketId = `solana:${SOLANA_KAMINO_PILOT_IDENTITY.genesisHash}/kamino-lend:${SOLANA_KAMINO_PILOT_IDENTITY.marketAddress}:${SOLANA_KAMINO_PILOT_IDENTITY.reserveAddress}`;
+  const expectedAssetId = `solana:${SOLANA_KAMINO_PILOT_IDENTITY.genesisHash}/spl-token:${SOLANA_KAMINO_PILOT_IDENTITY.usdcMint}`;
+  const assetIdentityMatches =
+    JSON.stringify(source.assetIds) === JSON.stringify([expectedAssetId]);
+  if (
+    observation.provider === 'kamino-main-usdc-reserve' ||
+    observation.provider === 'kamino-main-usdc-reserve:cached-price'
+  ) {
+    return (
+      source.marketId === expectedMarketId &&
+      assetIdentityMatches &&
+      source.sourceType === 'solana_rpc' &&
+      source.contractAddress === SOLANA_KAMINO_PILOT_IDENTITY.programId &&
+      source.method ===
+        'finalized getMultipleAccounts; fixed-layout account-byte identity and replay' &&
+      source.schemaVersion === 'kamino-klend-reserve-main-usdc-v1' &&
+      (observation.provider !== 'kamino-main-usdc-reserve' ||
+        observation.kind === 'protocol_parameters') &&
+      (observation.provider !== 'kamino-main-usdc-reserve:cached-price' ||
+        observation.kind === 'oracle_assessment')
+    );
+  }
+  if (observation.provider !== 'coinbase-public-trades:usdc') return false;
+  let endpoint: URL;
+  try {
+    endpoint = new URL(source.endpoint ?? '');
+  } catch {
+    return false;
+  }
+  const start = endpoint.searchParams.get('start');
+  const end = endpoint.searchParams.get('end');
+  return (
+    assetIdentityMatches &&
+    observation.kind === 'oracle_assessment' &&
+    source.sourceType === 'http_api' &&
+    endpoint.origin === 'https://api.coinbase.com' &&
+    endpoint.pathname === '/api/v3/brokerage/market/products/USDC-USD/ticker' &&
+    start !== null &&
+    /^(0|[1-9][0-9]*)$/.test(start) &&
+    end !== null &&
+    /^(0|[1-9][0-9]*)$/.test(end) &&
+    Number(end) >= Number(start) &&
+    Number(end) - Number(start) <= MAX_COINBASE_WINDOW_SECONDS &&
+    endpoint.searchParams.get('limit') === '5' &&
+    source.method === 'GET public USDC-USD market trades; bounded 60 second window' &&
+    source.schemaVersion === 'coinbase-public-market-trades-v1' &&
+    source.marketId === 'coinbase:spot:USDC-USD'
+  );
+}
+
+const MAX_COINBASE_WINDOW_SECONDS = 60;
+
+function isSparkWethUsdcRequest(input: JsonRecord): boolean {
+  return (
+    input.protocolId === 'spark-lend-ethereum' &&
+    input.chainId === 1 &&
+    typeof input.collateralSymbol === 'string' &&
+    input.collateralSymbol.toUpperCase() === 'WETH' &&
+    typeof input.loanSymbol === 'string' &&
+    input.loanSymbol.toUpperCase() === 'USDC'
+  );
+}
+
+function isAaveWethUsdcRequest(input: JsonRecord): boolean {
+  return (
+    input.protocolId === 'aave-v3-ethereum' &&
+    input.chainId === 1 &&
+    typeof input.collateralSymbol === 'string' &&
+    input.collateralSymbol.toUpperCase() === 'WETH' &&
+    typeof input.loanSymbol === 'string' &&
+    input.loanSymbol.toUpperCase() === 'USDC'
+  );
+}
+
+function sparkSourceIdentityMatches(
+  observation: TelegramAssessmentEvidenceContractV3['observations'][number]
+): boolean {
+  const { source } = observation;
+  const sparkWeth = SPARKLEND_ETHEREUM_MARKET.weth;
+  const sparkUsdc = SPARKLEND_ETHEREUM_MARKET.usdc;
+  const sparkMarketId = `eip155:1/sparklend:${SPARKLEND_ETHEREUM_MARKET.poolAddressesProvider}:${SPARKLEND_ETHEREUM_MARKET.pool}:${sparkWeth}:${sparkUsdc}`;
+  const wethId = `eip155:1/erc20:${sparkWeth}`;
+  const usdcId = `eip155:1/erc20:${sparkUsdc}`;
+
+  if (observation.provider === 'sparklend-ethereum-pool')
+    return (
+      observation.kind === 'protocol_parameters' &&
+      source.marketId === sparkMarketId &&
+      source.sourceType === 'evm_rpc' &&
+      source.contractAddress?.toLowerCase() === SPARKLEND_ETHEREUM_MARKET.poolAddressesProvider &&
+      source.method ===
+        'PoolAddressesProvider.getPool/getPriceOracle/getMarketId; Pool.getReservesList/getConfiguration' &&
+      source.schemaVersion === 'sparklend-ethereum-pool-config-v1' &&
+      JSON.stringify(source.assetIds) === JSON.stringify([wethId, usdcId])
+    );
+  if (
+    observation.provider === 'sparklend-ethereum-oracle:collateral' ||
+    observation.provider === 'sparklend-ethereum-oracle:loan'
+  ) {
+    const expectedAssetId = observation.provider.endsWith(':collateral') ? wethId : usdcId;
+    return (
+      observation.kind === 'oracle_assessment' &&
+      source.marketId === sparkMarketId &&
+      source.sourceType === 'evm_rpc' &&
+      source.contractAddress?.toLowerCase() === SPARKLEND_ETHEREUM_MARKET.oracle &&
+      source.method ===
+        'AaveOracle source + Aggor round/quorum or FixedPriceOracle answer; pinned WETH9 code hash' &&
+      source.schemaVersion === 'sparklend-ethereum-oracle-source-v1' &&
+      JSON.stringify(source.assetIds) === JSON.stringify([expectedAssetId])
+    );
+  }
+  if (
+    observation.provider === 'coinbase-public-trades:collateral' ||
+    observation.provider === 'coinbase-public-trades:loan'
+  )
+    return coinbaseSparkSourceIdentityMatches(observation, wethId, usdcId);
+  return false;
+}
+
+function coinbaseSparkSourceIdentityMatches(
+  observation: TelegramAssessmentEvidenceContractV3['observations'][number],
+  wethId: string,
+  usdcId: string
+): boolean {
+  const { source } = observation;
+  const collateral = observation.provider.endsWith(':collateral');
+  const expectedProductId = collateral ? 'ETH-USD' : 'USDC-USD';
+  const expectedMarketId = collateral
+    ? 'coinbase:spot:ETH-USD:canonical-weth9-1-to-1'
+    : 'coinbase:spot:USDC-USD';
+  const expectedAssetId = collateral ? wethId : usdcId;
+  let endpoint: URL;
+  try {
+    endpoint = new URL(source.endpoint ?? '');
+  } catch {
+    return false;
+  }
+  const path = `/api/v3/brokerage/market/products/${expectedProductId}/ticker`;
+  const start = endpoint.searchParams.get('start');
+  const end = endpoint.searchParams.get('end');
+  const limit = endpoint.searchParams.get('limit');
+  return (
+    observation.kind === 'oracle_assessment' &&
+    source.sourceType === 'http_api' &&
+    endpoint.origin === 'https://api.coinbase.com' &&
+    endpoint.pathname === path &&
+    start !== null &&
+    /^(0|[1-9][0-9]*)$/.test(start) &&
+    end !== null &&
+    /^(0|[1-9][0-9]*)$/.test(end) &&
+    Number(end) >= Number(start) &&
+    Number(end) - Number(start) <= 150 &&
+    limit === '5' &&
+    source.method === 'GET public market trades; bounded Unix time window' &&
+    source.schemaVersion === 'coinbase-public-market-trades-v1' &&
+    source.marketId === expectedMarketId &&
+    JSON.stringify(source.assetIds) === JSON.stringify([expectedAssetId])
+  );
+}
+
+function aaveSourceIdentityMatches(
+  observation: TelegramAssessmentEvidenceContractV3['observations'][number],
+  weth: string,
+  usdc: string
+): boolean {
+  const { source } = observation;
+  const wethId = `eip155:1/erc20:${weth}`;
+  const usdcId = `eip155:1/erc20:${usdc}`;
+  if (observation.provider === 'aave-v3-ethereum-pool')
+    return (
+      observation.kind === 'protocol_parameters' &&
+      source.contractAddress !== null &&
+      source.contractAddress.toLowerCase() === AaveV3Ethereum.POOL.toLowerCase() &&
+      JSON.stringify(source.assetIds) === JSON.stringify([wethId, usdcId])
+    );
+  if (observation.provider === 'aave-v3-ethereum-oracle:collateral')
+    return (
+      observation.kind === 'oracle_assessment' &&
+      source.contractAddress !== null &&
+      source.contractAddress.toLowerCase() === AaveV3Ethereum.ORACLE.toLowerCase() &&
+      JSON.stringify(source.assetIds) === JSON.stringify([wethId])
+    );
+  if (observation.provider === 'aave-v3-ethereum-oracle:loan')
+    return (
+      observation.kind === 'oracle_assessment' &&
+      source.contractAddress !== null &&
+      source.contractAddress.toLowerCase() === AaveV3Ethereum.ORACLE.toLowerCase() &&
+      JSON.stringify(source.assetIds) === JSON.stringify([usdcId])
+    );
+  if (observation.provider === 'redstone-primary-prod:collateral')
+    return redstoneAaveSourceIdentityMatches(observation, wethId);
+  if (observation.provider === 'redstone-primary-prod:loan')
+    return redstoneAaveSourceIdentityMatches(observation, usdcId);
+  return false;
+}
+
+function redstoneAaveSourceIdentityMatches(
+  observation: TelegramAssessmentEvidenceContractV3['observations'][number],
+  assetId: string
+): boolean {
+  const { source } = observation;
+  return (
+    observation.kind === 'oracle_assessment' &&
+    source.sourceType === 'signed_attestation' &&
+    source.endpoint === 'https://oracle-gateway.a.redstone.finance' &&
+    source.method === 'signed data packages / median' &&
+    source.schemaVersion === 'redstone-primary-prod-signed-packages-v1' &&
+    JSON.stringify(source.assetIds) === JSON.stringify([assetId])
+  );
+}
+
+function selectedSourceIdentityMatches(
+  observation: TelegramAssessmentEvidenceContractV3['observations'][number],
+  input: JsonRecord
+): boolean {
+  const { source } = observation;
+  const selectedMarketId =
+    typeof input.marketId === 'string'
+      ? input.marketId
+      : typeof input.marketAddress === 'string'
+        ? input.marketAddress
+        : null;
+  const selectedAssetIds = Array.isArray(input.assetIds)
+    ? input.assetIds.filter((item): item is string => typeof item === 'string')
+    : null;
+  return (
+    selectedMarketId !== null &&
+    selectedAssetIds !== null &&
+    selectedAssetIds.length > 0 &&
+    source.marketId !== null &&
+    source.marketId.toLowerCase() === selectedMarketId.toLowerCase() &&
+    JSON.stringify(source.assetIds) === JSON.stringify(selectedAssetIds)
+  );
 }
 
 function canonical(value: unknown): string {
@@ -124,6 +633,31 @@ function finiteAge(value: unknown): number | null {
 
 const MAX_ATTESTATION_SECONDS = 30 * 86_400;
 const MAX_CLOCK_SKEW_SECONDS = 30;
+const V3_SCENARIOS = new Set(['base_lending', 'hyperliquid_perps', 'dex_swap']);
+// Only market adapters with identity-bound source replay and independent price
+// evidence may enter the VERIFIED state.
+const REPLAY_SUPPORTED_OBSERVATIONS = new Set([
+  'protocol_parameters:aave-v3-ethereum-pool',
+  'oracle_assessment:aave-v3-ethereum-oracle:collateral',
+  'oracle_assessment:aave-v3-ethereum-oracle:loan',
+  'oracle_assessment:redstone-primary-prod:collateral',
+  'oracle_assessment:redstone-primary-prod:loan',
+  'protocol_parameters:sparklend-ethereum-pool',
+  'oracle_assessment:sparklend-ethereum-oracle:collateral',
+  'oracle_assessment:sparklend-ethereum-oracle:loan',
+  'oracle_assessment:coinbase-public-trades:collateral',
+  'oracle_assessment:coinbase-public-trades:loan',
+  'protocol_parameters:kamino-main-usdc-reserve',
+  'oracle_assessment:kamino-main-usdc-reserve:cached-price',
+  'oracle_assessment:coinbase-public-trades:usdc',
+]);
+
+export function isTelegramEvidenceReplaySupported(
+  kind: TelegramAssessmentEvidenceContractV3['observations'][number]['kind'],
+  provider: string
+): boolean {
+  return REPLAY_SUPPORTED_OBSERVATIONS.has(`${kind}:${provider}`);
+}
 
 export function normalizeInsightScenarioRequest(value: unknown): JsonRecord | null {
   if (!isRecord(value) || !isRecord(value.input) || typeof value.scenario !== 'string') return null;
@@ -135,6 +669,251 @@ export function normalizeInsightScenarioRequest(value: unknown): JsonRecord | nu
   return { ...value, input };
 }
 
+function contractMatchesRequest(
+  contract: TelegramAssessmentEvidenceContractV2 | TelegramAssessmentEvidenceContractV3,
+  request: JsonRecord,
+  nowMs: number
+): boolean {
+  const requestJson = canonical(request);
+  const contractRequestJson = canonical(contract.request);
+  const requestDigest = keccak256(toBytes(contractRequestJson));
+  if (
+    requestJson !== contractRequestJson ||
+    requestDigest.toLowerCase() !== contract.requestHash.toLowerCase() ||
+    contract.transactionAuthority !== 'none'
+  )
+    return false;
+
+  const evaluatedAt = Date.parse(contract.evaluatedAt);
+  return (
+    Number.isFinite(evaluatedAt) &&
+    evaluatedAt <= nowMs + MAX_CLOCK_SKEW_SECONDS * 1_000 &&
+    evaluatedAt >= nowMs - MAX_ATTESTATION_SECONDS * 1_000
+  );
+}
+
+function hasVerifiedSourceProof(
+  observation: TelegramAssessmentEvidenceContractV3['observations'][number]
+): boolean {
+  const { source, verification, rawEvidence } = observation;
+  if (
+    source.sourceId !== observation.provider ||
+    source.sourceType === 'unknown' ||
+    !source.marketId ||
+    source.assetIds.length === 0 ||
+    !source.schemaVersion ||
+    observation.maxAgeSeconds === null ||
+    !observation.observedAt ||
+    !rawEvidence.payload ||
+    !rawEvidence.digest ||
+    keccak256(toBytes(rawEvidence.payload)).toLowerCase() !== rawEvidence.digest.toLowerCase() ||
+    verification.status !== 'passed' ||
+    verification.method === 'none'
+  )
+    return false;
+
+  const needsIndependentReference =
+    observation.kind === 'oracle_assessment' ||
+    observation.kind === 'venue_market' ||
+    observation.kind === 'onchain_quote';
+  if (needsIndependentReference && (!verification.independent || !verification.reference))
+    return false;
+
+  if (source.sourceType === 'http_api')
+    return source.endpoint !== null && verification.method === 'api_payload_replay';
+  if (source.sourceType === 'evm_rpc' || source.sourceType === 'solana_rpc') {
+    const chain = observation.chain;
+    const anchoredRead =
+      chain !== null &&
+      (Boolean(chain.blockNumber && chain.blockHash) ||
+        Boolean(chain.readWindow?.startBlock && chain.readWindow?.endBlock));
+    return (
+      anchoredRead &&
+      source.contractAddress !== null &&
+      source.method !== null &&
+      verification.method === 'chain_state_replay'
+    );
+  }
+  return (
+    source.sourceType === 'signed_attestation' &&
+    observation.attestation !== null &&
+    verification.method === 'provider_attestation'
+  );
+}
+
+function validV3Observation(
+  observation: TelegramAssessmentEvidenceContractV3['observations'][number],
+  request: JsonRecord,
+  nowMs: number
+): boolean {
+  if (
+    observation.requiredForAllow !== REQUIRED_FOR_ALLOW_KINDS.has(observation.kind) ||
+    observation.source.sourceId !== observation.provider
+  )
+    return false;
+
+  const retrievedAt = Date.parse(observation.retrievedAt);
+  const observedAt = observation.observedAt === null ? null : Date.parse(observation.observedAt);
+  if (
+    !Number.isFinite(retrievedAt) ||
+    retrievedAt > nowMs + MAX_CLOCK_SKEW_SECONDS * 1_000 ||
+    (observedAt !== null &&
+      (!Number.isFinite(observedAt) ||
+        observedAt > retrievedAt ||
+        observation.freshnessSeconds === null ||
+        Math.abs(observation.freshnessSeconds - (retrievedAt - observedAt) / 1_000) > 2))
+  )
+    return false;
+
+  const payload = observation.rawEvidence.payload;
+  if (
+    (payload !== null && new TextEncoder().encode(payload).byteLength > 8_192) ||
+    (payload !== null &&
+      keccak256(toBytes(payload)).toLowerCase() !== observation.rawEvidence.digest?.toLowerCase())
+  )
+    return false;
+
+  const ageAtVerification = observedAt === null ? null : (nowMs - observedAt) / 1_000;
+  const maxAgeSeconds = observation.maxAgeSeconds;
+  if (
+    observation.status === 'STALE' &&
+    (maxAgeSeconds === null ||
+      observation.freshnessSeconds === null ||
+      observation.freshnessSeconds <= maxAgeSeconds)
+  )
+    return false;
+  if (
+    (observation.status === 'VERIFIED' || observation.status === 'SOURCE_REPORTED') &&
+    (observedAt === null ||
+      maxAgeSeconds === null ||
+      ageAtVerification === null ||
+      ageAtVerification > maxAgeSeconds)
+  )
+    return false;
+  if (
+    observation.status === 'VERIFIED' &&
+    (!isTelegramEvidenceReplaySupported(observation.kind, observation.provider) ||
+      !hasVerifiedSourceProof(observation))
+  )
+    return false;
+  if (
+    (observation.status === 'VERIFIED' || observation.status === 'SOURCE_REPORTED') &&
+    !sourceIdentityMatchesRequest(observation, request)
+  )
+    return false;
+  if (
+    observation.status === 'CONFLICT' &&
+    (!observation.verification.independent || !observation.verification.reference)
+  )
+    return false;
+  return true;
+}
+
+function validV2Contract(
+  contract: TelegramAssessmentEvidenceContractV2,
+  request: JsonRecord,
+  nowMs: number
+): boolean {
+  if (!contractMatchesRequest(contract, request, nowMs)) return false;
+  for (const observation of contract.observations) {
+    const retrievedAt = Date.parse(observation.retrievedAt);
+    if (!Number.isFinite(retrievedAt) || retrievedAt > nowMs + MAX_CLOCK_SKEW_SECONDS * 1_000)
+      return false;
+  }
+  const accountRows = contract.observations.filter((row) => row.kind === 'account_state');
+  if (contract.accountState === 'not_read') return accountRows.length === 0;
+  return (
+    accountRows.length === 1 &&
+    accountRows[0]?.status ===
+      (contract.accountState === 'public_read' ? 'observed' : 'unavailable')
+  );
+}
+
+function validV3Contract(
+  contract: TelegramAssessmentEvidenceContractV3,
+  request: JsonRecord,
+  nowMs: number
+): boolean {
+  const observationKeys = contract.observations.map((row) => `${row.kind}\u0000${row.provider}`);
+  if (
+    !V3_SCENARIOS.has(String(request.scenario)) ||
+    new Set(observationKeys).size !== observationKeys.length ||
+    !hasCompleteCriticalObservationCoverage(contract) ||
+    !contractMatchesRequest(contract, request, nowMs) ||
+    !contract.inputSources.every(
+      (source) => resolveJsonPointer(contract.request, source.path) !== undefined
+    ) ||
+    contract.observations.some((row) => !validV3Observation(row, contract.request, nowMs))
+  )
+    return false;
+
+  const inlineBytes = contract.observations.reduce(
+    (total, row) =>
+      total +
+      (row.rawEvidence.payload === null
+        ? 0
+        : new TextEncoder().encode(row.rawEvidence.payload).byteLength),
+    0
+  );
+  if (inlineBytes > MAX_INLINE_EVIDENCE_BYTES) return false;
+
+  const accountRows = contract.observations.filter((row) => row.kind === 'account_state');
+  if (contract.accountState === 'not_read') return accountRows.length === 0;
+  return (
+    accountRows.length === 1 &&
+    (contract.accountState === 'public_read'
+      ? accountRows[0]?.status !== 'UNAVAILABLE'
+      : accountRows[0]?.status === 'UNAVAILABLE')
+  );
+}
+
+function resolveJsonPointer(value: unknown, pointer: string): unknown {
+  if (!pointer.startsWith('/')) return undefined;
+  return pointer
+    .slice(1)
+    .split('/')
+    .reduce<unknown>((current, segment) => {
+      const key = segment.replace(/~1/g, '/').replace(/~0/g, '~');
+      return current !== null && typeof current === 'object'
+        ? (current as Record<string, unknown>)[key]
+        : undefined;
+    }, value);
+}
+
+/** Bind an evidence review summary to the statuses of verdict-relevant observations. */
+export function summarizeTelegramAssessmentEvidence(
+  value: unknown
+): TelegramAssessmentEvidenceReview | null {
+  const parsed = TelegramAssessmentEvidenceContractV3Schema.safeParse(value);
+  if (!parsed.success || !hasCompleteCriticalObservationCoverage(parsed.data)) return null;
+  const required = parsed.data.observations.filter((row) => row.requiredForAllow);
+  const unverified = required.filter((row) => row.status !== 'VERIFIED');
+  const priority: TelegramAssessmentEvidenceStatus[] = [
+    'CONFLICT',
+    'UNAVAILABLE',
+    'STALE',
+    'UNMAPPED',
+    'SOURCE_REPORTED',
+    'VERIFIED',
+  ];
+  const status =
+    required.length === 0
+      ? 'UNAVAILABLE'
+      : (priority.find((candidate) => unverified.some((row) => row.status === candidate)) ??
+        'VERIFIED');
+  return {
+    status,
+    allowEligible: required.length > 0 && unverified.length === 0,
+    required: required.length,
+    verified: required.length - unverified.length,
+    reasons: unverified.slice(0, 12).map((row) => ({
+      provider: row.provider,
+      marketId: row.source.marketId,
+      status: row.status,
+    })),
+  };
+}
+
 /** Validate the bounded read-only evidence contract and bind it to the exact request. */
 export function isValidInsightScenarioEvidenceContract(
   value: unknown,
@@ -142,42 +921,14 @@ export function isValidInsightScenarioEvidenceContract(
   nowMs = Date.now()
 ): boolean {
   const request = normalizeInsightScenarioRequest(requestValue);
-  const parsed = TelegramAssessmentEvidenceContractSchema.safeParse(value);
-  if (!request || !parsed.success) return false;
-
-  const contract = parsed.data;
+  if (!request) return false;
   try {
-    const requestJson = canonical(request);
-    const contractRequestJson = canonical(contract.request);
-    const requestDigest = keccak256(toBytes(contractRequestJson));
-    if (
-      requestJson !== contractRequestJson ||
-      requestDigest.toLowerCase() !== contract.requestHash.toLowerCase() ||
-      contract.transactionAuthority !== 'none'
-    )
-      return false;
-
-    const evaluatedAt = Date.parse(contract.evaluatedAt);
-    if (
-      !Number.isFinite(evaluatedAt) ||
-      evaluatedAt > nowMs + MAX_CLOCK_SKEW_SECONDS * 1_000 ||
-      evaluatedAt < nowMs - MAX_ATTESTATION_SECONDS * 1_000
-    )
-      return false;
-
-    for (const observation of contract.observations) {
-      const retrievedAt = Date.parse(observation.retrievedAt);
-      if (!Number.isFinite(retrievedAt) || retrievedAt > nowMs + MAX_CLOCK_SKEW_SECONDS * 1_000)
-        return false;
+    if (V3_SCENARIOS.has(String(request.scenario))) {
+      const parsed = TelegramAssessmentEvidenceContractV3Schema.safeParse(value);
+      return parsed.success && validV3Contract(parsed.data, request, nowMs);
     }
-
-    const accountRows = contract.observations.filter((row) => row.kind === 'account_state');
-    if (contract.accountState === 'not_read') return accountRows.length === 0;
-    return (
-      accountRows.length === 1 &&
-      accountRows[0]?.status ===
-        (contract.accountState === 'public_read' ? 'observed' : 'unavailable')
-    );
+    const parsed = TelegramAssessmentEvidenceContractV2Schema.safeParse(value);
+    return parsed.success && validV2Contract(parsed.data, request, nowMs);
   } catch {
     return false;
   }
@@ -192,11 +943,11 @@ function observedTime(value: unknown, retrievedAt: string) {
 }
 
 function sourceRow(
-  kind: TelegramAssessmentEvidenceContract['observations'][number]['kind'],
+  kind: TelegramAssessmentEvidenceContractV2['observations'][number]['kind'],
   provider: string,
   retrievedAt: string,
-  fields: Partial<TelegramAssessmentEvidenceContract['observations'][number]> = {}
-): TelegramAssessmentEvidenceContract['observations'][number] {
+  fields: Partial<TelegramAssessmentEvidenceContractV2['observations'][number]> = {}
+): TelegramAssessmentEvidenceContractV2['observations'][number] {
   return {
     kind,
     provider,
@@ -209,18 +960,159 @@ function sourceRow(
   };
 }
 
-function oracleRows(value: unknown, retrievedAt: string) {
-  if (!isRecord(value)) return [];
-  return Object.entries(value).flatMap(([name, raw]) => {
-    if (!isRecord(raw)) return [];
+function oracleRows(value: unknown, retrievedAt: string, providerPrefix = 'insight-oracle:') {
+  const checks = isRecord(value) ? value : {};
+  return (['collateral', 'loan'] as const).map((name) => {
+    const raw = checks[name];
+    if (!isRecord(raw)) {
+      return sourceRow('oracle_assessment', `${providerPrefix}${name}`, retrievedAt, {
+        status: 'unavailable',
+      });
+    }
     const attestationUid = raw.attestationUid;
     const attester = raw.attester;
-    if (typeof attestationUid !== 'string' || typeof attester !== 'string') return [];
-    return [
-      sourceRow('oracle_assessment', `insight-oracle:${name}`, retrievedAt, {
-        attestation: { uid: attestationUid, attester },
-      }),
-    ];
+    return sourceRow('oracle_assessment', `${providerPrefix}${name}`, retrievedAt, {
+      ...(typeof attestationUid === 'string' && typeof attester === 'string'
+        ? { attestation: { uid: attestationUid, attester } }
+        : {}),
+    });
+  });
+}
+
+function aaveOracleRows(
+  assessment: JsonRecord,
+  retrievedAt: string,
+  chain: TelegramAssessmentEvidenceContractV2['observations'][number]['chain']
+): ObservationRows {
+  const sourceEvidence = Array.isArray(assessment.sourceEvidence) ? assessment.sourceEvidence : [];
+  return (['collateral', 'loan'] as const).map((name) => {
+    const provider = 'aave-v3-ethereum-oracle:' + name;
+    const available = sourceEvidence.some(
+      (item) => isRecord(item) && item.kind === 'oracle_assessment' && item.provider === provider
+    );
+    return sourceRow('oracle_assessment', provider, retrievedAt, {
+      status: available ? 'observed' : 'unavailable',
+      chain,
+    });
+  });
+}
+
+function sparkPilotRows(
+  assessment: JsonRecord,
+  retrievedAt: string,
+  chain: TelegramAssessmentEvidenceContractV2['observations'][number]['chain']
+): ObservationRows {
+  const evidence = Array.isArray(assessment.sourceEvidence) ? assessment.sourceEvidence : [];
+  const poolEvidence = evidence.find(
+    (item) =>
+      isRecord(item) &&
+      item.kind === 'protocol_parameters' &&
+      item.provider === 'sparklend-ethereum-pool'
+  );
+  const poolVerification =
+    isRecord(poolEvidence) && isRecord(poolEvidence.verification)
+      ? poolEvidence.verification
+      : null;
+  const poolUnavailable =
+    poolVerification?.status === 'not_attempted' ||
+    (poolVerification?.status === 'failed' &&
+      typeof poolVerification.reference === 'string' &&
+      poolVerification.reference.startsWith('unavailable:'));
+  const rows: ObservationRows = [
+    sourceRow('protocol_parameters', 'sparklend-ethereum-pool', retrievedAt, {
+      status: isRecord(poolEvidence) && !poolUnavailable ? 'observed' : 'unavailable',
+      observedAt: validDate(assessment.evaluatedAt),
+      chain,
+    }),
+  ];
+  const evidenceRow = (
+    kind: 'oracle_assessment',
+    provider: string,
+    rowChain: TelegramAssessmentEvidenceContractV2['observations'][number]['chain']
+  ) => {
+    const descriptor = evidence.find(
+      (item) => isRecord(item) && item.kind === kind && item.provider === provider
+    );
+    if (!isRecord(descriptor))
+      return sourceRow(kind, provider, retrievedAt, { status: 'unavailable' });
+    const observedAt = validDate(descriptor.observedAt);
+    const verification = isRecord(descriptor.verification) ? descriptor.verification : null;
+    const verificationUnavailable =
+      verification?.status === 'not_attempted' ||
+      (verification?.status === 'failed' &&
+        typeof verification.reference === 'string' &&
+        verification.reference.startsWith('unavailable:'));
+    return sourceRow(kind, provider, retrievedAt, {
+      status:
+        typeof descriptor.rawPayload === 'string' && observedAt && !verificationUnavailable
+          ? 'observed'
+          : 'unavailable',
+      observedAt,
+      freshnessSeconds:
+        observedAt && Date.parse(retrievedAt) >= Date.parse(observedAt)
+          ? (Date.parse(retrievedAt) - Date.parse(observedAt)) / 1_000
+          : null,
+      chain: rowChain,
+    });
+  };
+  rows.push(
+    evidenceRow('oracle_assessment', 'sparklend-ethereum-oracle:collateral', chain),
+    evidenceRow('oracle_assessment', 'sparklend-ethereum-oracle:loan', chain),
+    evidenceRow('oracle_assessment', 'coinbase-public-trades:collateral', null),
+    evidenceRow('oracle_assessment', 'coinbase-public-trades:loan', null)
+  );
+  return rows;
+}
+
+function kaminoPilotRows(
+  assessment: JsonRecord,
+  retrievedAt: string,
+  chain: TelegramAssessmentEvidenceContractV2['observations'][number]['chain']
+): ObservationRows {
+  const evidence = Array.isArray(assessment.sourceEvidence) ? assessment.sourceEvidence : [];
+  const row = (
+    kind: 'protocol_parameters' | 'oracle_assessment',
+    provider: string,
+    rowChain: TelegramAssessmentEvidenceContractV2['observations'][number]['chain'] = chain
+  ) => {
+    const descriptor = evidence.find(
+      (item) => isRecord(item) && item.kind === kind && item.provider === provider
+    );
+    return sourceRow(kind, provider, retrievedAt, {
+      status: isRecord(descriptor) ? 'observed' : 'unavailable',
+      observedAt: isRecord(descriptor) ? validDate(descriptor.observedAt) : null,
+      chain: rowChain,
+    });
+  };
+  return [
+    row('protocol_parameters', 'kamino-main-usdc-reserve'),
+    row('oracle_assessment', 'kamino-main-usdc-reserve:cached-price'),
+    row('oracle_assessment', 'coinbase-public-trades:usdc', null),
+  ];
+}
+
+function redstonePilotRows(assessment: JsonRecord, retrievedAt: string): ObservationRows {
+  const sourceEvidence = Array.isArray(assessment.sourceEvidence) ? assessment.sourceEvidence : [];
+  return (['collateral', 'loan'] as const).map((asset) => {
+    const provider = `redstone-primary-prod:${asset}`;
+    const descriptor = sourceEvidence.find(
+      (item) => isRecord(item) && item.kind === 'oracle_assessment' && item.provider === provider
+    );
+    if (!isRecord(descriptor))
+      return sourceRow('oracle_assessment', provider, retrievedAt, { status: 'unavailable' });
+    const observedAt = validDate(descriptor.observedAt);
+    const rawPayload = descriptor.rawPayload;
+    const digest = descriptor.payloadDigest;
+    return sourceRow('oracle_assessment', provider, retrievedAt, {
+      status: typeof rawPayload === 'string' && observedAt ? 'observed' : 'unavailable',
+      observedAt,
+      freshnessSeconds:
+        observedAt && Date.parse(retrievedAt) >= Date.parse(observedAt)
+          ? (Date.parse(retrievedAt) - Date.parse(observedAt)) / 1_000
+          : null,
+      attestation:
+        typeof digest === 'string' ? { uid: digest, attester: 'redstone-primary-prod' } : null,
+    });
   });
 }
 
@@ -228,7 +1120,7 @@ function inputSources(
   scenario: Scenario,
   input: JsonRecord,
   callerPolicy?: unknown
-): TelegramAssessmentEvidenceContract['inputSources'] {
+): TelegramAssessmentEvidenceContractV2['inputSources'] {
   if (scenario === 'multi_outcome_market') {
     return [
       { path: '/input/venue', kind: 'user_selected' },
@@ -300,7 +1192,7 @@ function inputSources(
   ];
 }
 
-type ObservationRows = TelegramAssessmentEvidenceContract['observations'];
+type ObservationRows = TelegramAssessmentEvidenceContractV2['observations'];
 
 function polymarketMarketObservations(
   assessment: JsonRecord,
@@ -350,14 +1242,25 @@ function lendingObservations(assessment: JsonRecord, retrievedAt: string): Obser
     typeof market.parameterSource === 'string' ? market.parameterSource : 'unavailable';
   const scope = isRecord(assessment.scope) ? assessment.scope : {};
   const readWindow = isRecord(assessment.chainReadWindow) ? assessment.chainReadWindow : null;
+  const readBlock = isRecord(assessment.chainReadBlock) ? assessment.chainReadBlock : null;
   const chainId = typeof scope.chainId === 'number' ? scope.chainId : null;
   const chain =
     chainId === null
       ? null
       : {
           chainId,
-          blockNumber: null,
-          blockHash: null,
+          blockNumber:
+            readBlock &&
+            typeof readBlock.number === 'string' &&
+            /^(0|[1-9][0-9]*)$/.test(readBlock.number)
+              ? readBlock.number
+              : null,
+          blockHash:
+            readBlock &&
+            typeof readBlock.hash === 'string' &&
+            /^0x[\da-f]{64}$/i.test(readBlock.hash)
+              ? readBlock.hash
+              : null,
           readWindow:
             readWindow && readWindow.chainId === chainId
               ? {
@@ -367,12 +1270,55 @@ function lendingObservations(assessment: JsonRecord, retrievedAt: string): Obser
                 }
               : null,
         };
+  const isSparkPilot = scope.protocolId === 'spark-lend-ethereum';
+  const isAavePilot = scope.protocolId === 'aave-v3-ethereum';
+  const isKaminoPilot = scope.protocolId === 'kamino-lend-main-usdc';
   const observations: ObservationRows = [
-    sourceRow('protocol_parameters', provider, retrievedAt, {
-      status: provider === 'unavailable' || provider === 'fallback' ? 'unavailable' : 'observed',
-      chain,
-    }),
-    ...oracleRows(assessment.oracleChecks, retrievedAt),
+    sourceRow(
+      'protocol_parameters',
+      isKaminoPilot
+        ? 'kamino-main-usdc-reserve'
+        : isSparkPilot
+          ? 'sparklend-ethereum-pool'
+          : provider,
+      retrievedAt,
+      {
+        status: isKaminoPilot
+          ? Array.isArray(assessment.sourceEvidence) &&
+            assessment.sourceEvidence.some(
+              (item) =>
+                isRecord(item) &&
+                item.kind === 'protocol_parameters' &&
+                item.provider === 'kamino-main-usdc-reserve'
+            )
+            ? 'observed'
+            : 'unavailable'
+          : isSparkPilot
+            ? Array.isArray(assessment.sourceEvidence) &&
+              assessment.sourceEvidence.some(
+                (item) =>
+                  isRecord(item) &&
+                  item.kind === 'protocol_parameters' &&
+                  item.provider === 'sparklend-ethereum-pool'
+              )
+              ? 'observed'
+              : 'unavailable'
+            : provider === 'unavailable' || provider === 'fallback'
+              ? 'unavailable'
+              : 'observed',
+        chain,
+      }
+    ),
+    ...(isKaminoPilot
+      ? kaminoPilotRows(assessment, retrievedAt, chain).slice(1)
+      : isSparkPilot
+        ? sparkPilotRows(assessment, retrievedAt, chain).slice(1)
+        : isAavePilot
+          ? [
+              ...aaveOracleRows(assessment, retrievedAt, chain),
+              ...redstonePilotRows(assessment, retrievedAt),
+            ]
+          : oracleRows(assessment.oracleChecks, retrievedAt)),
   ];
   if (isRecord(assessment.accountRead)) {
     observations.push(
@@ -500,6 +1446,174 @@ function sourceObservations(
   }
 }
 
+function hasMappedEvidenceSource(
+  row: TelegramAssessmentEvidenceContractV2['observations'][number],
+  source: z.infer<typeof TelegramEvidenceSourceSchema>,
+  maxAgeSeconds: number | null,
+  identityBound: boolean
+): boolean {
+  return (
+    identityBound &&
+    source.sourceType !== 'unknown' &&
+    source.marketId !== null &&
+    source.assetIds.length > 0 &&
+    source.schemaVersion !== null &&
+    maxAgeSeconds !== null &&
+    ((source.sourceType === 'http_api' && source.endpoint !== null) ||
+      ((source.sourceType === 'evm_rpc' || source.sourceType === 'solana_rpc') &&
+        source.contractAddress !== null &&
+        source.method !== null &&
+        row.chain !== null) ||
+      (source.sourceType === 'signed_attestation' && row.attestation !== null))
+  );
+}
+
+function resolveV3ObservationStatus(
+  row: TelegramAssessmentEvidenceContractV2['observations'][number],
+  candidate: TelegramAssessmentEvidenceContractV3['observations'][number],
+  mapped: boolean
+): TelegramAssessmentEvidenceStatus {
+  if (row.status === 'unavailable') return 'UNAVAILABLE';
+  if (
+    candidate.maxAgeSeconds !== null &&
+    candidate.freshnessSeconds !== null &&
+    candidate.freshnessSeconds > candidate.maxAgeSeconds
+  )
+    return 'STALE';
+  if (!mapped || candidate.observedAt === null) return 'UNMAPPED';
+  if (
+    candidate.verification.status === 'failed' &&
+    candidate.verification.independent &&
+    candidate.verification.reference !== null
+  )
+    return 'CONFLICT';
+  if (
+    isTelegramEvidenceReplaySupported(row.kind, row.provider) &&
+    hasVerifiedSourceProof({ ...candidate, status: 'VERIFIED' })
+  )
+    return 'VERIFIED';
+  return 'SOURCE_REPORTED';
+}
+
+function v3Observation(
+  row: TelegramAssessmentEvidenceContractV2['observations'][number],
+  descriptor: z.infer<typeof TelegramAssessmentSourceEvidenceInputSchema> | null,
+  request: JsonRecord
+): TelegramAssessmentEvidenceContractV3['observations'][number] {
+  if (descriptor && descriptor.provider !== row.provider)
+    throw new Error('SCENARIO_EVIDENCE_SOURCE_MISMATCH');
+
+  const source =
+    descriptor?.source ??
+    TelegramEvidenceSourceSchema.parse({
+      sourceType: 'unknown',
+      sourceId: row.provider,
+      endpoint: null,
+      contractAddress: null,
+      method: null,
+      schemaVersion: null,
+      marketId: null,
+      assetIds: [],
+    });
+  if (source.sourceId !== row.provider) throw new Error('SCENARIO_EVIDENCE_SOURCE_MISMATCH');
+
+  const rawPayload = descriptor?.rawPayload ?? null;
+  if (rawPayload !== null && new TextEncoder().encode(rawPayload).byteLength > 8_192)
+    throw new Error('SCENARIO_EVIDENCE_PAYLOAD_TOO_LARGE');
+  const computedDigest = rawPayload === null ? null : keccak256(toBytes(rawPayload));
+  if (
+    computedDigest !== null &&
+    descriptor?.payloadDigest &&
+    computedDigest.toLowerCase() !== descriptor.payloadDigest.toLowerCase()
+  )
+    throw new Error('SCENARIO_EVIDENCE_DIGEST_MISMATCH');
+
+  const rawEvidence = {
+    locator: descriptor?.payloadLocator ?? null,
+    payload: rawPayload,
+    digestAlgorithm: 'keccak256' as const,
+    digest: computedDigest ?? descriptor?.payloadDigest ?? null,
+  };
+  const maxAgeSeconds = descriptor?.maxAgeSeconds ?? (row.kind === 'onchain_quote' ? 60 : null);
+  const verification =
+    descriptor?.verification ??
+    TelegramEvidenceVerificationSchema.parse({
+      method: 'none',
+      status: 'not_attempted',
+      reference: null,
+      independent: false,
+    });
+  const retrievedAt = descriptor?.retrievedAt ?? row.retrievedAt;
+  const observedAt = descriptor ? descriptor.observedAt : row.observedAt;
+  const ageSeconds =
+    observedAt === null ? null : (Date.parse(retrievedAt) - Date.parse(observedAt)) / 1_000;
+  const normalizedRow = {
+    ...row,
+    retrievedAt,
+    observedAt: ageSeconds !== null && ageSeconds >= 0 ? observedAt : null,
+    freshnessSeconds: ageSeconds !== null && ageSeconds >= 0 ? ageSeconds : null,
+  };
+  const candidate = {
+    ...normalizedRow,
+    status: 'UNMAPPED' as TelegramAssessmentEvidenceStatus,
+    source,
+    rawEvidence,
+    maxAgeSeconds,
+    verification,
+    requiredForAllow: REQUIRED_FOR_ALLOW_KINDS.has(row.kind),
+  };
+  const identityBound = sourceIdentityMatchesRequest({ ...candidate, source }, request);
+  const mapped = hasMappedEvidenceSource(row, source, maxAgeSeconds, identityBound);
+  const status = resolveV3ObservationStatus(row, candidate, mapped);
+
+  return TelegramEvidenceV3ObservationSchema.parse({ ...candidate, status });
+}
+
+function buildV3Observations(
+  rows: TelegramAssessmentEvidenceContractV2['observations'],
+  assessment: JsonRecord,
+  request: JsonRecord
+): TelegramAssessmentEvidenceContractV3['observations'] {
+  const descriptors: Array<z.infer<typeof TelegramAssessmentSourceEvidenceInputSchema>> = [];
+  if (assessment.sourceEvidence !== undefined) {
+    if (!Array.isArray(assessment.sourceEvidence)) throw new Error('SCENARIO_EVIDENCE_INVALID');
+    for (const item of assessment.sourceEvidence) {
+      const parsed = TelegramAssessmentSourceEvidenceInputSchema.safeParse(item);
+      if (!parsed.success) throw new Error('SCENARIO_EVIDENCE_INVALID');
+      if (
+        new TextEncoder().encode(parsed.data.rawPayload ?? '').byteLength > 8_192 ||
+        (parsed.data.rawPayload !== null && parsed.data.payloadDigest === null) ||
+        (parsed.data.payloadLocator !== null && parsed.data.payloadDigest === null)
+      )
+        throw new Error('SCENARIO_EVIDENCE_INVALID');
+      descriptors.push(parsed.data);
+    }
+  }
+
+  const keys = descriptors.map((item) => `${item.kind}\u0000${item.provider}`);
+  if (new Set(keys).size !== keys.length) throw new Error('SCENARIO_EVIDENCE_AMBIGUOUS');
+  const used = new Set<string>();
+  const result = rows.map((row) => {
+    const key = `${row.kind}\u0000${row.provider}`;
+    const descriptor =
+      descriptors.find((item) => item.kind === row.kind && item.provider === row.provider) ?? null;
+    if (descriptor) used.add(key);
+    return v3Observation(row, descriptor, request);
+  });
+  if (used.size !== descriptors.length) throw new Error('SCENARIO_EVIDENCE_SOURCE_UNBOUND');
+  const payloadBytes = result.reduce(
+    (total, row) =>
+      total +
+      (row.rawEvidence.payload === null
+        ? 0
+        : new TextEncoder().encode(row.rawEvidence.payload).byteLength),
+    0
+  );
+  if (payloadBytes > MAX_INLINE_EVIDENCE_BYTES)
+    throw new Error('SCENARIO_EVIDENCE_PAYLOAD_TOO_LARGE');
+  return result;
+}
+
 export function createTelegramAssessmentEvidenceContract(args: {
   scenario: Scenario;
   input: JsonRecord;
@@ -531,5 +1645,13 @@ export function createTelegramAssessmentEvidenceContract(args: {
         : ('not_read' as const),
     transactionAuthority: 'none' as const,
   };
-  return TelegramAssessmentEvidenceContractSchema.parse(contract);
+  if (!V3_SCENARIOS.has(args.scenario))
+    return TelegramAssessmentEvidenceContractV2Schema.parse(contract);
+
+  return TelegramAssessmentEvidenceContractV3Schema.parse({
+    ...contract,
+    schema: 'insight.telegram-assessment-evidence.v3',
+    version: 3,
+    observations: buildV3Observations(contract.observations, args.assessment, request),
+  });
 }

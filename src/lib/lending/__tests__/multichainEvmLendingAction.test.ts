@@ -227,6 +227,33 @@ const market = {
 } as const;
 const marketId = '0xbc2dd5112ff05e7fb2fca58f560e2cc24b7ebcc643803363afdc5138b81e7ee9' as const;
 
+describe('Ethereum Aave pilot lending call binding', () => {
+  it('binds the pilot to the WETH/USDC reserve pair and Pool', () => {
+    const protocolId = 'aave-v3-ethereum' as const;
+    const asset = aaveV3EvmUnderlyingForSymbol(protocolId, 'USDC')!;
+    const transaction = {
+      chainId: 1 as const,
+      from: sender,
+      to: aaveV3EvmMarket(protocolId).pool,
+      nonce: '9',
+      value: '0',
+      data: encodeFunctionData({
+        abi: AAVE_ABI,
+        functionName: 'borrow',
+        args: [asset, 1_000_000n, 2n, 0, sender],
+      }),
+    };
+    expect(
+      decodeMultichainEvmLendingExactCall(transaction, {
+        protocolId,
+        action: 'borrow',
+        collateralSymbol: 'WETH',
+        loanSymbol: 'USDC',
+      })
+    ).toMatchObject({ protocolId, action: 'borrow', account: sender, asset, amount: '1000000' });
+  });
+});
+
 describe('decodeMultichainEvmLendingExactCall', () => {
   it('binds an Arbitrum Aave borrow to sender, asset, variable rate and Pool', () => {
     const protocolId = 'aave-v3-arbitrum' as const;

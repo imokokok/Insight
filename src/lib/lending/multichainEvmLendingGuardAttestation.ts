@@ -59,6 +59,7 @@ const GuardSchema = z
     schema: z.literal('insight.multichain-evm-lending-guard.v1'),
     verdict: z.enum(['ALLOW', 'CAUTION', 'BLOCK']),
     chainId: z.union([
+      z.literal(1),
       z.literal(137),
       z.literal(42161),
       z.literal(56),
@@ -70,6 +71,7 @@ const GuardSchema = z
     scope: z
       .object({
         chainId: z.union([
+          z.literal(1),
           z.literal(137),
           z.literal(42161),
           z.literal(56),
@@ -105,6 +107,7 @@ const AttestationDataSchema = z
     calldataHash: z.string().regex(HASH),
     account: z.string().regex(ADDRESS),
     chainId: z.union([
+      z.literal(1),
       z.literal(137),
       z.literal(42161),
       z.literal(56),
@@ -147,7 +150,7 @@ export interface MultichainEvmLendingGuardAttestationData {
   decisionHash: `0x${string}`;
   calldataHash: `0x${string}`;
   account: `0x${string}`;
-  chainId: 137 | 42161 | 56 | 8453 | 999;
+  chainId: 1 | 137 | 42161 | 56 | 8453 | 999;
   verdict: 0 | 1 | 2;
   issuedAt: number;
   validUntil: number;

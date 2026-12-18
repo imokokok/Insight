@@ -7,6 +7,13 @@ import { SYNTHETIX_MAINNET_PERPS_PROTOCOL_ID } from '../perps/synthetixMainnetCo
 
 /** Reviewed Telegram lending routes. The Mini App, parser, and assessment API share this registry. */
 const LENDING_PROTOCOL_CAPABILITIES = {
+  'aave-v3-ethereum': { chainId: 1, label: 'Aave V3 · Ethereum' },
+  'spark-lend-ethereum': { chainId: 1, label: 'SparkLend · Ethereum' },
+  'kamino-lend-main-usdc': {
+    chainId: 0,
+    label: 'Kamino Lend · Solana · Main Market USDC',
+    supplyOnly: true,
+  },
   'aave-v3-base': { chainId: 8453, label: 'Aave V3 · Base', publicPositionRead: true },
   'morpho-blue-base': {
     chainId: 8453,
@@ -98,6 +105,8 @@ export const TELEGRAM_LENDING_PROTOCOLS: readonly TelegramLendingProtocol[] =
   }));
 
 export const TELEGRAM_LENDING_CHAINS: readonly [number, string][] = [
+  [0, 'Solana'],
+  [1, 'Ethereum'],
   [8453, 'Base'],
   [137, 'Polygon'],
   [42161, 'Arbitrum'],
