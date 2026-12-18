@@ -43,7 +43,6 @@ test('T2 router maps UTC :07 slots to the planned workflow cadence', () => {
     'safety-outcome-cron.yml',
     'protocol-tvl-cron.yml',
     'protocol-risk-params-cron.yml',
-    'feed-reactivation.yml',
   ]);
   assert.deepEqual(workflows('2026-12-08T02:07:00.000Z'), [
     'reputation-cron.yml',
@@ -140,7 +139,6 @@ test('dispatches every due T2 workflow on main with the exact scheduled_for slot
       'safety-outcome-cron.yml',
       'protocol-tvl-cron.yml',
       'protocol-risk-params-cron.yml',
-      'feed-reactivation.yml',
     ]
   );
   for (const { payload } of requests) {
