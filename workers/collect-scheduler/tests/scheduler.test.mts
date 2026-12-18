@@ -41,7 +41,6 @@ test('T2 router maps UTC :07 slots to the planned workflow cadence', () => {
   assert.deepEqual(workflows('2026-12-08T00:07:00.000Z'), [
     'reputation-cron.yml',
     'safety-outcome-cron.yml',
-    'protocol-tvl-cron.yml',
     'protocol-risk-params-cron.yml',
   ]);
   assert.deepEqual(workflows('2026-12-08T02:07:00.000Z'), [
@@ -56,7 +55,6 @@ test('T2 router maps UTC :07 slots to the planned workflow cadence', () => {
   assert.deepEqual(workflows('2026-12-08T08:07:00.000Z'), [
     'reputation-cron.yml',
     'safety-outcome-cron.yml',
-    'protocol-tvl-cron.yml',
   ]);
   assert.deepEqual(workflows('2026-12-08T13:07:00.000Z'), []);
   assert.ok(
@@ -134,12 +132,7 @@ test('dispatches every due T2 workflow on main with the exact scheduled_for slot
 
   assert.deepEqual(
     requests.map(({ url }) => url.split('/').at(-2)),
-    [
-      'reputation-cron.yml',
-      'safety-outcome-cron.yml',
-      'protocol-tvl-cron.yml',
-      'protocol-risk-params-cron.yml',
-    ]
+    ['reputation-cron.yml', 'safety-outcome-cron.yml', 'protocol-risk-params-cron.yml']
   );
   for (const { payload } of requests) {
     assert.equal(payload.ref, 'main');
