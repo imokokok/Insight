@@ -6,7 +6,7 @@ import { feedDiscoveryService } from '@/lib/oracles/services/feedDiscovery';
 import { invalidateAllFeedsCache } from '@/lib/oracles/utils/dynamicFeedResolver';
 import { getAdminQueries, createServiceRoleClient } from '@/lib/supabase/server';
 
-import { GET } from '../route';
+import { GET } from '../runner';
 
 jest.mock('@/lib/api/cronAuth');
 jest.mock('@/lib/oracles/base/databaseOperations');

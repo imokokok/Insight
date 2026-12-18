@@ -22,7 +22,6 @@ export const T2_WORKFLOW_CADENCE = {
   'safety-outcome-cron.yml': 2,
   'protocol-tvl-cron.yml': 4,
   'protocol-risk-params-cron.yml': 6,
-  'feed-reactivation.yml': 12,
 } as const;
 
 export type T2Workflow = keyof typeof T2_WORKFLOW_CADENCE;
