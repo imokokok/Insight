@@ -3,9 +3,13 @@ import { bytesToHex } from '@noble/hashes/utils';
 import { z } from 'zod';
 
 import {
+  createForwardOnlyOmissionArtifactBytes,
   FORWARD_ONLY_FEED_PROVIDER_IDS,
+  FORWARD_ONLY_OMISSION_SOURCE_REVISION,
   FORWARD_ONLY_SOURCE_SCHEMA_VERSION,
+  parseForwardOnlyOmissionIdentity,
 } from '@/lib/oracles/services/feedDiscovery/forwardOnlyFeedSourceContract';
+import type { ForwardOnlyFeedProviderId } from '@/lib/oracles/services/feedDiscovery/forwardOnlyFeedSourceContract';
 import type { OracleFeed } from '@/lib/supabase/queries';
 
 export const FEED_REGISTRY_BINDING_NAME = 'INSIGHT_TIMESERIES';
@@ -168,12 +172,20 @@ export interface D1FeedRegistryDatabaseLike {
 
 export interface ActiveFeedRegistrySnapshot {
   feeds: OracleFeed[];
+  /** Provider inclusion and omission status, present for forward-only snapshots. */
+  providerStatuses?: FeedRegistryProviderStatus[];
   version: string;
   versionHash: string;
   publishedAtMs: number;
   freshnessDeadlineMs: number;
   sourceCutoffUtc: string;
   targetSchemaVersion: number;
+}
+
+export interface FeedRegistryProviderStatus {
+  providerId: ForwardOnlyFeedProviderId;
+  state: 'included' | 'omitted';
+  reasonCode?: string;
 }
 
 export interface ReadActiveFeedRegistryOptions {
@@ -574,7 +586,11 @@ function readV2VersionMetadata(
   };
 }
 
-function parseV2Manifest(rows: unknown[], asOfUtc: string): V2ManifestEntry[] {
+function parseV2Manifest(
+  rows: unknown[],
+  asOfUtc: string,
+  snapshotSourceCutoffUtc: string
+): V2ManifestEntry[] {
   if (rows.length !== FORWARD_ONLY_FEED_PROVIDER_IDS.length) {
     return fail('schema-v2 provider manifest count differs from the required provider set');
   }
@@ -594,7 +610,7 @@ function parseV2Manifest(rows: unknown[], asOfUtc: string): V2ManifestEntry[] {
     const sourceIdentity = requireSafeV2Id(row.source_identity, 'source_identity');
     const sourceRevision = requireSafeV2Id(row.source_revision, 'source_revision');
     const observedAtUtc = requireCanonicalUtc(row.observed_at_utc, 'observed_at_utc');
-    const sourceCutoffUtc = requireCanonicalUtc(
+    const providerSourceCutoffUtc = requireCanonicalUtc(
       row.source_cutoff_utc,
       'provider source_cutoff_utc'
     );
@@ -604,7 +620,7 @@ function parseV2Manifest(rows: unknown[], asOfUtc: string): V2ManifestEntry[] {
     if (
       candidateCount !== includedCount + excludedCount ||
       Date.parse(observedAtUtc) > asOfMs ||
-      Date.parse(sourceCutoffUtc) > Date.parse(observedAtUtc)
+      Date.parse(providerSourceCutoffUtc) > Date.parse(observedAtUtc)
     ) {
       return fail('schema-v2 provider source evidence is inconsistent');
     }
@@ -614,12 +630,35 @@ function parseV2Manifest(rows: unknown[], asOfUtc: string): V2ManifestEntry[] {
     ) {
       return fail('schema-v2 provider response hash is invalid');
     }
+    const omission = parseForwardOnlyOmissionIdentity(sourceIdentity);
+    if (omission.state === 'invalid') {
+      return fail('schema-v2 provider omission identity is invalid');
+    }
+    if (omission.state === 'omitted') {
+      const omissionBytes = createForwardOnlyOmissionArtifactBytes({
+        providerId: providerId as V2ManifestEntry['providerId'],
+        reasonCode: omission.reasonCode,
+        asOfUtc,
+        sourceCutoffUtc: snapshotSourceCutoffUtc,
+      });
+      if (
+        sourceRevision !== FORWARD_ONLY_OMISSION_SOURCE_REVISION ||
+        observedAtUtc !== asOfUtc ||
+        providerSourceCutoffUtc !== snapshotSourceCutoffUtc ||
+        candidateCount !== 0 ||
+        includedCount !== 0 ||
+        excludedCount !== 0 ||
+        row.source_response_sha256 !== bytesToHex(sha256(omissionBytes))
+      ) {
+        return fail('schema-v2 provider omission declaration is inconsistent');
+      }
+    }
     return {
       providerId: providerId as V2ManifestEntry['providerId'],
       sourceIdentity,
       sourceRevision,
       observedAtUtc,
-      sourceCutoffUtc,
+      sourceCutoffUtc: providerSourceCutoffUtc,
       candidateCount,
       includedCount,
       excludedCount,
@@ -761,7 +800,11 @@ async function readSchemaV2Snapshot(
   results.forEach(assertV2BatchResult);
 
   let resultIndex = 0;
-  const manifest = parseV2Manifest(results[resultIndex++].results, version.asOfUtc);
+  const manifest = parseV2Manifest(
+    results[resultIndex++].results,
+    version.asOfUtc,
+    active.sourceCutoffUtc
+  );
   const rawRows: V2FeedRow[] = [];
   for (const start of rowStarts) {
     const page = results[resultIndex++].results;
@@ -878,6 +921,17 @@ async function readSchemaV2Snapshot(
   const feeds = activeRows.map((row) => row.projection as OracleFeed);
   return {
     feeds,
+    providerStatuses: manifest.map((entry) => {
+      const omission = parseForwardOnlyOmissionIdentity(entry.sourceIdentity);
+      if (omission.state === 'omitted') {
+        return {
+          providerId: entry.providerId,
+          state: 'omitted' as const,
+          reasonCode: omission.reasonCode,
+        };
+      }
+      return { providerId: entry.providerId, state: 'included' as const };
+    }),
     version: active.version,
     versionHash: active.hash,
     publishedAtMs: active.publishedAtMs,
