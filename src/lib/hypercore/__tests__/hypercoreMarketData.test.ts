@@ -1,4 +1,11 @@
-import { parseHypercoreReserve, parseHypercoreSpot } from '../hypercoreMarketData';
+import {
+  parseHypercoreReserve,
+  parseHypercoreSpot,
+  readHypercoreNamedReserve,
+  readHypercoreNamedSpot,
+  resolveHypercoreCandidateIndices,
+  resolveHypercoreLendingIndex,
+} from '../hypercoreMarketData';
 
 const meta = {
   tokens: [
@@ -55,4 +62,62 @@ test('rejects crossed and empty books', () => {
       107
     )
   ).toThrow('BOOK_INVALID');
+});
+
+test('resolves current indices from names and rejects ambiguous catalogs', () => {
+  expect(resolveHypercoreCandidateIndices(meta, 'HYPE')).toEqual({
+    tokenIndex: 150,
+    pairIndex: 107,
+  });
+  expect(resolveHypercoreLendingIndex(meta, 'HYPE')).toBe(150);
+  expect(() =>
+    resolveHypercoreLendingIndex(
+      { ...meta, tokens: [...meta.tokens, { index: 151, name: 'HYPE' }] },
+      'HYPE'
+    )
+  ).toThrow('TOKEN_NAME_AMBIGUOUS');
+  expect(() =>
+    resolveHypercoreCandidateIndices(
+      { ...meta, universe: [...meta.universe, { index: 108, name: '@108', tokens: [150, 0] }] },
+      'HYPE'
+    )
+  ).toThrow('PAIR_NOT_FOUND');
+});
+
+test('reads named markets with the resolved lending token and spot coin', async () => {
+  const requests: unknown[] = [];
+  const fetcher: typeof fetch = async (_url, init) => {
+    const body = JSON.parse(String(init?.body)) as { type: string };
+    requests.push(body);
+    const result = body.type === 'spotMeta' ? meta : body.type === 'l2Book' ? book : reserve;
+    let sent = false;
+    return {
+      ok: true,
+      body: {
+        getReader: () => ({
+          read: async () => {
+            if (sent) return { done: true };
+            sent = true;
+            return { done: false, value: Buffer.from(JSON.stringify(result)) };
+          },
+          cancel: async () => undefined,
+        }),
+      },
+    } as unknown as Response;
+  };
+  await expect(readHypercoreNamedReserve('HYPE', fetcher)).resolves.toMatchObject({
+    tokenIndex: 150,
+    tokenName: 'HYPE',
+  });
+  await expect(readHypercoreNamedSpot('HYPE', fetcher)).resolves.toMatchObject({
+    pairIndex: 107,
+    baseTokenName: 'HYPE',
+    quoteTokenName: 'USDC',
+  });
+  expect(requests).toEqual([
+    { type: 'spotMeta' },
+    { type: 'borrowLendReserveState', token: 150 },
+    { type: 'spotMeta' },
+    { type: 'l2Book', coin: '@107' },
+  ]);
 });
