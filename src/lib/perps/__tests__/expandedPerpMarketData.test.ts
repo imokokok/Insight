@@ -65,3 +65,17 @@ test('maps xyz market names using the venue-qualified coin', () => {
     )
   ).toMatchObject({ venue: 'xyz', asset: 'XYZ100', status: 'REVIEW_REQUIRED' });
 });
+
+test('includes the US cash reference session for xyz indices', () => {
+  const at = Date.parse('2026-03-09T13:30:00Z');
+  const result = parseHyperliquidCandidate(
+    'XYZ100',
+    [{ universe: [{ name: 'xyz:XYZ100', szDecimals: 2, maxLeverage: 20 }] }, ctx],
+    { ...snapshot, coin: 'xyz:XYZ100', time: at },
+    at,
+    'xyz'
+  );
+  expect(result).toMatchObject({
+    cashSession: { calendar: 'NYSE_CORE', status: 'open', opensAt: '2026-03-09T13:30:00.000Z' },
+  });
+});
