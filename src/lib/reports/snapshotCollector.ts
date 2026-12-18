@@ -27,7 +27,7 @@ import {
   type SnapshotBatchPriceClient,
   type SnapshotBatchPriceRequest,
 } from '@/lib/oracles/utils/snapshotBatch';
-import { isFeedReservePlanAssetSymbol } from '@/lib/reports/constants';
+import { isFeedReservePlanAssetSymbol } from '@/lib/reports/feedReserveSymbols';
 import {
   reportService,
   REPORT_ASSETS,
