@@ -1,7 +1,6 @@
-import { env } from 'cloudflare:workers';
-
 import { verifyCronSecret } from '@/lib/api/cronAuth';
 import { refreshFeedCadencePage } from '@/lib/d1/feedCadence';
+import { resolveFeedRegistryWorkerBinding } from '@/lib/d1/feedRegistry';
 import type { ForwardOnlyD1Database } from '@/lib/d1/forwardOnlyFeedRegistryPublisher';
 
 export const maxDuration = 60;
@@ -31,12 +30,19 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ error: 'Invalid pagination' }, { status: 400 });
   }
 
-  const database = (env as unknown as { INSIGHT_TIMESERIES?: ForwardOnlyD1Database })
-    .INSIGHT_TIMESERIES;
-  if (!database) return Response.json({ error: 'D1 unavailable' }, { status: 503 });
   const nowMs = clock ? Number(clock) : Date.now();
   try {
-    const page = await refreshFeedCadencePage(database, {
+    const binding = await resolveFeedRegistryWorkerBinding();
+    if (
+      !binding ||
+      typeof binding !== 'object' ||
+      typeof (binding as Partial<ForwardOnlyD1Database>).prepare !== 'function' ||
+      typeof (binding as Partial<ForwardOnlyD1Database>).batch !== 'function' ||
+      typeof (binding as Partial<ForwardOnlyD1Database>).withSession !== 'function'
+    ) {
+      return Response.json({ error: 'D1 unavailable' }, { status: 503 });
+    }
+    const page = await refreshFeedCadencePage(binding as ForwardOnlyD1Database, {
       nowMs,
       afterOrdinal: after === null ? undefined : Number(after),
       registryVersion: version ?? undefined,
