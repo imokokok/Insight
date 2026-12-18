@@ -24,17 +24,17 @@ function parse(scenario: string, input: Record<string, unknown>, accountReadRequ
 }
 
 test('the Telegram Mini App boundary accepts every reviewed lending route and its registry policy', () => {
-  assert.equal(TELEGRAM_LENDING_PROTOCOLS.length, 20);
+  assert.equal(TELEGRAM_LENDING_PROTOCOLS.length, 23);
 
   for (const protocol of TELEGRAM_LENDING_PROTOCOLS) {
     const input: Record<string, unknown> = {
       chainId: protocol.chainId,
       protocolId: protocol.id,
       action: protocol.supplyOnly ? 'supply' : 'borrow',
-      collateralSymbol: 'WETH',
+      collateralSymbol: protocol.id === 'kamino-lend-main-usdc' ? 'USDC' : 'WETH',
       loanSymbol: 'USDC',
       collateralValueUsd: 5_000,
-      debtValueUsd: 1_200,
+      debtValueUsd: protocol.id === 'kamino-lend-main-usdc' ? 0 : 1_200,
     };
     if (protocol.ref === 'marketId') input.marketId = BYTES32;
     if (protocol.ref === 'marketAddress') input.marketAddress = ADDRESS;
@@ -51,7 +51,9 @@ test('the Telegram Mini App boundary accepts every reviewed lending route and it
     );
   }
 
-  const fluid = TELEGRAM_LENDING_PROTOCOLS.find((protocol) => protocol.supplyOnly);
+  const fluid = TELEGRAM_LENDING_PROTOCOLS.find(
+    (protocol) => protocol.id === 'fluid-vault-t1-arbitrum'
+  );
   assert.ok(fluid);
   assert.equal(
     parse('base_lending', {
@@ -63,6 +65,40 @@ test('the Telegram Mini App boundary accepts every reviewed lending route and it
       collateralValueUsd: 5_000,
       debtValueUsd: 1_200,
       marketAddress: ADDRESS,
+    }),
+    null
+  );
+
+  const kamino = TELEGRAM_LENDING_PROTOCOLS.find(
+    (protocol) => protocol.id === 'kamino-lend-main-usdc'
+  );
+  assert.ok(kamino);
+  const kaminoInput = {
+    chainId: kamino.chainId,
+    protocolId: kamino.id,
+    action: 'supply',
+    collateralSymbol: 'USDC',
+    loanSymbol: 'USDC',
+    collateralValueUsd: 5_000,
+    debtValueUsd: 0,
+  };
+  assert.equal(parse('base_lending', kaminoInput)?.scenario, 'base_lending');
+  assert.equal(parse('base_lending', { ...kaminoInput, action: 'borrow' }), null);
+  assert.equal(parse('base_lending', { ...kaminoInput, loanSymbol: 'SOL' }), null);
+
+  const spark = TELEGRAM_LENDING_PROTOCOLS.find(
+    (protocol) => protocol.id === 'spark-lend-ethereum'
+  );
+  assert.ok(spark);
+  assert.equal(
+    parse('base_lending', {
+      chainId: spark.chainId,
+      protocolId: spark.id,
+      action: 'borrow',
+      collateralSymbol: 'WETH',
+      loanSymbol: 'DAI',
+      collateralValueUsd: 5_000,
+      debtValueUsd: 1_200,
     }),
     null
   );

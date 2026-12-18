@@ -13,7 +13,27 @@ export function accountReadMatchesEvidence(
   }
   if (!accountRead || accountRead.addressHash !== expectedAddressHash) return false;
   if (expectedDex !== null && accountRead.dex !== expectedDex) return false;
+  if (evidenceContract.version === 3) {
+    const observations = Array.isArray(evidenceContract.observations)
+      ? evidenceContract.observations.filter(isRecord)
+      : [];
+    const accountObservations = observations.filter((row) => row.kind === 'account_state');
+    if (accountObservations.length !== 1) return false;
+    const status = accountObservations[0]?.status;
+    if (accountRead.status === 'observed')
+      return (
+        evidenceContract.accountState === 'public_read' &&
+        ['VERIFIED', 'SOURCE_REPORTED', 'STALE', 'UNMAPPED', 'CONFLICT'].includes(String(status))
+      );
+    if (accountRead.status === 'unavailable')
+      return evidenceContract.accountState === 'unavailable' && status === 'UNAVAILABLE';
+    return false;
+  }
   if (accountRead.status === 'observed') return evidenceContract.accountState === 'public_read';
   if (accountRead.status === 'unavailable') return evidenceContract.accountState === 'unavailable';
   return false;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }

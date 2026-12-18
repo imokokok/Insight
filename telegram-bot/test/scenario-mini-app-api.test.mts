@@ -91,6 +91,25 @@ test('Telegram Mini App validates and preserves caller-owned lending and perp po
 });
 
 test('Telegram Mini App accepts reviewed lending, perp, and DEX inputs', () => {
+  const ethereumAave = {
+    chainId: 1,
+    protocolId: 'aave-v3-ethereum',
+    action: 'borrow',
+    collateralSymbol: 'WETH',
+    loanSymbol: 'USDC',
+    collateralValueUsd: 5_000,
+    debtValueUsd: 1_200,
+  };
+  assert.equal(
+    parseScenarioMiniAppData(envelope('base_lending', ethereumAave))?.scenario,
+    'base_lending'
+  );
+  assert.equal(
+    parseScenarioMiniAppData(
+      envelope('base_lending', { ...ethereumAave, collateralSymbol: 'WBTC' })
+    ),
+    null
+  );
   assert.equal(
     parseScenarioMiniAppData(
       envelope('base_lending', {

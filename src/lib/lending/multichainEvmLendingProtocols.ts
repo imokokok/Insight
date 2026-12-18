@@ -5,24 +5,35 @@
  * chain, protocol and direct target must all match this reviewed registry.
  */
 
-import { AaveV3Arbitrum, AaveV3BNB, AaveV3Polygon } from '@aave-dao/aave-address-book';
+import {
+  AaveV3Arbitrum,
+  AaveV3BNB,
+  AaveV3Ethereum,
+  AaveV3Polygon,
+} from '@aave-dao/aave-address-book';
 
-import { CHAIN_ID } from '@/lib/constants/tokenAddresses';
+import { CHAIN_ID } from '../constants/tokenAddresses.ts';
 
 export const POLYGON_CHAIN_ID = CHAIN_ID.POLYGON;
+export const ETHEREUM_CHAIN_ID = CHAIN_ID.ETHEREUM;
 export const ARBITRUM_CHAIN_ID = CHAIN_ID.ARBITRUM;
 export const BNB_CHAIN_ID = CHAIN_ID.BSC;
 export const BASE_CHAIN_ID = CHAIN_ID.BASE;
 export const HYPEREVM_CHAIN_ID = CHAIN_ID.HYPEREVM;
 
 export type MultichainEvmLendingChainId =
+  | typeof ETHEREUM_CHAIN_ID
   | typeof POLYGON_CHAIN_ID
   | typeof ARBITRUM_CHAIN_ID
   | typeof BNB_CHAIN_ID
   | typeof BASE_CHAIN_ID
   | typeof HYPEREVM_CHAIN_ID;
 
-export type AaveV3EvmProtocolId = 'aave-v3-polygon' | 'aave-v3-arbitrum' | 'aave-v3-bnb';
+export type AaveV3EvmProtocolId =
+  | 'aave-v3-ethereum'
+  | 'aave-v3-polygon'
+  | 'aave-v3-arbitrum'
+  | 'aave-v3-bnb';
 export type MorphoBlueEvmProtocolId =
   | 'morpho-blue-polygon'
   | 'morpho-blue-arbitrum'
@@ -33,8 +44,35 @@ export type EulerV2EvmProtocolId = 'euler-v2-base' | 'euler-v2-arbitrum' | 'eule
 export type DolomiteProtocolId = 'dolomite-arbitrum';
 /** Fluid's simple (T1) collateral/debt vaults only; LP-vault variants are not interchangeable. */
 export type FluidVaultT1ProtocolId = 'fluid-vault-t1-base' | 'fluid-vault-t1-arbitrum';
+export type SparkLendEthereumProtocolId = 'spark-lend-ethereum';
+
+/**
+ * SparkLend Ethereum's reviewed WETH/USDC reserve pair. The PoolAddressesProvider
+ * remains the live source of the Pool and oracle addresses; the static values
+ * below pin the deployment this Telegram adapter is willing to assess.
+ */
+export const SPARKLEND_ETHEREUM_MARKET = {
+  chainId: ETHEREUM_CHAIN_ID,
+  poolAddressesProvider: '0x02c3ea4e34c0cbd694d2adfa2c690eecbc1793ee',
+  pool: '0xc13e21b648a5ee794902342038ff3adab66be987',
+  oracle: '0x8105f69d9c41644c6a0803fda7d03aa70996cfd9',
+  weth: '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2',
+  usdc: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
+  wethAggorSource: '0x2750e4cb635af1fccfb10c0ea54b5b5bfc2759b6',
+  usdcFixedPriceSource: '0x42a03f81dd8a1cecd746dc262e4d1cd9fd39f777',
+} as const;
 
 export const AAVE_V3_EVM_MARKETS = {
+  'aave-v3-ethereum': {
+    chainId: ETHEREUM_CHAIN_ID,
+    pool: AaveV3Ethereum.POOL as `0x${string}`,
+    poolAddressesProvider: AaveV3Ethereum.POOL_ADDRESSES_PROVIDER as `0x${string}`,
+    uiPoolDataProvider: AaveV3Ethereum.UI_POOL_DATA_PROVIDER as `0x${string}`,
+    assets: AaveV3Ethereum.ASSETS as Record<
+      string,
+      { UNDERLYING: `0x${string}`; decimals: number }
+    >,
+  },
   'aave-v3-polygon': {
     chainId: POLYGON_CHAIN_ID,
     pool: AaveV3Polygon.POOL as `0x${string}`,
@@ -215,6 +253,10 @@ export function isFluidVaultT1ProtocolId(value: string): value is FluidVaultT1Pr
   return value in FLUID_VAULT_T1_EVM_MARKETS;
 }
 
+export function isSparkLendEthereumProtocolId(value: string): value is SparkLendEthereumProtocolId {
+  return value === 'spark-lend-ethereum';
+}
+
 export function aaveV3EvmMarket(protocolId: AaveV3EvmProtocolId) {
   return AAVE_V3_EVM_MARKETS[protocolId];
 }
@@ -262,9 +304,11 @@ export function lendingProtocolChainId(
     | EulerV2EvmProtocolId
     | DolomiteProtocolId
     | FluidVaultT1ProtocolId
+    | SparkLendEthereumProtocolId
     | 'venus-core-bnb'
 ): MultichainEvmLendingChainId {
   if (isAaveV3EvmProtocolId(protocolId)) return aaveV3EvmMarket(protocolId).chainId;
+  if (isSparkLendEthereumProtocolId(protocolId)) return SPARKLEND_ETHEREUM_MARKET.chainId;
   if (isMorphoBlueEvmProtocolId(protocolId)) return morphoBlueEvmMarket(protocolId).chainId;
   if (isCompoundV3EvmProtocolId(protocolId)) return ARBITRUM_CHAIN_ID;
   if (isEulerV2EvmProtocolId(protocolId)) return eulerV2EvmMarket(protocolId).chainId;

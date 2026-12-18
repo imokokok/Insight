@@ -31,6 +31,7 @@ type TelegramWebApp = {
 };
 
 const LENDING_ASSET_SUGGESTIONS: Record<number, string[]> = {
+  0: ['USDC'],
   8453: ['WETH', 'cbETH', 'cbBTC', 'USDC', 'USDbC', 'USDT', 'wstETH', 'weETH', 'EURC'],
   137: ['WETH', 'WBTC', 'WMATIC', 'USDC', 'USDT', 'DAI'],
   42161: ['WETH', 'WBTC', 'ARB', 'USDC', 'USDT', 'DAI', 'wstETH', 'weETH'],
@@ -124,7 +125,9 @@ const copy = {
       'Enter an amount greater than zero. USD values are your estimates; no wallet is read.',
     slippageHint: 'Enter a whole-number slippage limit within the supported range.',
     lendHint:
-      'Enter the estimated collateral and total debt after the action. The assessment checks current on-chain protocol limits and, where supported, can also read a public position.',
+      'Enter your estimates for total collateral and debt after the action. These describe a hypothetical position. Where supported, you can request a public position separately.',
+    kaminoPilotHint:
+      'Kamino is limited to USDC supply in one Main Market reserve. Current finalized reserve, Scope oracle, and Coinbase evidence must replay and agree before ALLOW; no wallet or transaction is used.',
     marketId: 'Market ID (bytes32)',
     marketAddress: 'Market or vault address',
     collateralVaultAddress: 'Collateral vault address',
@@ -188,8 +191,8 @@ const copy = {
     action: '操作',
     collateral: '抵押资产',
     loan: '借款资产',
-    collateralValue: '操作后的抵押品估值（美元）',
-    debtValue: '操作后的债务总额估值（美元）',
+    collateralValue: '你估计的操作后抵押品总值（美元）',
+    debtValue: '你估计的操作后债务总额（美元）',
     policyHeading: '你的风险上限',
     policyHint:
       '整组可选：全部留空时只检查 Insight 配置的规则。填写用户上限时请补齐整组；部分填写会被拒绝。这些上限由你设定，并与 Insight 的预言机和协议规则分开检查。',
@@ -231,7 +234,9 @@ const copy = {
     amountHint: '请输入大于 0 的数值。美元估值由你填写；系统不会读取钱包。',
     slippageHint: '请输入支持范围内的整数滑点上限。',
     lendHint:
-      '填写操作后的抵押品估值和债务总额。评估会读取当前链上协议风险参数；支持的协议还可读取公开仓位。',
+      '填写你估计的操作后抵押品总值和债务总额。这些数值用于假设仓位。支持的协议可单独选择读取公开仓位。',
+    kaminoPilotHint:
+      'Kamino 仅开放 Main Market 的单个 USDC 供应市场。只有当前 finalized reserve、Scope 预言机和 Coinbase 证据重放且一致时才可能 ALLOW；不会读取钱包或提交交易。',
     marketId: '市场 ID（bytes32）',
     marketAddress: '市场或金库地址',
     collateralVaultAddress: '抵押金库地址',
@@ -322,6 +327,25 @@ function tenMinuteSwapDeadlineUnixSeconds(): number {
   return Math.floor(Date.now() / 1000) + 10 * 60;
 }
 
+function isEthereumFixedPairLendingPilot(protocolId: string): boolean {
+  return protocolId === 'aave-v3-ethereum' || protocolId === 'spark-lend-ethereum';
+}
+
+function isKaminoMainUsdcPilot(protocolId: string): boolean {
+  return protocolId === 'kamino-lend-main-usdc';
+}
+
+function isPairTokenSelectionLocked(protocolId: string): boolean {
+  return isEthereumFixedPairLendingPilot(protocolId) || isKaminoMainUsdcPilot(protocolId);
+}
+
+function ethereumFixedPairPilotHelp(language: 'en' | 'zh', protocolId: string): string {
+  const protocolName = protocolId === 'spark-lend-ethereum' ? 'SparkLend' : 'Aave';
+  return language === 'zh'
+    ? `Ethereum ${protocolName} 试点仅评估 WETH 抵押与 USDC 借款。`
+    : `The Ethereum ${protocolName} pilot only evaluates WETH collateral and USDC debt.`;
+}
+
 // eslint-disable-next-line max-lines-per-function -- The Mini App is one controlled form whose scenario-specific fields share validation and submission state.
 export function TelegramScenarioMiniAppPage() {
   const [language, setLanguage] = useState<'en' | 'zh'>('en');
@@ -383,6 +407,8 @@ export function TelegramScenarioMiniAppPage() {
   const { token0, token1 } = selectedDexProfile;
   const selectedProtocol =
     LENDING_PROTOCOLS.find((protocol) => protocol.id === protocolId) ?? LENDING_PROTOCOLS[0];
+  const isEthereumFixedPairPilot = isEthereumFixedPairLendingPilot(protocolId);
+  const isKaminoPilot = isKaminoMainUsdcPilot(protocolId);
   const selectedPerpVenue = PERP_VENUES.find((venue) => venue.id === perpVenueId) ?? PERP_VENUES[0];
   const { isSynthetixVenue, perpMarketOptions, selectedPerpAssetSymbol } =
     getTelegramPerpMarketState(selectedPerpVenue, synthetixMarketOptions, assetSymbol);
@@ -866,9 +892,16 @@ export function TelegramScenarioMiniAppPage() {
                           setAction(nextProtocol.supplyOnly ? 'supply' : 'borrow');
                           setIncludeAccountRead(false);
                           setCollateralSymbol(
-                            nextChain === 999 ? 'WHYPE' : nextChain === 56 ? 'BNB' : 'WETH'
+                            nextChain === 0
+                              ? 'USDC'
+                              : nextChain === 999
+                                ? 'WHYPE'
+                                : nextChain === 56
+                                  ? 'BNB'
+                                  : 'WETH'
                           );
                           setLoanSymbol('USDC');
+                          if (nextChain === 0) setDebtValueUsd('0');
                         }}
                       >
                         {LENDING_CHAINS.map(([id, label]) => (
@@ -890,9 +923,16 @@ export function TelegramScenarioMiniAppPage() {
                           setAction(next.supplyOnly ? 'supply' : 'borrow');
                           setIncludeAccountRead(false);
                           setCollateralSymbol(
-                            next.chainId === 999 ? 'WHYPE' : next.chainId === 56 ? 'BNB' : 'WETH'
+                            next.chainId === 0
+                              ? 'USDC'
+                              : next.chainId === 999
+                                ? 'WHYPE'
+                                : next.chainId === 56
+                                  ? 'BNB'
+                                  : 'WETH'
                           );
                           setLoanSymbol('USDC');
+                          if (isKaminoMainUsdcPilot(next.id)) setDebtValueUsd('0');
                         }}
                       >
                         {protocolsForChain.map((protocol) => (
@@ -921,6 +961,7 @@ export function TelegramScenarioMiniAppPage() {
                         onChange={(event) => setCollateralSymbol(event.target.value.toUpperCase())}
                         maxLength={16}
                         autoComplete="off"
+                        disabled={isPairTokenSelectionLocked(protocolId)}
                       />
                     </label>
                     <label>
@@ -931,8 +972,15 @@ export function TelegramScenarioMiniAppPage() {
                         onChange={(event) => setLoanSymbol(event.target.value.toUpperCase())}
                         maxLength={16}
                         autoComplete="off"
+                        disabled={isPairTokenSelectionLocked(protocolId)}
                       />
                     </label>
+                    {isEthereumFixedPairPilot && (
+                      <p className="telegram-field-help">
+                        {ethereumFixedPairPilotHelp(language, protocolId)}
+                      </p>
+                    )}
+                    {isKaminoPilot && <p className="telegram-field-help">{t.kaminoPilotHint}</p>}
                     <datalist id="telegram-lending-assets">
                       {LENDING_ASSET_SUGGESTIONS[chainId]?.map((symbol) => (
                         <option value={symbol} key={symbol} />
@@ -1029,6 +1077,7 @@ export function TelegramScenarioMiniAppPage() {
                         inputMode="decimal"
                         value={debtValueUsd}
                         onChange={(event) => setDebtValueUsd(event.target.value)}
+                        disabled={isKaminoPilot}
                       />
                     </label>
                     <h3>{t.policyHeading}</h3>

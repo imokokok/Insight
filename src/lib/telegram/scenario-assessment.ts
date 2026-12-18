@@ -20,7 +20,12 @@ import { assessSynthetixMainnetPerpGuard } from '@/lib/perps/synthetixMainnetPer
 import { importPosition } from '@/lib/protocols/importer';
 import { getBlockNumber } from '@/lib/protocols/importer/rpcClient';
 import { getProtocolById } from '@/lib/protocols/protocolRegistry';
-import { createTelegramAssessmentEvidenceContract } from '@/lib/telegram/evidence-contract';
+import { collectAaveEthereumPilotEvidence } from '@/lib/telegram/aave-ethereum-pilot';
+import {
+  createTelegramAssessmentEvidenceContract,
+  summarizeTelegramAssessmentEvidence,
+  type TelegramAssessmentEvidenceReview,
+} from '@/lib/telegram/evidence-contract';
 import {
   getTelegramLendingProtocol,
   getTelegramPerpVenue,
@@ -29,6 +34,11 @@ import {
   TELEGRAM_LENDING_PROTOCOL_IDS,
   TELEGRAM_PERP_PROTOCOL_IDS,
 } from '@/lib/telegram/scenario-capabilities';
+import {
+  collectSolanaKaminoPilotEvidence,
+  SOLANA_KAMINO_PILOT_IDENTITY,
+} from '@/lib/telegram/solana-kamino-pilot';
+import { collectSparkEthereumPilotEvidence } from '@/lib/telegram/spark-ethereum-pilot';
 import {
   evaluateTelegramPreTradeCallerPolicy,
   TelegramPreTradeCallerPolicySchema,
@@ -143,7 +153,19 @@ const lending = z
       context.addIssue({
         code: 'custom',
         path: ['action'],
-        message: 'Fluid supports supply-only scenarios',
+        message: `${protocol.label} supports supply-only scenarios`,
+      });
+    }
+    if (
+      input.protocolId === 'kamino-lend-main-usdc' &&
+      (input.collateralSymbol.toUpperCase() !== 'USDC' ||
+        input.loanSymbol.toUpperCase() !== 'USDC' ||
+        input.debtValueUsd !== 0)
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['collateralSymbol'],
+        message: 'The Kamino Telegram pilot is limited to USDC supply with zero declared debt',
       });
     }
     if (
@@ -154,6 +176,26 @@ const lending = z
         code: 'custom',
         path: ['collateralMarketId'],
         message: 'Dolomite needs both market IDs and an account number',
+      });
+    }
+    if (
+      input.protocolId === 'aave-v3-ethereum' &&
+      (input.collateralSymbol.toUpperCase() !== 'WETH' || input.loanSymbol.toUpperCase() !== 'USDC')
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['collateralSymbol'],
+        message: 'The Ethereum Aave pilot is limited to the reviewed WETH/USDC reserve pair',
+      });
+    }
+    if (
+      input.protocolId === 'spark-lend-ethereum' &&
+      (input.collateralSymbol.toUpperCase() !== 'WETH' || input.loanSymbol.toUpperCase() !== 'USDC')
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['collateralSymbol'],
+        message: 'The Ethereum SparkLend pilot is limited to the reviewed WETH/USDC reserve pair',
       });
     }
   });
@@ -509,6 +551,224 @@ export async function readAsterAccount(address: string): Promise<Record<string, 
   }
 }
 
+async function collectAavePilotForAssessment(enabled: boolean) {
+  if (!enabled) return null;
+  try {
+    return await collectAaveEthereumPilotEvidence();
+  } catch {
+    return null;
+  }
+}
+
+async function collectSparkPilotForAssessment(enabled: boolean) {
+  if (!enabled) return null;
+  try {
+    return await collectSparkEthereumPilotEvidence();
+  } catch {
+    return null;
+  }
+}
+
+type AavePilotResult = Awaited<ReturnType<typeof collectAaveEthereumPilotEvidence>>;
+
+export function aavePilotReplayPassed(pilot: AavePilotResult | null): pilot is AavePilotResult {
+  return (
+    pilot !== null &&
+    pilot.evidence.verification.status === 'passed' &&
+    pilot.oracleEvidence.length === 2 &&
+    pilot.oracleEvidence.every((row) => row.verification.status === 'passed') &&
+    pilot.benchmarkEvidence.length === 2 &&
+    pilot.benchmarkEvidence.every(
+      (row) => row.status === 'VERIFIED' && row.observation.verification.status === 'passed'
+    )
+  );
+}
+
+export function aavePilotLimitations(
+  protocolId: string,
+  pilotState: 'unavailable' | 'replay_incomplete' | 'verified'
+): string[] {
+  if (protocolId !== 'aave-v3-ethereum') return [];
+  if (pilotState === 'unavailable') {
+    return [
+      'The pinned Aave WETH/USDC pilot read or replay was unavailable for this assessment; only the regular guard fallback was used. No pinned pilot source evidence is included, so the ALLOW evidence gate remains unmet. The entered USD position values remain user-declared and are not read from a wallet.',
+    ];
+  }
+  if (pilotState === 'replay_incomplete') {
+    return [
+      'The pinned Aave WETH/USDC source reads were collected, but one or more reserve/oracle replays or independent RedStone price checks did not pass. Those pilot values were excluded from the guard risk inputs; the regular guard fallback was used, and the ALLOW evidence gate remains unmet. The entered USD position values remain user-declared and are not read from a wallet.',
+    ];
+  }
+  return [
+    'This pilot is limited to Aave V3 Ethereum WETH collateral and USDC debt. Reserve settings, Aave oracle source identities, feed descriptions, update times, feed decimals, and USD base-unit prices are replayed at a pinned block. Each price is checked against a fresh RedStone primary-production median backed by at least three distinct authorized signatures; deviations above the 0.5% WETH or 0.25% USDC thresholds block ALLOW. Those thresholds match the Aave reserve-overview snapshot dated 2026-12-18 and are not separately read from chain state. The entered USD position values remain user-declared and are not read from a wallet.',
+  ];
+}
+
+type SparkPilotResult = Awaited<ReturnType<typeof collectSparkEthereumPilotEvidence>>;
+
+export function sparkPilotReplayPassed(pilot: SparkPilotResult | null): pilot is SparkPilotResult {
+  return (
+    pilot !== null &&
+    pilot.evidence.verification.status === 'passed' &&
+    pilot.oracleEvidence.length === 2 &&
+    pilot.oracleEvidence.every((row) => row.verification.status === 'passed') &&
+    pilot.benchmarkEvidence.length === 2 &&
+    pilot.benchmarkEvidence.every(
+      (row) =>
+        row.status === 'VERIFIED' &&
+        row.evidence.verification.status === 'passed' &&
+        row.priceUsd !== null
+    )
+  );
+}
+
+export function sparkPilotLimitations(
+  protocolId: string,
+  pilotState: 'unavailable' | 'replay_incomplete' | 'verified'
+): string[] {
+  if (protocolId !== 'spark-lend-ethereum') return [];
+  if (pilotState === 'unavailable') {
+    return [
+      'The pinned SparkLend WETH/USDC read or replay was unavailable; the standard guard fallback was used and the ALLOW evidence gate remains unmet. Spark USDC uses a fixed 1.00 source without an update timestamp, so a fresh independent Coinbase USDC-USD check is required. USD scenario values remain user-declared.',
+    ];
+  }
+  if (pilotState === 'replay_incomplete') {
+    return [
+      'SparkLend chain reads were collected, but one or more reserve/oracle replays or fresh independent Coinbase benchmark checks did not pass. Those pilot values were excluded from guard risk inputs; the standard guard fallback was used and the ALLOW evidence gate remains unmet. USD scenario values remain user-declared.',
+    ];
+  }
+  return [
+    'This SparkLend adapter is limited to Ethereum WETH collateral and USDC debt. WETH Aggor answers, source quorum, and on-chain age threshold are replayed at a pinned block with a stricter one-hour Insight freshness cap. USDC uses a fixed 1.00 source with no feed timestamp, so a fresh Coinbase USDC-USD trade window is mandatory. WETH is benchmarked against Coinbase ETH-USD through the canonical WETH9 1:1 wrapper. The 0.5% WETH and 0.25% USDC deviation bounds are Insight policy, not Spark reserve parameters. Entered USD position values remain user-declared.',
+  ];
+}
+
+/** Keep ALLOW behind replayable source evidence across every in-scope scenario. */
+export function applyTelegramEvidenceVerdictGate(
+  verdict: 'ALLOW' | 'CAUTION' | 'BLOCK',
+  review: Pick<TelegramAssessmentEvidenceReview, 'allowEligible'>
+): 'ALLOW' | 'CAUTION' | 'BLOCK' {
+  return verdict === 'ALLOW' && !review.allowEligible ? 'CAUTION' : verdict;
+}
+
+async function evaluateLendingScenario(input: z.infer<typeof lending>, chainId: number) {
+  const kaminoPilot =
+    input.protocolId === 'kamino-lend-main-usdc'
+      ? await collectSolanaKaminoPilotEvidence(input.collateralValueUsd)
+      : null;
+  const aavePilot = await collectAavePilotForAssessment(input.protocolId === 'aave-v3-ethereum');
+  const sparkPilot = await collectSparkPilotForAssessment(
+    input.protocolId === 'spark-lend-ethereum'
+  );
+  const aavePilotVerified = aavePilotReplayPassed(aavePilot) ? aavePilot : null;
+  const sparkPilotVerified = sparkPilotReplayPassed(sparkPilot) ? sparkPilot : null;
+  let startBlock =
+    kaminoPilot?.chainReadWindow.startBlock ??
+    aavePilot?.chain.blockNumber ??
+    sparkPilot?.chain.blockNumber ??
+    null;
+  if (!aavePilot && !sparkPilot && !kaminoPilot) {
+    try {
+      startBlock = (await getBlockNumber(chainId)).toString();
+    } catch {
+      // The guard still performs its own fail-closed source checks. Keep the
+      // missing snapshot boundary explicit in the signed provenance contract.
+    }
+  }
+
+  const { chainId: _declaredChainId, accountAddress: _accountAddress, ...guardInput } = input;
+  let decision: object;
+  if (kaminoPilot) {
+    decision = {
+      schema: 'insight.telegram-kamino-supply-assessment.v1',
+      verdict: kaminoPilot.verdict,
+      reasons: kaminoPilot.reasons,
+      market: {
+        marketId: `solana:${SOLANA_KAMINO_PILOT_IDENTITY.genesisHash}/kamino-lend:${SOLANA_KAMINO_PILOT_IDENTITY.marketAddress}:${SOLANA_KAMINO_PILOT_IDENTITY.reserveAddress}`,
+        marketAddress: SOLANA_KAMINO_PILOT_IDENTITY.marketAddress,
+        reserveAddress: SOLANA_KAMINO_PILOT_IDENTITY.reserveAddress,
+        collateralSymbol: 'USDC',
+        loanSymbol: 'USDC',
+        parameterSource: 'kamino-solana-pilot',
+      },
+      projected: {
+        collateralValueUsd: input.collateralValueUsd,
+        debtValueUsd: 0,
+        ltv: 0,
+      },
+      scope: {
+        chainId: 0,
+        protocolRiskEnforcement: 'finalized_market_parameter_and_price_validation',
+        transactionAuthority: 'none',
+      },
+      oracleChecks: {
+        collateral: {
+          verdict: kaminoPilot.state === 'verified' ? 'ALLOW' : 'UNAVAILABLE',
+          maxDeviationPct: null,
+          staleDataRisk: kaminoPilot.state === 'stale',
+          participantCount: null,
+          attestationUid: null,
+          attester: null,
+        },
+        loan: {
+          verdict: kaminoPilot.state === 'verified' ? 'ALLOW' : 'UNAVAILABLE',
+          maxDeviationPct: null,
+          staleDataRisk: kaminoPilot.state === 'stale',
+          participantCount: null,
+          attestationUid: null,
+          attester: null,
+        },
+      },
+      sourceEvidence: kaminoPilot.sourceEvidence,
+    };
+  } else if (input.protocolId === 'aave-v3-ethereum') {
+    decision = await assessMultichainEvmLendingGuard(
+      { ...input, chainId } as Parameters<typeof assessMultichainEvmLendingGuard>[0],
+      aavePilotVerified ? { resolveAaveRisk: async () => aavePilotVerified.risk } : undefined
+    );
+  } else if (input.protocolId === 'spark-lend-ethereum') {
+    decision = await assessMultichainEvmLendingGuard(
+      { ...input, chainId } as Parameters<typeof assessMultichainEvmLendingGuard>[0],
+      sparkPilotVerified ? { resolveSparkLendRisk: async () => sparkPilotVerified.risk } : undefined
+    );
+  } else if (BASE_LENDING_PROTOCOLS.has(input.protocolId as never)) {
+    decision = await assessBaseLendingGuard(
+      guardInput as Parameters<typeof assessBaseLendingGuard>[0]
+    );
+  } else if (input.protocolId === 'hyperlend-core-hyperevm') {
+    decision = await assessHyperEvmLendingGuard(
+      guardInput as Parameters<typeof assessHyperEvmLendingGuard>[0]
+    );
+  } else {
+    decision = await assessMultichainEvmLendingGuard({ ...input, chainId } as Parameters<
+      typeof assessMultichainEvmLendingGuard
+    >[0]);
+  }
+
+  let endBlock =
+    kaminoPilot?.chainReadWindow.endBlock ??
+    aavePilot?.chain.blockNumber ??
+    sparkPilot?.chain.blockNumber ??
+    null;
+  if (!aavePilot && !sparkPilot && !kaminoPilot) {
+    try {
+      endBlock = (await getBlockNumber(chainId)).toString();
+    } catch {
+      // Preserve a partial read window rather than imply a pinned snapshot.
+    }
+  }
+
+  return {
+    aavePilot,
+    aavePilotVerified,
+    sparkPilot,
+    sparkPilotVerified,
+    kaminoPilot,
+    startBlock,
+    endBlock,
+    decisionRecord: isRecord(decision) ? decision : {},
+  };
+}
+
 export async function createTelegramScenarioAssessment(raw: unknown) {
   const request = TelegramScenarioInputSchema.parse(raw);
   const safeRequest = publicScenarioRequest(request);
@@ -516,29 +776,16 @@ export async function createTelegramScenarioAssessment(raw: unknown) {
   if (request.scenario === 'base_lending') {
     const input = request.input;
     const chainId = input.chainId ?? 8453;
-    let startBlock: string | null = null;
-    try {
-      startBlock = (await getBlockNumber(chainId)).toString();
-    } catch {
-      // The guard still performs its own fail-closed source checks. Keep the
-      // missing snapshot boundary explicit in the signed provenance contract.
-    }
-    const { chainId: _declaredChainId, accountAddress: _accountAddress, ...guardInput } = input;
-    const decision = BASE_LENDING_PROTOCOLS.has(input.protocolId as never)
-      ? await assessBaseLendingGuard(guardInput as Parameters<typeof assessBaseLendingGuard>[0])
-      : input.protocolId === 'hyperlend-core-hyperevm'
-        ? await assessHyperEvmLendingGuard(
-            guardInput as Parameters<typeof assessHyperEvmLendingGuard>[0]
-          )
-        : await assessMultichainEvmLendingGuard({ ...input, chainId } as Parameters<
-            typeof assessMultichainEvmLendingGuard
-          >[0]);
-    let endBlock: string | null = null;
-    try {
-      endBlock = (await getBlockNumber(chainId)).toString();
-    } catch {
-      // Preserve a partial read window rather than imply a pinned snapshot.
-    }
+    const {
+      aavePilot,
+      aavePilotVerified,
+      sparkPilot,
+      sparkPilotVerified,
+      kaminoPilot,
+      startBlock,
+      endBlock,
+      decisionRecord,
+    } = await evaluateLendingScenario(input, chainId);
     let accountRead: Record<string, unknown> | null = null;
     if (input.accountAddress) {
       try {
@@ -575,8 +822,33 @@ export async function createTelegramScenarioAssessment(raw: unknown) {
       }
     }
     assessment = {
-      ...decision,
+      ...decisionRecord,
       chainReadWindow: { chainId, startBlock, endBlock },
+      ...(aavePilot
+        ? {
+            chainReadBlock: {
+              number: aavePilot.chain.blockNumber,
+              hash: aavePilot.chain.blockHash,
+            },
+            sourceEvidence: [
+              aavePilot.evidence,
+              ...aavePilot.oracleEvidence,
+              ...aavePilot.benchmarkEvidence.map((row) => row.observation),
+            ],
+          }
+        : sparkPilot
+          ? {
+              chainReadBlock: {
+                number: sparkPilot.chain.blockNumber,
+                hash: sparkPilot.chain.blockHash,
+              },
+              sourceEvidence: [
+                sparkPilot.evidence,
+                ...sparkPilot.oracleEvidence,
+                ...sparkPilot.benchmarkEvidence.map((row) => row.evidence),
+              ],
+            }
+          : {}),
       ...(accountRead ? { accountRead } : {}),
       schema: 'insight.telegram-lending-readonly-assessment.v1',
       request: {
@@ -584,19 +856,34 @@ export async function createTelegramScenarioAssessment(raw: unknown) {
         input: { ...(safeRequest.input as Record<string, unknown>), chainId },
       },
       scope: {
-        ...decision.scope,
+        ...(isRecord(decisionRecord.scope) ? decisionRecord.scope : {}),
         chainId,
         protocolId: input.protocolId,
         transactionAuthority: 'none',
       },
       limitations: [
-        ...(accountRead?.status === 'observed'
-          ? [
-              'A temporary public-address read was used to show imported collateral and debt; the user-entered what-if values still drive this scenario. The address and imported position are not persisted by this assessment route.',
-            ]
-          : [
-              'No verified wallet position was used; USD values are user-declared. Token price integrity and depeg risk were not assessed.',
-            ]),
+        ...aavePilotLimitations(
+          input.protocolId,
+          aavePilot === null ? 'unavailable' : aavePilotVerified ? 'verified' : 'replay_incomplete'
+        ),
+        ...sparkPilotLimitations(
+          input.protocolId,
+          sparkPilot === null
+            ? 'unavailable'
+            : sparkPilotVerified
+              ? 'verified'
+              : 'replay_incomplete'
+        ),
+        ...(kaminoPilot?.limitations ?? []),
+        ...(kaminoPilot
+          ? []
+          : accountRead?.status === 'observed'
+            ? [
+                'A temporary public-address read was used to show imported collateral and debt; the user-entered what-if values still drive this scenario. The address and imported position are not persisted by this assessment route.',
+              ]
+            : [
+                'No verified wallet position was used; USD values are user-declared. Token price integrity and depeg risk were not assessed.',
+              ]),
         'Live protocol parameters and oracle checks are chain-specific; an unavailable or inconsistent source fails closed.',
       ],
     };
@@ -664,20 +951,6 @@ export async function createTelegramScenarioAssessment(raw: unknown) {
   const insightVerdict = assessment.verdict;
   if (insightVerdict !== 'ALLOW' && insightVerdict !== 'CAUTION' && insightVerdict !== 'BLOCK')
     throw new Error('SCENARIO_ASSESSMENT_INVALID');
-  if (request.callerPolicy) {
-    const callerPolicyResult = evaluateTelegramPreTradeCallerPolicy(
-      request.callerPolicy,
-      request.scenario,
-      { ...assessment, verdict: insightVerdict }
-    );
-    assessment = {
-      ...assessment,
-      insightVerdict,
-      callerPolicyResult,
-      verdict: callerPolicyResult.combinedVerdict,
-    };
-  }
-  const verdict = assessment.verdict;
   const assessmentRecord = isRecord(assessment) ? assessment : {};
   const assessmentRequest = isRecord(assessmentRecord.request) ? assessmentRecord.request : null;
   const normalizedInput =
@@ -690,6 +963,27 @@ export async function createTelegramScenarioAssessment(raw: unknown) {
     ...(request.callerPolicy ? { callerPolicy: request.callerPolicy } : {}),
     assessment,
   });
+  const evidenceReview = summarizeTelegramAssessmentEvidence(assessment.evidenceContract);
+  if (!evidenceReview) throw new Error('SCENARIO_EVIDENCE_INVALID');
+  const evidenceGatedVerdict = applyTelegramEvidenceVerdictGate(insightVerdict, evidenceReview);
+  if (request.callerPolicy) {
+    const callerPolicyResult = evaluateTelegramPreTradeCallerPolicy(
+      request.callerPolicy,
+      request.scenario,
+      { ...assessment, verdict: evidenceGatedVerdict }
+    );
+    assessment = {
+      ...assessment,
+      evidenceReview,
+      insightVerdict: evidenceGatedVerdict,
+      callerPolicyResult,
+      verdict: callerPolicyResult.combinedVerdict,
+    };
+  } else {
+    assessment = { ...assessment, evidenceReview, verdict: evidenceGatedVerdict };
+  }
+  delete assessment.sourceEvidence;
+  const verdict = assessment.verdict;
   const account = await getAttesterAccount();
   if (!account) throw new Error('SCENARIO_ATTESTER_UNAVAILABLE');
   const issuedAt = Math.floor(Date.now() / 1000);

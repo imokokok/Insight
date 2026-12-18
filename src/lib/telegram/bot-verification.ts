@@ -1,10 +1,14 @@
 import { hashTypedData, keccak256, toBytes, verifyTypedData } from 'viem';
 
+import { verifyTelegramEvidenceReplay } from '@/lib/telegram/aave-ethereum-pilot';
 import {
   isValidInsightScenarioEvidenceContract,
   normalizeInsightScenarioRequest,
+  summarizeTelegramAssessmentEvidence,
   TelegramAssessmentEvidenceContractSchema,
 } from '@/lib/telegram/evidence-contract';
+import { verifySolanaKaminoPilotEvidence } from '@/lib/telegram/solana-kamino-pilot';
+import { verifySparkEthereumPilotEvidence } from '@/lib/telegram/spark-ethereum-pilot';
 import {
   evaluateTelegramPreTradeCallerPolicy,
   TelegramPreTradeCallerPolicySchema,
@@ -82,6 +86,7 @@ function hasFreshDexQuote(assessment: JsonRecord, request: JsonRecord, nowMs: nu
   const market = isRecord(assessment.market) ? assessment.market : null;
   const scope = isRecord(assessment.scope) ? assessment.scope : null;
   if (!input || !evidence.success || !quote || !market || !scope) return false;
+  if (evidence.data.schema !== 'insight.telegram-assessment-evidence.v3') return false;
   if (
     input.profileId !== market.profileId ||
     input.direction !== market.direction ||
@@ -97,7 +102,10 @@ function hasFreshDexQuote(assessment: JsonRecord, request: JsonRecord, nowMs: nu
   const evidenceObservedAt = timestamp(row.observedAt);
   const retrievedAt = timestamp(row.retrievedAt);
   if (
-    row.status !== 'observed' ||
+    row.status === 'UNAVAILABLE' ||
+    row.status === 'STALE' ||
+    row.status === 'CONFLICT' ||
+    row.maxAgeSeconds !== MAX_DEX_QUOTE_AGE_SECONDS ||
     row.provider !== scope.venue ||
     observedAt === null ||
     evidenceObservedAt !== observedAt ||
@@ -122,6 +130,7 @@ export async function verifyInsightTelegramScenarioAssessment(input: {
   decision: unknown;
   keyRegistry: unknown;
   now?: number;
+  verifyEvidenceReplay?: (contract: unknown) => Promise<boolean>;
 }): Promise<{ decision: JsonRecord; assessmentHash: string; attesterKeyId: string }> {
   const nowMs = input.now ?? Date.now();
   const request = normalizeInsightScenarioRequest(input.request);
@@ -147,6 +156,7 @@ export async function verifyInsightTelegramScenarioAssessment(input: {
           ? 'insight.telegram-dex-readonly-assessment.v1'
           : null;
   const evidence = TelegramAssessmentEvidenceContractSchema.safeParse(assessment.evidenceContract);
+  const evidenceReview = summarizeTelegramAssessmentEvidence(assessment.evidenceContract);
   if (
     !data ||
     decision.schema !== 'insight.telegram-scenario-assessment.v2' ||
@@ -178,9 +188,28 @@ export async function verifyInsightTelegramScenarioAssessment(input: {
     typeof attestation.signature !== 'string' ||
     !/^0x[\da-f]{130}$/i.test(attestation.signature) ||
     typeof attestation.uid !== 'string' ||
-    !/^0x[\da-f]{64}$/i.test(attestation.uid)
+    !/^0x[\da-f]{64}$/i.test(attestation.uid) ||
+    evidence.data.schema !== 'insight.telegram-assessment-evidence.v3' ||
+    !evidenceReview ||
+    !isRecord(assessment.evidenceReview) ||
+    canonicalJsonString(assessment.evidenceReview) !== canonicalJsonString(evidenceReview) ||
+    (assessment.verdict === 'ALLOW' && !evidenceReview.allowEligible)
   )
     throw new TypeError('SCENARIO_ATTESTATION_INVALID');
+
+  const requestInput = isRecord(request.input) ? request.input : {};
+  const defaultEvidenceReplay =
+    request.scenario === 'base_lending' && requestInput.protocolId === 'kamino-lend-main-usdc'
+      ? verifySolanaKaminoPilotEvidence
+      : request.scenario === 'base_lending' && requestInput.protocolId === 'spark-lend-ethereum'
+        ? verifySparkEthereumPilotEvidence
+        : verifyTelegramEvidenceReplay;
+  if (
+    evidence.data.schema === 'insight.telegram-assessment-evidence.v3' &&
+    evidence.data.observations.some((row) => row.status === 'VERIFIED') &&
+    !(await (input.verifyEvidenceReplay ?? defaultEvidenceReplay)(assessment.evidenceContract))
+  )
+    throw new TypeError('SCENARIO_EVIDENCE_REPLAY_FAILED');
 
   if (request.callerPolicy !== undefined) {
     const policy = TelegramPreTradeCallerPolicySchema.safeParse(request.callerPolicy);
@@ -188,6 +217,7 @@ export async function verifyInsightTelegramScenarioAssessment(input: {
       !policy.success ||
       policy.data.scenario !== request.scenario ||
       !['ALLOW', 'CAUTION', 'BLOCK'].includes(String(assessment.insightVerdict)) ||
+      (!evidenceReview.allowEligible && assessment.insightVerdict === 'ALLOW') ||
       !isRecord(assessment.callerPolicyResult)
     )
       throw new TypeError('SCENARIO_CALLER_POLICY_INVALID');
@@ -203,7 +233,12 @@ export async function verifyInsightTelegramScenarioAssessment(input: {
     )
       throw new TypeError('SCENARIO_CALLER_POLICY_INVALID');
   } else if ('insightVerdict' in assessment || 'callerPolicyResult' in assessment) {
-    throw new TypeError('SCENARIO_CALLER_POLICY_INVALID');
+    if (
+      'callerPolicyResult' in assessment ||
+      assessment.insightVerdict !== assessment.verdict ||
+      (!evidenceReview.allowEligible && assessment.insightVerdict === 'ALLOW')
+    )
+      throw new TypeError('SCENARIO_CALLER_POLICY_INVALID');
   }
 
   const assessmentHash = keccak256(
