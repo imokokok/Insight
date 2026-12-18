@@ -3,9 +3,7 @@ import { NextResponse } from 'next/server';
 import { verifyCronSecret } from '@/lib/api/cronAuth';
 import {
   fetchAllProtocolRiskParams,
-  fetchAllProtocolTvls,
   type ProtocolRiskParamsResult,
-  type ProtocolTvlResult,
 } from '@/lib/protocols/services';
 import { createServiceRoleClient } from '@/lib/supabase/server';
 import { createLogger, normalizeError } from '@/lib/utils/logger';
@@ -13,13 +11,6 @@ import { createLogger, normalizeError } from '@/lib/utils/logger';
 const logger = createLogger('CronProtocolMetrics');
 
 interface SyncSummary {
-  tvl: {
-    total: number;
-    updated: number;
-    fallback: number;
-    errors: number;
-    details: ProtocolTvlResult[];
-  };
   riskParams: {
     total: number;
     updated: number;
@@ -33,30 +24,6 @@ interface SyncSummary {
 export interface ProtocolMetricsResult {
   status: number;
   body: Record<string, unknown>;
-}
-
-async function upsertProtocolMetrics(results: ProtocolTvlResult[]): Promise<number> {
-  const rows = results
-    .filter((r) => r.tvlUsd != null)
-    .map((r) => ({
-      protocol_id: r.protocolId,
-      tvl_usd: r.tvlUsd!,
-      fetched_at: new Date().toISOString(),
-    }));
-
-  if (rows.length === 0) return 0;
-
-  const supabase = createServiceRoleClient();
-  const { error } = await supabase
-    .from('protocol_metrics')
-    .upsert(rows, { onConflict: 'protocol_id' });
-
-  if (error) {
-    logger.error(`Failed to batch upsert ${rows.length} protocol metrics`, normalizeError(error));
-    return 0;
-  }
-
-  return rows.length;
 }
 
 async function upsertProtocolRiskParams(results: ProtocolRiskParamsResult[]): Promise<number> {
@@ -107,39 +74,22 @@ async function upsertProtocolRiskParams(results: ProtocolRiskParamsResult[]): Pr
  * serverless timeout — risk-params mode scrapes per-asset parameters from
  * every lending protocol and can exceed the ceiling.
  *
- * @param mode `tvl` | `risk-params` | `all`
+ * @param mode `risk-params`
  * @returns `{ status, body }` — the HTTP route wraps this in NextResponse;
  *          the script reads `status` to decide its exit code.
  */
 export async function runProtocolMetrics(mode: string): Promise<ProtocolMetricsResult> {
+  if (mode !== 'risk-params') {
+    return { status: 410, body: { error: 'Only risk-params collection remains available' } };
+  }
   try {
     const summary: SyncSummary = {
-      tvl: { total: 0, updated: 0, fallback: 0, errors: 0, details: [] },
       riskParams: { total: 0, updated: 0, fallback: 0, errors: 0, details: [] },
     };
 
     const requestStart = Date.now();
 
-    if (mode === 'all' || mode === 'tvl') {
-      const tvlStart = Date.now();
-      const tvlResults = await fetchAllProtocolTvls();
-      logger.info(`TVL fetch completed in ${Date.now() - tvlStart}ms`, {
-        protocolCount: tvlResults.length,
-      });
-
-      summary.tvl.details = tvlResults;
-      summary.tvl.total = tvlResults.length;
-      summary.tvl.fallback = tvlResults.filter((r) => r.source === 'fallback').length;
-      summary.tvl.errors = tvlResults.filter((r) => r.error).length;
-
-      const upsertStart = Date.now();
-      summary.tvl.updated = await upsertProtocolMetrics(tvlResults);
-      logger.info(`TVL upsert completed in ${Date.now() - upsertStart}ms`, {
-        updated: summary.tvl.updated,
-      });
-    }
-
-    if (mode === 'all' || mode === 'risk-params') {
+    {
       const riskStart = Date.now();
       const riskResults = await fetchAllProtocolRiskParams();
       logger.info(`Risk params fetch completed in ${Date.now() - riskStart}ms`, {
@@ -162,7 +112,6 @@ export async function runProtocolMetrics(mode: string): Promise<ProtocolMetricsR
 
     logger.info('Protocol metrics sync completed', {
       mode,
-      tvlUpdated: summary.tvl.updated,
       riskParamsUpdated: summary.riskParams.updated,
     });
 
@@ -180,10 +129,7 @@ export async function runProtocolMetrics(mode: string): Promise<ProtocolMetricsR
 /**
  * GET /api/cron/protocol-metrics
  *
- * Syncs protocol TVL and/or risk params. `mode` query param controls scope:
- *   - `tvl`         → TVL only (every 4h via protocol-tvl-cron.yml)
- *   - `risk-params` → risk params only (every 6h via protocol-risk-params-cron.yml)
- *   - `all`         → both (default)
+ * Syncs protocol risk parameters. Other modes are retired.
  *
  * Auth: CRON_SECRET Bearer token (see verifyCronSecret).
  * This route does NOT use createApiHandler — it's a simple cron trigger,
