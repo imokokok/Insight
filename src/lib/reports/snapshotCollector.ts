@@ -52,6 +52,9 @@ const REPORT_FETCH_CONCURRENCY = 8;
 const ADDITIONAL_HEALTH_LIMIT = 100;
 const ADDITIONAL_HEALTH_TIMEOUT_MS = 10_000;
 const reportSymbols = new Set<string>(REPORT_ASSETS);
+// These former report assets are outside the Feed reserve plan. Do not
+// reintroduce them through the rotating health-only collection.
+const retiredReportAssets = new Set(['ADA', 'CRV', 'COMP', 'MKR', 'SNX']);
 
 function lastHealthCheck(feed: OracleFeed): number {
   return Math.max(
@@ -246,7 +249,8 @@ async function fetchBatchPrices(
       (feed) =>
         REPORT_PROVIDERS.includes(feed.provider as OracleProvider) &&
         isUsdDenominatedFeedSymbol(feed.symbol) &&
-        !reportSymbols.has(extractBaseSymbol(feed.symbol).toUpperCase())
+        !reportSymbols.has(extractBaseSymbol(feed.symbol).toUpperCase()) &&
+        !retiredReportAssets.has(extractBaseSymbol(feed.symbol).toUpperCase())
     )
     .sort(
       (a, b) =>
