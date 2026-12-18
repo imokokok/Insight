@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { usEquityCoreSession } from '../marketSessions/usEquityCoreSession';
+
 export const EXPANDED_PERP_CANDIDATES = {
   hyperliquid: ['HYPE', 'SOL', 'XRP', 'DOGE', 'PEPE'],
   aster: ['HYPE', 'SOL', 'XRP', 'DOGE', 'PEPE'],
@@ -119,6 +121,10 @@ export function parseHyperliquidCandidate(
     context: ctx,
     book: l2,
     bookAgeSeconds: ageSeconds,
+    // Cash-market hours are a reference for the index, not xyz trading hours.
+    ...(venue === 'xyz' && (asset === 'SP500' || asset === 'XYZ100')
+      ? { cashSession: usEquityCoreSession(new Date(nowMs)) }
+      : {}),
     contextObservedAt: null,
   };
 }
