@@ -1,5 +1,6 @@
 import { env } from 'cloudflare:workers';
 
+import { installFeedCadenceWorkerBindingResolver } from '@/lib/d1/feedCadence';
 import { installFeedRegistryWorkerBindingResolver } from '@/lib/d1/feedRegistry';
 import {
   beginFeedRegistryRun,
@@ -18,6 +19,7 @@ const logger = createLogger('ForwardOnlyFeedRegistryPublisher');
 const ACTIVE_MARKET_FEED_KEYS: readonly string[] = [];
 
 installFeedRegistryWorkerBindingResolver(() => env.INSIGHT_TIMESERIES);
+installFeedCadenceWorkerBindingResolver(() => env.INSIGHT_TIMESERIES);
 
 export async function scheduled(
   controller: ScheduledController,

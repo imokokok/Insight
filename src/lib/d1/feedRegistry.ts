@@ -38,11 +38,6 @@ export function installFeedRegistryWorkerBindingResolver(
   feedRegistryWorkerBindingResolver = resolver;
 }
 
-/** Resolve the same Worker binding for other D1 consumers. */
-export async function resolveFeedRegistryWorkerBinding(): Promise<unknown> {
-  return feedRegistryWorkerBindingResolver ? await feedRegistryWorkerBindingResolver() : null;
-}
-
 const MAX_METADATA_DEPTH = 32;
 const MAX_METADATA_NODES_PER_ROW = 10_000;
 

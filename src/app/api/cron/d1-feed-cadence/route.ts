@@ -1,6 +1,5 @@
 import { verifyCronSecret } from '@/lib/api/cronAuth';
-import { refreshFeedCadencePage } from '@/lib/d1/feedCadence';
-import { resolveFeedRegistryWorkerBinding } from '@/lib/d1/feedRegistry';
+import { refreshFeedCadencePage, resolveFeedCadenceWorkerBinding } from '@/lib/d1/feedCadence';
 import type { ForwardOnlyD1Database } from '@/lib/d1/forwardOnlyFeedRegistryPublisher';
 
 export const maxDuration = 60;
@@ -32,7 +31,7 @@ export async function POST(request: Request): Promise<Response> {
 
   const nowMs = clock ? Number(clock) : Date.now();
   try {
-    const binding = await resolveFeedRegistryWorkerBinding();
+    const binding = await resolveFeedCadenceWorkerBinding();
     if (
       !binding ||
       typeof binding !== 'object' ||

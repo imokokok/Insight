@@ -1,5 +1,19 @@
 import type { ForwardOnlyD1Database } from './forwardOnlyFeedRegistryPublisher';
 
+let cadenceWorkerBindingResolver: (() => unknown | Promise<unknown>) | undefined;
+
+/** Install the Worker-only binding lookup from the Worker entrypoint. */
+export function installFeedCadenceWorkerBindingResolver(
+  resolver: () => unknown | Promise<unknown>
+): void {
+  if (typeof resolver !== 'function') throw new TypeError('Invalid D1 binding resolver');
+  cadenceWorkerBindingResolver = resolver;
+}
+
+export async function resolveFeedCadenceWorkerBinding(): Promise<unknown> {
+  return cadenceWorkerBindingResolver ? await cadenceWorkerBindingResolver() : null;
+}
+
 const WINDOW_MS = 48 * 60 * 60 * 1000;
 const MIN_SAMPLES = 12;
 const MAX_SAMPLES = 10_000;
