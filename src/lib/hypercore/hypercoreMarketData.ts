@@ -31,6 +31,33 @@ const book = z.object({
   levels: z.tuple([z.array(level).max(20), z.array(level).max(20)]),
 });
 
+export const HYPERCORE_SPOT_CANDIDATES = ['HYPE', 'UBTC', 'USOL', 'UETH'] as const;
+export const HYPERCORE_LENDING_CANDIDATES = ['HYPE', 'UBTC', 'USDC', 'USDT0'] as const;
+export type HypercoreSpotCandidate = (typeof HYPERCORE_SPOT_CANDIDATES)[number];
+export type HypercoreLendingCandidate = (typeof HYPERCORE_LENDING_CANDIDATES)[number];
+
+function namedToken(tokens: z.infer<typeof token>[], name: string) {
+  const found = tokens.filter((item) => item.name === name);
+  if (found.length !== 1) throw new Error('HYPERCORE_TOKEN_NAME_AMBIGUOUS');
+  return found[0]!;
+}
+
+/** Resolve current indices from the spot catalog instead of assuming stable indices. */
+export function resolveHypercoreCandidateIndices(metadata: unknown, asset: string) {
+  const m = meta.parse(metadata);
+  const base = namedToken(m.tokens, asset);
+  const quote = namedToken(m.tokens, 'USDC');
+  const pairs = m.universe.filter(
+    (item) => item.tokens[0] === base.index && item.tokens[1] === quote.index
+  );
+  if (pairs.length !== 1) throw new Error('HYPERCORE_PAIR_NOT_FOUND');
+  return { tokenIndex: base.index, pairIndex: pairs[0]!.index };
+}
+
+export function resolveHypercoreLendingIndex(metadata: unknown, asset: string) {
+  return namedToken(meta.parse(metadata).tokens, asset).index;
+}
+
 function uniqueToken(tokens: z.infer<typeof token>[], tokenIndex: number) {
   const found = tokens.filter((item) => item.index === tokenIndex);
   if (found.length !== 1) throw new Error('HYPERCORE_TOKEN_NOT_FOUND');
@@ -122,6 +149,37 @@ export async function readHypercoreSpot(pairIndex: number, fetcher: typeof fetch
   const pairs = m.universe.filter((item) => item.index === pairIndex);
   if (pairs.length !== 1) throw new Error('HYPERCORE_PAIR_NOT_FOUND');
   const snapshot = await info({ type: 'l2Book', coin: pairs[0]!.name }, fetcher);
+  return {
+    ...parseHypercoreSpot(metadata, snapshot, pairIndex),
+    retrievedAt: new Date().toISOString(),
+  };
+}
+
+/** Read a documented lending candidate using the current catalog's token index. */
+export async function readHypercoreNamedReserve(
+  asset: HypercoreLendingCandidate,
+  fetcher: typeof fetch = fetch
+) {
+  if (!HYPERCORE_LENDING_CANDIDATES.includes(asset)) throw new Error('HYPERCORE_ASSET_INVALID');
+  const metadata = await info({ type: 'spotMeta' }, fetcher);
+  const tokenIndex = resolveHypercoreLendingIndex(metadata, asset);
+  const state = await info({ type: 'borrowLendReserveState', token: tokenIndex }, fetcher);
+  return {
+    ...parseHypercoreReserve(metadata, state, tokenIndex),
+    retrievedAt: new Date().toISOString(),
+  };
+}
+
+/** Read the USDC spot book for a documented candidate by its current pair index. */
+export async function readHypercoreNamedSpot(
+  asset: HypercoreSpotCandidate,
+  fetcher: typeof fetch = fetch
+) {
+  if (!HYPERCORE_SPOT_CANDIDATES.includes(asset)) throw new Error('HYPERCORE_ASSET_INVALID');
+  const metadata = await info({ type: 'spotMeta' }, fetcher);
+  const { pairIndex } = resolveHypercoreCandidateIndices(metadata, asset);
+  const pair = meta.parse(metadata).universe.find((item) => item.index === pairIndex)!;
+  const snapshot = await info({ type: 'l2Book', coin: pair.name }, fetcher);
   return {
     ...parseHypercoreSpot(metadata, snapshot, pairIndex),
     retrievedAt: new Date().toISOString(),
