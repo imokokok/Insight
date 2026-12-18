@@ -15,7 +15,7 @@ const BYTES32 = `0x${'2'.repeat(64)}`;
 
 describe('Telegram scenario capability registry', () => {
   it('keeps every reviewed lending option parseable with its required market reference', () => {
-    expect(TELEGRAM_LENDING_PROTOCOLS).toHaveLength(20);
+    expect(TELEGRAM_LENDING_PROTOCOLS).toHaveLength(23);
     expect(TELEGRAM_LENDING_CHAINS.map(([chainId]) => chainId).sort((a, b) => a - b)).toEqual(
       [...new Set(TELEGRAM_LENDING_PROTOCOLS.map((protocol) => protocol.chainId))].sort(
         (a, b) => a - b
@@ -27,10 +27,10 @@ describe('Telegram scenario capability registry', () => {
         chainId: protocol.chainId,
         protocolId: protocol.id,
         action: protocol.supplyOnly ? 'supply' : 'borrow',
-        collateralSymbol: 'WETH',
+        collateralSymbol: protocol.id === 'kamino-lend-main-usdc' ? 'USDC' : 'WETH',
         loanSymbol: 'USDC',
         collateralValueUsd: 5_000,
-        debtValueUsd: 1_200,
+        debtValueUsd: protocol.id === 'kamino-lend-main-usdc' ? 0 : 1_200,
       };
       if (protocol.ref === 'marketId') input.marketId = BYTES32;
       if (protocol.ref === 'marketAddress') input.marketAddress = ADDRESS;
@@ -43,6 +43,34 @@ describe('Telegram scenario capability registry', () => {
         TelegramScenarioInputSchema.safeParse({ scenario: 'base_lending', input }).success
       ).toBe(true);
       expect(getTelegramLendingProtocol(protocol.id)).toEqual(protocol);
+      if (protocol.id === 'spark-lend-ethereum') {
+        expect(
+          TelegramScenarioInputSchema.safeParse({
+            scenario: 'base_lending',
+            input: { ...input, collateralSymbol: 'WBTC' },
+          }).success
+        ).toBe(false);
+      }
+      if (protocol.id === 'kamino-lend-main-usdc') {
+        expect(
+          TelegramScenarioInputSchema.safeParse({
+            scenario: 'base_lending',
+            input: { ...input, action: 'borrow' },
+          }).success
+        ).toBe(false);
+        expect(
+          TelegramScenarioInputSchema.safeParse({
+            scenario: 'base_lending',
+            input: { ...input, collateralSymbol: 'SOL' },
+          }).success
+        ).toBe(false);
+        expect(
+          TelegramScenarioInputSchema.safeParse({
+            scenario: 'base_lending',
+            input: { ...input, debtValueUsd: 1 },
+          }).success
+        ).toBe(false);
+      }
 
       const readInput = { ...input, accountAddress: ADDRESS };
       expect(

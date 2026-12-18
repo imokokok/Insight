@@ -82,6 +82,7 @@ import {
 import { collectMarketEvidence, readStoredMarketEvidence } from './source-evidence.js';
 import { privateBetaStartMessage } from './start-access.ts';
 import { assertTelegramDexGuardBinding } from './telegram-dex-binding.js';
+import { formatTelegramEvidenceSummary } from './telegram-evidence-summary.js';
 import {
   callerPolicyResultSummary,
   callerPolicySummary,
@@ -2072,32 +2073,7 @@ function assessmentReasons(reasons: unknown, checks: unknown): string[] {
 }
 
 function scenarioEvidenceSummary(value: unknown, locale: 'en' | 'zh'): string | null {
-  if (!isRecord(value) || !Array.isArray(value.observations)) return null;
-  const rows = value.observations
-    .filter(isRecord)
-    .slice(0, 6)
-    .map((source) => {
-      const provider =
-        typeof source.provider === 'string' ? safeField(source.provider, 48) : 'unknown';
-      const status =
-        source.status === 'unavailable'
-          ? locale === 'zh'
-            ? '不可用'
-            : 'unavailable'
-          : locale === 'zh'
-            ? '已读取'
-            : 'observed';
-      const observedAt = evidenceTimestamp(source.observedAt);
-      const retrievedAt = evidenceTimestamp(source.retrievedAt);
-      const age =
-        typeof source.freshnessSeconds === 'number' && Number.isFinite(source.freshnessSeconds)
-          ? `${Math.ceil(source.freshnessSeconds)}s`
-          : null;
-      return `${provider} (${status}; ${locale === 'zh' ? '源数据时间' : 'source time'}: ${observedAt ?? (locale === 'zh' ? '未提供' : 'not reported')}; ${locale === 'zh' ? '读取时间' : 'retrieved'}: ${retrievedAt ?? (locale === 'zh' ? '未提供' : 'not reported')}${age ? `; ${locale === 'zh' ? '时效' : 'age'}: ${age}` : ''})`;
-    });
-  if (!rows.length) return null;
-  const evaluatedAt = evidenceTimestamp(value.evaluatedAt);
-  return `${locale === 'zh' ? '证据来源与时间（UTC）' : 'Evidence sources and times (UTC)'}${evaluatedAt ? ` · ${locale === 'zh' ? '评估采集' : 'assessment collected'}: ${evaluatedAt}` : ''}: ${rows.join('; ')}`;
+  return formatTelegramEvidenceSummary(value, locale);
 }
 
 // eslint-disable-next-line complexity -- Keep reservation, charge, refund, and evidence binding order explicit during the Insight migration.

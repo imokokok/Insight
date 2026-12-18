@@ -1,9 +1,75 @@
+import { AaveV3Ethereum } from '@aave-dao/aave-address-book';
 import { keccak256, toBytes } from 'viem';
 
 import {
   createTelegramAssessmentEvidenceContract,
+  hasRequiredTelegramEvidenceCoverage,
   isValidInsightScenarioEvidenceContract,
+  summarizeTelegramAssessmentEvidence,
 } from '../evidence-contract';
+
+function verifiedDexEvidence(maxAgeSeconds = 60) {
+  const retrievedAt = new Date().toISOString();
+  const observedAt = new Date(Date.now() - 1_000).toISOString();
+  const blockHash = `0x${'2'.repeat(64)}`;
+  const rawPayload = '{"amountIn":"1","blockNumber":"100"}';
+  const input = {
+    profileId: 'arbitrum-weth-usdc-v3-3000',
+    direction: 'token0-to-token1',
+    amountIn: '1',
+    deadlineUnixSeconds: 1_800_000_000,
+  };
+  const contract = createTelegramAssessmentEvidenceContract({
+    scenario: 'dex_swap',
+    input,
+    assessment: {
+      evaluatedAt: retrievedAt,
+      market: { profileId: input.profileId },
+      scope: { chainId: 42161, venue: 'uniswap-v3' },
+      quote: {
+        observedAt,
+        sourceFreshnessSeconds: 1,
+        block: { number: '100', hash: blockHash },
+      },
+      sourceEvidence: [
+        {
+          kind: 'onchain_quote',
+          provider: 'uniswap-v3',
+          retrievedAt,
+          observedAt,
+          source: {
+            sourceType: 'evm_rpc',
+            sourceId: 'uniswap-v3',
+            endpoint: null,
+            contractAddress: `0x${'c'.repeat(40)}`,
+            method: 'quoteExactInput',
+            schemaVersion: '1',
+            marketId: 'arbitrum:0xpool:3000',
+            assetIds: [
+              `eip155:42161/erc20:0x${'a'.repeat(40)}`,
+              `eip155:42161/erc20:0x${'b'.repeat(40)}`,
+            ],
+          },
+          rawPayload,
+          payloadLocator: null,
+          payloadDigest: keccak256(toBytes(rawPayload)),
+          maxAgeSeconds,
+          verification: {
+            method: 'chain_state_replay',
+            status: 'passed',
+            reference: 'https://archive.example.test/evm/42161/block/100',
+            independent: true,
+          },
+        },
+      ],
+    },
+  });
+  return {
+    contract,
+    request: { scenario: 'dex_swap', input },
+    nowMs: Date.parse(retrievedAt) + 2_000,
+  };
+}
 
 describe('Telegram assessment evidence contract', () => {
   it('points each declared input source at a value in the signed request', () => {
@@ -129,7 +195,7 @@ describe('Telegram assessment evidence contract', () => {
       expect.objectContaining({
         kind: 'account_state',
         provider: 'hyperliquid-info-api',
-        status: 'observed',
+        status: 'UNMAPPED',
       })
     );
     expect(JSON.stringify(observed)).not.toContain(`0x${'1'.repeat(40)}`);
@@ -194,7 +260,231 @@ describe('Telegram assessment evidence contract', () => {
 
     expect(result.accountState).toBe('unavailable');
     expect(result.observations).toContainEqual(
-      expect.objectContaining({ kind: 'account_state', status: 'unavailable' })
+      expect.objectContaining({ kind: 'account_state', status: 'UNAVAILABLE' })
     );
+  });
+
+  it('keeps ALLOW ineligible when collateral and loan oracle attestations are absent', () => {
+    const retrievedAt = new Date().toISOString();
+    const observedAt = new Date(Date.now() - 1_000).toISOString();
+    const rawPayload = '{"blockNumber":"100","reserveConfiguration":"fixture"}';
+    const weth = AaveV3Ethereum.ASSETS.WETH.UNDERLYING.toLowerCase();
+    const usdc = AaveV3Ethereum.ASSETS.USDC.UNDERLYING.toLowerCase();
+    const marketId = `eip155:1/aave-v3:${AaveV3Ethereum.POOL.toLowerCase()}:${weth}:${usdc}`;
+    const request = {
+      scenario: 'base_lending',
+      input: {
+        protocolId: 'aave-v3-ethereum',
+        chainId: 1,
+        action: 'borrow',
+        collateralSymbol: 'WETH',
+        loanSymbol: 'USDC',
+        collateralValueUsd: 5_000,
+        debtValueUsd: 1_200,
+      },
+    };
+    const contract = createTelegramAssessmentEvidenceContract({
+      scenario: 'base_lending',
+      input: request.input,
+      assessment: {
+        evaluatedAt: retrievedAt,
+        scope: { chainId: 1, protocolId: 'aave-v3-ethereum' },
+        chainReadWindow: { chainId: 1, startBlock: '100', endBlock: '100' },
+        market: { parameterSource: 'aave-v3-ethereum-pool' },
+        oracleChecks: {
+          collateral: { verdict: 'SAFE', attestationUid: null, attester: null },
+          loan: { verdict: 'SAFE', attestationUid: null, attester: null },
+        },
+        sourceEvidence: [
+          {
+            kind: 'protocol_parameters',
+            provider: 'aave-v3-ethereum-pool',
+            retrievedAt,
+            observedAt,
+            source: {
+              sourceType: 'evm_rpc',
+              sourceId: 'aave-v3-ethereum-pool',
+              endpoint: 'https://eth.drpc.org',
+              contractAddress: AaveV3Ethereum.POOL.toLowerCase(),
+              method: 'Pool.getConfiguration(address)',
+              schemaVersion: 'aave-v3-pool-configuration-v1',
+              marketId,
+              assetIds: [`eip155:1/erc20:${weth}`, `eip155:1/erc20:${usdc}`],
+            },
+            rawPayload,
+            payloadLocator: null,
+            payloadDigest: keccak256(toBytes(rawPayload)),
+            maxAgeSeconds: 300,
+            verification: {
+              method: 'chain_state_replay',
+              status: 'passed',
+              reference: 'eip155:1/block/100',
+              independent: true,
+            },
+          },
+        ],
+      },
+    });
+
+    expect(contract.observations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: 'oracle_assessment',
+          provider: 'aave-v3-ethereum-oracle:collateral',
+          status: 'UNAVAILABLE',
+          requiredForAllow: true,
+        }),
+        expect.objectContaining({
+          kind: 'oracle_assessment',
+          provider: 'aave-v3-ethereum-oracle:loan',
+          status: 'UNAVAILABLE',
+          requiredForAllow: true,
+        }),
+        expect.objectContaining({
+          kind: 'oracle_assessment',
+          provider: 'redstone-primary-prod:collateral',
+          status: 'UNAVAILABLE',
+          requiredForAllow: true,
+        }),
+        expect.objectContaining({
+          kind: 'oracle_assessment',
+          provider: 'redstone-primary-prod:loan',
+          status: 'UNAVAILABLE',
+          requiredForAllow: true,
+        }),
+      ])
+    );
+    expect(summarizeTelegramAssessmentEvidence(contract)).toMatchObject({
+      allowEligible: false,
+      required: 5,
+      verified: 1,
+    });
+    expect(isValidInsightScenarioEvidenceContract(contract, request)).toBe(true);
+
+    const missingOracleRows = {
+      ...contract,
+      observations: contract.observations.filter((row) => row.kind !== 'oracle_assessment'),
+    };
+    expect(hasRequiredTelegramEvidenceCoverage(missingOracleRows)).toBe(false);
+    expect(summarizeTelegramAssessmentEvidence(missingOracleRows)).toBeNull();
+    expect(isValidInsightScenarioEvidenceContract(missingOracleRows, request)).toBe(false);
+  });
+
+  it('keeps non-pilot source adapters unmapped until their replay and request identity checks exist', () => {
+    const { contract, request, nowMs } = verifiedDexEvidence();
+
+    expect(contract.schema).toBe('insight.telegram-assessment-evidence.v3');
+    expect(contract.observations[0]).toMatchObject({
+      status: 'UNMAPPED',
+      source: { marketId: 'arbitrum:0xpool:3000' },
+      maxAgeSeconds: 60,
+      verification: { method: 'chain_state_replay', status: 'passed' },
+    });
+    expect(isValidInsightScenarioEvidenceContract(contract, request, nowMs)).toBe(true);
+    expect(summarizeTelegramAssessmentEvidence(contract)).toMatchObject({
+      status: 'UNMAPPED',
+      allowEligible: false,
+      required: 1,
+      verified: 0,
+    });
+
+    const falselyVerified = {
+      ...contract,
+      observations: contract.observations.map((row) => ({ ...row, status: 'VERIFIED' as const })),
+    };
+    expect(isValidInsightScenarioEvidenceContract(falselyVerified, request, nowMs)).toBe(false);
+  });
+
+  it('fails closed when the raw evidence digest does not match the captured payload', () => {
+    const rawPayload = '{"amountIn":"1"}';
+    expect(() =>
+      createTelegramAssessmentEvidenceContract({
+        scenario: 'dex_swap',
+        input: {
+          profileId: 'arbitrum-weth-usdc-v3-3000',
+          direction: 'token0-to-token1',
+          amountIn: '1',
+          deadlineUnixSeconds: 1_800_000_000,
+        },
+        assessment: {
+          evaluatedAt: '2026-12-17T10:00:02.000Z',
+          market: { profileId: 'arbitrum-weth-usdc-v3-3000' },
+          scope: { chainId: 42161, venue: 'uniswap-v3' },
+          quote: { observedAt: '2026-12-17T10:00:01.000Z', sourceFreshnessSeconds: 1 },
+          sourceEvidence: [
+            {
+              kind: 'onchain_quote',
+              provider: 'uniswap-v3',
+              retrievedAt: '2026-12-17T10:00:02.000Z',
+              observedAt: '2026-12-17T10:00:01.000Z',
+              source: {
+                sourceType: 'evm_rpc',
+                sourceId: 'uniswap-v3',
+                endpoint: null,
+                contractAddress: `0x${'c'.repeat(40)}`,
+                method: 'quoteExactInput',
+                schemaVersion: '1',
+                marketId: 'arbitrum:0xpool:3000',
+                assetIds: [`eip155:42161/erc20:0x${'a'.repeat(40)}`],
+              },
+              rawPayload,
+              payloadLocator: null,
+              payloadDigest: `0x${'0'.repeat(64)}`,
+              maxAgeSeconds: 60,
+              verification: {
+                method: 'chain_state_replay',
+                status: 'passed',
+                reference: 'https://archive.example.test/evm/42161/block/100',
+                independent: true,
+              },
+            },
+          ],
+        },
+      })
+    ).toThrow('SCENARIO_EVIDENCE_DIGEST_MISMATCH');
+  });
+
+  it('labels current observations as unmapped until exact source evidence is supplied', () => {
+    const { request, nowMs } = verifiedDexEvidence();
+    const retrievedAt = new Date().toISOString();
+    const observedAt = new Date(Date.now() - 1_000).toISOString();
+    const contract = createTelegramAssessmentEvidenceContract({
+      scenario: 'dex_swap',
+      input: request.input,
+      assessment: {
+        evaluatedAt: retrievedAt,
+        market: { profileId: request.input.profileId },
+        scope: { chainId: 42161, venue: 'uniswap-v3' },
+        quote: {
+          observedAt,
+          sourceFreshnessSeconds: 1,
+        },
+      },
+    });
+
+    expect(contract.observations[0]?.status).toBe('UNMAPPED');
+    expect(isValidInsightScenarioEvidenceContract(contract, request, nowMs)).toBe(true);
+    expect(summarizeTelegramAssessmentEvidence(contract)).toMatchObject({
+      status: 'UNMAPPED',
+      allowEligible: false,
+    });
+  });
+
+  it('marks a mapped observation stale when its max age is exceeded', () => {
+    const { contract, request, nowMs } = verifiedDexEvidence(0);
+
+    expect(contract.observations[0]?.status).toBe('STALE');
+    expect(isValidInsightScenarioEvidenceContract(contract, request, nowMs)).toBe(true);
+    expect(summarizeTelegramAssessmentEvidence(contract)).toMatchObject({
+      status: 'STALE',
+      allowEligible: false,
+    });
+  });
+
+  it('rejects an otherwise verified observation after its source freshness deadline', () => {
+    const { contract, request } = verifiedDexEvidence();
+    const expiredAt = Date.parse('2026-12-17T10:01:02.000Z');
+
+    expect(isValidInsightScenarioEvidenceContract(contract, request, expiredAt)).toBe(false);
   });
 });

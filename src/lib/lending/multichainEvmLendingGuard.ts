@@ -1,6 +1,6 @@
 /**
- * Read-only guard for reviewed direct lending deployments on Polygon,
- * Arbitrum and BNB Chain. It does not submit, relay, or authorize a
+ * Read-only guard for reviewed direct lending deployments on Ethereum,
+ * Polygon, Arbitrum and BNB Chain. It does not submit, relay, or authorize a
  * transaction. Protocol controls are read at decision time and failures close
  * the decision rather than falling back to registry estimates.
  */
@@ -37,9 +37,11 @@ import {
   isFluidVaultT1ProtocolId,
   isListaMoolahProtocolId,
   isMorphoBlueEvmProtocolId,
+  isSparkLendEthereumProtocolId,
   lendingProtocolChainId,
   LISTA_MOOLAH_BNB,
   morphoBlueEvmMarket,
+  SPARKLEND_ETHEREUM_MARKET,
   venusCoreMarketForSymbol,
 } from './multichainEvmLendingProtocols';
 import {
@@ -159,6 +161,8 @@ export type MultichainEvmLendingGuardExactInput = z.infer<
 export type MultichainEvmLendingGuardVerdict = 'ALLOW' | 'CAUTION' | 'BLOCK';
 type RiskSource =
   | 'aave-live'
+  | 'aave-v3-ethereum-pool'
+  | 'sparklend-live'
   | 'venus-live'
   | 'compound-comet'
   | 'morpho-market'
@@ -236,6 +240,46 @@ const COMPTROLLER_ABI = [
       { name: 'isListed', type: 'bool' },
       { name: 'collateralFactorMantissa', type: 'uint256' },
       { name: 'isVenus', type: 'bool' },
+    ],
+  },
+] as const;
+
+const SPARK_ADDRESSES_PROVIDER_ABI = [
+  {
+    type: 'function',
+    name: 'getPool',
+    stateMutability: 'view',
+    inputs: [],
+    outputs: [{ name: '', type: 'address' }],
+  },
+  {
+    type: 'function',
+    name: 'getPriceOracle',
+    stateMutability: 'view',
+    inputs: [],
+    outputs: [{ name: '', type: 'address' }],
+  },
+] as const;
+
+const SPARK_POOL_ABI = [
+  {
+    type: 'function',
+    name: 'getReservesList',
+    stateMutability: 'view',
+    inputs: [],
+    outputs: [{ name: '', type: 'address[]' }],
+  },
+  {
+    type: 'function',
+    name: 'getConfiguration',
+    stateMutability: 'view',
+    inputs: [{ name: 'asset', type: 'address' }],
+    outputs: [
+      {
+        name: 'configuration',
+        type: 'tuple',
+        components: [{ name: 'data', type: 'uint256' }],
+      },
     ],
   },
 ] as const;
@@ -538,6 +582,132 @@ async function resolveAaveRisk(input: MultichainEvmLendingGuardInput): Promise<R
     liquidationLtv,
     source: 'aave-live',
     oracleAddress: collateral.priceOracle,
+    marketId: null,
+    marketAddress: null,
+    collateralVaultAddress: null,
+    collateralMarketId: null,
+    loanMarketId: null,
+    accountNumber: null,
+  };
+}
+
+function decodeAddressWord(value: unknown): `0x${string}` {
+  if (typeof value !== 'string' || !/^0x0{24}[a-f\d]{40}$/i.test(value))
+    throw new Error('Spark address provider returned an invalid address');
+  return `0x${value.slice(-40).toLowerCase()}`;
+}
+
+function decodeSparkConfiguration(value: unknown): bigint {
+  if (typeof value !== 'string' || !/^0x[a-f\d]{64}$/i.test(value))
+    throw new Error('Spark reserve configuration returned invalid ABI data');
+  return BigInt(value);
+}
+
+function reserveConfigurationBit(configuration: bigint, start: number, width = 1): bigint {
+  return (configuration >> BigInt(start)) & ((1n << BigInt(width)) - 1n);
+}
+
+/** Resolve only the fixed Ethereum SparkLend WETH collateral / USDC debt pair. */
+async function resolveSparkLendRisk(
+  input: MultichainEvmLendingGuardInput
+): Promise<RiskParameters> {
+  if (
+    input.protocolId !== 'spark-lend-ethereum' ||
+    input.chainId !== SPARKLEND_ETHEREUM_MARKET.chainId ||
+    input.collateralSymbol.toUpperCase() !== 'WETH' ||
+    input.loanSymbol.toUpperCase() !== 'USDC'
+  ) {
+    throw new Error('Spark guard is limited to Ethereum WETH collateral and USDC debt');
+  }
+
+  const provider = SPARKLEND_ETHEREUM_MARKET.poolAddressesProvider;
+  const [poolRaw, oracleRaw] = await Promise.all([
+    readContract(
+      input.chainId,
+      provider,
+      encodeFunctionData({ abi: SPARK_ADDRESSES_PROVIDER_ABI, functionName: 'getPool' })
+    ),
+    readContract(
+      input.chainId,
+      provider,
+      encodeFunctionData({ abi: SPARK_ADDRESSES_PROVIDER_ABI, functionName: 'getPriceOracle' })
+    ),
+  ]);
+  const pool = decodeAddressWord(poolRaw);
+  const oracle = decodeAddressWord(oracleRaw);
+  if (pool !== SPARKLEND_ETHEREUM_MARKET.pool || oracle !== SPARKLEND_ETHEREUM_MARKET.oracle) {
+    throw new Error('Spark PoolAddressesProvider no longer matches the reviewed deployment');
+  }
+
+  const [reserveResult, wethConfigurationRaw, usdcConfigurationRaw] = await Promise.all([
+    readContract(
+      input.chainId,
+      pool,
+      encodeFunctionData({ abi: SPARK_POOL_ABI, functionName: 'getReservesList' })
+    ),
+    readContract(
+      input.chainId,
+      pool,
+      encodeFunctionData({
+        abi: SPARK_POOL_ABI,
+        functionName: 'getConfiguration',
+        args: [SPARKLEND_ETHEREUM_MARKET.weth],
+      })
+    ),
+    readContract(
+      input.chainId,
+      pool,
+      encodeFunctionData({
+        abi: SPARK_POOL_ABI,
+        functionName: 'getConfiguration',
+        args: [SPARKLEND_ETHEREUM_MARKET.usdc],
+      })
+    ),
+  ]);
+  const reserves = decodeFunctionResult({
+    abi: SPARK_POOL_ABI,
+    functionName: 'getReservesList',
+    data: reserveResult as `0x${string}`,
+  }) as readonly `0x${string}`[];
+  if (
+    !reserves.some((asset) => asset.toLowerCase() === SPARKLEND_ETHEREUM_MARKET.weth) ||
+    !reserves.some((asset) => asset.toLowerCase() === SPARKLEND_ETHEREUM_MARKET.usdc)
+  ) {
+    throw new Error('Spark reserve list no longer contains the reviewed WETH/USDC pair');
+  }
+
+  const collateral = decodeSparkConfiguration(wethConfigurationRaw);
+  const loan = decodeSparkConfiguration(usdcConfigurationRaw);
+  const maxLtvBps = reserveConfigurationBit(collateral, 0, 16);
+  const liquidationLtvBps = reserveConfigurationBit(collateral, 16, 16);
+  const collateralActive = reserveConfigurationBit(collateral, 56) === 1n;
+  const collateralFrozen = reserveConfigurationBit(collateral, 57) === 1n;
+  const collateralPaused = reserveConfigurationBit(collateral, 60) === 1n;
+  const loanActive = reserveConfigurationBit(loan, 56) === 1n;
+  const loanFrozen = reserveConfigurationBit(loan, 57) === 1n;
+  const loanBorrowingEnabled = reserveConfigurationBit(loan, 58) === 1n;
+  const loanPaused = reserveConfigurationBit(loan, 60) === 1n;
+  if (
+    maxLtvBps <= 0n ||
+    maxLtvBps >= 10_000n ||
+    liquidationLtvBps < maxLtvBps ||
+    liquidationLtvBps > 10_000n ||
+    !collateralActive ||
+    collateralFrozen ||
+    collateralPaused ||
+    !loanActive ||
+    loanFrozen ||
+    !loanBorrowingEnabled ||
+    loanPaused
+  ) {
+    throw new Error('Spark WETH/USDC reserve controls are inactive or inconsistent');
+  }
+
+  return {
+    maxLtv: Number(maxLtvBps) / 10_000,
+    liquidationLtv: Number(liquidationLtvBps) / 10_000,
+    source: 'sparklend-live',
+    oracleAddress: oracle,
     marketId: null,
     marketAddress: null,
     collateralVaultAddress: null,
@@ -1036,6 +1206,7 @@ async function resolveFluidVaultT1Risk(
 export interface MultichainEvmLendingGuardDependencies {
   checkOracle?: typeof preTradeSafetyCheck;
   resolveAaveRisk?: (input: MultichainEvmLendingGuardInput) => Promise<RiskParameters>;
+  resolveSparkLendRisk?: (input: MultichainEvmLendingGuardInput) => Promise<RiskParameters>;
   resolveVenusRisk?: (input: MultichainEvmLendingGuardInput) => Promise<RiskParameters>;
   resolveCompoundV3Risk?: (input: MultichainEvmLendingGuardInput) => Promise<RiskParameters>;
   resolveIsolatedMarketRisk?: (input: MultichainEvmLendingGuardInput) => Promise<RiskParameters>;
@@ -1054,7 +1225,9 @@ export async function assessMultichainEvmLendingGuard(
   const reasons: string[] = [];
   let risk: RiskParameters;
   try {
-    if (isAaveV3EvmProtocolId(input.protocolId)) {
+    if (isSparkLendEthereumProtocolId(input.protocolId)) {
+      risk = await (dependencies.resolveSparkLendRisk ?? resolveSparkLendRisk)(input);
+    } else if (isAaveV3EvmProtocolId(input.protocolId)) {
       risk = await (dependencies.resolveAaveRisk ?? resolveAaveRisk)(input);
     } else if (isCompoundV3EvmProtocolId(input.protocolId)) {
       risk = await (dependencies.resolveCompoundV3Risk ?? resolveCompoundV3Risk)(input);

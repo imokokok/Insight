@@ -85,3 +85,39 @@ test('HIP-3 public account reads must match the DEX in the confirmed request', (
     false
   );
 });
+
+test('v3 account read status must agree with its evidence observation', () => {
+  const evidence = {
+    schema: 'insight.telegram-assessment-evidence.v3',
+    version: 3,
+    accountState: 'public_read',
+    observations: [{ kind: 'account_state', status: 'SOURCE_REPORTED' }],
+  };
+  assert.equal(
+    accountReadMatchesEvidence(addressHash, { status: 'observed', addressHash }, evidence),
+    true
+  );
+  assert.equal(
+    accountReadMatchesEvidence(
+      addressHash,
+      { status: 'observed', addressHash },
+      {
+        ...evidence,
+        observations: [{ kind: 'account_state', status: 'UNAVAILABLE' }],
+      }
+    ),
+    false
+  );
+  assert.equal(
+    accountReadMatchesEvidence(
+      addressHash,
+      { status: 'unavailable', addressHash },
+      {
+        ...evidence,
+        accountState: 'unavailable',
+        observations: [{ kind: 'account_state', status: 'UNAVAILABLE' }],
+      }
+    ),
+    true
+  );
+});

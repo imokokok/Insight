@@ -1,6 +1,55 @@
-import { readAsterAccount, TelegramScenarioInputSchema } from '../scenario-assessment';
+import {
+  aavePilotReplayPassed,
+  aavePilotLimitations,
+  applyTelegramEvidenceVerdictGate,
+  readAsterAccount,
+  TelegramScenarioInputSchema,
+} from '../scenario-assessment';
 
 describe('Telegram scenario contract', () => {
+  it('reports when the pinned Aave pilot fell back to the regular guard', () => {
+    const limitation = aavePilotLimitations('aave-v3-ethereum', 'unavailable').join(' ');
+    expect(limitation).toContain('was unavailable');
+    expect(limitation).toContain('regular guard fallback');
+    expect(limitation).toContain('ALLOW evidence gate remains unmet');
+    expect(aavePilotLimitations('aave-v3-ethereum', 'replay_incomplete').join(' ')).toContain(
+      'independent RedStone price checks did not pass'
+    );
+    expect(aavePilotLimitations('aave-v3-ethereum', 'verified').join(' ')).toContain(
+      'not separately read from chain state'
+    );
+  });
+
+  it('accepts pilot risk only after reserve, oracle and independent benchmark checks pass', () => {
+    const pilot = (
+      reserveStatus: string,
+      oracleStatuses: string[],
+      benchmarkStatuses = ['VERIFIED', 'VERIFIED']
+    ) =>
+      ({
+        evidence: { verification: { status: reserveStatus } },
+        oracleEvidence: oracleStatuses.map((status) => ({ verification: { status } })),
+        benchmarkEvidence: benchmarkStatuses.map((status) => ({
+          status,
+          observation: { verification: { status: 'passed' } },
+        })),
+      }) as unknown as Parameters<typeof aavePilotReplayPassed>[0];
+
+    expect(aavePilotReplayPassed(pilot('passed', ['passed', 'passed']))).toBe(true);
+    expect(aavePilotReplayPassed(pilot('not_attempted', ['passed', 'passed']))).toBe(false);
+    expect(aavePilotReplayPassed(pilot('passed', ['passed', 'not_attempted']))).toBe(false);
+    expect(
+      aavePilotReplayPassed(pilot('passed', ['passed', 'passed'], ['VERIFIED', 'CONFLICT']))
+    ).toBe(false);
+    expect(aavePilotReplayPassed(null)).toBe(false);
+  });
+
+  it('withholds ALLOW until every required source observation is replay-eligible', () => {
+    expect(applyTelegramEvidenceVerdictGate('ALLOW', { allowEligible: false })).toBe('CAUTION');
+    expect(applyTelegramEvidenceVerdictGate('ALLOW', { allowEligible: true })).toBe('ALLOW');
+    expect(applyTelegramEvidenceVerdictGate('BLOCK', { allowEligible: false })).toBe('BLOCK');
+  });
+
   it('reads only Aster perpetual positions from its public JSON-RPC response', async () => {
     const address = `0x${'1'.repeat(40)}`;
     const originalFetch = globalThis.fetch;
@@ -108,6 +157,33 @@ describe('Telegram scenario contract', () => {
         },
       }).success
     ).toBe(true);
+  });
+
+  it('exposes only the reviewed Ethereum Aave WETH/USDC pilot pair', () => {
+    const input = {
+      chainId: 1,
+      protocolId: 'aave-v3-ethereum',
+      action: 'borrow',
+      collateralSymbol: 'WETH',
+      loanSymbol: 'USDC',
+      collateralValueUsd: 5_000,
+      debtValueUsd: 1_200,
+    };
+    expect(TelegramScenarioInputSchema.safeParse({ scenario: 'base_lending', input }).success).toBe(
+      true
+    );
+    expect(
+      TelegramScenarioInputSchema.safeParse({
+        scenario: 'base_lending',
+        input: { ...input, collateralSymbol: 'WBTC' },
+      }).success
+    ).toBe(false);
+    expect(
+      TelegramScenarioInputSchema.safeParse({
+        scenario: 'base_lending',
+        input: { ...input, loanSymbol: 'USDT' },
+      }).success
+    ).toBe(false);
   });
 
   it('accepts an optional public address only for supported account-read lanes', () => {
@@ -408,6 +484,41 @@ describe('Telegram scenario contract', () => {
           direction: 'token0-to-token1',
           amountIn: '1',
         },
+      }).success
+    ).toBe(false);
+  });
+});
+
+describe('Kamino Telegram pilot input', () => {
+  it('limits the pilot to a zero-debt Solana USDC supply', () => {
+    const input = {
+      chainId: 0,
+      protocolId: 'kamino-lend-main-usdc',
+      action: 'supply',
+      collateralSymbol: 'USDC',
+      loanSymbol: 'USDC',
+      collateralValueUsd: 5_000,
+      debtValueUsd: 0,
+    };
+    expect(TelegramScenarioInputSchema.safeParse({ scenario: 'base_lending', input }).success).toBe(
+      true
+    );
+    expect(
+      TelegramScenarioInputSchema.safeParse({
+        scenario: 'base_lending',
+        input: { ...input, action: 'borrow' },
+      }).success
+    ).toBe(false);
+    expect(
+      TelegramScenarioInputSchema.safeParse({
+        scenario: 'base_lending',
+        input: { ...input, collateralSymbol: 'SOL' },
+      }).success
+    ).toBe(false);
+    expect(
+      TelegramScenarioInputSchema.safeParse({
+        scenario: 'base_lending',
+        input: { ...input, debtValueUsd: 1 },
       }).success
     ).toBe(false);
   });

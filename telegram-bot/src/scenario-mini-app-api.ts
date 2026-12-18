@@ -129,7 +129,14 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
       (requiresDolomite &&
         ![input.collateralMarketId, input.loanMarketId, input.accountNumber].every(
           (value) => typeof value === 'string' && UINT.test(value)
-        ))
+        )) ||
+      ((protocolId === 'aave-v3-ethereum' || protocolId === 'spark-lend-ethereum') &&
+        (String(input.collateralSymbol).toUpperCase() !== 'WETH' ||
+          String(input.loanSymbol).toUpperCase() !== 'USDC')) ||
+      (protocolId === 'kamino-lend-main-usdc' &&
+        (String(input.collateralSymbol).toUpperCase() !== 'USDC' ||
+          String(input.loanSymbol).toUpperCase() !== 'USDC' ||
+          input.debtValueUsd !== 0))
     )
       return null;
     return {
