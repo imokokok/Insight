@@ -61,7 +61,6 @@ const entryPoints = {
   'protocol-metrics': 'scripts/protocol-metrics.ts',
   reputation: 'scripts/reputation.ts',
   'safety-outcome': 'scripts/safety-outcome.ts',
-  'sync-feeds': 'scripts/sync-feeds.ts',
 };
 
 const esmCompatibilityBanner = [
