@@ -1,0 +1,52 @@
+name: D1 Feed Cadence
+
+on:
+  schedule:
+    - cron: '23 2 * * *'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: d1-feed-cadence
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    # Enable only after the D1 migration, active feed writes and consumer cutover.
+    if: github.ref == 'refs/heads/main' && vars.D1_FEED_CADENCE_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CRON_SECRET: ${{ secrets.CRON_SECRET }}
+    steps:
+      - name: Refresh bounded pages
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$CRON_SECRET"
+          base='https://www.oracleinsight.xyz/api/cron/d1-feed-cadence'
+          url="$base"
+          previous=-1
+          total=0
+          for ((page=0; page<625; page++)); do
+            result="$(curl --silent --show-error --fail --max-time 30 --request POST \
+              --header "Authorization: Bearer $CRON_SECRET" "$url")"
+            jq -e '.updated | type == "number" and . >= 0 and . <= 16' <<< "$result" > /dev/null
+            count="$(jq -r '.updated' <<< "$result")"
+            total=$((total + count))
+            next="$(jq -r '.nextOrdinal' <<< "$result")"
+            if [[ "$next" == null ]]; then
+              echo "Cadence refresh completed for $total feeds"
+              exit 0
+            fi
+            version="$(jq -r '.registryVersion' <<< "$result")"
+            clock="$(jq -r '.nowMs' <<< "$result")"
+            [[ "$next" =~ ^[0-9]{1,4}$ && "$version" =~ ^v1-[0-9]+-[a-f0-9]{64}$ && "$clock" =~ ^[0-9]{1,15}$ ]]
+            (( 10#$next > previous ))
+            previous=$((10#$next))
+            url="$base?after=$next&version=$version&now=$clock"
+          done
+          echo 'Cadence page limit exceeded' >&2
+          exit 1
