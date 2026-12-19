@@ -9,6 +9,7 @@ import {
   TelegramDexAssessmentInputSchema,
 } from '@/lib/dex/telegramDexAssessment';
 import {
+  HYPERCORE_AMOUNT_SCALE,
   HYPERCORE_CHAIN_ID,
   HYPERCORE_L1_READ,
   readHypercoreReserveAtPinnedBlock,
@@ -1400,7 +1401,9 @@ async function readHypercoreEarnForAssessment(input: z.infer<typeof lending>): P
     if (!withinTolerance(Number(evm.oraclePxRaw) / 1_000_000, http.oraclePx, 2)) {
       throw new Error('HYPERCORE_ORACLE_MISMATCH');
     }
-    if (!withinTolerance(Number(evm.totalSuppliedRaw) / 1_000_000, http.totalSupplied, 2)) {
+    if (
+      !withinTolerance(Number(evm.totalSuppliedRaw) / HYPERCORE_AMOUNT_SCALE, http.totalSupplied, 2)
+    ) {
       throw new Error('HYPERCORE_SUPPLY_MISMATCH');
     }
     return { http, evm, error: null };

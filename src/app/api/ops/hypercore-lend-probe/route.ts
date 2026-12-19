@@ -1,7 +1,10 @@
 import { NextResponse } from 'next/server';
 
 import { verifyCronSecret } from '@/lib/api/cronAuth';
-import { readHypercoreReserveAtPinnedBlock } from '@/lib/hypercore/hypercoreEvmEvidence';
+import {
+  readHypercoreReserveAtPinnedBlock,
+  HYPERCORE_AMOUNT_SCALE,
+} from '@/lib/hypercore/hypercoreEvmEvidence';
 import { readHypercoreNamedReserve } from '@/lib/hypercore/hypercoreMarketData';
 
 export const dynamic = 'force-dynamic';
@@ -59,7 +62,9 @@ export async function GET(request: Request) {
     if (!withinTolerance(Number(evm.oraclePxRaw) / 1_000_000, info.oraclePx, 2)) {
       throw new Error('HYPERCORE_ORACLE_MISMATCH');
     }
-    if (!withinTolerance(Number(evm.totalSuppliedRaw) / 1_000_000, info.totalSupplied, 2)) {
+    if (
+      !withinTolerance(Number(evm.totalSuppliedRaw) / HYPERCORE_AMOUNT_SCALE, info.totalSupplied, 2)
+    ) {
       throw new Error('HYPERCORE_SUPPLY_MISMATCH');
     }
 
