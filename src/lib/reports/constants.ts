@@ -23,7 +23,6 @@ export const REPORT_ASSETS = [
   'CBETH',
   // Major DeFi collateral/borrow assets (liquidation risk)
   'AAVE',
-  'UNI',
 ] as const;
 
 // The collector constructs each client before checking the feed registry.
