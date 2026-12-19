@@ -18,8 +18,9 @@ export type FeedHealthChain = (typeof FEED_HEALTH_CHAINS)[number];
 
 /**
  * Global targets. Each produces one cross-provider health evaluation per
- * hourly collector pass. PAXG/XAUT add tokenized-gold coverage without
- * multiplying the collector across every chain deployment.
+ * hourly collector pass. XAUT remains pending verification of its
+ * relationship to the documented XAUt feed. The plan retains MATIC only
+ * as a migration mapping, so it has no separate global sample.
  */
 export const FEED_HEALTH_GLOBAL_SYMBOLS = [
   'BTC',
@@ -27,18 +28,13 @@ export const FEED_HEALTH_GLOBAL_SYMBOLS = [
   'SOL',
   'BNB',
   'XRP',
-  'ADA',
-  'AVAX',
   'ARB',
-  'OP',
   'LINK',
   'UNI',
   'AAVE',
-  'MATIC',
   'USDC',
   'USDT',
   'DAI',
-  'PAXG',
   'XAUT',
 ] as const;
 
