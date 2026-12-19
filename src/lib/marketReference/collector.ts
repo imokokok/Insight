@@ -168,7 +168,11 @@ interface MarketReferenceAdapter {
   name: MarketReferenceVenue;
   fn?: SpotFetcher;
   supports?: (symbol: string) => boolean;
-  bind?: (fetchImpl: typeof fetch, now: () => number) => BoundSpotFetcher;
+  bind?: (
+    fetchImpl: typeof fetch,
+    now: () => number,
+    symbols: readonly string[]
+  ) => BoundSpotFetcher;
 }
 
 /** Parse a string/unknown price from an exchange response; null if unusable. */
@@ -303,6 +307,13 @@ export async function collectMarketReference(
   };
   const now = deps.now ?? Date.now;
   const symbols = deps.symbols ? [...deps.symbols] : [...MARKET_REFERENCE_SYMBOLS];
+  const allowedSymbols = new Set<string>(MARKET_REFERENCE_SYMBOLS);
+  if (
+    new Set(symbols).size !== symbols.length ||
+    symbols.some((symbol) => !allowedSymbols.has(symbol))
+  ) {
+    throw new Error('Market-reference symbols must be unique members of the existing universe');
+  }
   const snapshotIso = snapshotTs.toISOString();
   const rows: MarketReferenceRow[] = [];
   const sourceRights = deps.sourceRights ?? MARKET_REFERENCE_SOURCE_RIGHTS;
@@ -311,7 +322,7 @@ export async function collectMarketReference(
   ).map((adapter) => ({
     ...adapter,
     fetchQuote: adapter.bind
-      ? adapter.bind(fetchImpl, now)
+      ? adapter.bind(fetchImpl, now, symbols)
       : (symbol: string) => {
           if (!adapter.fn) throw new Error(`${adapter.name} adapter has no fetcher`);
           return adapter.fn(symbol, fetchImpl, now);
