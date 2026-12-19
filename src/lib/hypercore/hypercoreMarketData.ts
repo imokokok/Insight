@@ -112,22 +112,10 @@ async function info(body: object, fetcher: typeof fetch): Promise<unknown> {
     signal: AbortSignal.timeout(8000),
     cache: 'no-store',
   });
-  if (!response.ok || !response.body) throw new Error('HYPERCORE_HTTP_ERROR');
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let bytes = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      bytes += value.byteLength;
-      if (bytes > 4_000_000) throw new Error('HYPERCORE_RESPONSE_TOO_LARGE');
-      chunks.push(value);
-    }
-  } finally {
-    await reader.cancel().catch(() => undefined);
-  }
-  return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown;
+  if (!response.ok) throw new Error(`HYPERCORE_INFO_HTTP_${response.status}`);
+  const text = await response.text();
+  if (text.length > 4_000_000) throw new Error('HYPERCORE_INFO_RESPONSE_TOO_LARGE');
+  return JSON.parse(text) as unknown;
 }
 
 /** A lending reserve uses a token index, which is distinct from a spot pair index. */
