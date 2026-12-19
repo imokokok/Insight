@@ -1,0 +1,36 @@
+name: Verify HyperCore Earn production calls
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Probe the deployed HyperCore Earn evidence path
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Call the authenticated production probe
+        env:
+          PROBE_BASE_URL: https://www.oracleinsight.xyz
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CRON_SECRET}" ]; then
+            echo "CRON_SECRET is required for the production HyperCore probe" >&2
+            exit 1
+          fi
+          response_path="${RUNNER_TEMP}/hypercore-lend-probe.json"
+          curl -fsS --retry 2 --retry-delay 5 \
+            -H "Authorization: Bearer ${CRON_SECRET}" \
+            "${PROBE_BASE_URL}/api/ops/hypercore-lend-probe" > "${response_path}"
+          node -e '
+            const fs = require("node:fs");
+            const result = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            if (result.status !== "ok") process.exit(1);
+            console.log(
+              `HyperCore production probe ok: asset ${result.asset}, token index ${result.tokenIndex}, block ${result.block.number}`
+            );
+          ' "${response_path}"

@@ -1,4 +1,5 @@
 import { hyperliquidHip3MarketProfile } from '../../src/lib/dex/hyperliquidHip3Profiles.ts';
+import { parseHypercoreEarnAssetRef } from '../../src/lib/hypercore/hypercoreReviewedMarkets.ts';
 import {
   jupiterLendBorrowMarket,
   jupiterLendEarnMarket,
@@ -95,6 +96,7 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
     const requiresMarketAddress = protocol?.ref === 'marketAddress';
     const requiresAssetMint = protocol?.ref === 'assetMint';
     const requiresVaultId = protocol?.ref === 'vaultId';
+    const isHypercoreEarn = protocolId === 'hypercore-earn';
     const requiresDolomite = protocol?.ref === 'dolomite';
     const expectedKeys = [
       'chainId',
@@ -108,6 +110,7 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
       ...(requiresMarketAddress ? ['marketAddress'] : []),
       ...(requiresAssetMint ? ['assetMint'] : []),
       ...(requiresVaultId ? ['vaultId'] : []),
+      ...(isHypercoreEarn ? ['tokenIndex'] : []),
       ...(protocol?.collateralVaultRequiredForBorrow && input.action === 'borrow'
         ? ['collateralVaultAddress']
         : []),
@@ -132,7 +135,8 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
         (typeof input.marketId !== 'string' || !MORPHO_MARKET_ID.test(input.marketId))) ||
       (requiresMarketAddress &&
         (typeof input.marketAddress !== 'string' || !EVM_ADDRESS.test(input.marketAddress))) ||
-      (requiresAssetMint &&
+      (protocolId === 'jupiter-lend-earn-solana' &&
+        requiresAssetMint &&
         (typeof input.assetMint !== 'string' ||
           !SOLANA_MINT.test(input.assetMint) ||
           jupiterLendEarnMarket(input.assetMint)?.symbol !==
@@ -146,6 +150,14 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
             String(input.collateralSymbol).toUpperCase() ||
           jupiterLendBorrowMarket(input.vaultId)?.debtSymbol !==
             String(input.loanSymbol).toUpperCase())) ||
+      (isHypercoreEarn &&
+        (typeof input.assetMint !== 'string' ||
+          parseHypercoreEarnAssetRef(input.assetMint) === null ||
+          parseHypercoreEarnAssetRef(input.assetMint) !==
+            String(input.collateralSymbol).toUpperCase() ||
+          parseHypercoreEarnAssetRef(input.assetMint) !== String(input.loanSymbol).toUpperCase() ||
+          typeof input.tokenIndex !== 'string' ||
+          !UINT.test(input.tokenIndex))) ||
       (protocol.collateralVaultRequiredForBorrow &&
         input.action === 'borrow' &&
         (typeof input.collateralVaultAddress !== 'string' ||
