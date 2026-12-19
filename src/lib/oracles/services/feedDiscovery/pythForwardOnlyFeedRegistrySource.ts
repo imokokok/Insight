@@ -2,6 +2,7 @@ import { sha256 } from '@noble/hashes/sha256';
 import { bytesToHex } from '@noble/hashes/utils';
 import { decodeFunctionResult, encodeFunctionData } from 'viem';
 
+import type { FeedPriceObservation } from '@/lib/d1/feedCadence';
 import {
   PYTH_HYPEREVM_CHAIN_ID,
   PYTH_HYPEREVM_CORE_ADDRESS,
@@ -208,6 +209,51 @@ function quoteCategory(alias: string): string {
   return alias.endsWith('.RR') ? 'reference-rate' : 'crypto';
 }
 
+function priceObservation(
+  row: ForwardOnlyFeedRow,
+  rawPrice: string | undefined,
+  exponent: number,
+  publishTime: number,
+  maxAgeSeconds: number
+): Omit<FeedPriceObservation, 'registryVersion'> {
+  if (
+    !rawPrice ||
+    !/^[1-9][0-9]*$/.test(rawPrice) ||
+    !Number.isInteger(exponent) ||
+    exponent < -30 ||
+    exponent > 30 ||
+    typeof row.projection.symbol !== 'string' ||
+    typeof row.projection.source !== 'string'
+  ) {
+    throw new Error('Pyth observation cannot be represented');
+  }
+  const shift = exponent + 8;
+  const mantissa = BigInt(rawPrice);
+  const scaled = shift >= 0 ? mantissa * 10n ** BigInt(shift) : mantissa / 10n ** BigInt(-shift);
+  const priceE8 = scaled.toString();
+  const observedAtMs = Date.now();
+  const sourceTimestampMs = publishTime * 1000;
+  if (
+    !/^[1-9][0-9]{0,77}$/.test(priceE8) ||
+    !Number.isSafeInteger(sourceTimestampMs) ||
+    sourceTimestampMs > observedAtMs
+  ) {
+    throw new Error('Pyth observation cannot be represented');
+  }
+  return {
+    providerId: row.providerId,
+    networkId: row.networkId,
+    naturalKey: row.naturalKey,
+    symbol: row.projection.symbol,
+    source: row.projection.source,
+    priceE8,
+    sourceTimestampMs,
+    observedAtMs,
+    ttlMs: maxAgeSeconds * 1000,
+    sourceTimestampIsOracleUpdate: false,
+  };
+}
+
 function solanaRow(
   feed: (typeof PYTH_SOLANA_SPONSORED_FEEDS)[number],
   price: PythSolanaPriceData
@@ -315,7 +361,12 @@ async function readHyperEvmPrice(
   nowSeconds: number,
   maxAgeSeconds: number,
   signal?: AbortSignal
-): Promise<{ exponent: number; publishTime: number; confidenceRatio: number } | null> {
+): Promise<{
+  exponent: number;
+  publishTime: number;
+  confidenceRatio: number;
+  rawPrice: string;
+} | null> {
   try {
     const raw = await fetchJsonRpc(
       evidence,
@@ -365,7 +416,12 @@ async function readHyperEvmPrice(
     ) {
       return null;
     }
-    return { exponent: decoded.expo, publishTime, confidenceRatio };
+    return {
+      exponent: decoded.expo,
+      publishTime,
+      confidenceRatio,
+      rawPrice: decoded.price.toString(),
+    };
   } catch {
     evidence.addLocalResult(`hyperevm-${alias}-unavailable`, 'source_unavailable');
     return null;
@@ -377,6 +433,7 @@ export interface CollectPythForwardOnlyFeedRegistryOptions {
   activeMarketFeedKeys: readonly string[];
   nowMs?: number;
   signal?: AbortSignal;
+  onObservations?: (observations: readonly Omit<FeedPriceObservation, 'registryVersion'>[]) => void;
 }
 
 /** Build a bounded snapshot only for documented feeds bound to active markets. */
@@ -420,6 +477,7 @@ export async function collectPythForwardOnlyFeedRegistrySnapshot(
   }
   const evidence = new EvidenceBundle();
   const activeRows: ForwardOnlyFeedRow[] = [];
+  const observations: Omit<FeedPriceObservation, 'registryVersion'>[] = [];
   const excludedCandidates: ForwardOnlyExcludedCandidate[] = [];
 
   const solanaService = new PythSolanaOnChainService({
@@ -453,7 +511,19 @@ export async function collectPythForwardOnlyFeedRegistrySnapshot(
       excludedCandidates.push(exclusion('pyth', networkId, feedId, 'stale_or_unusable'));
       continue;
     }
-    activeRows.push(solanaRow(feed, reading));
+    const row = solanaRow(feed, reading);
+    activeRows.push(row);
+    if (options.onObservations) {
+      observations.push(
+        priceObservation(
+          row,
+          reading.rawPrice,
+          reading.exponent,
+          reading.publishTime,
+          reading.maxAgeSeconds
+        )
+      );
+    }
   }
 
   let hyperEvmAvailable = false;
@@ -483,7 +553,19 @@ export async function collectPythForwardOnlyFeedRegistrySnapshot(
       excludedCandidates.push(exclusion('pyth', hyperNetworkId, feedId, 'stale_or_unusable'));
       continue;
     }
-    activeRows.push(hyperevmRow(feed, feedId, reading));
+    const row = hyperevmRow(feed, feedId, reading);
+    activeRows.push(row);
+    if (options.onObservations) {
+      observations.push(
+        priceObservation(
+          row,
+          reading.rawPrice,
+          reading.exponent,
+          reading.publishTime,
+          feed.timeDifferenceSeconds * 2
+        )
+      );
+    }
   }
 
   if (excludedCandidates.length + activeRows.length !== pythCandidateCount) {
@@ -518,7 +600,7 @@ export async function collectPythForwardOnlyFeedRegistrySnapshot(
       : createOmittedForwardOnlyProviderEvidence(providerId, 'source_not_verified')
   );
 
-  return buildForwardOnlyFeedSnapshot({
+  const snapshot = buildForwardOnlyFeedSnapshot({
     asOfUtc,
     providers: providerEvidence,
     activeRows,
@@ -528,4 +610,6 @@ export async function collectPythForwardOnlyFeedRegistrySnapshot(
     maxEvidenceBytes: MAX_EVIDENCE_BYTES,
     maxCanonicalPayloadBytes: 16 * 1_024 * 1_024,
   });
+  options.onObservations?.(observations);
+  return snapshot;
 }

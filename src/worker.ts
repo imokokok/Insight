@@ -1,6 +1,10 @@
 import { env } from 'cloudflare:workers';
 
-import { installFeedCadenceWorkerBindingResolver } from '@/lib/d1/feedCadence';
+import {
+  installFeedCadenceWorkerBindingResolver,
+  recordFeedPriceObservation,
+} from '@/lib/d1/feedCadence';
+import type { FeedPriceObservation } from '@/lib/d1/feedCadence';
 import { installFeedRegistryWorkerBindingResolver } from '@/lib/d1/feedRegistry';
 import {
   beginFeedRegistryRun,
@@ -47,9 +51,13 @@ export async function scheduled(
   await beginFeedRegistryRun(database, run, startedAtMs);
 
   let snapshot;
+  let observations: readonly Omit<FeedPriceObservation, 'registryVersion'>[] = [];
   try {
     snapshot = await collectPythForwardOnlyFeedRegistrySnapshot({
       activeMarketFeedKeys: ACTIVE_MARKET_FEED_KEYS,
+      onObservations: (values) => {
+        observations = values;
+      },
     });
   } catch (error) {
     await failFeedRegistryRun(database, run, 'source_unavailable', Date.now());
@@ -68,6 +76,16 @@ export async function scheduled(
     run,
     publishedAtMs: Date.now(),
   });
+  let inserted = 0;
+  let replayed = 0;
+  for (const observation of observations) {
+    const result = await recordFeedPriceObservation(database, {
+      ...observation,
+      registryVersion: receipt.version,
+    });
+    if (result === 'inserted') inserted++;
+    else replayed++;
+  }
   logger.info('forward_only_feed_registry_published', {
     run_id: receipt.runId,
     version: receipt.version,
@@ -77,6 +95,8 @@ export async function scheduled(
     source_snapshot_sha256: receipt.sourceSnapshotSha256,
     canonical_rows_sha256: receipt.canonicalRowsSha256,
     activated: receipt.activated,
+    observations_inserted: inserted,
+    observations_replayed: replayed,
   });
 }
 
