@@ -9,9 +9,25 @@ export const runtime = 'nodejs';
 
 const ASSET = 'HYPE' as const;
 
-function safeReason(error: unknown): string {
+function safeReason(error: unknown, fallback = 'HYPERCORE_PROBE_FAILED'): string {
   if (error instanceof Error && /^[A-Z0-9_]+$/.test(error.message)) return error.message;
-  return 'HYPERCORE_PROBE_FAILED';
+  return fallback;
+}
+
+async function readInfo() {
+  try {
+    return await readHypercoreNamedReserve(ASSET);
+  } catch (error) {
+    throw new Error(safeReason(error, 'HYPERCORE_INFO_READ_FAILED'));
+  }
+}
+
+async function readEvm(tokenIndex: number) {
+  try {
+    return await readHypercoreReserveAtPinnedBlock(tokenIndex);
+  } catch (error) {
+    throw new Error(safeReason(error, 'HYPERCORE_EVM_READ_FAILED'));
+  }
 }
 
 function withinTolerance(observed: number, reported: string, tolerancePct: number): boolean {
@@ -30,8 +46,8 @@ export async function GET(request: Request) {
   if (authResponse) return authResponse;
 
   try {
-    const info = await readHypercoreNamedReserve(ASSET);
-    const evm = await readHypercoreReserveAtPinnedBlock(info.tokenIndex);
+    const info = await readInfo();
+    const evm = await readEvm(info.tokenIndex);
     const ageSeconds = (Date.now() - Date.parse(evm.blockTimestamp)) / 1_000;
     if (!Number.isFinite(ageSeconds) || ageSeconds < -30 || ageSeconds > 120) {
       throw new Error('HYPERCORE_BLOCK_STALE');
