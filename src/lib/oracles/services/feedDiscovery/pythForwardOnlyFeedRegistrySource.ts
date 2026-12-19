@@ -527,13 +527,15 @@ export async function collectPythForwardOnlyFeedRegistrySnapshot(
   }
 
   let hyperEvmAvailable = false;
-  try {
-    const chainId = await fetchJsonRpc(evidence, 'eth_chainId', [], options.signal);
-    hyperEvmAvailable =
-      typeof chainId === 'string' && BigInt(chainId) === BigInt(PYTH_HYPEREVM_CHAIN_ID);
-    if (!hyperEvmAvailable) evidence.addLocalResult('hyperevm-wrong-chain', 'source_unavailable');
-  } catch {
-    evidence.addLocalResult('hyperevm-mainnet-rpc-unavailable', 'source_unavailable');
+  if (hyperEvmFeeds.length > 0) {
+    try {
+      const chainId = await fetchJsonRpc(evidence, 'eth_chainId', [], options.signal);
+      hyperEvmAvailable =
+        typeof chainId === 'string' && BigInt(chainId) === BigInt(PYTH_HYPEREVM_CHAIN_ID);
+      if (!hyperEvmAvailable) evidence.addLocalResult('hyperevm-wrong-chain', 'source_unavailable');
+    } catch {
+      evidence.addLocalResult('hyperevm-mainnet-rpc-unavailable', 'source_unavailable');
+    }
   }
   for (const feed of hyperEvmFeeds) {
     const feedId = pinnedHyperEvmFeedId(feed);
