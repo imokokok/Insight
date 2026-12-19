@@ -7,7 +7,6 @@
   "files": [
     "src/types/cloudflare-workers.d.ts",
     "src/types/supra-oracle-sdk.d.ts",
-    "scripts/backfill-market-reference.ts",
     "scripts/billing.ts",
     "scripts/register-erc8004-agent.ts",
     "scripts/approve-dependabot-workflow-runs.mts",
@@ -21,7 +20,6 @@
     "scripts/lib/migration-numbers.ts",
     "scripts/lib/migration-drift.ts",
     "scripts/verify-billing-a04.mts",
-    "scripts/collect-market-reference.ts",
     "scripts/collect-market-reference-d1.mts",
     "scripts/export-ml-training-data.mts",
     "scripts/dev-test-alpaca-market-data.mts",
