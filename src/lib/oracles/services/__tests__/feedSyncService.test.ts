@@ -4,13 +4,18 @@ import {
   CHAINLINK_SOLANA_MAINNET_CAIP2,
   CHAINLINK_SOLANA_STORE_PROGRAM_ID,
 } from '../../constants/chainlinkSolana';
+import { PYTH_HYPEREVM_SPONSORED_FEEDS } from '../../constants/pythHyperEvm';
 import {
   PYTH_SOLANA_PRICE_UPDATE_OWNER_PROGRAM_ID,
   PYTH_SOLANA_SPONSORED_FEEDS,
 } from '../../constants/pythSolana';
+import { SUPRA_PAIR_INDEX_MAP } from '../../constants/supraConstants';
 import { chainlinkSolanaOnChainService } from '../chainlinkSolanaOnChainService';
-import { feedSyncService } from '../feedSyncService';
+import { collectProviderSeedFeeds, feedSyncService } from '../feedSyncService';
+import { pythHyperEvmOnChainService } from '../pythHyperEvmOnChainService';
 import { pythSolanaOnChainService } from '../pythSolanaOnChainService';
+import { storkOtherEvmOnChainService } from '../storkOtherEvmOnChainService';
+import { getSupraDataService } from '../supraDataService';
 
 jest.mock('@/lib/supabase/server');
 
@@ -33,6 +38,129 @@ describe('feedSyncService seed lifecycle', () => {
     const rows = upsert.mock.calls[0][0] as Array<Record<string, unknown>>;
     expect(rows.length).toBeGreaterThan(0);
     expect(rows.every((row) => !Object.hasOwn(row, 'is_active'))).toBe(true);
+  });
+
+  it('fails closed on a fresh Supra snapshot without upstream catalogue proof', async () => {
+    mockedCreateServiceRoleClient.mockClear();
+    const fetchLatestPrices = jest
+      .spyOn(getSupraDataService(), 'fetchLatestPrices')
+      .mockImplementation(async (pairIndexes) =>
+        pairIndexes.map((pairIndex) => ({
+          pairIndex,
+          symbol: Object.entries(SUPRA_PAIR_INDEX_MAP).find(([, index]) => index === pairIndex)![0],
+          price: 12,
+          decimals: 8,
+          timestamp: Date.now(),
+        }))
+      );
+
+    const result = await collectProviderSeedFeeds('supra');
+
+    expect(result.complete).toBe(true);
+    expect(result.feeds).toHaveLength(Object.keys(SUPRA_PAIR_INDEX_MAP).length);
+    expect(result.discovered).toBe(Object.keys(SUPRA_PAIR_INDEX_MAP).length);
+    expect(result.sourceCompleteness).toMatchObject({
+      status: 'unverified',
+      candidateCount: Object.keys(SUPRA_PAIR_INDEX_MAP).length,
+      acceptedCount: Object.keys(SUPRA_PAIR_INDEX_MAP).length,
+      rejectedCount: 0,
+    });
+    expect(result.errors).toEqual([]);
+    expect(result.sourceCompleteness).toMatchObject({
+      status: 'unverified',
+      reason: expect.stringContaining('reviewed seed snapshot'),
+    });
+    expect(fetchLatestPrices).toHaveBeenCalled();
+    expect(mockedCreateServiceRoleClient).not.toHaveBeenCalled();
+  });
+
+  it('captures live Pyth seed rows in memory and still marks the reviewed snapshot unverified', async () => {
+    mockedCreateServiceRoleClient.mockClear();
+    jest.spyOn(pythSolanaOnChainService, 'getPrices').mockResolvedValue(
+      PYTH_SOLANA_SPONSORED_FEEDS.map((feed, index) => ({
+        symbol: feed.alias,
+        feedId: `0x${feed.id}`,
+        price: 1,
+        conf: 0,
+        exponent: -8,
+        publishTime: Math.floor(Date.now() / 1000),
+        timestamp: Date.now(),
+        confidenceRatio: 0,
+        maxAgeSeconds: feed.timeDifferenceSeconds * 2,
+        priceDeviationPercent: feed.priceDeviationPercent,
+        accountAddress: `PythSolanaAccount${index}`,
+        accountOwner: PYTH_SOLANA_PRICE_UPDATE_OWNER_PROGRAM_ID,
+        postedSlot: String(index),
+        observationSlot: 123_456_789,
+        accountDataHash: `0x${index.toString(16).padStart(64, '0')}`,
+      })) as never
+    );
+    jest.spyOn(pythHyperEvmOnChainService, 'getPrices').mockResolvedValue(
+      PYTH_HYPEREVM_SPONSORED_FEEDS.map((feed, index) => ({
+        alias: feed.alias,
+        feedId: feed.feedId ?? (`0x${index.toString(16).padStart(64, '0')}` as `0x${string}`),
+        rawPrice: '100',
+        rawConfidence: '0',
+        price: 1,
+        confidence: 0,
+        exponent: -8,
+        publishTime: Math.floor(Date.now() / 1000),
+        timestamp: Date.now(),
+        confidenceRatio: 0,
+        maxAgeSeconds: feed.timeDifferenceSeconds,
+      })) as never
+    );
+
+    const result = await collectProviderSeedFeeds('pyth');
+
+    expect(result.complete).toBe(true);
+    expect(result.feeds).toHaveLength(result.discovered);
+    expect(result.sourceCompleteness).toMatchObject({
+      status: 'unverified',
+      acceptedCount: result.discovered,
+      rejectedCount: 0,
+    });
+    expect(result.errors).toEqual([]);
+    expect(result.sourceCompleteness).toMatchObject({
+      status: 'unverified',
+      reason: expect.stringContaining('reviewed seed snapshot'),
+    });
+    expect(mockedCreateServiceRoleClient).not.toHaveBeenCalled();
+  });
+
+  it('rejects a Supra live batch when one reviewed pair index is omitted', async () => {
+    mockedCreateServiceRoleClient.mockClear();
+    const omittedIndex = Object.values(SUPRA_PAIR_INDEX_MAP)[0];
+    jest.spyOn(getSupraDataService(), 'fetchLatestPrices').mockImplementation(async (pairIndexes) =>
+      pairIndexes
+        .filter((pairIndex) => pairIndex !== omittedIndex)
+        .map((pairIndex) => ({
+          pairIndex,
+          symbol: Object.entries(SUPRA_PAIR_INDEX_MAP).find(([, index]) => index === pairIndex)![0],
+          price: 12,
+          decimals: 8,
+          timestamp: Date.now(),
+        }))
+    );
+
+    const result = await collectProviderSeedFeeds('supra');
+
+    expect(result.complete).toBe(false);
+    expect(result.feeds).toHaveLength(Object.keys(SUPRA_PAIR_INDEX_MAP).length - 1);
+    expect(result.errors).toContainEqual(expect.stringContaining('omitted pair index'));
+    expect(mockedCreateServiceRoleClient).not.toHaveBeenCalled();
+  });
+
+  it('fails a Stork seed collection closed when the on-chain batch omits reviewed feeds', async () => {
+    mockedCreateServiceRoleClient.mockClear();
+    jest.spyOn(storkOtherEvmOnChainService, 'getPrices').mockResolvedValue([]);
+
+    const result = await collectProviderSeedFeeds('stork');
+
+    expect(result.complete).toBe(false);
+    expect(result.feeds).toEqual([]);
+    expect(result.errors).toContainEqual(expect.stringContaining('seed validation rejected'));
+    expect(mockedCreateServiceRoleClient).not.toHaveBeenCalled();
   });
 
   it('seeds every currently usable Pyth Solana sponsored feed with its verified account evidence', async () => {

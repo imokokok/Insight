@@ -44,6 +44,7 @@ import { feedRegistryService } from './feedRegistryService';
 import { pythHyperEvmOnChainService } from './pythHyperEvmOnChainService';
 import { pythSolanaOnChainService } from './pythSolanaOnChainService';
 import { seedStorkOtherEvmPushedFeeds } from './storkOtherEvmFeedSync';
+import { getSupraDataService } from './supraDataService';
 import { WINKLINK_PRICE_FEEDS } from './winklinkRealDataService';
 
 const logger = createLogger('FeedSyncService');
@@ -73,6 +74,8 @@ async function upsertFeeds(feeds: OracleFeedInsert[]): Promise<number> {
   }
   return data?.length || 0;
 }
+
+type FeedWriter = (feeds: OracleFeedInsert[]) => Promise<number>;
 
 /**
  * Retire only feeds that disappeared from a reviewed, committed catalog.
@@ -166,6 +169,14 @@ const SEED_PROVIDER_ORDER = [
 ] as const;
 
 class FeedSyncService {
+  private readonly writeFeeds: FeedWriter;
+  private readonly reconcileRetiredFeeds: boolean;
+
+  constructor(options: { writeFeeds?: FeedWriter; reconcileRetiredFeeds?: boolean } = {}) {
+    this.writeFeeds = options.writeFeeds ?? upsertFeeds;
+    this.reconcileRetiredFeeds = options.reconcileRetiredFeeds ?? true;
+  }
+
   // ─── Chainlink ────────────────────────────────────────────────────
 
   async seedChainlinkFeedsFromHardcoded(): Promise<SyncResult> {
@@ -197,7 +208,7 @@ class FeedSyncService {
       }
     }
 
-    result.upserted = await upsertFeeds(feeds);
+    result.upserted = await this.writeFeeds(feeds);
     return result;
   }
 
@@ -242,7 +253,7 @@ class FeedSyncService {
       `Seeding Chainlink from catalog directory v${CHAINLINK_CATALOG_VERSION} (${CHAINLINK_CATALOG_SOURCE}) — ${feeds.length} feeds`
     );
 
-    result.upserted = await upsertFeeds(feeds);
+    result.upserted = await this.writeFeeds(feeds);
     return result;
   }
 
@@ -272,7 +283,7 @@ class FeedSyncService {
         source: 'feed-registry',
       }));
 
-      result.upserted = await upsertFeeds(feeds);
+      result.upserted = await this.writeFeeds(feeds);
     } catch (error) {
       logger.error('Failed to sync chainlink feeds from registry', normalizeError(error));
       result.errors++;
@@ -336,7 +347,7 @@ class FeedSyncService {
             'OCR2 owner + Transmissions v2 layout + pair + positive answer + timestamp <= 2 * official heartbeat',
         },
       }));
-      result.upserted = await upsertFeeds(feeds);
+      result.upserted = await this.writeFeeds(feeds);
     } catch (error) {
       logger.error('Failed to sync native Chainlink Solana feeds', normalizeError(error));
       result.errors = Math.max(1, result.discovered);
@@ -344,7 +355,7 @@ class FeedSyncService {
 
     // Reconcile only after fetching and parsing the complete official directory.
     // A transient RDD/RPC failure must not retire healthy evidence rows.
-    if (officialSymbols) {
+    if (officialSymbols && this.reconcileRetiredFeeds) {
       result.deactivated = await deactivateRetiredCuratedFeeds({
         provider: 'chainlink',
         source: CHAINLINK_SOLANA_RDD_SOURCE,
@@ -464,18 +475,20 @@ class FeedSyncService {
             'PDA derivation + Pyth Receiver owner + full verification + feed ID + publish_time <= 2 * sponsored_time_difference',
         },
       }));
-      result.upserted = await upsertFeeds(feeds);
+      result.upserted = await this.writeFeeds(feeds);
     } catch (error) {
       logger.error('Failed to batch-read Pyth Solana sponsored feeds', normalizeError(error));
       result.errors = result.discovered;
     }
 
-    result.deactivated = await deactivateRetiredCuratedFeeds({
-      provider: 'pyth',
-      source: 'pyth-solana-sponsored-registry',
-      chainId: PYTH_SOLANA_CHAIN_ID,
-      catalogSymbols: PYTH_SOLANA_SPONSORED_FEEDS.map((feed) => feed.alias),
-    });
+    if (this.reconcileRetiredFeeds) {
+      result.deactivated = await deactivateRetiredCuratedFeeds({
+        provider: 'pyth',
+        source: 'pyth-solana-sponsored-registry',
+        chainId: PYTH_SOLANA_CHAIN_ID,
+        catalogSymbols: PYTH_SOLANA_SPONSORED_FEEDS.map((feed) => feed.alias),
+      });
+    }
     return result;
   }
 
@@ -495,7 +508,7 @@ class FeedSyncService {
       return reading ? [{ feed, reading }] : [];
     });
     result.errors = result.discovered - usableFeeds.length;
-    result.upserted = await upsertFeeds(
+    result.upserted = await this.writeFeeds(
       usableFeeds.map(({ feed, reading }) => ({
         provider: 'pyth',
         symbol: feed.alias,
@@ -520,7 +533,7 @@ class FeedSyncService {
         },
       }))
     );
-    if (readings.length > 0) {
+    if (readings.length > 0 && this.reconcileRetiredFeeds) {
       result.deactivated = await deactivateRetiredCuratedFeeds({
         provider: 'pyth',
         source: 'pyth-hyperevm-sponsored-registry',
@@ -574,7 +587,7 @@ class FeedSyncService {
       result.discovered++;
     }
 
-    result.upserted = await upsertFeeds(feeds);
+    result.upserted = await this.writeFeeds(feeds);
     return result;
   }
 
@@ -613,7 +626,7 @@ class FeedSyncService {
       result.discovered++;
     }
 
-    result.upserted = await upsertFeeds(feeds);
+    result.upserted = await this.writeFeeds(feeds);
     return result;
   }
 
@@ -644,7 +657,7 @@ class FeedSyncService {
       result.discovered++;
     }
 
-    result.upserted = await upsertFeeds(feeds);
+    result.upserted = await this.writeFeeds(feeds);
     return result;
   }
 
@@ -732,7 +745,7 @@ class FeedSyncService {
       }
     }
 
-    result.upserted = await upsertFeeds(feeds);
+    result.upserted = await this.writeFeeds(feeds);
     return result;
   }
 
@@ -764,7 +777,7 @@ class FeedSyncService {
       result.discovered++;
     }
 
-    result.upserted = await upsertFeeds(feeds);
+    result.upserted = await this.writeFeeds(feeds);
     return result;
   }
 
@@ -817,7 +830,7 @@ class FeedSyncService {
       }
     }
 
-    result.upserted = await upsertFeeds(feeds);
+    result.upserted = await this.writeFeeds(feeds);
     return result;
   }
 
@@ -850,7 +863,7 @@ class FeedSyncService {
       result.discovered++;
     }
 
-    result.upserted = await upsertFeeds(feeds);
+    result.upserted = await this.writeFeeds(feeds);
     return result;
   }
 
@@ -891,7 +904,7 @@ class FeedSyncService {
       result.discovered++;
     }
 
-    result.upserted = await upsertFeeds(feeds);
+    result.upserted = await this.writeFeeds(feeds);
     return result;
   }
 
@@ -921,7 +934,7 @@ class FeedSyncService {
       });
       result.discovered++;
     }
-    result.upserted = await upsertFeeds(feeds);
+    result.upserted = await this.writeFeeds(feeds);
     return result;
   }
 
@@ -967,7 +980,10 @@ class FeedSyncService {
       case 'pyth':
         return this.seedPythSponsoredFeeds();
       case 'stork':
-        return seedStorkOtherEvmPushedFeeds();
+        return seedStorkOtherEvmPushedFeeds({
+          writeFeeds: this.writeFeeds,
+          reconcileRetired: this.reconcileRetiredFeeds,
+        });
       case 'supra':
         return this.seedSupraFeeds();
       case 'dia':
@@ -1000,3 +1016,246 @@ class FeedSyncService {
 }
 
 export const feedSyncService = new FeedSyncService();
+
+export type SeedFeedProvider = 'pyth' | 'stork' | 'supra' | 'twap' | 'twap-token';
+
+export interface BandPageEvidence {
+  requestedKey: string | null;
+  reportedTotal: number;
+  rowCount: number;
+  nextKey: string | null;
+}
+
+export interface BandSourceEvidence {
+  kind: 'band-v3-pagination';
+  /** CurrentFeeds is one unpaginated response containing the complete active-feed list. */
+  currentFeedsCount: number;
+  allPricesPages: BandPageEvidence[];
+}
+
+export type FeedSourceCompleteness =
+  | {
+      status: 'verified';
+      candidateCount: number;
+      acceptedCount: number;
+      rejectedCount: number;
+      rejectionReasons: string[];
+      evidence: BandSourceEvidence;
+    }
+  | {
+      status: 'unverified';
+      candidateCount: number;
+      acceptedCount: number;
+      rejectedCount: number;
+      rejectionReasons: string[];
+      reason: string;
+    };
+
+export interface ProviderSeedCollection {
+  /** Whether every captured seed row passed provider-specific validation. */
+  complete: boolean;
+  provider: SeedFeedProvider;
+  discovered: number;
+  /** Validated rows remain available even when the capture is partial. */
+  feeds: OracleFeedInsert[];
+  errors: string[];
+  /** Upstream-wide completeness is a separate assertion from capture validity. */
+  sourceCompleteness: FeedSourceCompleteness;
+}
+
+export type UnverifiedSeedSourceCompleteness = Extract<
+  FeedSourceCompleteness,
+  { status: 'unverified' }
+>;
+
+function unverifiedSeedSourceCompleteness(
+  provider: SeedFeedProvider,
+  candidateCount: number,
+  acceptedCount: number,
+  rejectionReasons: string[]
+): UnverifiedSeedSourceCompleteness {
+  const accountedCandidates = Math.max(candidateCount, acceptedCount);
+  return {
+    status: 'unverified',
+    candidateCount: accountedCandidates,
+    acceptedCount,
+    rejectedCount: accountedCandidates - acceptedCount,
+    rejectionReasons,
+    reason: `${provider} uses a reviewed seed snapshot without documented upstream total or full-pagination evidence`,
+  };
+}
+
+/**
+ * Capture one reviewed seed provider without touching Supabase. `complete`
+ * reports whether this capture's rows passed provider-specific validation;
+ * `sourceCompleteness` separately reports whether the upstream catalogue is
+ * proven complete. The legacy all-provider collector still requires both.
+ * `twap` intentionally also captures `twap-token` rows, as the production
+ * seeder has always published both through one call.
+ */
+export async function collectProviderSeedFeeds(
+  provider: SeedFeedProvider
+): Promise<ProviderSeedCollection> {
+  if (provider === 'supra') {
+    return collectSupraLiveFeedCollection();
+  }
+
+  const feeds: OracleFeedInsert[] = [];
+  const errors: string[] = [];
+  const collector = new FeedSyncService({
+    writeFeeds: async (batch) => {
+      feeds.push(...batch);
+      return batch.length;
+    },
+    reconcileRetiredFeeds: false,
+  });
+
+  let results: SyncResult[] = [];
+  try {
+    results = await collector.fullSync(provider);
+  } catch (error) {
+    errors.push(
+      `${provider} seed collection failed: ${error instanceof Error ? error.message : String(error)}`
+    );
+  }
+
+  const discovered = results.reduce((sum, result) => sum + result.discovered, 0);
+  const validationErrors: string[] = [];
+  for (const result of results) {
+    if (result.errors > 0) {
+      validationErrors.push(
+        `${result.provider} seed validation rejected ${result.errors} candidate(s)`
+      );
+    }
+    if (result.discovered !== result.upserted) {
+      validationErrors.push(
+        `${result.provider} seed source was incomplete (${result.upserted}/${result.discovered} collected)`
+      );
+    }
+  }
+  if (results.length === 0 || discovered === 0 || feeds.length !== discovered) {
+    validationErrors.push(`${provider} seed source returned no complete feed collection`);
+  }
+
+  const sourceCompleteness = unverifiedSeedSourceCompleteness(
+    provider,
+    discovered,
+    feeds.length,
+    validationErrors
+  );
+  errors.push(...validationErrors);
+  const complete =
+    errors.length === 0 && results.length > 0 && discovered > 0 && feeds.length === discovered;
+  return { complete, provider, discovered, feeds, errors, sourceCompleteness };
+}
+
+/**
+ * The legacy Supra writer remains a reviewed hardcoded metadata seed. This
+ * collector checks one fresh DORA observation per reviewed index, but that
+ * curated index map is not proof of the upstream catalogue total.
+ */
+async function collectSupraLiveFeedCollection(): Promise<ProviderSeedCollection> {
+  const entries = Object.entries(SUPRA_PAIR_INDEX_MAP);
+  const expectedByIndex = new Map(entries.map(([symbol, pairIndex]) => [pairIndex, symbol]));
+  const chunks: number[][] = [];
+  for (let index = 0; index < entries.length; index += 25) {
+    chunks.push(entries.slice(index, index + 25).map(([, pairIndex]) => pairIndex));
+  }
+
+  let prices: Awaited<ReturnType<ReturnType<typeof getSupraDataService>['fetchLatestPrices']>>;
+  try {
+    const batches = await mapWithConcurrency(chunks, 2, (pairIndexes) =>
+      getSupraDataService().fetchLatestPrices(pairIndexes)
+    );
+    prices = batches.flat();
+  } catch (error) {
+    const failure = `Supra live collection failed: ${error instanceof Error ? error.message : String(error)}`;
+    const sourceCompleteness = unverifiedSeedSourceCompleteness('supra', entries.length, 0, [
+      failure,
+    ]);
+    return {
+      complete: false,
+      provider: 'supra',
+      discovered: entries.length,
+      feeds: [],
+      errors: [failure, sourceCompleteness.reason],
+      sourceCompleteness,
+    };
+  }
+
+  const pricesByIndex = new Map<number, (typeof prices)[number]>();
+  for (const price of prices) {
+    if (!expectedByIndex.has(price.pairIndex) || pricesByIndex.has(price.pairIndex)) {
+      const failure = 'Supra live collection returned an unexpected or duplicate pair index';
+      const sourceCompleteness = unverifiedSeedSourceCompleteness(
+        'supra',
+        entries.length,
+        pricesByIndex.size,
+        [failure]
+      );
+      return {
+        complete: false,
+        provider: 'supra',
+        discovered: entries.length,
+        feeds: [],
+        errors: [failure, sourceCompleteness.reason],
+        sourceCompleteness,
+      };
+    }
+    pricesByIndex.set(price.pairIndex, price);
+  }
+
+  const { isFreshTimestamp } = await import('@/app/api/cron/sync-feeds/feedProbeRegistry');
+  const feeds: OracleFeedInsert[] = [];
+  const errors: string[] = [];
+  for (const [symbol, pairIndex] of entries) {
+    const price = pricesByIndex.get(pairIndex);
+    if (!price) {
+      errors.push(`Supra live collection omitted pair index ${pairIndex} (${symbol})`);
+      continue;
+    }
+    const category = getAssetClass(symbol);
+    if (
+      typeof price.price !== 'number' ||
+      !Number.isFinite(price.price) ||
+      price.price <= 0 ||
+      !isFreshTimestamp({ provider: 'supra', category } as OracleFeedInsert, price.timestamp)
+    ) {
+      errors.push(`Supra live collection returned an invalid or stale value for ${symbol}`);
+      continue;
+    }
+    feeds.push({
+      provider: 'supra',
+      symbol,
+      chain_id: 0,
+      address: String(pairIndex),
+      name: `${symbol}/USD`,
+      decimals: 8,
+      category,
+      is_active: true,
+      source: 'supra-dora-live',
+      metadata: {
+        pairIndex,
+        preverified: true,
+        discoveredValue: price.price,
+        discoveredTimestamp: price.timestamp,
+      },
+    });
+  }
+
+  const sourceCompleteness = unverifiedSeedSourceCompleteness(
+    'supra',
+    entries.length,
+    feeds.length,
+    errors
+  );
+  const complete = errors.length === 0 && feeds.length === entries.length;
+  return {
+    complete,
+    provider: 'supra',
+    discovered: entries.length,
+    feeds,
+    errors,
+    sourceCompleteness,
+  };
+}
