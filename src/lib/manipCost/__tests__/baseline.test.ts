@@ -20,9 +20,9 @@ function fakeD1(result: { data?: Row[] | null; error?: { message: string } | nul
       success: true,
       results: (result.data ?? [])
         .filter((row) => row.pool_key === key)
-        .map((row) => ({
+        .map(({ cost_curve, ...row }) => ({
           ...row,
-          cost_curve_json: JSON.stringify(row.cost_curve),
+          cost_curve_json: JSON.stringify(cost_curve),
         })),
     }));
   });
