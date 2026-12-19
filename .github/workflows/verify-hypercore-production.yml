@@ -23,9 +23,14 @@ jobs:
             exit 1
           fi
           response_path="${RUNNER_TEMP}/hypercore-lend-probe.json"
-          curl -fsS --retry 2 --retry-delay 5 \
+          status=$(curl -sS -o "${response_path}" -w '%{http_code}' --retry 2 --retry-delay 5 \
             -H "Authorization: Bearer ${CRON_SECRET}" \
-            "${PROBE_BASE_URL}/api/ops/hypercore-lend-probe" > "${response_path}"
+            "${PROBE_BASE_URL}/api/ops/hypercore-lend-probe")
+          if [ "${status}" != "200" ]; then
+            echo "HyperCore probe failed with HTTP ${status}" >&2
+            cat "${response_path}" >&2
+            exit 1
+          fi
           node -e '
             const fs = require("node:fs");
             const result = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
