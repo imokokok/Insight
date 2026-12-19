@@ -13,22 +13,32 @@ import { assessBaseLendingGuard } from '@/lib/lending/baseLendingGuard';
 import { assessHyperEvmLendingGuard } from '@/lib/lending/hyperEvmLendingGuard';
 import { assessMultichainEvmLendingGuard } from '@/lib/lending/multichainEvmLendingGuard';
 import { assessBnbPerpGuard, BNB_PERP_GUARD_ASTER_PROTOCOL_ID } from '@/lib/perps/bnbPerpGuard';
+import { readExpandedPerpMarket } from '@/lib/perps/expandedPerpMarketData';
 import { assessHyperliquidHip3PerpGuard } from '@/lib/perps/hyperliquidHip3Guard';
 import { assessHyperliquidPerpGuard } from '@/lib/perps/hyperliquidPerpGuard';
+import { readLighterPerpMarket } from '@/lib/perps/lighterMarketData';
+import type {
+  PerpEvidenceDecision,
+  PerpEvidenceStatus,
+  PerpSourceEvidenceInput,
+} from '@/lib/perps/perpEvidence';
 import { importPosition } from '@/lib/protocols/importer';
 import { getBlockNumber } from '@/lib/protocols/importer/rpcClient';
 import { getProtocolById } from '@/lib/protocols/protocolRegistry';
 import { collectAaveEthereumPilotEvidence } from '@/lib/telegram/aave-ethereum-pilot';
 import {
+  applyTelegramEvidenceVerdictGate,
   createTelegramAssessmentEvidenceContract,
+  evaluateTelegramEvidenceVerdictGate,
   summarizeTelegramAssessmentEvidence,
-  type TelegramAssessmentEvidenceReview,
 } from '@/lib/telegram/evidence-contract';
 import {
   getTelegramLendingProtocol,
   getTelegramPerpVenue,
+  LIGHTER_PERP_MARKET_IDS,
   supportsTelegramLendingPositionRead,
   supportsTelegramPerpAccountRead,
+  telegramSourceReportedCautionAllowed,
   TELEGRAM_LENDING_PROTOCOL_IDS,
   TELEGRAM_PERP_PROTOCOL_IDS,
 } from '@/lib/telegram/scenario-capabilities';
@@ -352,6 +362,229 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+type PerpCandidateSelection =
+  | { kind: 'lighter'; marketId: number; expectedAsset: 'BTC' | 'ETH' }
+  | { kind: 'hyperliquid'; asset: string }
+  | { kind: 'aster'; asset: string };
+
+type CandidatePerpRead = {
+  status: PerpEvidenceStatus;
+  decision: PerpEvidenceDecision;
+  allowEligible: boolean;
+  reasons: string[];
+  sourceEvidence: readonly PerpSourceEvidenceInput[];
+  freshnessSeconds: number | null;
+  observedAt: string | null;
+  retrievedAt: string;
+  marketId: string;
+  benchmark: { provider: string } | null;
+  markPrice?: number;
+  indexPrice?: number;
+  openInterest?: number;
+  bids?: readonly unknown[];
+  asks?: readonly unknown[];
+  book?: { levels: [readonly unknown[], readonly unknown[]] };
+};
+
+const EXPANDED_PERP_ASSETS = new Set(['SOL', 'XRP', 'DOGE', 'PEPE', 'HYPE']);
+
+function selectPerpCandidate(raw: unknown): PerpCandidateSelection | null {
+  if (!isRecord(raw) || typeof raw.assetSymbol !== 'string' || typeof raw.protocolId !== 'string')
+    return null;
+  const asset = raw.assetSymbol.toUpperCase();
+  if (raw.protocolId === 'lighter-perps-mainnet') {
+    if (asset !== 'BTC' && asset !== 'ETH') return null;
+    return { kind: 'lighter', marketId: LIGHTER_PERP_MARKET_IDS[asset], expectedAsset: asset };
+  }
+  if (!EXPANDED_PERP_ASSETS.has(asset)) return null;
+  if (raw.protocolId === 'hyperliquid-perps-mainnet') return { kind: 'hyperliquid', asset };
+  if (raw.protocolId === 'aster-perps-bnb-mainnet') return { kind: 'aster', asset };
+  return null;
+}
+
+async function readCandidatePerpMarket(
+  selection: PerpCandidateSelection
+): Promise<CandidatePerpRead> {
+  const fetcher = globalThis.fetch;
+  const read =
+    selection.kind === 'lighter'
+      ? await readLighterPerpMarket(selection.marketId, fetcher, {
+          expectedAsset: selection.expectedAsset,
+        })
+      : await readExpandedPerpMarket(selection.kind, selection.asset, fetcher);
+  return read as unknown as CandidatePerpRead;
+}
+
+function finiteNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function candidateBook(read: CandidatePerpRead) {
+  const bidRows = read.book?.levels?.[0] ?? read.bids ?? [];
+  const askRows = read.book?.levels?.[1] ?? read.asks ?? [];
+  const first = (row: unknown) => {
+    if (!isRecord(row)) return null;
+    const price = finiteNumber(row.price) ?? finiteNumber(row.px);
+    const size = finiteNumber(row.remaining_base_amount) ?? finiteNumber(row.sz);
+    return price !== null && price > 0 && size !== null && size > 0 ? { price, size } : null;
+  };
+  const bid = first(bidRows[0]);
+  const ask = first(askRows[0]);
+  return {
+    bestBid: bid?.price ?? null,
+    bestAsk: ask?.price ?? null,
+    spreadBps: bid && ask && bid.price > 0 ? ((ask.price - bid.price) / bid.price) * 10_000 : null,
+    topDepthNotionalUsd: (bid ?? ask) ? (bid ?? ask)!.price * (bid ?? ask)!.size : null,
+  };
+}
+
+function candidateProvider(selection: PerpCandidateSelection): string {
+  if (selection.kind === 'lighter') return 'lighter-orderbook-api';
+  if (selection.kind === 'hyperliquid') return 'hyperliquid-info-api';
+  return 'aster-fapi';
+}
+
+function candidateOracleVerdict(status: PerpEvidenceStatus): string {
+  if (status === 'VERIFIED') return 'SAFE';
+  if (status === 'CONFLICT' || status === 'UNMAPPED') return 'DANGER';
+  return 'UNAVAILABLE';
+}
+
+function candidateLimitations(
+  selection: PerpCandidateSelection,
+  status: PerpEvidenceStatus
+): string[] {
+  const hypeNote =
+    selection.kind !== 'lighter' && selection.asset === 'HYPE'
+      ? 'HYPE opens only with a fresh independent CoinGecko HYPE-USD reference; a missing, stale or venue-circular reference cannot support ALLOW. '
+      : '';
+  const failureNote =
+    status === 'VERIFIED'
+      ? ''
+      : `The perps adapter reported ${status}; critical inputs failed closed and ALLOW is withheld. `;
+  return [
+    `${hypeNote}${failureNote}These candidate observations are evidence-v3 SOURCE_REPORTED until identity-bound replay is registered; the Telegram evidence gate downgrades ALLOW to CAUTION and escalates unavailable/stale/conflicting sources.`,
+    'xyz HIP-3 indices/commodities remain closed until an independent benchmark and explicit calendar are bound; Variational, THORChain and HyperCore remain outside this perp allowlist.',
+    'Size and margin are caller-declared, and this assessment does not construct, authorize or submit an order.',
+  ];
+}
+
+function buildCandidatePerpAssessment(
+  input: z.infer<typeof perps>,
+  selection: PerpCandidateSelection,
+  read: CandidatePerpRead
+): Record<string, unknown> {
+  const book = candidateBook(read);
+  const provider = candidateProvider(selection);
+  const asset = input.assetSymbol.toUpperCase();
+  const verdict = read.allowEligible && read.decision === 'ALLOW' ? 'ALLOW' : read.decision;
+  const oracle = candidateOracleVerdict(read.status);
+  return {
+    schema: 'insight.telegram-perps-readonly-assessment.v2',
+    verdict,
+    protocolId: input.protocolId,
+    action: input.action,
+    evaluatedAt: new Date().toISOString(),
+    market: {
+      assetSymbol: asset,
+      marginAssetSymbol: input.marginAssetSymbol,
+      marketId: read.marketId,
+      parameterSource: provider,
+      ...(selection.kind === 'lighter'
+        ? { numericMarketId: selection.marketId, expectedAsset: selection.expectedAsset }
+        : {}),
+    },
+    venue: {
+      status: 'observed',
+      provider,
+      observedAt: read.observedAt,
+      sourceFreshnessSeconds: read.freshnessSeconds,
+      markPrice: finiteNumber(read.markPrice),
+      indexPrice: finiteNumber(read.indexPrice),
+      openInterest: finiteNumber(read.openInterest),
+      bestBid: book.bestBid,
+      bestAsk: book.bestAsk,
+      spreadBps: book.spreadBps,
+    },
+    oracleChecks: {
+      collateral: {
+        verdict: oracle,
+        status: read.status,
+        provider: read.benchmark?.provider ?? null,
+        marketId: read.marketId,
+      },
+      loan: { verdict: 'UNAVAILABLE', status: 'UNAVAILABLE', provider: null, marketId: null },
+    },
+    liquidity: {
+      status: 'observed',
+      source: provider,
+      observedAt: read.observedAt,
+      sourceFreshnessSeconds: read.freshnessSeconds,
+      bestBid: book.bestBid,
+      bestAsk: book.bestAsk,
+      spreadBps: book.spreadBps,
+      displayedTopDepthNotionalUsd: book.topDepthNotionalUsd,
+    },
+    sourceEvidence: [...read.sourceEvidence],
+    scope: {
+      venue: selection.kind,
+      network: 'mainnet',
+      protocolId: input.protocolId,
+      marketId: read.marketId,
+      marketIds:
+        selection.kind === 'lighter' ? { [asset]: selection.marketId } : { [asset]: read.marketId },
+      transactionAuthority: 'none',
+      valuation: 'caller_declared_post_action_usd',
+      evidenceStatus: read.status,
+    },
+    reasons: [...read.reasons],
+    next: {
+      execution: 'not_performed',
+      priorSeal: 'Bind to an exact user-authorized order before execution.',
+    },
+    limitations: candidateLimitations(selection, read.status),
+  };
+}
+
+function failClosedPerpAssessment(
+  input: z.infer<typeof perps>,
+  selection: PerpCandidateSelection,
+  error: unknown
+): Record<string, unknown> {
+  const reason = error instanceof Error ? error.message : 'PERP_CANDIDATE_UNAVAILABLE';
+  return {
+    schema: 'insight.telegram-perps-readonly-assessment.v2',
+    verdict: 'BLOCK',
+    protocolId: input.protocolId,
+    action: input.action,
+    evaluatedAt: new Date().toISOString(),
+    market: {
+      assetSymbol: input.assetSymbol.toUpperCase(),
+      marginAssetSymbol: input.marginAssetSymbol,
+      marketId: null,
+      parameterSource: candidateProvider(selection),
+    },
+    venue: { status: 'unavailable', provider: candidateProvider(selection), observedAt: null },
+    oracleChecks: {
+      collateral: { verdict: 'UNAVAILABLE', status: 'UNAVAILABLE' },
+      loan: { verdict: 'UNAVAILABLE', status: 'UNAVAILABLE' },
+    },
+    scope: {
+      venue: selection.kind,
+      network: 'mainnet',
+      protocolId: input.protocolId,
+      marketId: null,
+      transactionAuthority: 'none',
+      evidenceStatus: 'UNAVAILABLE',
+    },
+    reasons: [`Candidate perp read failed closed: ${reason}`],
+    limitations: [
+      `Candidate perp read failed closed (${reason}); no source evidence was accepted and ALLOW is withheld.`,
+      ...candidateLimitations(selection, 'UNAVAILABLE'),
+    ],
+  };
+}
+
 function publicScenarioRequest(
   request: z.infer<typeof TelegramScenarioInputSchema>
 ): Record<string, unknown> {
@@ -637,13 +870,49 @@ export function sparkPilotLimitations(
   ];
 }
 
-/** Keep ALLOW behind replayable source evidence across every in-scope scenario. */
-export function applyTelegramEvidenceVerdictGate(
-  verdict: 'ALLOW' | 'CAUTION' | 'BLOCK',
-  review: Pick<TelegramAssessmentEvidenceReview, 'allowEligible'>
-): 'ALLOW' | 'CAUTION' | 'BLOCK' {
-  return verdict === 'ALLOW' && !review.allowEligible ? 'CAUTION' : verdict;
+type KaminoPilotResult = Awaited<ReturnType<typeof collectSolanaKaminoPilotEvidence>>;
+
+function buildLendingAssessmentLimitations({
+  protocolId,
+  aavePilot,
+  aavePilotVerified,
+  sparkPilot,
+  sparkPilotVerified,
+  kaminoPilot,
+  accountRead,
+}: {
+  protocolId: z.infer<typeof lending>['protocolId'];
+  aavePilot: AavePilotResult | null;
+  aavePilotVerified: AavePilotResult | null;
+  sparkPilot: SparkPilotResult | null;
+  sparkPilotVerified: SparkPilotResult | null;
+  kaminoPilot: KaminoPilotResult | null;
+  accountRead: Record<string, unknown> | null;
+}): string[] {
+  return [
+    ...aavePilotLimitations(
+      protocolId,
+      aavePilot === null ? 'unavailable' : aavePilotVerified ? 'verified' : 'replay_incomplete'
+    ),
+    ...sparkPilotLimitations(
+      protocolId,
+      sparkPilot === null ? 'unavailable' : sparkPilotVerified ? 'verified' : 'replay_incomplete'
+    ),
+    ...(kaminoPilot?.limitations ?? []),
+    ...(kaminoPilot
+      ? []
+      : accountRead?.status === 'observed'
+        ? [
+            'A temporary public-address read was used to show imported collateral and debt; the user-entered what-if values still drive this scenario. The address and imported position are not persisted by this assessment route.',
+          ]
+        : [
+            'No verified wallet position was used; USD values are user-declared. Token price integrity and depeg risk were not assessed.',
+          ]),
+    'Live protocol parameters and oracle checks are chain-specific; an unavailable or inconsistent source fails closed.',
+  ];
 }
+
+export { applyTelegramEvidenceVerdictGate };
 
 async function evaluateLendingScenario(input: z.infer<typeof lending>, chainId: number) {
   const kaminoPilot =
@@ -856,45 +1125,44 @@ export async function createTelegramScenarioAssessment(raw: unknown) {
         protocolId: input.protocolId,
         transactionAuthority: 'none',
       },
-      limitations: [
-        ...aavePilotLimitations(
-          input.protocolId,
-          aavePilot === null ? 'unavailable' : aavePilotVerified ? 'verified' : 'replay_incomplete'
-        ),
-        ...sparkPilotLimitations(
-          input.protocolId,
-          sparkPilot === null
-            ? 'unavailable'
-            : sparkPilotVerified
-              ? 'verified'
-              : 'replay_incomplete'
-        ),
-        ...(kaminoPilot?.limitations ?? []),
-        ...(kaminoPilot
-          ? []
-          : accountRead?.status === 'observed'
-            ? [
-                'A temporary public-address read was used to show imported collateral and debt; the user-entered what-if values still drive this scenario. The address and imported position are not persisted by this assessment route.',
-              ]
-            : [
-                'No verified wallet position was used; USD values are user-declared. Token price integrity and depeg risk were not assessed.',
-              ]),
-        'Live protocol parameters and oracle checks are chain-specific; an unavailable or inconsistent source fails closed.',
-      ],
+      limitations: buildLendingAssessmentLimitations({
+        protocolId: input.protocolId,
+        aavePilot,
+        aavePilotVerified,
+        sparkPilot,
+        sparkPilotVerified,
+        kaminoPilot,
+        accountRead,
+      }),
     };
   } else if (request.scenario === 'hyperliquid_perps') {
     const input = request.input;
     const { accountAddress: _accountAddress, ...guardInput } = input;
-    const decision =
-      input.protocolId === 'hyperliquid-perps-mainnet'
-        ? await assessHyperliquidPerpGuard(
-            guardInput as Parameters<typeof assessHyperliquidPerpGuard>[0]
-          )
-        : input.protocolId === HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID
-          ? await assessHyperliquidHip3PerpGuard(
-              guardInput as Parameters<typeof assessHyperliquidHip3PerpGuard>[0]
+    const candidate = selectPerpCandidate(input);
+    let decision: object;
+    if (candidate) {
+      try {
+        decision = buildCandidatePerpAssessment(
+          input,
+          candidate,
+          await readCandidatePerpMarket(candidate)
+        );
+      } catch (error) {
+        decision = failClosedPerpAssessment(input, candidate, error);
+      }
+    } else {
+      decision =
+        input.protocolId === 'hyperliquid-perps-mainnet'
+          ? await assessHyperliquidPerpGuard(
+              guardInput as Parameters<typeof assessHyperliquidPerpGuard>[0]
             )
-          : await assessBnbPerpGuard(guardInput as Parameters<typeof assessBnbPerpGuard>[0]);
+          : input.protocolId === HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID
+            ? await assessHyperliquidHip3PerpGuard(
+                guardInput as Parameters<typeof assessHyperliquidHip3PerpGuard>[0]
+              )
+            : await assessBnbPerpGuard(guardInput as Parameters<typeof assessBnbPerpGuard>[0]);
+    }
+    const decisionRecord = isRecord(decision) ? decision : {};
     assessment = {
       ...decision,
       ...(input.accountAddress
@@ -913,8 +1181,13 @@ export async function createTelegramScenarioAssessment(raw: unknown) {
         : {}),
       schema: 'insight.telegram-perps-readonly-assessment.v2',
       request: safeRequest,
-      scope: { ...decision.scope, protocolId: input.protocolId, transactionAuthority: 'none' },
+      scope: {
+        ...(isRecord(decisionRecord.scope) ? decisionRecord.scope : {}),
+        protocolId: input.protocolId,
+        transactionAuthority: 'none',
+      },
       limitations: [
+        ...(Array.isArray(decisionRecord.limitations) ? decisionRecord.limitations : []),
         input.accountAddress
           ? `A temporary public account read was requested for ${input.protocolId}${input.dex ? ` (${input.dex})` : ''}; the address is not persisted. The proposed size and margin remain caller-declared, and this does not predict the venue liquidation engine.`
           : 'This reads venue and oracle evidence, but not your wallet or open positions. Size and margin are your estimates; it does not predict the venue liquidation engine.',
@@ -951,7 +1224,27 @@ export async function createTelegramScenarioAssessment(raw: unknown) {
   });
   const evidenceReview = summarizeTelegramAssessmentEvidence(assessment.evidenceContract);
   if (!evidenceReview) throw new Error('SCENARIO_EVIDENCE_INVALID');
-  const evidenceGatedVerdict = applyTelegramEvidenceVerdictGate(insightVerdict, evidenceReview);
+  const evidenceGate = evaluateTelegramEvidenceVerdictGate(
+    insightVerdict,
+    evidenceReview,
+    request.scenario,
+    {
+      sourceReportedCautionAllowed: telegramSourceReportedCautionAllowed(
+        request.scenario,
+        request.scenario === 'dex_swap'
+          ? (request.input as { profileId?: string }).profileId
+          : (request.input as { protocolId?: string }).protocolId
+      ),
+    }
+  );
+  const evidenceGatedVerdict = evidenceGate.verdict;
+  assessment = {
+    ...assessment,
+    limitations: [
+      ...(Array.isArray(assessment.limitations) ? assessment.limitations : []),
+      ...(evidenceGate.reason ? [evidenceGate.reason] : []),
+    ],
+  };
   if (request.callerPolicy) {
     const callerPolicyResult = evaluateTelegramPreTradeCallerPolicy(
       request.callerPolicy,

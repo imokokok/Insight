@@ -1,10 +1,59 @@
+import { privateKeyToAccount } from 'viem/accounts';
+
+import { buildKeyRegistryConfig } from '../../attestations/keyRegistryConfig';
+import { verifyInsightTelegramScenarioAssessment } from '../bot-verification';
 import {
   aavePilotReplayPassed,
   aavePilotLimitations,
   applyTelegramEvidenceVerdictGate,
+  createTelegramScenarioAssessment,
   readAsterAccount,
   TelegramScenarioInputSchema,
 } from '../scenario-assessment';
+
+jest.mock('@/lib/attestations/attesterAccount', () => {
+  const { privateKeyToAccount: accountFromKey } = jest.requireActual('viem/accounts');
+  const account = accountFromKey(`0x${'47'.repeat(32)}`);
+  return {
+    getAttesterAccount: async () => ({
+      address: account.address,
+      signTypedData: account.signTypedData.bind(account),
+    }),
+  };
+});
+
+jest.mock('@/lib/lending/baseLendingGuard', () => ({
+  assessBaseLendingGuard: async () => ({
+    verdict: 'ALLOW',
+    reasons: ['guard ok'],
+    market: { parameterSource: 'aave-v3-base' },
+    scope: { protocolId: 'aave-v3-base', chainId: 8453, transactionAuthority: 'none' },
+    oracleChecks: { collateral: { verdict: 'SAFE' }, loan: { verdict: 'SAFE' } },
+    projected: { ltv: 0.4 },
+  }),
+}));
+
+jest.mock('@/lib/telegram/aave-ethereum-pilot', () => ({
+  ...jest.requireActual('@/lib/telegram/aave-ethereum-pilot'),
+  collectAaveEthereumPilotEvidence: async () => null,
+  verifyTelegramEvidenceReplay: async () => true,
+}));
+
+jest.mock('@/lib/telegram/spark-ethereum-pilot', () => ({
+  ...jest.requireActual('@/lib/telegram/spark-ethereum-pilot'),
+  collectSparkEthereumPilotEvidence: async () => null,
+  verifySparkEthereumPilotEvidence: async () => true,
+}));
+
+jest.mock('@/lib/telegram/solana-kamino-pilot', () => ({
+  ...jest.requireActual('@/lib/telegram/solana-kamino-pilot'),
+  collectSolanaKaminoPilotEvidence: async () => null,
+  verifySolanaKaminoPilotEvidence: async () => true,
+}));
+
+jest.mock('@/lib/protocols/importer/rpcClient', () => ({
+  getBlockNumber: async () => 100n,
+}));
 
 describe('Telegram scenario contract', () => {
   it('reports when the pinned Aave pilot fell back to the regular guard', () => {
@@ -45,7 +94,12 @@ describe('Telegram scenario contract', () => {
   });
 
   it('withholds ALLOW until every required source observation is replay-eligible', () => {
-    expect(applyTelegramEvidenceVerdictGate('ALLOW', { allowEligible: false })).toBe('CAUTION');
+    expect(
+      applyTelegramEvidenceVerdictGate('ALLOW', { allowEligible: false }, 'base_lending', {
+        sourceReportedCautionAllowed: true,
+      })
+    ).toBe('CAUTION');
+    expect(applyTelegramEvidenceVerdictGate('ALLOW', { allowEligible: false })).toBe('BLOCK');
     expect(applyTelegramEvidenceVerdictGate('ALLOW', { allowEligible: true })).toBe('ALLOW');
     expect(applyTelegramEvidenceVerdictGate('BLOCK', { allowEligible: false })).toBe('BLOCK');
   });
@@ -430,6 +484,11 @@ describe('Telegram scenario contract', () => {
       'base-pancakeswap-v3-usdc-usdt',
       'bnb-pancakeswap-v3-usdt-usdc',
       'bnb-pancakeswap-v3-usdt-wbnb',
+      'ethereum-uniswap-v3-usdc-weth-3000',
+      'ethereum-uniswap-v3-usdc-usdt-100',
+      'arbitrum-uniswap-v3-weth-usdc-500',
+      'base-uniswap-v3-usdc-cbbtc-500',
+      'bnb-pancakeswap-v3-usdt-btcb-500',
       'hyperevm-hyperswap-v3-whype-usdc-500',
     ] as const;
     for (const profileId of profiles) {
@@ -474,7 +533,7 @@ describe('Telegram scenario contract', () => {
           marginValueUsd: 300,
         },
       }).success
-    ).toBe(false);
+    ).toBe(true);
     expect(
       TelegramScenarioInputSchema.safeParse({
         scenario: 'dex_swap',
@@ -520,5 +579,36 @@ describe('Kamino Telegram pilot input', () => {
         input: { ...input, debtValueUsd: 1 },
       }).success
     ).toBe(false);
+  });
+});
+
+describe('Telegram route to verifier integration', () => {
+  it('signs a real assessment and rejects an ALLOW request when critical evidence is unmapped', async () => {
+    const request = TelegramScenarioInputSchema.parse({
+      scenario: 'base_lending',
+      input: {
+        chainId: 8453,
+        protocolId: 'aave-v3-base',
+        action: 'borrow',
+        collateralSymbol: 'WETH',
+        loanSymbol: 'USDC',
+        collateralValueUsd: 5_000,
+        debtValueUsd: 1_200,
+      },
+    });
+    const decision = await createTelegramScenarioAssessment(request);
+    const signer = privateKeyToAccount(`0x${'47'.repeat(32)}`);
+    const verified = await verifyInsightTelegramScenarioAssessment({
+      request,
+      decision,
+      keyRegistry: buildKeyRegistryConfig(signer.address),
+      verifyEvidenceReplay: async () => true,
+    });
+
+    expect(verified.decision.assessment).toMatchObject({
+      verdict: 'BLOCK',
+      evidenceReview: { status: 'UNMAPPED', allowEligible: false },
+    });
+    expect(String(verified.decision.assessment.limitations)).toContain('Evidence gate');
   });
 });

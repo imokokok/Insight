@@ -3,8 +3,12 @@ import { privateKeyToAccount } from 'viem/accounts';
 
 import { canonicalJsonString } from '@/lib/utils/canonicalJson';
 
-import { verifyInsightTelegramScenarioAssessment as verifyWithReplay } from './bot-verification';
 import {
+  reviewTelegramVerifiedEvidence,
+  verifyInsightTelegramScenarioAssessment as verifyWithReplay,
+} from './bot-verification';
+import {
+  evaluateTelegramEvidenceVerdictGate,
   normalizeInsightScenarioRequest,
   summarizeTelegramAssessmentEvidence,
 } from './evidence-contract';
@@ -88,6 +92,7 @@ async function signedDecision(
         independent: true,
       },
       requiredForAllow: true,
+      consumers: [`/input/${asset === 'collateral' ? 'collateralSymbol' : 'loanSymbol'}`],
     };
   });
   const evidenceContract = {
@@ -137,12 +142,25 @@ async function signedDecision(
           independent: false,
         },
         requiredForAllow: true,
+        consumers: [
+          '/input/protocolId',
+          '/input/chainId',
+          '/input/collateralSymbol',
+          '/input/loanSymbol',
+        ],
       },
       ...oracleEvidenceRows,
     ],
     accountState: 'not_read',
     transactionAuthority: 'none',
   };
+  const evidenceReview = summarizeTelegramAssessmentEvidence(evidenceContract);
+  const gate = evaluateTelegramEvidenceVerdictGate(
+    verdictOverride ?? 'CAUTION',
+    evidenceReview ?? { allowEligible: false },
+    'base_lending',
+    { sourceReportedCautionAllowed: true }
+  );
   const baseAssessment = {
     schema: 'insight.telegram-lending-readonly-assessment.v1',
     request: normalized,
@@ -150,7 +168,8 @@ async function signedDecision(
     verdict: verdictOverride ?? 'CAUTION',
     projected: { ltv: 0.8 },
     evidenceContract,
-    evidenceReview: summarizeTelegramAssessmentEvidence(evidenceContract),
+    evidenceReview,
+    limitations: gate.reason ? [gate.reason] : [],
   };
   const callerPolicyResult = callerPolicy
     ? evaluateTelegramPreTradeCallerPolicy(callerPolicy, 'base_lending', baseAssessment)
@@ -303,6 +322,12 @@ async function signedDexDecision(includeQuoteTimestamp = true) {
           independent: true,
         },
         requiredForAllow: true,
+        consumers: [
+          '/input/profileId',
+          '/input/direction',
+          '/input/amountIn',
+          '/input/deadlineUnixSeconds',
+        ],
       },
     ],
     accountState: 'not_read',
@@ -312,6 +337,13 @@ async function signedDexDecision(includeQuoteTimestamp = true) {
     ...(includeQuoteTimestamp ? { observedAt } : {}),
     sourceFreshnessSeconds: 1,
   };
+  const dexReview = summarizeTelegramAssessmentEvidence(evidenceContract);
+  const dexGate = evaluateTelegramEvidenceVerdictGate(
+    'CAUTION',
+    dexReview ?? { allowEligible: false },
+    'dex_swap',
+    { sourceReportedCautionAllowed: true }
+  );
   const baseAssessment = {
     schema: 'insight.telegram-dex-readonly-assessment.v1',
     request: normalized,
@@ -340,7 +372,8 @@ async function signedDexDecision(includeQuoteTimestamp = true) {
       },
     },
     evidenceContract,
-    evidenceReview: summarizeTelegramAssessmentEvidence(evidenceContract),
+    evidenceReview: dexReview,
+    limitations: dexGate.reason ? [dexGate.reason] : [],
   };
   const evidenceGatedVerdict = 'CAUTION';
   const callerPolicyResult = evaluateTelegramPreTradeCallerPolicy(
@@ -543,5 +576,53 @@ describe('Insight Telegram scenario verifier', () => {
         now,
       })
     ).rejects.toThrow('SCENARIO_QUOTE_INVALID_OR_STALE');
+  });
+
+  it('statically reviews every VERIFIED observation by its sourceType', async () => {
+    const { decision } = await signedDecision(undefined, 'VERIFIED');
+    const contract = decision.assessment.evidenceContract;
+
+    expect(reviewTelegramVerifiedEvidence(contract)).toMatchObject({
+      verifiedCount: 3,
+      failures: [],
+    });
+    const broken = {
+      ...contract,
+      observations: contract.observations.map((row) =>
+        row.provider === 'insight-oracle:collateral'
+          ? { ...row, source: { ...row.source, marketId: null } }
+          : row
+      ),
+    };
+    expect(reviewTelegramVerifiedEvidence(broken).failures).toContainEqual(
+      expect.objectContaining({
+        provider: 'insight-oracle:collateral',
+        sourceType: 'http_api',
+      })
+    );
+  });
+
+  it('keeps rejecting v2 evidence contracts', async () => {
+    const { decision, keyRegistry } = await signedDecision();
+    const v2Decision = {
+      ...decision,
+      assessment: {
+        ...decision.assessment,
+        evidenceContract: {
+          ...decision.assessment.evidenceContract,
+          schema: 'insight.telegram-assessment-evidence.v2',
+          version: 2,
+        },
+      },
+    };
+
+    await expect(
+      verifyInsightTelegramScenarioAssessment({
+        request,
+        decision: v2Decision,
+        keyRegistry,
+        now,
+      })
+    ).rejects.toThrow('SCENARIO_ATTESTATION_INVALID');
   });
 });

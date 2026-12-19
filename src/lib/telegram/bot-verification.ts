@@ -2,11 +2,14 @@ import { hashTypedData, keccak256, toBytes, verifyTypedData } from 'viem';
 
 import { verifyTelegramEvidenceReplay } from '@/lib/telegram/aave-ethereum-pilot';
 import {
+  evaluateTelegramEvidenceVerdictGate,
+  hasVerifiedTelegramObservationProof,
   isValidInsightScenarioEvidenceContract,
   normalizeInsightScenarioRequest,
   summarizeTelegramAssessmentEvidence,
   TelegramAssessmentEvidenceContractSchema,
 } from '@/lib/telegram/evidence-contract';
+import { telegramSourceReportedCautionAllowed } from '@/lib/telegram/scenario-capabilities';
 import { verifySolanaKaminoPilotEvidence } from '@/lib/telegram/solana-kamino-pilot';
 import { verifySparkEthereumPilotEvidence } from '@/lib/telegram/spark-ethereum-pilot';
 import {
@@ -123,6 +126,34 @@ function hasFreshDexQuote(assessment: JsonRecord, request: JsonRecord, nowMs: nu
   return scope.transactionAuthority === 'none' && assessment.transactionIntent !== undefined;
 }
 
+/** Static, per-observation sourceType review; no single VERIFIED row can vouch for the rest. */
+export function reviewTelegramVerifiedEvidence(value: unknown): {
+  verifiedCount: number;
+  failures: Array<{ provider: string; sourceType: string; reason: string }>;
+} {
+  const parsed = TelegramAssessmentEvidenceContractSchema.safeParse(value);
+  if (!parsed.success || parsed.data.schema !== 'insight.telegram-assessment-evidence.v3')
+    return {
+      verifiedCount: 0,
+      failures: [{ provider: 'contract', sourceType: 'unknown', reason: 'v3 contract required' }],
+    };
+  const rows = parsed.data.observations.filter((row) => row.status === 'VERIFIED');
+  return {
+    verifiedCount: rows.length,
+    failures: rows.flatMap((row) =>
+      hasVerifiedTelegramObservationProof(row)
+        ? []
+        : [
+            {
+              provider: row.provider,
+              sourceType: row.source.sourceType,
+              reason: `static ${row.source.sourceType} proof failed`,
+            },
+          ]
+    ),
+  };
+}
+
 /** Verify Insight's signed, read-only scenario result before displaying it in Telegram. */
 // eslint-disable-next-line complexity -- Keep the signed decision's schema, freshness, request-binding, and trusted-key checks fail-closed together.
 export async function verifyInsightTelegramScenarioAssessment(input: {
@@ -194,6 +225,34 @@ export async function verifyInsightTelegramScenarioAssessment(input: {
     !isRecord(assessment.evidenceReview) ||
     canonicalJsonString(assessment.evidenceReview) !== canonicalJsonString(evidenceReview) ||
     (assessment.verdict === 'ALLOW' && !evidenceReview.allowEligible)
+  )
+    throw new TypeError('SCENARIO_ATTESTATION_INVALID');
+
+  const staticReview = reviewTelegramVerifiedEvidence(assessment.evidenceContract);
+  if (staticReview.failures.length > 0)
+    throw new TypeError('SCENARIO_EVIDENCE_STATIC_REVIEW_FAILED');
+
+  const gateRequestInput = isRecord(request.input) ? request.input : {};
+  const gateMarketKey =
+    request.scenario === 'dex_swap'
+      ? (gateRequestInput.profileId as string | undefined)
+      : (gateRequestInput.protocolId as string | undefined);
+  const evidenceGate = evaluateTelegramEvidenceVerdictGate(
+    assessment.verdict as 'ALLOW' | 'CAUTION' | 'BLOCK',
+    evidenceReview,
+    request.scenario as 'base_lending' | 'hyperliquid_perps' | 'dex_swap',
+    {
+      sourceReportedCautionAllowed: telegramSourceReportedCautionAllowed(
+        request.scenario as 'base_lending' | 'hyperliquid_perps' | 'dex_swap',
+        gateMarketKey
+      ),
+    }
+  );
+  if (
+    assessment.verdict !== evidenceGate.verdict ||
+    (evidenceGate.reason !== null &&
+      (!Array.isArray(assessment.limitations) ||
+        !assessment.limitations.includes(evidenceGate.reason)))
   )
     throw new TypeError('SCENARIO_ATTESTATION_INVALID');
 

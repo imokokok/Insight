@@ -1,12 +1,27 @@
 import { AaveV3Ethereum } from '@aave-dao/aave-address-book';
 import { keccak256, toBytes } from 'viem';
 
+import { SPARKLEND_ETHEREUM_MARKET } from '../../lending/multichainEvmLendingProtocols';
 import {
   createTelegramAssessmentEvidenceContract,
+  evaluateTelegramEvidenceVerdictGate,
   hasRequiredTelegramEvidenceCoverage,
   isValidInsightScenarioEvidenceContract,
   summarizeTelegramAssessmentEvidence,
 } from '../evidence-contract';
+
+function withOracleSourceReported(
+  contract: ReturnType<typeof createTelegramAssessmentEvidenceContract>
+) {
+  return {
+    ...contract,
+    observations: contract.observations.map((row) =>
+      row.provider === 'aave-v3-ethereum-oracle:collateral'
+        ? { ...row, status: 'SOURCE_REPORTED' as const }
+        : row
+    ),
+  };
+}
 
 function verifiedDexEvidence(maxAgeSeconds = 60) {
   const retrievedAt = new Date().toISOString();
@@ -68,6 +83,309 @@ function verifiedDexEvidence(maxAgeSeconds = 60) {
     contract,
     request: { scenario: 'dex_swap', input },
     nowMs: Date.parse(retrievedAt) + 2_000,
+  };
+}
+
+function aavePilotCase() {
+  const instant = Date.now();
+  const retrievedAt = new Date(instant).toISOString();
+  const observedAt = new Date(instant - 1_000).toISOString();
+  const weth = AaveV3Ethereum.ASSETS.WETH.UNDERLYING.toLowerCase();
+  const usdc = AaveV3Ethereum.ASSETS.USDC.UNDERLYING.toLowerCase();
+  const wethId = `eip155:1/erc20:${weth}`;
+  const usdcId = `eip155:1/erc20:${usdc}`;
+  const marketId = `eip155:1/aave-v3:${AaveV3Ethereum.POOL.toLowerCase()}:${weth}:${usdc}`;
+  const descriptor = (
+    kind: 'protocol_parameters' | 'oracle_assessment',
+    provider: string,
+    source: Record<string, unknown>,
+    rawPayload: string,
+    verification: Record<string, unknown>
+  ) => ({
+    kind,
+    provider,
+    retrievedAt,
+    observedAt,
+    source,
+    rawPayload,
+    payloadLocator: null,
+    payloadDigest: keccak256(toBytes(rawPayload)),
+    maxAgeSeconds: 300,
+    verification,
+  });
+  const evmSource = (
+    sourceId: string,
+    contractAddress: string,
+    method: string,
+    assetIds: string[]
+  ) => ({
+    sourceType: 'evm_rpc',
+    sourceId,
+    endpoint: null,
+    contractAddress,
+    method,
+    schemaVersion: 'aave-v3-evidence-v1',
+    marketId,
+    assetIds,
+  });
+  const redstoneSource = (sourceId: string, assetId: string) => ({
+    sourceType: 'signed_attestation',
+    sourceId,
+    endpoint: 'https://oracle-gateway.a.redstone.finance',
+    contractAddress: null,
+    method: 'signed data packages / median',
+    schemaVersion: 'redstone-primary-prod-signed-packages-v1',
+    marketId,
+    assetIds: [assetId],
+  });
+  const chainVerification = (reference: string, independent: boolean) => ({
+    method: 'chain_state_replay',
+    status: 'passed',
+    reference,
+    independent,
+  });
+  const attestationVerification = {
+    method: 'provider_attestation',
+    status: 'passed',
+    reference: 'redstone-primary-prod;3-of-12-authorized-signers',
+    independent: true,
+  };
+  const sourceEvidence = [
+    descriptor(
+      'protocol_parameters',
+      'aave-v3-ethereum-pool',
+      evmSource(
+        'aave-v3-ethereum-pool',
+        AaveV3Ethereum.POOL.toLowerCase(),
+        'Pool.getConfiguration(address)',
+        [wethId, usdcId]
+      ),
+      '{"reserve":"WETH-USDC"}',
+      chainVerification('eip155:1/block/100', false)
+    ),
+    descriptor(
+      'oracle_assessment',
+      'aave-v3-ethereum-oracle:collateral',
+      evmSource(
+        'aave-v3-ethereum-oracle:collateral',
+        AaveV3Ethereum.ORACLE.toLowerCase(),
+        'AaveOracle.getAssetsPrices',
+        [wethId]
+      ),
+      '{"price":"3000"}',
+      chainVerification('eip155:1/block/100', true)
+    ),
+    descriptor(
+      'oracle_assessment',
+      'aave-v3-ethereum-oracle:loan',
+      evmSource(
+        'aave-v3-ethereum-oracle:loan',
+        AaveV3Ethereum.ORACLE.toLowerCase(),
+        'AaveOracle.getAssetsPrices',
+        [usdcId]
+      ),
+      '{"price":"1"}',
+      chainVerification('eip155:1/block/100', true)
+    ),
+    descriptor(
+      'oracle_assessment',
+      'redstone-primary-prod:collateral',
+      redstoneSource('redstone-primary-prod:collateral', wethId),
+      '{"median":"3000"}',
+      attestationVerification
+    ),
+    descriptor(
+      'oracle_assessment',
+      'redstone-primary-prod:loan',
+      redstoneSource('redstone-primary-prod:loan', usdcId),
+      '{"median":"1"}',
+      attestationVerification
+    ),
+  ];
+  const input = {
+    protocolId: 'aave-v3-ethereum',
+    chainId: 1,
+    action: 'borrow',
+    collateralSymbol: 'WETH',
+    loanSymbol: 'USDC',
+    collateralValueUsd: 5_000,
+    debtValueUsd: 2_000,
+  };
+  const contract = createTelegramAssessmentEvidenceContract({
+    scenario: 'base_lending',
+    input,
+    assessment: {
+      evaluatedAt: retrievedAt,
+      scope: { chainId: 1, protocolId: 'aave-v3-ethereum' },
+      chainReadWindow: { chainId: 1, startBlock: '100', endBlock: '100' },
+      chainReadBlock: { number: '100', hash: `0x${'4'.repeat(64)}` },
+      market: { parameterSource: 'aave-v3-ethereum-pool' },
+      oracleChecks: {},
+      sourceEvidence,
+    },
+  });
+  return {
+    contract,
+    input,
+    request: { scenario: 'base_lending', input },
+    nowMs: instant + 2_000,
+  };
+}
+
+function sparkPilotCase() {
+  const instant = Date.now();
+  const retrievedAt = new Date(instant).toISOString();
+  const observedAt = new Date(instant - 1_000).toISOString();
+  const weth = SPARKLEND_ETHEREUM_MARKET.weth;
+  const usdc = SPARKLEND_ETHEREUM_MARKET.usdc;
+  const wethId = `eip155:1/erc20:${weth}`;
+  const usdcId = `eip155:1/erc20:${usdc}`;
+  const marketId = `eip155:1/sparklend:${SPARKLEND_ETHEREUM_MARKET.poolAddressesProvider}:${SPARKLEND_ETHEREUM_MARKET.pool}:${weth}:${usdc}`;
+  const descriptor = (
+    kind: 'protocol_parameters' | 'oracle_assessment',
+    provider: string,
+    source: Record<string, unknown>,
+    rawPayload: string,
+    method: 'chain_state_replay' | 'api_payload_replay'
+  ) => ({
+    kind,
+    provider,
+    retrievedAt,
+    observedAt,
+    source,
+    rawPayload,
+    payloadLocator: null,
+    payloadDigest: keccak256(toBytes(rawPayload)),
+    maxAgeSeconds: 300,
+    verification: {
+      method,
+      status: 'passed',
+      reference: 'replay-reference',
+      independent: kind === 'oracle_assessment',
+    },
+  });
+  const evmSource = (
+    sourceId: string,
+    contractAddress: string,
+    method: string,
+    assetIds: string[],
+    schemaVersion: string
+  ) => ({
+    sourceType: 'evm_rpc',
+    sourceId,
+    endpoint: null,
+    contractAddress,
+    method,
+    schemaVersion,
+    marketId,
+    assetIds,
+  });
+  const coinbaseSource = (
+    sourceId: string,
+    product: string,
+    marketIdValue: string,
+    assetId: string
+  ) => {
+    const start = Math.floor(instant / 1_000) - 60;
+    const end = Math.floor(instant / 1_000);
+    return {
+      sourceType: 'http_api',
+      sourceId,
+      endpoint: `https://api.coinbase.com/api/v3/brokerage/market/products/${product}/ticker?start=${start}&end=${end}&limit=5`,
+      contractAddress: null,
+      method: 'GET public market trades; bounded Unix time window',
+      schemaVersion: 'coinbase-public-market-trades-v1',
+      marketId: marketIdValue,
+      assetIds: [assetId],
+    };
+  };
+  const sourceEvidence = [
+    descriptor(
+      'protocol_parameters',
+      'sparklend-ethereum-pool',
+      evmSource(
+        'sparklend-ethereum-pool',
+        SPARKLEND_ETHEREUM_MARKET.poolAddressesProvider,
+        'PoolAddressesProvider.getPool/getPriceOracle/getMarketId; Pool.getReservesList/getConfiguration',
+        [wethId, usdcId],
+        'sparklend-ethereum-pool-config-v1'
+      ),
+      '{"reserve":"WETH-USDC"}',
+      'chain_state_replay'
+    ),
+    descriptor(
+      'oracle_assessment',
+      'sparklend-ethereum-oracle:collateral',
+      evmSource(
+        'sparklend-ethereum-oracle:collateral',
+        SPARKLEND_ETHEREUM_MARKET.oracle,
+        'AaveOracle source + Aggor round/quorum or FixedPriceOracle answer; pinned WETH9 code hash',
+        [wethId],
+        'sparklend-ethereum-oracle-source-v1'
+      ),
+      '{"price":"3000"}',
+      'chain_state_replay'
+    ),
+    descriptor(
+      'oracle_assessment',
+      'sparklend-ethereum-oracle:loan',
+      evmSource(
+        'sparklend-ethereum-oracle:loan',
+        SPARKLEND_ETHEREUM_MARKET.oracle,
+        'AaveOracle source + Aggor round/quorum or FixedPriceOracle answer; pinned WETH9 code hash',
+        [usdcId],
+        'sparklend-ethereum-oracle-source-v1'
+      ),
+      '{"price":"1"}',
+      'chain_state_replay'
+    ),
+    descriptor(
+      'oracle_assessment',
+      'coinbase-public-trades:collateral',
+      coinbaseSource(
+        'coinbase-public-trades:collateral',
+        'ETH-USD',
+        'coinbase:spot:ETH-USD:canonical-weth9-1-to-1',
+        wethId
+      ),
+      '{"trade":"3000"}',
+      'api_payload_replay'
+    ),
+    descriptor(
+      'oracle_assessment',
+      'coinbase-public-trades:loan',
+      coinbaseSource('coinbase-public-trades:loan', 'USDC-USD', 'coinbase:spot:USDC-USD', usdcId),
+      '{"trade":"1"}',
+      'api_payload_replay'
+    ),
+  ];
+  const input = {
+    protocolId: 'spark-lend-ethereum',
+    chainId: 1,
+    action: 'borrow',
+    collateralSymbol: 'WETH',
+    loanSymbol: 'USDC',
+    collateralValueUsd: 5_000,
+    debtValueUsd: 2_000,
+  };
+  const contract = createTelegramAssessmentEvidenceContract({
+    scenario: 'base_lending',
+    input,
+    assessment: {
+      evaluatedAt: retrievedAt,
+      scope: { chainId: 1, protocolId: 'spark-lend-ethereum' },
+      chainReadWindow: { chainId: 1, startBlock: '100', endBlock: '100' },
+      chainReadBlock: { number: '100', hash: `0x${'5'.repeat(64)}` },
+      market: { parameterSource: 'sparklend-live' },
+      oracleChecks: {},
+      sourceEvidence,
+    },
+  });
+  return {
+    contract,
+    input,
+    request: { scenario: 'base_lending', input },
+    nowMs: instant + 2_000,
   };
 }
 
@@ -486,5 +804,85 @@ describe('Telegram assessment evidence contract', () => {
     const expiredAt = Date.parse('2026-12-17T10:01:02.000Z');
 
     expect(isValidInsightScenarioEvidenceContract(contract, request, expiredAt)).toBe(false);
+  });
+
+  it('binds every critical observation to an explicit verdict input path', () => {
+    const { contract, request, nowMs } = aavePilotCase();
+    const pool = contract.observations.find((row) => row.provider === 'aave-v3-ethereum-pool');
+    const collateral = contract.observations.find(
+      (row) => row.provider === 'aave-v3-ethereum-oracle:collateral'
+    );
+
+    expect(pool?.consumers).toEqual([
+      '/input/protocolId',
+      '/input/chainId',
+      '/input/collateralSymbol',
+      '/input/loanSymbol',
+    ]);
+    expect(collateral?.consumers).toEqual(['/input/collateralSymbol']);
+    expect(isValidInsightScenarioEvidenceContract(contract, request, nowMs)).toBe(true);
+
+    const unbound = {
+      ...contract,
+      observations: contract.observations.map((row) => ({ ...row, consumers: undefined })),
+    };
+    expect(isValidInsightScenarioEvidenceContract(unbound, request, nowMs)).toBe(false);
+  });
+
+  it('rejects a tampered Aave pilot payload digest', () => {
+    const { contract, request, nowMs } = aavePilotCase();
+    const tampered = {
+      ...contract,
+      observations: contract.observations.map((row) =>
+        row.provider === 'aave-v3-ethereum-pool'
+          ? { ...row, rawEvidence: { ...row.rawEvidence, digest: `0x${'0'.repeat(64)}` } }
+          : row
+      ),
+    };
+
+    expect(summarizeTelegramAssessmentEvidence(contract)?.allowEligible).toBe(true);
+    expect(isValidInsightScenarioEvidenceContract(tampered, request, nowMs)).toBe(false);
+  });
+
+  it('gates SOURCE_REPORTED critical inputs by the per-market caution policy', () => {
+    const { contract, request, nowMs } = aavePilotCase();
+    const sourceReported = withOracleSourceReported(contract);
+    const review = summarizeTelegramAssessmentEvidence(sourceReported);
+    expect(isValidInsightScenarioEvidenceContract(sourceReported, request, nowMs)).toBe(true);
+    expect(review?.allowEligible).toBe(false);
+    expect(
+      evaluateTelegramEvidenceVerdictGate('ALLOW', review!, 'base_lending', {
+        sourceReportedCautionAllowed: true,
+      })
+    ).toMatchObject({ verdict: 'CAUTION', evidenceStatus: 'SOURCE_REPORTED' });
+    expect(evaluateTelegramEvidenceVerdictGate('ALLOW', review!, 'base_lending')).toMatchObject({
+      verdict: 'BLOCK',
+      evidenceStatus: 'SOURCE_REPORTED',
+    });
+  });
+
+  it('rejects a Spark pilot with a wrong market or asset identity', () => {
+    const { contract, request, nowMs } = sparkPilotCase();
+    expect(isValidInsightScenarioEvidenceContract(contract, request, nowMs)).toBe(true);
+
+    const wrongMarket = {
+      ...contract,
+      observations: contract.observations.map((row) =>
+        row.provider === 'sparklend-ethereum-pool'
+          ? { ...row, source: { ...row.source, marketId: 'eip155:1/sparklend:0xwrong' } }
+          : row
+      ),
+    };
+    const wrongAsset = {
+      ...contract,
+      observations: contract.observations.map((row) =>
+        row.provider === 'coinbase-public-trades:loan'
+          ? { ...row, source: { ...row.source, assetIds: ['eip155:1/erc20:0xwrong'] } }
+          : row
+      ),
+    };
+
+    expect(isValidInsightScenarioEvidenceContract(wrongMarket, request, nowMs)).toBe(false);
+    expect(isValidInsightScenarioEvidenceContract(wrongAsset, request, nowMs)).toBe(false);
   });
 });

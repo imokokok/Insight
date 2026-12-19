@@ -1,3 +1,4 @@
+import { CLOSED_PERP_CANDIDATES } from '../closedPerpCandidates';
 import { parseVariationalMarket } from '../variationalMarketData';
 
 const now = Date.parse('2026-12-18T00:00:30Z');
@@ -21,7 +22,19 @@ test('returns the exact indicative size and preserves funding units', () => {
   const result = parseVariationalMarket(payload, 'BTC-PERP', 'perpetual', 'size_1k', 60, now);
   expect(result.quote).toMatchObject({ kind: 'indicative', size: 'size_1k', ageSeconds: 30 });
   expect(result.funding).toMatchObject({ last: { interval_rate: '-0.001' } });
+  expect(result.telegramEligibility).toMatchObject({
+    status: 'SOURCE_REPORTED',
+    allowEligible: false,
+    decision: 'BLOCK',
+  });
 });
+test('keeps THORChain cross-chain swap explicitly out of scope', () => {
+  expect(CLOSED_PERP_CANDIDATES.thorchainSwap).toMatchObject({
+    status: 'UNMAPPED',
+    allowEligible: false,
+  });
+});
+
 test('rejects unavailable size, stale quotes and wrong contract', () => {
   expect(() =>
     parseVariationalMarket(payload, 'BTC-PERP', 'perpetual', 'size_1m', 60, now)

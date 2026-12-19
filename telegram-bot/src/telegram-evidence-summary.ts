@@ -57,8 +57,12 @@ function observationReason(
   verification: unknown,
   locale: 'en' | 'zh'
 ): string | null {
-  if (!status || (status !== 'CONFLICT' && status !== 'UNAVAILABLE') || !isRecord(verification))
-    return null;
+  if (!status) return null;
+  if (status === 'SOURCE_REPORTED')
+    return locale === 'zh'
+      ? '原因：仅单源报告，不能独立核验'
+      : 'reason: single-source report; independent verification unavailable';
+  if ((status !== 'CONFLICT' && status !== 'UNAVAILABLE') || !isRecord(verification)) return null;
   const reference = safeField(verification.reference, 160);
   if (!reference) return null;
   const deviation = reference.match(/price-deviation=([\d.]+)% exceeds=([\d.]+)%/);

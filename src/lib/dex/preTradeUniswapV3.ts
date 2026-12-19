@@ -1,6 +1,6 @@
 import { baseUniswapV3WethUsdcProfile, baseUniswapV3WethUsdc500Profile } from './baseUniswapV3';
 import { hyperSwapV3WhypeUsdcProfile } from './hyperswapV3';
-import { reviewedPancakeSwapV3Profile } from './pancakeSwapV3';
+import { bnbPancakeSwapV3UsdtBtcbProfile, reviewedPancakeSwapV3Profile } from './pancakeSwapV3';
 import {
   exactV3StyleAmountInRaw,
   normalizedV3Symbol,
@@ -9,6 +9,8 @@ import {
 } from './preTradeV3Shared';
 import {
   getUniswapV3MarketSnapshot,
+  reviewedUniswapV3PublicProfile,
+  type ReviewedUniswapV3PublicProfileId,
   type UniswapV3MarketProfile,
   type UniswapV3MarketSnapshot,
   type UniswapV3CompatibleVenue,
@@ -32,12 +34,22 @@ export type ReviewedBaseWethUsdcProfileId =
   | 'base-uniswap-v3-weth-usdc'
   | 'base-uniswap-v3-weth-usdc-500';
 
+/** Routes with more than one candidate pool must name their exact definition. */
+export type ReviewedExplicitUniswapV3ProfileId =
+  | ReviewedBaseWethUsdcProfileId
+  | ReviewedUniswapV3PublicProfileId
+  | 'bnb-pancakeswap-v3-usdt-btcb-500'
+  | 'hyperevm-hyperswap-v3-whype-usdc-500';
+
+/** Telegram admits more pools than the older Guard evidence type can name. */
+type SelectedV3ProfileId = ReviewedUniswapV3PreTradeProfile | ReviewedExplicitUniswapV3ProfileId;
+
 export interface ReviewedUniswapV3PreTradeRequest {
   chainId: number;
   asset: string;
   destinationAsset: string | undefined;
   /** Optional explicit reviewed pool identity for routes with multiple pools. */
-  profileId?: ReviewedBaseWethUsdcProfileId | 'hyperevm-hyperswap-v3-whype-usdc-500';
+  profileId?: ReviewedExplicitUniswapV3ProfileId;
   /** Exact input amount in human-readable decimal units of the input token. */
   amountIn: string;
 }
@@ -53,7 +65,7 @@ export interface ReviewedUniswapV3PreTradeEvidence {
   block: UniswapV3MarketSnapshot['block'];
   contracts: Pick<
     UniswapV3MarketSnapshot['contracts'],
-    'factory' | 'pool' | 'quoterV2' | 'feeTier' | 'codeIdentity'
+    'factory' | 'pool' | 'quoterV2' | 'token0' | 'token1' | 'feeTier' | 'codeIdentity'
   >;
   quote: UniswapV3MarketSnapshot['quotes'][number];
   spotToken1PerToken0: number;
@@ -64,7 +76,7 @@ export interface ReviewedUniswapV3PreTradeEvidence {
 }
 
 interface SelectedProfile {
-  profile: ReviewedUniswapV3PreTradeProfile;
+  profile: SelectedV3ProfileId;
   definition: UniswapV3MarketProfile;
   direction: UniswapV3QuoteDirection;
 }
@@ -72,31 +84,46 @@ interface SelectedProfile {
 function selectProfile(request: ReviewedUniswapV3PreTradeRequest): SelectedProfile | null {
   const asset = normalizedV3Symbol(request.asset);
   const destination = normalizedV3Symbol(request.destinationAsset);
-  if (
-    request.chainId === 999 &&
-    (asset === 'HYPE' || asset === 'WHYPE') &&
-    destination === 'USDC' &&
-    request.profileId === 'hyperevm-hyperswap-v3-whype-usdc-500'
-  ) {
+  return (
+    selectHyperevmProfile(request, asset, destination) ??
+    selectBaseProfile(request, asset, destination) ??
+    selectBnbProfile(request, asset, destination) ??
+    selectEthereumProfile(request, asset, destination) ??
+    selectArbitrumProfile(request, asset, destination)
+  );
+}
+
+function selectHyperevmProfile(
+  request: ReviewedUniswapV3PreTradeRequest,
+  asset: string,
+  destination: string
+): SelectedProfile | null {
+  if (request.profileId !== 'hyperevm-hyperswap-v3-whype-usdc-500') return null;
+  if (request.chainId !== 999) return null;
+  if ((asset === 'HYPE' || asset === 'WHYPE') && destination === 'USDC') {
     return {
       profile: 'hyperevm-hyperswap-v3-whype-usdc-500',
       definition: hyperSwapV3WhypeUsdcProfile(),
       direction: 'token0-to-token1',
     };
   }
-  if (
-    request.chainId === 999 &&
-    asset === 'USDC' &&
-    (destination === 'HYPE' || destination === 'WHYPE') &&
-    request.profileId === 'hyperevm-hyperswap-v3-whype-usdc-500'
-  ) {
+  if (asset === 'USDC' && (destination === 'HYPE' || destination === 'WHYPE')) {
     return {
       profile: 'hyperevm-hyperswap-v3-whype-usdc-500',
       definition: hyperSwapV3WhypeUsdcProfile(),
       direction: 'token1-to-token0',
     };
   }
-  if (request.chainId === 8453 && (asset === 'ETH' || asset === 'WETH') && destination === 'USDC') {
+  return null;
+}
+
+function selectBaseProfile(
+  request: ReviewedUniswapV3PreTradeRequest,
+  asset: string,
+  destination: string
+): SelectedProfile | null {
+  if (request.chainId !== 8453) return null;
+  if ((asset === 'ETH' || asset === 'WETH') && destination === 'USDC') {
     if (request.profileId === 'base-uniswap-v3-weth-usdc-500') {
       return {
         profile: 'base-uniswap-v3-weth-usdc-500',
@@ -110,7 +137,7 @@ function selectProfile(request: ReviewedUniswapV3PreTradeRequest): SelectedProfi
       direction: 'token0-to-token1',
     };
   }
-  if (request.chainId === 8453 && asset === 'USDC' && destination === 'USDT') {
+  if (asset === 'USDC' && destination === 'USDT') {
     return {
       profile: 'base-pancakeswap-v3-usdc-usdt',
       definition: reviewedPancakeSwapV3Profile('base-pancakeswap-v3-usdc-usdt-100'),
@@ -118,23 +145,48 @@ function selectProfile(request: ReviewedUniswapV3PreTradeRequest): SelectedProfi
     };
   }
   // Reviewed reverse stable lane: the same PancakeSwap pool, quoted USDT→USDC.
-  if (request.chainId === 8453 && asset === 'USDT' && destination === 'USDC') {
+  if (asset === 'USDT' && destination === 'USDC') {
     return {
       profile: 'base-pancakeswap-v3-usdc-usdt',
       definition: reviewedPancakeSwapV3Profile('base-pancakeswap-v3-usdc-usdt-100'),
       direction: 'token1-to-token0',
     };
   }
+  if (request.profileId === 'base-uniswap-v3-usdc-cbbtc-500') {
+    if (asset === 'USDC' && destination === 'CBBTC') {
+      return {
+        profile: 'base-uniswap-v3-usdc-cbbtc-500',
+        definition: reviewedUniswapV3PublicProfile('base-uniswap-v3-usdc-cbbtc-500'),
+        direction: 'token0-to-token1',
+      };
+    }
+    if (asset === 'CBBTC' && destination === 'USDC') {
+      return {
+        profile: 'base-uniswap-v3-usdc-cbbtc-500',
+        definition: reviewedUniswapV3PublicProfile('base-uniswap-v3-usdc-cbbtc-500'),
+        direction: 'token1-to-token0',
+      };
+    }
+  }
+  return null;
+}
+
+function selectBnbProfile(
+  request: ReviewedUniswapV3PreTradeRequest,
+  asset: string,
+  destination: string
+): SelectedProfile | null {
+  if (request.chainId !== 56) return null;
   // BNB stable lane: the reviewed BNB PancakeSwap pool, quoted USDT→USDC
   // (USDT is token0 there) and the reverse USDC→USDT direction.
-  if (request.chainId === 56 && asset === 'USDT' && destination === 'USDC') {
+  if (asset === 'USDT' && destination === 'USDC') {
     return {
       profile: 'bnb-pancakeswap-v3-usdt-usdc',
       definition: reviewedPancakeSwapV3Profile('bnb-pancakeswap-v3-usdt-usdc-100'),
       direction: 'token0-to-token1',
     };
   }
-  if (request.chainId === 56 && asset === 'USDC' && destination === 'USDT') {
+  if (asset === 'USDC' && destination === 'USDT') {
     return {
       profile: 'bnb-pancakeswap-v3-usdt-usdc',
       definition: reviewedPancakeSwapV3Profile('bnb-pancakeswap-v3-usdt-usdc-100'),
@@ -145,21 +197,100 @@ function selectProfile(request: ReviewedUniswapV3PreTradeRequest): SelectedProfi
   // (USDT is token0 there) and the reverse WBNB→USDT direction. The wrapped
   // native is admitted under either its WBNB symbol or the native BNB name,
   // mirroring how the Base lane admits ETH alongside WETH.
-  if (
-    request.chainId === 56 &&
-    asset === 'USDT' &&
-    (destination === 'WBNB' || destination === 'BNB')
-  ) {
+  if (asset === 'USDT' && (destination === 'WBNB' || destination === 'BNB')) {
     return {
       profile: 'bnb-pancakeswap-v3-usdt-wbnb',
       definition: reviewedPancakeSwapV3Profile('bnb-pancakeswap-v3-usdt-wbnb-100'),
       direction: 'token0-to-token1',
     };
   }
-  if (request.chainId === 56 && (asset === 'WBNB' || asset === 'BNB') && destination === 'USDT') {
+  if ((asset === 'WBNB' || asset === 'BNB') && destination === 'USDT') {
     return {
       profile: 'bnb-pancakeswap-v3-usdt-wbnb',
       definition: reviewedPancakeSwapV3Profile('bnb-pancakeswap-v3-usdt-wbnb-100'),
+      direction: 'token1-to-token0',
+    };
+  }
+  if (request.profileId === 'bnb-pancakeswap-v3-usdt-btcb-500') {
+    if (asset === 'USDT' && destination === 'BTCB') {
+      return {
+        profile: 'bnb-pancakeswap-v3-usdt-btcb-500',
+        definition: bnbPancakeSwapV3UsdtBtcbProfile(),
+        direction: 'token0-to-token1',
+      };
+    }
+    if (asset === 'BTCB' && destination === 'USDT') {
+      return {
+        profile: 'bnb-pancakeswap-v3-usdt-btcb-500',
+        definition: bnbPancakeSwapV3UsdtBtcbProfile(),
+        direction: 'token1-to-token0',
+      };
+    }
+  }
+  return null;
+}
+
+// Public single-chain AMM routes. Each requires an explicit profile id so a
+// differently reviewed pool can never be substituted for the selected one.
+function selectEthereumProfile(
+  request: ReviewedUniswapV3PreTradeRequest,
+  asset: string,
+  destination: string
+): SelectedProfile | null {
+  if (request.chainId !== 1) return null;
+  if (request.profileId === 'ethereum-uniswap-v3-usdc-weth-3000') {
+    if (asset === 'USDC' && destination === 'WETH') {
+      return {
+        profile: 'ethereum-uniswap-v3-usdc-weth-3000',
+        definition: reviewedUniswapV3PublicProfile('ethereum-uniswap-v3-usdc-weth-3000'),
+        direction: 'token0-to-token1',
+      };
+    }
+    if (asset === 'WETH' && destination === 'USDC') {
+      return {
+        profile: 'ethereum-uniswap-v3-usdc-weth-3000',
+        definition: reviewedUniswapV3PublicProfile('ethereum-uniswap-v3-usdc-weth-3000'),
+        direction: 'token1-to-token0',
+      };
+    }
+  }
+  if (request.profileId === 'ethereum-uniswap-v3-usdc-usdt-100') {
+    if (asset === 'USDC' && destination === 'USDT') {
+      return {
+        profile: 'ethereum-uniswap-v3-usdc-usdt-100',
+        definition: reviewedUniswapV3PublicProfile('ethereum-uniswap-v3-usdc-usdt-100'),
+        direction: 'token0-to-token1',
+      };
+    }
+    if (asset === 'USDT' && destination === 'USDC') {
+      return {
+        profile: 'ethereum-uniswap-v3-usdc-usdt-100',
+        definition: reviewedUniswapV3PublicProfile('ethereum-uniswap-v3-usdc-usdt-100'),
+        direction: 'token1-to-token0',
+      };
+    }
+  }
+  return null;
+}
+
+function selectArbitrumProfile(
+  request: ReviewedUniswapV3PreTradeRequest,
+  asset: string,
+  destination: string
+): SelectedProfile | null {
+  if (request.chainId !== 42161) return null;
+  if (request.profileId !== 'arbitrum-uniswap-v3-weth-usdc-500') return null;
+  if (asset === 'WETH' && destination === 'USDC') {
+    return {
+      profile: 'arbitrum-uniswap-v3-weth-usdc-500',
+      definition: reviewedUniswapV3PublicProfile('arbitrum-uniswap-v3-weth-usdc-500'),
+      direction: 'token0-to-token1',
+    };
+  }
+  if (asset === 'USDC' && destination === 'WETH') {
+    return {
+      profile: 'arbitrum-uniswap-v3-weth-usdc-500',
+      definition: reviewedUniswapV3PublicProfile('arbitrum-uniswap-v3-weth-usdc-500'),
       direction: 'token1-to-token0',
     };
   }
@@ -199,7 +330,7 @@ export async function getReviewedUniswapV3PreTradeEvidence(
   );
   const quote = reviewedV3StyleQuote('Uniswap V3', snapshot, selected.direction);
   return {
-    profile: selected.profile,
+    profile: selected.profile as ReviewedUniswapV3PreTradeProfile,
     venue: snapshot.venue,
     market: snapshot.market,
     direction: quote.direction,
@@ -210,6 +341,8 @@ export async function getReviewedUniswapV3PreTradeEvidence(
       factory: snapshot.contracts.factory,
       pool: snapshot.contracts.pool,
       quoterV2: snapshot.contracts.quoterV2,
+      token0: snapshot.contracts.token0,
+      token1: snapshot.contracts.token1,
       feeTier: snapshot.contracts.feeTier,
       ...(snapshot.contracts.codeIdentity ? { codeIdentity: snapshot.contracts.codeIdentity } : {}),
     },

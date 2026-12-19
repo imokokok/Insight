@@ -59,3 +59,32 @@ export function reviewedV3StyleQuote<Q extends { direction: UniswapV3QuoteDirect
   }
   return quote;
 }
+
+/**
+ * Compare a block-pinned pool rate with an independently observed reference
+ * rate. Missing, non-positive or conflicting rates fail closed; a quote that
+ * agrees within the configured bound returns its absolute deviation in bps.
+ */
+export function reviewedV3RateDeviationBps(
+  quoteRate: number | null | undefined,
+  referenceRate: number | null | undefined,
+  maxDeviationBps: number
+): number {
+  if (
+    !Number.isFinite(quoteRate) ||
+    !Number.isFinite(referenceRate) ||
+    (quoteRate as number) <= 0 ||
+    (referenceRate as number) <= 0 ||
+    !Number.isFinite(maxDeviationBps) ||
+    maxDeviationBps < 0
+  ) {
+    throw new Error('REVIEWED_V3_INDEPENDENT_BENCHMARK_UNAVAILABLE');
+  }
+  const deviationBps =
+    (Math.abs((quoteRate as number) - (referenceRate as number)) / (referenceRate as number)) *
+    10_000;
+  if (!Number.isFinite(deviationBps) || deviationBps > maxDeviationBps) {
+    throw new Error('REVIEWED_V3_INDEPENDENT_BENCHMARK_CONFLICT');
+  }
+  return deviationBps;
+}

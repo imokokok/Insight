@@ -1,3 +1,5 @@
+import { getConsensusPrice } from '@/lib/api/services/consensusPriceService';
+import { createTelegramAssessmentEvidenceContract } from '@/lib/telegram/evidence-contract';
 import { TELEGRAM_DEX_PROFILES, TELEGRAM_DEX_PROFILE_IDS } from '@/lib/telegram/scenario-profiles';
 
 import { prepareBaseAgentSwapGuard, type BaseAgentSwapGuardResult } from '../baseAgentSwapGuard';
@@ -24,9 +26,161 @@ jest.mock('../baseAgentSwapGuardAttestation', () => ({
 jest.mock('../preTradeUniswapV3', () => ({
   getReviewedUniswapV3PreTradeEvidence: jest.fn(),
 }));
+jest.mock('@/lib/api/services/consensusPriceService', () => ({
+  getConsensusPrice: jest.fn(),
+}));
 
 const recipient = `0x${'1'.repeat(40)}`;
 const deadlineUnixSeconds = Math.floor(Date.now() / 1_000) + 300;
+
+const BENCHMARK_PRICES: Record<string, number> = {
+  USDC: 1,
+  USDT: 1,
+  ETH: 2_500,
+  BTC: 100_000,
+};
+
+function consensusResponse(symbol: string, price: number, participantCount = 2) {
+  const now = Date.now();
+  const providers = Array.from({ length: participantCount }, (_, index) => ({
+    provider: index === 0 ? 'chainlink' : 'pyth',
+    symbol,
+    price,
+    timestamp: now,
+    retrievedAt: now,
+    status: 'success',
+    isStale: false,
+    countsTowardOracleQuorum: true,
+    deviationPct: 0,
+    confidence: 0.9,
+  }));
+  return {
+    symbol,
+    chain: 'ethereum',
+    consensusPrice: price,
+    method: 'weighted_median',
+    recommendedMethod: 'weighted_median',
+    confidence: 0.8,
+    confidenceLevel: 'high',
+    agreement: 1,
+    participantCount,
+    excludedCount: 0,
+    excludedProviders: [],
+    priceRange: { min: price, max: price },
+    methodResults: {
+      median: price,
+      trimmed_mean: price,
+      weighted_median: price,
+      iqr_filtered: price,
+    },
+    providers,
+    recommendedProvider: 'chainlink',
+  };
+}
+
+type NewRouteTest = {
+  profileId: string;
+  direction: 'token0-to-token1' | 'token1-to-token0';
+  market: string;
+  quoteRate: number;
+  pool: string;
+  token0: string;
+  token1: string;
+  feeTier: number;
+};
+
+const NEW_ROUTES: readonly NewRouteTest[] = [
+  {
+    profileId: 'ethereum-uniswap-v3-usdc-weth-3000',
+    direction: 'token0-to-token1',
+    market: 'USDC/WETH',
+    quoteRate: 0.0004,
+    pool: '0x8ad599c3A0ff1De082011EFDDc58f1908eb6e6D8',
+    token0: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
+    token1: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2',
+    feeTier: 3_000,
+  },
+  {
+    profileId: 'ethereum-uniswap-v3-usdc-usdt-100',
+    direction: 'token0-to-token1',
+    market: 'USDC/USDT',
+    quoteRate: 1,
+    pool: '0x3416cF6C708Da44DB2624D63ea0AAef7113527C6',
+    token0: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
+    token1: '0xdAC17F958D2ee523a2206206994597C13D831ec7',
+    feeTier: 100,
+  },
+  {
+    profileId: 'arbitrum-uniswap-v3-weth-usdc-500',
+    direction: 'token0-to-token1',
+    market: 'WETH/USDC',
+    quoteRate: 2_500,
+    pool: '0xC6962004f452bE9203591991D15f6b388e09E8D0',
+    token0: '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1',
+    token1: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831',
+    feeTier: 500,
+  },
+  {
+    profileId: 'base-uniswap-v3-usdc-cbbtc-500',
+    direction: 'token0-to-token1',
+    market: 'USDC/CBBTC',
+    quoteRate: 0.00001,
+    pool: '0xfBB6Eed8e7aa03B138556eeDaF5D271A5E1e43ef',
+    token0: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
+    token1: '0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf',
+    feeTier: 500,
+  },
+  {
+    profileId: 'bnb-pancakeswap-v3-usdt-btcb-500',
+    direction: 'token0-to-token1',
+    market: 'USDT/BTCB',
+    quoteRate: 0.00001,
+    pool: '0x46Cf1cF8c69595804ba91dFdd8d6b960c9B0a7C4',
+    token0: '0x55d398326f99059fF775485246999027B3197955',
+    token1: '0x7130d2A12B9BCbFAe4f2634d864A1Ee1Ce3Ead9c',
+    feeTier: 500,
+  },
+];
+
+function newRouteEvidence(route: NewRouteTest, overrides: Record<string, unknown> = {}) {
+  const now = Date.now();
+  const blockTimestamp = new Date(now - 8_000).toISOString();
+  return {
+    profile: route.profileId,
+    direction: route.direction,
+    venue: route.profileId.includes('pancakeswap') ? 'pancakeswap-v3' : 'uniswap-v3',
+    market: route.market,
+    observedAt: new Date(now).toISOString(),
+    block: { number: '123', hash: `0x${'1'.repeat(64)}`, timestamp: blockTimestamp },
+    sourceFreshnessSeconds: 8,
+    twapDeviationBpsFromSpot: 3,
+    quote: {
+      amountOut: 1,
+      amountOutRaw: '1',
+      priceImpactBps: 4,
+      ...(route.direction === 'token0-to-token1'
+        ? { effectiveToken1PerToken0: route.quoteRate }
+        : { effectiveToken0PerToken1: route.quoteRate }),
+    },
+    contracts: {
+      factory: `0x${'2'.repeat(40)}`,
+      pool: route.pool,
+      quoterV2: `0x${'3'.repeat(40)}`,
+      token0: route.token0,
+      token1: route.token1,
+      feeTier: route.feeTier,
+      codeIdentity: {
+        factory: `0x${'a'.repeat(64)}`,
+        quoterV2: `0x${'b'.repeat(64)}`,
+        pool: `0x${'c'.repeat(64)}`,
+      },
+    },
+    spotToken1PerToken0: route.quoteRate,
+    twapToken1PerToken0: route.quoteRate,
+    ...overrides,
+  };
+}
+
 const guardedInput = {
   profileId: 'base-aerodrome-slipstream-weth-usdc-cl100',
   direction: 'token0-to-token1',
@@ -109,6 +263,9 @@ function allowedGuard(
 describe('Telegram DEX assessment input and route coverage', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    (getConsensusPrice as jest.Mock).mockImplementation(async (symbol: string) =>
+      consensusResponse(symbol, BENCHMARK_PRICES[symbol] ?? 1)
+    );
     (createBaseAgentSwapGuardDecision as jest.Mock).mockImplementation(async (guard) => ({
       schema: 'insight.base-agent-swap-guard-decision.v1',
       guard,
@@ -117,8 +274,8 @@ describe('Telegram DEX assessment input and route coverage', () => {
     }));
   });
 
-  it('accepts quote-only input for each of the nine reviewed routes', () => {
-    expect(TELEGRAM_DEX_PROFILE_IDS).toHaveLength(9);
+  it('accepts quote-only input for each of the fourteen reviewed routes', () => {
+    expect(TELEGRAM_DEX_PROFILE_IDS).toHaveLength(14);
     for (const profileId of TELEGRAM_DEX_PROFILE_IDS) {
       const profile = TELEGRAM_DEX_PROFILES[profileId];
       const result = TelegramDexAssessmentInputSchema.safeParse({
@@ -285,5 +442,156 @@ describe('Telegram DEX assessment input and route coverage', () => {
     expect(result.guardSummary.callsPrepared).toBe(false);
     expect(result.reasons).toContain('QUOTE_EXPIRED_OR_TIMESTAMP_INVALID');
     expect(result.transactionIntent.execution).toBe('calls_withheld');
+  });
+});
+
+type NewRouteAssessment = {
+  verdict: string;
+  scope: { chainId: number };
+  quote: { block: unknown };
+  priceIntegrity: { independentBenchmark: unknown };
+  policyMetrics: { enforced: { referenceDeviationBps: boolean } };
+  sourceEvidence?: unknown[];
+};
+
+describe('newly opened Telegram quote-only AMM routes', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (getConsensusPrice as jest.Mock).mockImplementation(async (symbol: string) =>
+      consensusResponse(symbol, BENCHMARK_PRICES[symbol] ?? 1)
+    );
+  });
+
+  it('returns CAUTION with a pinned quote, independent benchmark and v3 evidence for every route', async () => {
+    for (const route of NEW_ROUTES) {
+      (getReviewedUniswapV3PreTradeEvidence as jest.Mock).mockResolvedValue(
+        newRouteEvidence(route)
+      );
+      const input = {
+        profileId: route.profileId,
+        direction: route.direction,
+        amountIn: '1',
+        deadlineUnixSeconds,
+      };
+      const result = (await createTelegramDexAssessment({
+        input,
+        request: { scenario: 'dex_swap', input },
+      })) as unknown as NewRouteAssessment;
+      expect(result.verdict).toBe('CAUTION');
+      expect(result.scope.chainId).toBe(
+        TELEGRAM_DEX_PROFILES[route.profileId as keyof typeof TELEGRAM_DEX_PROFILES].chainId
+      );
+      expect(result.quote.block).toMatchObject({
+        number: '123',
+        hash: `0x${'1'.repeat(64)}`,
+      });
+      expect(result.priceIntegrity.independentBenchmark).toMatchObject({
+        status: 'VERIFIED',
+        provider: 'oracle-consensus',
+        deviationBps: 0,
+      });
+      expect(result.policyMetrics.enforced.referenceDeviationBps).toBe(true);
+      expect(result.sourceEvidence?.[0]).toMatchObject({
+        kind: 'onchain_quote',
+        provider: route.profileId.includes('pancakeswap') ? 'pancakeswap-v3' : 'uniswap-v3',
+        source: { contractAddress: route.pool, method: 'QuoterV2.quoteExactInputSingle' },
+        verification: { method: 'independent_benchmark', status: 'passed', independent: true },
+      });
+      const contract = createTelegramAssessmentEvidenceContract({
+        scenario: 'dex_swap',
+        input,
+        assessment: result as unknown as Record<string, unknown>,
+      });
+      expect(contract.schema).toBe('insight.telegram-assessment-evidence.v3');
+      expect(contract.observations).toHaveLength(1);
+      expect(contract.observations[0].rawEvidence.digest).toMatch(/^0x[\da-f]{64}$/i);
+      expect(getReviewedUniswapV3PreTradeEvidence).toHaveBeenCalledWith(
+        expect.objectContaining({ profileId: route.profileId }),
+        expect.anything()
+      );
+    }
+  });
+
+  it('fails closed on a profile or direction mismatch', async () => {
+    const route = NEW_ROUTES[0]!;
+    (getReviewedUniswapV3PreTradeEvidence as jest.Mock).mockResolvedValue(
+      newRouteEvidence(route, { profile: 'ethereum-uniswap-v3-usdc-usdt-100' })
+    );
+    await expect(
+      createTelegramDexAssessment({
+        input: {
+          profileId: route.profileId,
+          direction: route.direction,
+          amountIn: '1',
+          deadlineUnixSeconds,
+        },
+        request: {},
+      })
+    ).rejects.toThrow('SCENARIO_INPUT_MISMATCH');
+  });
+
+  it('fails closed when the independent benchmark is unavailable', async () => {
+    const route = NEW_ROUTES[0]!;
+    (getReviewedUniswapV3PreTradeEvidence as jest.Mock).mockResolvedValue(newRouteEvidence(route));
+    (getConsensusPrice as jest.Mock).mockImplementation(async (symbol: string) =>
+      consensusResponse(symbol, BENCHMARK_PRICES[symbol] ?? 1, 1)
+    );
+    await expect(
+      createTelegramDexAssessment({
+        input: {
+          profileId: route.profileId,
+          direction: route.direction,
+          amountIn: '1',
+          deadlineUnixSeconds,
+        },
+        request: {},
+      })
+    ).rejects.toThrow('SCENARIO_SOURCE_UNAVAILABLE');
+  });
+
+  it('fails closed when the quote conflicts with the independent benchmark', async () => {
+    const route = NEW_ROUTES[0]!;
+    (getReviewedUniswapV3PreTradeEvidence as jest.Mock).mockResolvedValue(
+      newRouteEvidence(route, {
+        quote: { amountOut: 1, priceImpactBps: 4, effectiveToken1PerToken0: 4_000 },
+      })
+    );
+    await expect(
+      createTelegramDexAssessment({
+        input: {
+          profileId: route.profileId,
+          direction: route.direction,
+          amountIn: '1',
+          deadlineUnixSeconds,
+        },
+        request: {},
+      })
+    ).rejects.toThrow('REVIEWED_V3_INDEPENDENT_BENCHMARK_CONFLICT');
+  });
+
+  it('fails closed when the pinned quote is stale', async () => {
+    const route = NEW_ROUTES[0]!;
+    const now = Date.now();
+    (getReviewedUniswapV3PreTradeEvidence as jest.Mock).mockResolvedValue(
+      newRouteEvidence(route, {
+        block: {
+          number: '123',
+          hash: `0x${'1'.repeat(64)}`,
+          timestamp: new Date(now - 120_000).toISOString(),
+        },
+        sourceFreshnessSeconds: 120,
+      })
+    );
+    await expect(
+      createTelegramDexAssessment({
+        input: {
+          profileId: route.profileId,
+          direction: route.direction,
+          amountIn: '1',
+          deadlineUnixSeconds,
+        },
+        request: {},
+      })
+    ).rejects.toThrow('SCENARIO_SOURCE_UNAVAILABLE');
   });
 });

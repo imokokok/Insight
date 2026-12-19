@@ -26,6 +26,50 @@ describe('Telegram DEX profile registry', () => {
     }
   });
 
+  it('pins the newly admitted single-chain pools to their exact chain, venue and token order', () => {
+    expect(TELEGRAM_DEX_PROFILES['ethereum-uniswap-v3-usdc-weth-3000']).toMatchObject({
+      network: 'ethereum',
+      chainId: 1,
+      venue: 'uniswap-v3',
+      token0: 'USDC',
+      token1: 'WETH',
+    });
+    expect(TELEGRAM_DEX_PROFILES['ethereum-uniswap-v3-usdc-usdt-100']).toMatchObject({
+      network: 'ethereum',
+      chainId: 1,
+      token0: 'USDC',
+      token1: 'USDT',
+    });
+    expect(TELEGRAM_DEX_PROFILES['arbitrum-uniswap-v3-weth-usdc-500']).toMatchObject({
+      network: 'arbitrum',
+      chainId: 42161,
+      token0: 'WETH',
+      token1: 'USDC',
+    });
+    expect(TELEGRAM_DEX_PROFILES['base-uniswap-v3-usdc-cbbtc-500']).toMatchObject({
+      network: 'base',
+      chainId: 8453,
+      token0: 'USDC',
+      token1: 'CBBTC',
+    });
+    expect(TELEGRAM_DEX_PROFILES['bnb-pancakeswap-v3-usdt-btcb-500']).toMatchObject({
+      network: 'bnb',
+      chainId: 56,
+      venue: 'pancakeswap-v3',
+      token0: 'USDT',
+      token1: 'BTCB',
+    });
+    for (const profileId of [
+      'ethereum-uniswap-v3-usdc-weth-3000',
+      'ethereum-uniswap-v3-usdc-usdt-100',
+      'arbitrum-uniswap-v3-weth-usdc-500',
+      'base-uniswap-v3-usdc-cbbtc-500',
+      'bnb-pancakeswap-v3-usdt-btcb-500',
+    ] as const) {
+      expect(TELEGRAM_DEX_PROFILES[profileId].guardProfileId).toBeUndefined();
+    }
+  });
+
   it('advertises guarded execution only for an existing exact-call Guard profile', () => {
     for (const profileId of TELEGRAM_DEX_PROFILE_IDS) {
       const profile = TELEGRAM_DEX_PROFILES[profileId];

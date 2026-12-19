@@ -1,5 +1,7 @@
+import { keccak256, toBytes } from 'viem';
 import { z } from 'zod';
 
+import { getConsensusPrice } from '@/lib/api/services/consensusPriceService';
 import {
   reviewedAerodromeSlipstreamProfile,
   type ReviewedAerodromeSlipstreamProfileId,
@@ -16,7 +18,12 @@ import {
   type ReviewedPancakeSwapV3ProfileId,
 } from '@/lib/dex/pancakeSwapV3';
 import { getReviewedAerodromeSlipstreamPreTradeEvidence } from '@/lib/dex/preTradeAerodromeSlipstream';
-import { getReviewedUniswapV3PreTradeEvidence } from '@/lib/dex/preTradeUniswapV3';
+import {
+  getReviewedUniswapV3PreTradeEvidence,
+  type ReviewedExplicitUniswapV3ProfileId,
+  type ReviewedUniswapV3PreTradeEvidence,
+} from '@/lib/dex/preTradeUniswapV3';
+import { reviewedV3RateDeviationBps } from '@/lib/dex/preTradeV3Shared';
 import { SOLANA_USDC, SOLANA_WRAPPED_SOL } from '@/lib/dex/solanaJupiterRoute';
 import { quoteSolanaJupiterSwap } from '@/lib/dex/solanaJupiterSwap';
 import { assessSolanaJupiterSwapGuard } from '@/lib/dex/solanaJupiterSwapGuard';
@@ -33,6 +40,55 @@ import {
 
 const DECIMAL_AMOUNT = /^(?:0\.(?:0*[1-9][0-9]*)|[1-9][0-9]*(?:\.[0-9]+)?)$/;
 const EVM_ADDRESS = /^0x[a-fA-F0-9]{40}$/;
+
+/**
+ * Newly admitted routes carry an independent oracle-consensus benchmark in
+ * addition to the pool's own TWAP. Symbols follow the pool's token0/token1
+ * order; wrapped BTC uses the BTC reference while identity stays pinned to
+ * the exact cbBTC/BTCB contract.
+ */
+const REVIEWED_BENCHMARK_PROFILES: Partial<
+  Record<
+    TelegramDexProfileId,
+    { chain: string; symbols: readonly [string, string]; reference: string }
+  >
+> = {
+  'ethereum-uniswap-v3-usdc-weth-3000': {
+    chain: 'ethereum',
+    symbols: ['USDC', 'ETH'],
+    reference: 'oracle-consensus:USDC/USD,ETH/USD',
+  },
+  'ethereum-uniswap-v3-usdc-usdt-100': {
+    chain: 'ethereum',
+    symbols: ['USDC', 'USDT'],
+    reference: 'oracle-consensus:USDC/USD,USDT/USD',
+  },
+  'arbitrum-uniswap-v3-weth-usdc-500': {
+    chain: 'arbitrum',
+    symbols: ['ETH', 'USDC'],
+    reference: 'oracle-consensus:ETH/USD,USDC/USD',
+  },
+  'base-uniswap-v3-usdc-cbbtc-500': {
+    chain: 'base',
+    symbols: ['USDC', 'BTC'],
+    reference: 'oracle-consensus:USDC/USD,BTC/USD',
+  },
+  'bnb-pancakeswap-v3-usdt-btcb-500': {
+    chain: 'bnb-chain',
+    symbols: ['USDT', 'BTC'],
+    reference: 'oracle-consensus:USDT/USD,BTC/USD',
+  },
+};
+
+const EXPLICIT_PRETRADE_PROFILE_IDS = new Set<TelegramDexProfileId>([
+  'base-uniswap-v3-weth-usdc-500',
+  'hyperevm-hyperswap-v3-whype-usdc-500',
+  'ethereum-uniswap-v3-usdc-weth-3000',
+  'ethereum-uniswap-v3-usdc-usdt-100',
+  'arbitrum-uniswap-v3-weth-usdc-500',
+  'base-uniswap-v3-usdc-cbbtc-500',
+  'bnb-pancakeswap-v3-usdt-btcb-500',
+]);
 
 export const TelegramDexAssessmentInputSchema = z
   .object({
@@ -272,6 +328,115 @@ function buildPolicyMetrics(args: {
   };
 }) {
   return { ...args };
+}
+
+interface ReviewedBenchmark {
+  chain: string;
+  symbols: readonly [string, string];
+  reference: string;
+  pricesUsd: readonly [number, number];
+  observedAt: string;
+  providerCount: number;
+}
+
+async function loadReviewedBenchmark(
+  profileId: TelegramDexProfileId,
+  signal: AbortSignal
+): Promise<ReviewedBenchmark | null> {
+  const config = REVIEWED_BENCHMARK_PROFILES[profileId];
+  if (!config) return null;
+  const [source, destination] = await Promise.all(
+    config.symbols.map((symbol) =>
+      getConsensusPrice(symbol, config.chain, undefined, undefined, { signal })
+    )
+  );
+  for (const response of [source, destination]) {
+    const freshProviders = response.providers.filter(
+      (provider) =>
+        provider.status === 'success' &&
+        !provider.isStale &&
+        provider.countsTowardOracleQuorum &&
+        Number.isFinite(provider.price) &&
+        provider.price > 0
+    );
+    if (
+      !Number.isFinite(response.consensusPrice) ||
+      response.consensusPrice <= 0 ||
+      response.participantCount < 2 ||
+      freshProviders.length < 2
+    ) {
+      throw new Error('SCENARIO_SOURCE_UNAVAILABLE');
+    }
+  }
+  const timestamps = [...source.providers, ...destination.providers]
+    .map((provider) => provider.timestamp)
+    .filter((timestamp) => Number.isFinite(timestamp) && timestamp > 0);
+  if (timestamps.length < 2) throw new Error('SCENARIO_SOURCE_UNAVAILABLE');
+  return {
+    chain: config.chain,
+    symbols: config.symbols,
+    reference: config.reference,
+    pricesUsd: [source.consensusPrice, destination.consensusPrice],
+    observedAt: new Date(Math.max(...timestamps)).toISOString(),
+    providerCount: Math.min(source.participantCount, destination.participantCount),
+  };
+}
+
+function buildReviewedQuoteSourceEvidence(args: {
+  evidence: ReviewedUniswapV3PreTradeEvidence;
+  benchmark: ReviewedBenchmark;
+  deviationBps: number;
+}) {
+  const { evidence, benchmark, deviationBps } = args;
+  const chainId = TELEGRAM_DEX_PROFILES[evidence.profile].chainId;
+  const rawPayload = JSON.stringify({
+    schema: 'insight.dex-reviewed-quote-evidence.v1',
+    profile: evidence.profile,
+    venue: evidence.venue,
+    market: evidence.market,
+    direction: evidence.direction,
+    block: evidence.block,
+    contracts: evidence.contracts,
+    quote: evidence.quote,
+    benchmark: {
+      chain: benchmark.chain,
+      symbols: benchmark.symbols,
+      pricesUsd: benchmark.pricesUsd,
+      observedAt: benchmark.observedAt,
+      deviationBps,
+    },
+  });
+  return [
+    {
+      kind: 'onchain_quote' as const,
+      provider: evidence.venue,
+      retrievedAt: evidence.observedAt,
+      observedAt: evidence.block.timestamp,
+      source: {
+        sourceType: 'evm_rpc' as const,
+        sourceId: evidence.venue,
+        endpoint: null,
+        contractAddress: evidence.contracts.pool,
+        method: 'QuoterV2.quoteExactInputSingle',
+        schemaVersion: 'v1',
+        marketId: `eip155:${chainId}/v3-pool:${evidence.contracts.pool}`,
+        assetIds: [
+          `eip155:${chainId}/erc20:${evidence.contracts.token0}`,
+          `eip155:${chainId}/erc20:${evidence.contracts.token1}`,
+        ],
+      },
+      rawPayload,
+      payloadLocator: null,
+      payloadDigest: keccak256(toBytes(rawPayload)),
+      maxAgeSeconds: 60,
+      verification: {
+        method: 'independent_benchmark' as const,
+        status: 'passed' as const,
+        reference: `${benchmark.reference};participants>=${benchmark.providerCount}`,
+        independent: true,
+      },
+    },
+  ];
 }
 
 function rawAmountToDecimal(rawAmount: string, decimals: number): string {
@@ -610,9 +775,8 @@ async function assessQuoteOnlyEvm(args: {
             asset: route.asset,
             destinationAsset: route.destinationAsset,
             amountIn: args.input.amountIn,
-            ...(args.input.profileId === 'base-uniswap-v3-weth-usdc-500' ||
-            args.input.profileId === 'hyperevm-hyperswap-v3-whype-usdc-500'
-              ? { profileId: args.input.profileId }
+            ...(EXPLICIT_PRETRADE_PROFILE_IDS.has(args.input.profileId)
+              ? { profileId: args.input.profileId as ReviewedExplicitUniswapV3ProfileId }
               : {}),
           },
           { signal: AbortSignal.timeout(15_000) }
@@ -638,6 +802,33 @@ async function assessQuoteOnlyEvm(args: {
   )
     throw new Error('SCENARIO_SOURCE_UNAVAILABLE');
   const boundedSourceAgeSeconds = Math.max(0, sourceAgeSeconds);
+
+  // Newly admitted routes must agree with an independent oracle-consensus
+  // benchmark at the pinned quote. Missing, stale, thin or conflicting
+  // benchmark evidence fails closed — quote-only never becomes an ALLOW.
+  const benchmark = await loadReviewedBenchmark(args.input.profileId, AbortSignal.timeout(15_000));
+  let benchmarkDeviationBps: number | null = null;
+  let sourceEvidence: ReturnType<typeof buildReviewedQuoteSourceEvidence> | undefined;
+  if (benchmark) {
+    const v3Evidence = evidence as ReviewedUniswapV3PreTradeEvidence;
+    const quoteRate = forward
+      ? v3Evidence.quote.effectiveToken1PerToken0
+      : v3Evidence.quote.effectiveToken0PerToken1;
+    const expectedRate = forward
+      ? benchmark.pricesUsd[0] / benchmark.pricesUsd[1]
+      : benchmark.pricesUsd[1] / benchmark.pricesUsd[0];
+    benchmarkDeviationBps = reviewedV3RateDeviationBps(
+      quoteRate,
+      expectedRate,
+      DEFAULT_POLICY.maxReferenceDeviationBps
+    );
+    sourceEvidence = buildReviewedQuoteSourceEvidence({
+      evidence: v3Evidence,
+      benchmark,
+      deviationBps: benchmarkDeviationBps,
+    });
+  }
+
   return {
     schema: 'insight.telegram-dex-readonly-assessment.v1',
     request: args.request,
@@ -670,23 +861,40 @@ async function assessQuoteOnlyEvm(args: {
       spotToken1PerToken0: evidence.spotToken1PerToken0,
       twapToken1PerToken0: evidence.twapToken1PerToken0,
       deviationBps: evidence.twapDeviationBpsFromSpot,
+      ...(benchmark
+        ? {
+            independentBenchmark: {
+              status: 'VERIFIED',
+              provider: 'oracle-consensus',
+              chain: benchmark.chain,
+              symbols: benchmark.symbols,
+              pricesUsd: benchmark.pricesUsd,
+              observedAt: benchmark.observedAt,
+              participantCount: benchmark.providerCount,
+              expectedToken1PerToken0: benchmark.pricesUsd[0] / benchmark.pricesUsd[1],
+              deviationBps: benchmarkDeviationBps,
+              maxDeviationBps: DEFAULT_POLICY.maxReferenceDeviationBps,
+            },
+          }
+        : {}),
     },
     policyMetrics: buildPolicyMetrics({
       slippageBps: null,
       priceImpactBps: evidence.quote.priceImpactBps,
       twapDeviationBps: Math.abs(evidence.twapDeviationBpsFromSpot),
-      referenceDeviationBps: null,
+      referenceDeviationBps: benchmarkDeviationBps,
       quoteAgeSeconds: boundedSourceAgeSeconds,
       routeSteps: 1,
       enforced: {
         slippageBps: false,
         priceImpactBps: true,
         twapDeviationBps: true,
-        referenceDeviationBps: false,
+        referenceDeviationBps: benchmark !== null,
         quoteAgeSeconds: true,
         routeSteps: true,
       },
     }),
+    ...(sourceEvidence ? { sourceEvidence } : {}),
     transactionIntent: {
       deadlineUnixSeconds: args.input.deadlineUnixSeconds,
       recipientBinding: 'not_collected',
@@ -694,9 +902,19 @@ async function assessQuoteOnlyEvm(args: {
     },
     reasons: [
       'This is a current quote for a reviewed single-pool route. User slippage and quote-to-reference limits are not bound to a transaction in quote-only mode.',
+      ...(benchmark
+        ? [
+            'The exact pool quote was cross-checked against an independent oracle-consensus benchmark.',
+          ]
+        : []),
     ],
     limitations: [
       'Quote-only mode reads the selected pool and its TWAP; it does not construct, authorize, sign, submit, or settle a transaction.',
+      ...(benchmark
+        ? [
+            'A passing benchmark check remains a read-only CAUTION observation, never an execution ALLOW.',
+          ]
+        : []),
     ],
     next: { execution: 'not_performed' },
   };

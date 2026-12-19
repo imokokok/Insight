@@ -7,6 +7,8 @@ import {
   parseAbi,
 } from 'viem';
 
+import { CHAINLINK_RPC_CONFIG } from '@/lib/oracles/services/chainlinkDataSources/rpcConfig';
+
 export type UniswapV3Hex = `0x${string}`;
 /**
  * Protocols whose reviewed pools expose the canonical Uniswap V3 pool and
@@ -82,6 +84,162 @@ export interface UniswapV3MarketProfile {
   maxSourceAgeSeconds: number;
   /** Short cache for equivalent live evidence requests. */
   cacheTtlMs: number;
+}
+
+/**
+ * Explicit, block-replayable profiles admitted for Telegram quote-only routes.
+ * Token order follows the pool's canonical sort order, never the marketing
+ * pair name; no profile here may be substituted or silently reversed.
+ */
+export const REVIEWED_UNISWAP_V3_PUBLIC_PROFILE_IDS = [
+  'ethereum-uniswap-v3-usdc-weth-3000',
+  'ethereum-uniswap-v3-usdc-usdt-100',
+  'arbitrum-uniswap-v3-weth-usdc-500',
+  'base-uniswap-v3-usdc-cbbtc-500',
+] as const;
+
+export type ReviewedUniswapV3PublicProfileId =
+  (typeof REVIEWED_UNISWAP_V3_PUBLIC_PROFILE_IDS)[number];
+
+const ETHEREUM_UNISWAP_V3_FACTORY = '0x1f98431c8ad98523631ae4a59f267346ea31f984' as const;
+const ETHEREUM_UNISWAP_V3_QUOTER_V2 = '0x61fFE014bA17989E743c5F6cB21fF9697530B21e' as const;
+const ARBITRUM_UNISWAP_V3_FACTORY = ETHEREUM_UNISWAP_V3_FACTORY;
+const ARBITRUM_UNISWAP_V3_QUOTER_V2 = ETHEREUM_UNISWAP_V3_QUOTER_V2;
+const BASE_UNISWAP_V3_FACTORY = '0x33128a8fC17869897dcE68Ed026d694621f6FDfD' as const;
+const BASE_UNISWAP_V3_QUOTER_V2 = '0x3d4e44Eb1374240CE5F1B871ab261CD16335B76a' as const;
+
+const ETHEREUM_UNISWAP_V3_CODE_IDENTITY = {
+  factory: '0x4d7b8525cd5d14343fa67a732fba5b24cddba11620ca88392f4ec6c52f91fd69',
+  quoterV2: '0x06148f47d0f41a68d3bc970030a7150e5d608cfbc28d372440a2e41ce543d92b',
+} as const;
+const UNISWAP_V3_ARBITRUM_CODE_IDENTITY = {
+  factory: '0x4d7b8525cd5d14343fa67a732fba5b24cddba11620ca88392f4ec6c52f91fd69',
+  quoterV2: '0xd8162b13ba57ce21a146063b10658bda0a3fd15c99f768c86283fce6640858a5',
+} as const;
+const UNISWAP_V3_BASE_CODE_IDENTITY = {
+  factory: '0x95707a4ac71f20181a63ef7d180e3c625be5d20fc8f6f980befa966bad568132',
+  quoterV2: '0xceb5b8bc35e09fc64b1c48c6b920e0d2e37d5710e4f3ef214e1a81f75acee51e',
+} as const;
+
+const ETHEREUM_USDC = '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48' as const;
+const ETHEREUM_WETH = '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2' as const;
+const ETHEREUM_USDT = '0xdAC17F958D2ee523a2206206994597C13D831ec7' as const;
+const ARBITRUM_WETH = '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1' as const;
+const ARBITRUM_USDC = '0xaf88d065e77c8cC2239327C5EDb3A432268e5831' as const;
+const BASE_USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' as const;
+const BASE_CBBTC = '0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf' as const;
+
+function reviewedRpcEndpoints(chainId: number): string[] {
+  return [
+    ...new Set(
+      (CHAINLINK_RPC_CONFIG[chainId]?.endpoints ?? []).filter((endpoint) => {
+        try {
+          return new URL(endpoint).protocol === 'https:';
+        } catch {
+          return false;
+        }
+      })
+    ),
+  ];
+}
+
+const REVIEWED_UNISWAP_V3_PUBLIC_PROFILES: Record<
+  ReviewedUniswapV3PublicProfileId,
+  () => UniswapV3MarketProfile
+> = {
+  'ethereum-uniswap-v3-usdc-weth-3000': () => ({
+    id: 'ethereum-uniswap-v3-usdc-weth-3000',
+    chainId: 1,
+    venue: 'uniswap-v3',
+    market: 'USDC/WETH',
+    factory: ETHEREUM_UNISWAP_V3_FACTORY,
+    quoterV2: ETHEREUM_UNISWAP_V3_QUOTER_V2,
+    pool: '0x8ad599c3A0ff1De082011EFDDc58f1908eb6e6D8',
+    codeIdentity: {
+      ...ETHEREUM_UNISWAP_V3_CODE_IDENTITY,
+      pool: '0xf2b8b58f95b1471751302e520a0e7c410ce9846ed46020be253dbd25fbb6da11',
+    },
+    token0: { address: ETHEREUM_USDC, symbol: 'USDC', decimals: 6 },
+    token1: { address: ETHEREUM_WETH, symbol: 'WETH', decimals: 18 },
+    feeTier: 3_000,
+    twapWindowSeconds: 1_800,
+    quoteAmountsToken0: [1_000, 10_000, 100_000],
+    rpcEndpoints: reviewedRpcEndpoints(1),
+    maxSourceAgeSeconds: 120,
+    cacheTtlMs: 10_000,
+  }),
+  'ethereum-uniswap-v3-usdc-usdt-100': () => ({
+    id: 'ethereum-uniswap-v3-usdc-usdt-100',
+    chainId: 1,
+    venue: 'uniswap-v3',
+    market: 'USDC/USDT',
+    factory: ETHEREUM_UNISWAP_V3_FACTORY,
+    quoterV2: ETHEREUM_UNISWAP_V3_QUOTER_V2,
+    pool: '0x3416cF6C708Da44DB2624D63ea0AAef7113527C6',
+    codeIdentity: {
+      ...ETHEREUM_UNISWAP_V3_CODE_IDENTITY,
+      pool: '0x2ff673bacc60a73fc85c678888296c6bce3de2a9d7475c032fe7aa6e0eacba86',
+    },
+    token0: { address: ETHEREUM_USDC, symbol: 'USDC', decimals: 6 },
+    token1: { address: ETHEREUM_USDT, symbol: 'USDT', decimals: 6 },
+    feeTier: 100,
+    twapWindowSeconds: 1_800,
+    quoteAmountsToken0: [1_000, 10_000, 100_000],
+    rpcEndpoints: reviewedRpcEndpoints(1),
+    maxSourceAgeSeconds: 120,
+    cacheTtlMs: 10_000,
+  }),
+  'arbitrum-uniswap-v3-weth-usdc-500': () => ({
+    id: 'arbitrum-uniswap-v3-weth-usdc-500',
+    chainId: 42161,
+    venue: 'uniswap-v3',
+    market: 'WETH/USDC',
+    factory: ARBITRUM_UNISWAP_V3_FACTORY,
+    quoterV2: ARBITRUM_UNISWAP_V3_QUOTER_V2,
+    pool: '0xC6962004f452bE9203591991D15f6b388e09E8D0',
+    codeIdentity: {
+      ...UNISWAP_V3_ARBITRUM_CODE_IDENTITY,
+      pool: '0xb9d899dac136c1f5179e1987328abb4c9f1ac0abf027ca0ad81750300996af6c',
+    },
+    token0: { address: ARBITRUM_WETH, symbol: 'WETH', decimals: 18 },
+    token1: { address: ARBITRUM_USDC, symbol: 'USDC', decimals: 6 },
+    feeTier: 500,
+    twapWindowSeconds: 1_800,
+    quoteAmountsToken0: [1, 10, 100],
+    rpcEndpoints: reviewedRpcEndpoints(42161),
+    maxSourceAgeSeconds: 120,
+    cacheTtlMs: 10_000,
+  }),
+  'base-uniswap-v3-usdc-cbbtc-500': () => ({
+    id: 'base-uniswap-v3-usdc-cbbtc-500',
+    chainId: 8453,
+    venue: 'uniswap-v3',
+    market: 'USDC/CBBTC',
+    factory: BASE_UNISWAP_V3_FACTORY,
+    quoterV2: BASE_UNISWAP_V3_QUOTER_V2,
+    pool: '0xfBB6Eed8e7aa03B138556eeDaF5D271A5E1e43ef',
+    codeIdentity: {
+      ...UNISWAP_V3_BASE_CODE_IDENTITY,
+      pool: '0xee6005c7a98b2bd04deb07f8283a90f61e225b3f005d3014e07f30ba5d14cd78',
+    },
+    token0: { address: BASE_USDC, symbol: 'USDC', decimals: 6 },
+    token1: { address: BASE_CBBTC, symbol: 'CBBTC', decimals: 8 },
+    feeTier: 500,
+    twapWindowSeconds: 1_800,
+    quoteAmountsToken0: [1_000, 10_000, 100_000],
+    rpcEndpoints: reviewedRpcEndpoints(8453),
+    maxSourceAgeSeconds: 120,
+    cacheTtlMs: 10_000,
+  }),
+};
+
+export function reviewedUniswapV3PublicProfile(
+  id: ReviewedUniswapV3PublicProfileId
+): UniswapV3MarketProfile {
+  const profile = REVIEWED_UNISWAP_V3_PUBLIC_PROFILES[id];
+  if (!profile)
+    throw new UniswapV3MarketError('Uniswap V3 profile is outside the reviewed allowlist.');
+  return profile();
 }
 
 export interface UniswapV3MarketBlock {

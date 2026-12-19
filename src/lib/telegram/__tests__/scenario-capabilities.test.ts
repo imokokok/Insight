@@ -2,8 +2,11 @@ import { TelegramScenarioInputSchema } from '../scenario-assessment';
 import {
   getTelegramLendingProtocol,
   getTelegramPerpVenue,
+  LIGHTER_PERP_MARKET_IDS,
+  PERP_CLOSED_CANDIDATES,
   supportsTelegramLendingPositionRead,
   supportsTelegramPerpAccountRead,
+  telegramSourceReportedCautionAllowed,
   TELEGRAM_LENDING_CHAINS,
   TELEGRAM_LENDING_PROTOCOLS,
   TELEGRAM_PERP_VENUES,
@@ -13,6 +16,17 @@ const ADDRESS = `0x${'1'.repeat(40)}`;
 const BYTES32 = `0x${'2'.repeat(64)}`;
 
 describe('Telegram scenario capability registry', () => {
+  it('resolves the per-market SOURCE_REPORTED caution policy from the registries', () => {
+    expect(telegramSourceReportedCautionAllowed('base_lending', 'aave-v3-ethereum')).toBe(false);
+    expect(telegramSourceReportedCautionAllowed('base_lending', 'spark-lend-ethereum')).toBe(false);
+    expect(telegramSourceReportedCautionAllowed('base_lending', 'aave-v3-base')).toBe(true);
+    expect(telegramSourceReportedCautionAllowed('base_lending', 'unregistered-market')).toBe(false);
+    expect(telegramSourceReportedCautionAllowed('hyperliquid_perps', 'lighter-perps-mainnet')).toBe(
+      true
+    );
+    expect(telegramSourceReportedCautionAllowed('dex_swap', 'base-weth-usdc')).toBe(true);
+    expect(telegramSourceReportedCautionAllowed('base_lending', undefined)).toBe(false);
+  });
   it('keeps every reviewed lending option parseable with its required market reference', () => {
     expect(TELEGRAM_LENDING_PROTOCOLS).toHaveLength(23);
     expect(TELEGRAM_LENDING_CHAINS.map(([chainId]) => chainId).sort((a, b) => a - b)).toEqual(
@@ -80,8 +94,10 @@ describe('Telegram scenario capability registry', () => {
   });
 
   it('keeps every reviewed perpetual venue and market bounded to its registry policy', () => {
-    expect(TELEGRAM_PERP_VENUES).toHaveLength(3);
+    expect(TELEGRAM_PERP_VENUES).toHaveLength(4);
     expect(getTelegramPerpVenue('synthetix-perps-mainnet')).toBeNull();
+    expect(LIGHTER_PERP_MARKET_IDS).toEqual({ BTC: 1, ETH: 0 });
+    expect(PERP_CLOSED_CANDIDATES.join(' ')).toContain('xyz HIP-3 indices/commodities');
 
     for (const venue of TELEGRAM_PERP_VENUES) {
       expect(venue.assets.length).toBeGreaterThan(0);
@@ -129,6 +145,20 @@ describe('Telegram scenario capability registry', () => {
           protocolId: 'hyperliquid-perps-mainnet',
           action: 'open_long',
           assetSymbol: 'HYPE',
+          marginAssetSymbol: 'USDC',
+          sizeUsd: 1_000,
+          marginValueUsd: 500,
+        },
+      }).success
+    ).toBe(true);
+    expect(
+      TelegramScenarioInputSchema.safeParse({
+        scenario: 'hyperliquid_perps',
+        input: {
+          protocolId: 'hyperliquid-hip3-perps-mainnet',
+          dex: 'xyz',
+          action: 'open_long',
+          assetSymbol: 'GOLD',
           marginAssetSymbol: 'USDC',
           sizeUsd: 1_000,
           marginValueUsd: 500,

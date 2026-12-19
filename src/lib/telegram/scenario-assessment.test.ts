@@ -144,7 +144,7 @@ describe('Telegram read-only scenario contract', () => {
           marginValueUsd: 300,
         },
       }).success
-    ).toBe(false);
+    ).toBe(true);
     expect(
       TelegramScenarioInputSchema.safeParse({
         scenario: 'dex_swap',
