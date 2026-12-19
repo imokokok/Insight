@@ -90,19 +90,9 @@ test('reads named markets with the resolved lending token and spot coin', async 
     const body = JSON.parse(String(init?.body)) as { type: string };
     requests.push(body);
     const result = body.type === 'spotMeta' ? meta : body.type === 'l2Book' ? book : reserve;
-    let sent = false;
     return {
       ok: true,
-      body: {
-        getReader: () => ({
-          read: async () => {
-            if (sent) return { done: true };
-            sent = true;
-            return { done: false, value: Buffer.from(JSON.stringify(result)) };
-          },
-          cancel: async () => undefined,
-        }),
-      },
+      text: async () => JSON.stringify(result),
     } as unknown as Response;
   };
   await expect(readHypercoreNamedReserve('HYPE', fetcher)).resolves.toMatchObject({
@@ -120,4 +110,13 @@ test('reads named markets with the resolved lending token and spot coin', async 
     { type: 'spotMeta' },
     { type: 'l2Book', coin: '@107' },
   ]);
+});
+
+test('maps HyperCore Info HTTP failures to a bounded reason', async () => {
+  const fetcher: typeof fetch = async () =>
+    ({ ok: false, status: 502, text: async () => '' }) as unknown as Response;
+
+  await expect(readHypercoreNamedReserve('HYPE', fetcher)).rejects.toThrow(
+    'HYPERCORE_INFO_HTTP_502'
+  );
 });
