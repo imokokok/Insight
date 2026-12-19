@@ -54,6 +54,14 @@ jobs:
           set -euo pipefail
           test -n "$CLOUDFLARE_API_TOKEN"
           test -n "$CLOUDFLARE_ACCOUNT_ID"
+      - name: Reconcile the native D1 migration ledger
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          npm exec -- wrangler d1 execute insight-timeseries --remote --config wrangler.d1-feed-registry.jsonc --command "SELECT id, name FROM d1_migrations ORDER BY id LIMIT 100" --json > "$RUNNER_TEMP/d1-ledger.json"
+          node --import tsx scripts/maintenance/check-d1-migration-ledger.mts "$RUNNER_TEMP/d1-ledger.json"
       - name: List pending migrations on the pinned target
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_API_TOKEN }}
@@ -64,13 +72,21 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
         run: npm exec -- wrangler d1 migrations apply insight-timeseries --remote --config wrangler.d1-feed-registry.jsonc
+      - name: Verify the native D1 ledger after applying
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          npm exec -- wrangler d1 execute insight-timeseries --remote --config wrangler.d1-feed-registry.jsonc --command "SELECT id, name FROM d1_migrations ORDER BY id LIMIT 100" --json > "$RUNNER_TEMP/d1-ledger.json"
+          node --import tsx scripts/maintenance/check-d1-migration-ledger.mts "$RUNNER_TEMP/d1-ledger.json" --require-current
       - name: Verify the production schema on the primary
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
-          npm exec -- wrangler d1 execute insight-timeseries --remote --config wrangler.d1-feed-registry.jsonc --command "SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('price_records', 'feed_registry_versions', 'feed_registry_state', 'feed_registry_provider_manifest', 'feed_registry_rows', 'feed_registry_excluded_candidates', 'feed_registry_run_receipts') ORDER BY name" --json > "$RUNNER_TEMP/insight-timeseries-schema.json"
+          npm exec -- wrangler d1 execute insight-timeseries --remote --config wrangler.d1-feed-registry.jsonc --command "SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('price_records', 'feed_registry_versions', 'feed_registry_state', 'feed_registry_provider_manifest', 'feed_registry_rows', 'feed_registry_excluded_candidates', 'feed_registry_run_receipts', 'manip_cost_pool_snapshots') ORDER BY name" --json > "$RUNNER_TEMP/insight-timeseries-schema.json"
           node --input-type=module <<'NODE'
           import { readFileSync } from 'node:fs';
           const path = process.env.RUNNER_TEMP + '/insight-timeseries-schema.json';
@@ -86,6 +102,7 @@ jobs:
             'feed_registry_rows',
             'feed_registry_excluded_candidates',
             'feed_registry_run_receipts',
+            'manip_cost_pool_snapshots',
           ];
           const actual = new Set(rows.map((row) => row?.name).filter((name) => typeof name === 'string'));
           const missing = expected.filter((name) => !actual.has(name));
