@@ -3,6 +3,12 @@ import { keccak256, toBytes } from 'viem';
 import { z } from 'zod';
 
 import {
+  HYPERCORE_L1_READ,
+  HYPERCORE_RESERVE_METHOD,
+  HYPERCORE_RESERVE_SCHEMA,
+} from '../hypercore/hypercoreEvmEvidence.ts';
+import { parseHypercoreEarnAssetRef } from '../hypercore/hypercoreReviewedMarkets.ts';
+import {
   JUPITER_LEND_BORROW_MARKETS,
   JUPITER_LEND_CLUSTER,
   JUPITER_LEND_EARN_MARKETS,
@@ -375,6 +381,8 @@ function sourceIdentityMatchesRequest(
   const usdc = AaveV3Ethereum.ASSETS.USDC.UNDERLYING.toLowerCase();
   const aaveMarketId = `eip155:1/aave-v3:${AaveV3Ethereum.POOL.toLowerCase()}:${weth}:${usdc}`;
   if (isKaminoUsdcRequest(input)) return kaminoSourceIdentityMatches(observation);
+  if (input.protocolId === 'hypercore-earn')
+    return hypercoreEarnSourceIdentityMatches(observation, input);
   if (input.protocolId === 'morpho-blue-ethereum')
     return morphoBlueSourceIdentityMatches(observation, input);
   if (
@@ -477,6 +485,33 @@ function morphoBlueSourceIdentityMatches(
     source.assetIds.length === 2 &&
     new Set(source.assetIds).size === 2 &&
     source.assetIds.every((id) => assetPattern.test(id))
+  );
+}
+
+function hypercoreEarnSourceIdentityMatches(
+  observation: TelegramAssessmentEvidenceContractV3['observations'][number],
+  input: JsonRecord
+): boolean {
+  const { source } = observation;
+  if (
+    observation.kind !== 'protocol_parameters' ||
+    observation.provider !== 'hypercore-l1-read-precompile' ||
+    source.sourceType !== 'evm_rpc' ||
+    source.sourceId !== 'hypercore-l1-read-precompile'
+  )
+    return false;
+  const asset =
+    typeof input.assetMint === 'string' ? parseHypercoreEarnAssetRef(input.assetMint) : null;
+  const tokenIndex = typeof input.tokenIndex === 'string' ? input.tokenIndex : null;
+  if (asset === null || tokenIndex === null) return false;
+  const marketId = `hypercore:hyperliquid-l1/earn:${asset}:${tokenIndex}`;
+  return (
+    source.contractAddress?.toLowerCase() === HYPERCORE_L1_READ.borrowLendReserveState &&
+    source.method === HYPERCORE_RESERVE_METHOD &&
+    source.schemaVersion === HYPERCORE_RESERVE_SCHEMA &&
+    source.marketId === marketId &&
+    JSON.stringify(source.assetIds) ===
+      JSON.stringify([`hypercore:hyperliquid-l1/token:${tokenIndex}:${asset}`])
   );
 }
 
@@ -799,6 +834,7 @@ function expectedConsumerPointers(
         '/input/loanSymbol',
         ...(input.protocolId === 'jupiter-lend-earn-solana' ? ['/input/assetMint'] : []),
         ...(input.protocolId === 'jupiter-lend-borrow-solana' ? ['/input/vaultId'] : []),
+        ...(input.protocolId === 'hypercore-earn' ? ['/input/assetMint', '/input/tokenIndex'] : []),
       ];
     }
     if (row.kind === 'oracle_assessment') {
@@ -921,6 +957,7 @@ const REPLAY_SUPPORTED_OBSERVATIONS = new Set([
   'oracle_assessment:coinbase-public-trades:collateral',
   'oracle_assessment:coinbase-public-trades:loan',
   'protocol_parameters:kamino-main-usdc-reserve',
+  'protocol_parameters:hypercore-l1-read-precompile',
   'oracle_assessment:kamino-main-usdc-reserve:cached-price',
   'oracle_assessment:coinbase-public-trades:usdc',
 ]);
@@ -1514,6 +1551,9 @@ function inputSources(
         : []),
       ...(typeof input.vaultId === 'string'
         ? [{ path: '/input/vaultId', kind: 'user_selected' as const }]
+        : []),
+      ...(typeof input.tokenIndex === 'string'
+        ? [{ path: '/input/tokenIndex', kind: 'user_selected' as const }]
         : []),
       ...(typeof input.accountAddressHash === 'string'
         ? [{ path: '/input/accountAddressHash', kind: 'user_declared' as const }]

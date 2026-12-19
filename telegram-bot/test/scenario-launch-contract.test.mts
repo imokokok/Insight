@@ -24,7 +24,7 @@ function parse(scenario: string, input: Record<string, unknown>, accountReadRequ
 }
 
 test('the Telegram Mini App boundary accepts every reviewed lending route and its registry policy', () => {
-  assert.equal(TELEGRAM_LENDING_PROTOCOLS.length, 26);
+  assert.equal(TELEGRAM_LENDING_PROTOCOLS.length, 27);
 
   for (const protocol of TELEGRAM_LENDING_PROTOCOLS) {
     const input: Record<string, unknown> = {
@@ -51,6 +51,15 @@ test('the Telegram Mini App boundary accepts every reviewed lending route and it
         collateralSymbol: 'WSOL',
         loanSymbol: 'USDC',
         vaultId: '1',
+      });
+    }
+    if (protocol.id === 'hypercore-earn') {
+      Object.assign(input, {
+        collateralSymbol: 'HYPE',
+        loanSymbol: 'HYPE',
+        debtValueUsd: 0,
+        assetMint: 'hypercore:hyperliquid-l1:HYPE',
+        tokenIndex: '150',
       });
     }
     if (protocol.ref === 'dolomite')
