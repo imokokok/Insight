@@ -5,6 +5,7 @@
     "scripts/backfill-feed-health.ts",
     "scripts/project-turso-price.ts",
     "scripts/collect-settlement-evidence.ts",
+    "scripts/collect-market-reference-d1.mts",
     "scripts/x402/agent-registry-register.mts",
     "src/worker.ts",
     "src/lib/oracles/services/feedDiscovery/forwardOnlyFeedSourceContract.ts"
