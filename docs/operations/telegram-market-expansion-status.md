@@ -6,7 +6,8 @@
 
 - 本轮开发前核对的生产部署为 `aa1e4905c32d68988c4227701ac555e02cbd47ba`（`/api/health/release` 返回该 SHA，`/api/v1/health/ping` 返回 200）。
 - 本轮开始时远端 main 已前进到 `4eb66481`（D1 pool cost cron/构建刷新），开发分支在合入前 rebase 到该基线。
-- 下方“开放”表示代码层面的 Telegram allowlist 与证据路径；本轮部署后的生产 SHA 与线上实测在部署完成后另行记录。
+- 本轮改动经 PR #1096 合并（squash 提交 `a94276daac6ff461580692abd4ae8d2fba288f5e`），Production deploy run 50517264616 成功；上线后 `/api/health/release` 返回同一 SHA，`/api/v1/health/ping` 返回 200，Telegram Worker 部署步骤通过。
+- 下方“开放”表示代码层面的 Telegram allowlist 与证据路径；生产 SHA 与线上探活已按上一条复核。
 
 ## 证据层闭环
 
@@ -33,5 +34,5 @@
 
 ## 测试与验收边界
 
-- 本轮合并前本地全量 Jest 通过：493 个 suite 通过、1 个跳过，4263 个测试通过、1 个跳过；telegram-bot worker 测试（`node --import tsx --test`）97 通过；改动文件通过 tsc、ESLint 与 Prettier。
-- 单元测试和本地代码通过不等于生产验收。四场景人工验收清单仍为 NOT RUN；生产环境 Jupiter Borrow 实际调用仍未核验；生产部署后需以 `/api/health/release` 与 `/api/v1/health/ping` 复核线上版本。
+- 本地全量 Jest 通过：493 个 suite 通过、1 个跳过，4263 个测试通过、1 个跳过；telegram-bot worker 测试（`node --test`）97 通过；改动文件通过 tsc、ESLint 与 Prettier。CI 首轮因无扩展名 import 在 `node --test` 下失败，改用显式 `.ts` 后重跑全绿并合入。
+- 单元测试和本地代码通过不等于生产验收。四场景人工验收清单仍为 NOT RUN；生产环境 Jupiter Borrow 实际调用仍未核验。线上版本已用 `/api/health/release` 与 `/api/v1/health/ping` 复核，CLI/Worker 部署与 smoke 由 Production deploy run 50517264616 验证。
