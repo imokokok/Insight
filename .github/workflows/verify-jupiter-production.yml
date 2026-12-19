@@ -1,0 +1,36 @@
+name: Verify Jupiter Lend production calls
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Probe the deployed Jupiter Lend evidence path
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Call the authenticated production probe
+        env:
+          PROBE_BASE_URL: https://www.oracleinsight.xyz
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CRON_SECRET}" ]; then
+            echo "CRON_SECRET is required for the production Jupiter probe" >&2
+            exit 1
+          fi
+          response_path="${RUNNER_TEMP}/jupiter-lend-probe.json"
+          curl -fsS --retry 2 --retry-delay 5 \
+            -H "Authorization: Bearer ${CRON_SECRET}" \
+            "${PROBE_BASE_URL}/api/ops/jupiter-lend-probe" > "${response_path}"
+          node -e '
+            const fs = require("node:fs");
+            const result = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            if (result.status !== "ok") process.exit(1);
+            console.log(
+              `Jupiter production probe ok: earn market ${result.earn.marketId}, borrow vault ${result.borrow.vaultId}`
+            );
+          ' "${response_path}"
