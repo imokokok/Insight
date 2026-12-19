@@ -57,7 +57,7 @@ export function resetManipCostAdvisoryCacheForTests(): void {
 }
 
 /** Symbols covered by the v0 pool map, normalized (WETH is treated as ETH). */
-export type ManipCostCoveredSymbol = 'ETH' | 'USDC' | 'WBTC';
+export type ManipCostCoveredSymbol = 'ETH' | 'USDC';
 
 export interface ManipCostCurvePoint {
   movePct: number;
@@ -98,18 +98,14 @@ export interface ManipCostAdvisory {
 }
 
 /**
- * Pool keys relevant to a symbol. ETH and WETH are the same economic asset in
- * the v0 map (both ETH/USDC pools; the WBTC/WETH pool moves WBTC's price, not
- * ETH's, so it is excluded from the ETH mapping). USDC maps to the same pools:
- * moving the ETH/USDC pool price moves the USDC leg symmetrically. WBTC maps
- * to its own pool.
+ * Pool keys relevant to a symbol. ETH, WETH and USDC share the two
+ * documented Ethereum WETH/USDC routes in the v0 map.
  */
 export function manipCostPoolKeysForSymbol(symbol: string): string[] | null {
   const s = symbol.trim().toUpperCase();
   const ethSide = ['uniswap-v3-eth-usdc-005', 'uniswap-v2-usdc-weth'];
   if (s === 'ETH' || s === 'WETH') return ethSide;
   if (s === 'USDC') return ethSide;
-  if (s === 'WBTC') return ['uniswap-v3-wbtc-weth-030'];
   return null;
 }
 

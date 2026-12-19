@@ -76,7 +76,7 @@ afterEach(() => {
 // ---------------------------------------------------------------------------
 
 describe('manipCostPoolKeysForSymbol', () => {
-  it('maps ETH and WETH to the two ETH/USDC pools (not the WBTC pool)', () => {
+  it('maps ETH and WETH to the two ETH/USDC pools', () => {
     expect(manipCostPoolKeysForSymbol('ETH')).toEqual([
       'uniswap-v3-eth-usdc-005',
       'uniswap-v2-usdc-weth',
@@ -84,12 +84,12 @@ describe('manipCostPoolKeysForSymbol', () => {
     expect(manipCostPoolKeysForSymbol('weth')).toEqual(manipCostPoolKeysForSymbol('ETH'));
   });
 
-  it('maps USDC to the ETH/USDC pools and WBTC to its own pool', () => {
+  it('maps USDC to the ETH/USDC pools and leaves WBTC uncovered', () => {
     expect(manipCostPoolKeysForSymbol('usdc')).toEqual([
       'uniswap-v3-eth-usdc-005',
       'uniswap-v2-usdc-weth',
     ]);
-    expect(manipCostPoolKeysForSymbol('WBTC')).toEqual(['uniswap-v3-wbtc-weth-030']);
+    expect(manipCostPoolKeysForSymbol('WBTC')).toBeNull();
   });
 
   it('returns null for uncovered symbols', () => {

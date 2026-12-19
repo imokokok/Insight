@@ -109,19 +109,6 @@ export const MANIP_COST_POOLS: ManipCostPoolSpec[] = [
     dex: 'uniswap-v2',
     feeTierLabel: null, // v2 pools have no fee tier
   },
-  // WBTC 0x2260… < WETH 0xC02a… ⇒ token0 = WBTC
-  {
-    name: 'uniswap-v3-wbtc-weth-030',
-    version: 'v3',
-    addr: '0xCBCdF9626bC03E24F779434178A73a0B4bad62eD',
-    t0: 'WBTC',
-    t0d: 8,
-    t1: 'WETH',
-    t1d: 18,
-    fee: 0.003,
-    dex: 'uniswap-v3',
-    feeTierLabel: '0.003',
-  },
 ];
 
 /** ETH mainnet RPC endpoints: Alchemy first (workflow secret), public fallbacks. */
@@ -307,17 +294,14 @@ export async function collectManipCost(
   }
 
   // Cross-pool USD valuation. ETH/USD from the v3 ETH/USDC pool
-  // (price = WETH per USDC ⇒ ETH/USD = 1/price). WBTC priced through WETH.
+  // (price = WETH per USDC ⇒ ETH/USD = 1/price).
   const ethState = states.find((s) => s.spec.name === 'uniswap-v3-eth-usdc-005');
   const ethUsdMid =
     ethState?.state && ethState.state.spec.t0 === 'USDC' ? 1 / ethState.state.price : null;
-  const wbtcState = states.find((s) => s.spec.name === 'uniswap-v3-wbtc-weth-030');
-  const wbtcUsd = wbtcState?.state && ethUsdMid ? wbtcState.state.price * ethUsdMid : null;
   const tokenUsd: Record<string, number | null> = {
     USDC: 1,
     WETH: ethUsdMid,
     ETH: ethUsdMid,
-    WBTC: wbtcUsd,
   };
 
   const snapshotIso = snapshotTs.toISOString();
