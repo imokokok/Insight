@@ -871,6 +871,16 @@ paths:
         '503':
           description: Fresh Base DEX evidence is unavailable.
 
+  /markets/dex/base/quickswap:
+    get:
+      operationId: getQuickSwapV2BaseMarket
+      tags: [DEX Markets]
+      deprecated: true
+      summary: Retired QuickSwap market feed
+      responses:
+        '410':
+          description: This market feed is retired.
+
   /markets/dex/aerodrome:
     get:
       operationId: getAerodromeSlipstreamMarket
