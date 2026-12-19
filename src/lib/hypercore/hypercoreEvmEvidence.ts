@@ -17,6 +17,8 @@ export const HYPERCORE_L1_READ = {
 export const HYPERCORE_RESERVE_METHOD =
   'eth_call L1Read.borrowLendReserveState(uint64) at pinned HyperEVM block';
 export const HYPERCORE_RESERVE_SCHEMA = 'hypercore-l1-borrow-lend-reserve-v1';
+/** Reserve balance/supply words use 1e8 fixed point; oracle price words use 1e6. */
+export const HYPERCORE_AMOUNT_SCALE = 100_000_000;
 
 type DecodedReserve = {
   borrowYearlyRateBps: string;

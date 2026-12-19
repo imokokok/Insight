@@ -9,6 +9,7 @@ jest.mock('@/lib/hypercore/hypercoreMarketData', () => ({
   readHypercoreNamedReserve: (...args: unknown[]) => mockReadNamedReserve(...args),
 }));
 jest.mock('@/lib/hypercore/hypercoreEvmEvidence', () => ({
+  HYPERCORE_AMOUNT_SCALE: 100_000_000,
   readHypercoreReserveAtPinnedBlock: (...args: unknown[]) => mockReadPinnedReserve(...args),
 }));
 
@@ -35,7 +36,7 @@ describe('GET /api/ops/hypercore-lend-probe', () => {
       tokenName: 'HYPE',
       oraclePx: '66.010493',
       ltv: '0.65',
-      totalSupplied: '1628864544.07246',
+      totalSupplied: '16288645.44072460',
       retrievedAt: '2026-12-20T00:00:00.000Z',
     });
     mockReadPinnedReserve.mockResolvedValue(pinned);
