@@ -484,7 +484,7 @@ test('Telegram Mini App rejects unknown transaction fields, profiles, invalid va
       envelope('hyperliquid_perps', {
         protocolId: 'hyperliquid-perps-mainnet',
         action: 'open_long',
-        assetSymbol: 'HYPE',
+        assetSymbol: 'SUI',
         marginAssetSymbol: 'USDC',
         sizeUsd: 600,
         marginValueUsd: 300,

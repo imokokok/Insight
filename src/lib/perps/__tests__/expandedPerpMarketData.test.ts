@@ -4,31 +4,176 @@ import {
   readExpandedPerpMarket,
 } from '../expandedPerpMarketData';
 
+import type { PerpBenchmarkObservation } from '../perpEvidence';
+
 const now = 1700000000000;
-const contexts = [{ universe: [{ name: 'SOL', szDecimals: 3, maxLeverage: 20 }] }],
-  ctx = [
-    { markPx: '100', oraclePx: '99', funding: '-0.01', openInterest: '100', dayNtlVlm: '1000' },
-  ];
+const contexts = [{ universe: [{ name: 'SOL', szDecimals: 3, maxLeverage: 20 }] }];
+const ctx = [
+  { markPx: '100', oraclePx: '99', funding: '-0.01', openInterest: '100', dayNtlVlm: '1000' },
+];
 const snapshot = {
   coin: 'SOL',
   time: now - 1000,
   levels: [[{ px: '99', sz: '2', n: 1 }], [{ px: '101', sz: '2', n: 1 }]],
 };
 
-test('reads candidate Hyperliquid contexts with a fresh matching book', () => {
-  expect(parseHyperliquidCandidate('SOL', [contexts[0], ctx], snapshot, now)).toMatchObject({
+function coinbaseBenchmark(price: number, overrides: Partial<PerpBenchmarkObservation> = {}) {
+  const observedAt = new Date(now - 1_000).toISOString();
+  return {
+    kind: 'oracle_assessment' as const,
+    provider: 'coinbase-exchange-ticker:SOL-USD',
+    marketId: 'coinbase:spot:SOL-USD',
+    assetIds: ['coinbase:product:SOL-USD'],
+    endpoint: 'https://api.exchange.coinbase.com/products/SOL-USD/ticker',
+    method: 'GET /products/SOL-USD/ticker; public last trade',
+    schemaVersion: 'coinbase-exchange-ticker-v1',
+    observedAt,
+    retrievedAt: new Date(now).toISOString(),
+    rawPayload: JSON.stringify({ price: String(price), time: observedAt }),
+    payloadLocator: 'https://api.exchange.coinbase.com/products/SOL-USD/ticker',
+    maxAgeSeconds: 30,
+    price,
+    ...overrides,
+  };
+}
+
+function hypeBenchmark(price: number, overrides: Partial<PerpBenchmarkObservation> = {}) {
+  const observedAt = new Date(now - 1_000).toISOString();
+  return {
+    kind: 'oracle_assessment' as const,
+    provider: 'coingecko-simple-price:hyperliquid',
+    marketId: 'coingecko:asset:hyperliquid',
+    assetIds: ['coingecko:asset:hyperliquid'],
+    endpoint: 'https://api.coingecko.com/api/v3/simple/price?ids=hyperliquid',
+    method: 'GET /simple/price; public HYPE-USD reference',
+    schemaVersion: 'coingecko-simple-price-v1',
+    observedAt,
+    retrievedAt: new Date(now).toISOString(),
+    rawPayload: JSON.stringify({ hyperliquid: { usd: price, last_updated_at: now / 1000 - 1 } }),
+    maxAgeSeconds: 60,
+    price,
+    ...overrides,
+  };
+}
+
+function xyzBenchmark(price: number, overrides: Partial<PerpBenchmarkObservation> = {}) {
+  const observedAt = new Date(now - 1_000).toISOString();
+  return {
+    kind: 'oracle_assessment' as const,
+    provider: 'cmex-reference:GC',
+    marketId: 'COMEX:GC',
+    assetIds: ['commodity:xau'],
+    endpoint: 'https://www.cmegroup.com/markets/metals/precious/gold/specs',
+    method: 'GET public COMEX GC reference; caller-supplied replayable snapshot',
+    schemaVersion: 'xyz-public-benchmark-v1',
+    observedAt,
+    retrievedAt: new Date(now).toISOString(),
+    rawPayload: JSON.stringify({ benchmark: 'COMEX GC', price: String(price), time: observedAt }),
+    maxAgeSeconds: 30,
+    price,
+    ...overrides,
+  };
+}
+
+test('reads Hyperliquid candidates with fresh book, market identity and independent benchmark', () => {
+  const result = parseHyperliquidCandidate(
+    'SOL',
+    [contexts[0], ctx],
+    snapshot,
+    now,
+    'hyperliquid',
+    undefined,
+    coinbaseBenchmark(100)
+  );
+  expect(result).toMatchObject({
     asset: 'SOL',
-    status: 'REVIEW_REQUIRED',
+    status: 'VERIFIED',
+    decision: 'ALLOW',
+    allowEligible: true,
     bookAgeSeconds: 1,
+    marketId: 'hyperliquid:perp:SOL:0',
+    observedAtBasis: 'l2Book.time',
+    contextObservedAtBasis: 'l2Book.time proxy',
   });
+  expect(result.contextObservedAt).toBe(new Date(now - 1000).toISOString());
+  expect(result.sourceEvidence).toHaveLength(2);
   expect(() =>
     parseHyperliquidCandidate('SOL', [contexts[0], ctx], { ...snapshot, coin: 'ETH' }, now)
   ).toThrow('BOOK_UNAVAILABLE');
-  expect(() => parseHyperliquidCandidate('SOL', [contexts[0], ctx], snapshot, now + 31000)).toThrow(
-    'BOOK_UNAVAILABLE'
-  );
+  expect(() =>
+    parseHyperliquidCandidate('SOL', [contexts[0], ctx], snapshot, now + 31_000)
+  ).toThrow('BOOK_UNAVAILABLE');
 });
-test('reads Aster candidate only with matching active perpetual', () => {
+
+test('fails closed for stale, conflicting and venue-circular Hyperliquid benchmarks', () => {
+  const stale = parseHyperliquidCandidate(
+    'SOL',
+    [contexts[0], ctx],
+    snapshot,
+    now,
+    'hyperliquid',
+    undefined,
+    coinbaseBenchmark(100, { observedAt: new Date(now - 120_000).toISOString() })
+  );
+  expect(stale).toMatchObject({ status: 'STALE', allowEligible: false });
+
+  const conflict = parseHyperliquidCandidate(
+    'SOL',
+    [contexts[0], ctx],
+    snapshot,
+    now,
+    'hyperliquid',
+    undefined,
+    coinbaseBenchmark(130)
+  );
+  expect(conflict).toMatchObject({ status: 'CONFLICT', decision: 'BLOCK', allowEligible: false });
+
+  const circular = parseHyperliquidCandidate(
+    'SOL',
+    [contexts[0], ctx],
+    snapshot,
+    now,
+    'hyperliquid',
+    undefined,
+    coinbaseBenchmark(100, {
+      provider: 'hyperliquid-info-api',
+      marketId: 'hyperliquid:perp:SOL:0',
+    })
+  );
+  expect(circular).toMatchObject({ status: 'UNMAPPED', allowEligible: false });
+});
+
+test('requires a genuinely external HYPE reference price', () => {
+  const hypeMeta = [{ universe: [{ name: 'HYPE', szDecimals: 2, maxLeverage: 20 }] }];
+  const hypeBook = { ...snapshot, coin: 'HYPE' };
+  const external = parseHyperliquidCandidate(
+    'HYPE',
+    [hypeMeta[0], ctx],
+    hypeBook,
+    now,
+    'hyperliquid',
+    undefined,
+    hypeBenchmark(100)
+  );
+  expect(external).toMatchObject({ status: 'VERIFIED', allowEligible: true });
+  expect(external.benchmark?.independent).toBe(true);
+
+  const venueOwn = parseHyperliquidCandidate(
+    'HYPE',
+    [hypeMeta[0], ctx],
+    hypeBook,
+    now,
+    'hyperliquid',
+    undefined,
+    hypeBenchmark(100, {
+      provider: 'hyperliquid-info-api',
+      marketId: 'hyperliquid:perp:HYPE:0',
+    })
+  );
+  expect(venueOwn).toMatchObject({ status: 'UNMAPPED', allowEligible: false });
+});
+
+test('reads Aster candidates only with matching active perpetual and verified reference', () => {
   const premium = {
     symbol: 'SOLUSDT',
     markPrice: '100',
@@ -39,13 +184,22 @@ test('reads Aster candidate only with matching active perpetual', () => {
   const symbols = [
     { symbol: 'SOLUSDT', status: 'TRADING', contractType: 'PERPETUAL', requiredMarginPercent: '5' },
   ];
-  expect(parseAsterCandidate('SOL', premium, { symbols }, now)).toMatchObject({
-    status: 'REVIEW_REQUIRED',
+  expect(
+    parseAsterCandidate('SOL', premium, { symbols }, now, coinbaseBenchmark(100))
+  ).toMatchObject({
+    status: 'VERIFIED',
+    allowEligible: true,
+    observedAtBasis: 'premiumIndex.time',
+  });
+  expect(parseAsterCandidate('SOL', premium, { symbols }, now, null)).toMatchObject({
+    status: 'UNAVAILABLE',
+    allowEligible: false,
   });
   expect(() =>
     parseAsterCandidate('SOL', { ...premium, symbol: 'ETHUSDT' }, { symbols }, now)
   ).toThrow('UNAVAILABLE');
 });
+
 test('rejects non-candidates before network access', async () => {
   await expect(
     readExpandedPerpMarket('xyz', 'UNKNOWN', (() => {
@@ -53,17 +207,22 @@ test('rejects non-candidates before network access', async () => {
     }) as typeof fetch)
   ).rejects.toThrow('CANDIDATE_UNAVAILABLE');
 });
+
 test('maps xyz market names using the venue-qualified coin', () => {
   const xyzContexts = [{ universe: [{ name: 'xyz:XYZ100', szDecimals: 2, maxLeverage: 20 }] }, ctx];
-  expect(
-    parseHyperliquidCandidate(
-      'XYZ100',
-      xyzContexts,
-      { ...snapshot, coin: 'xyz:XYZ100' },
-      now,
-      'xyz'
-    )
-  ).toMatchObject({ venue: 'xyz', asset: 'XYZ100', status: 'REVIEW_REQUIRED' });
+  const result = parseHyperliquidCandidate(
+    'XYZ100',
+    xyzContexts,
+    { ...snapshot, coin: 'xyz:XYZ100' },
+    now,
+    'xyz'
+  );
+  expect(result).toMatchObject({
+    venue: 'xyz',
+    asset: 'XYZ100',
+    status: 'UNAVAILABLE',
+    marketId: 'xyz:perp:xyz:XYZ100:0',
+  });
 });
 
 test('includes the US cash reference session for xyz indices', () => {
@@ -80,17 +239,37 @@ test('includes the US cash reference session for xyz indices', () => {
   });
 });
 
-test('includes commodity benchmark hours without assuming the holiday calendar', () => {
+test('keeps commodity sessions unknown without a dated calendar and requires a reference', () => {
   const at = Date.parse('2026-03-09T15:00:00Z');
   const data = [{ universe: [{ name: 'xyz:GOLD', szDecimals: 2, maxLeverage: 20 }] }, ctx];
-  const book = { ...snapshot, coin: 'xyz:GOLD', time: at };
-  expect(parseHyperliquidCandidate('GOLD', data, book, at, 'xyz')).toMatchObject({
+  const xyzBook = { ...snapshot, coin: 'xyz:GOLD', time: at };
+  const unknown = parseHyperliquidCandidate('GOLD', data, xyzBook, at, 'xyz');
+  expect(unknown).toMatchObject({
     benchmarkSession: { benchmark: 'COMEX GC', effectiveSession: 'unknown' },
+    status: 'UNAVAILABLE',
+    allowEligible: false,
   });
-  expect(
-    parseHyperliquidCandidate('GOLD', data, book, at, 'xyz', {
+  const withCalendar = parseHyperliquidCandidate('GOLD', data, xyzBook, at, 'xyz', {
+    source: 'dated exchange calendar',
+    dates: { '2026-03-09': 'regular' },
+  });
+  expect(withCalendar.benchmarkSession).toMatchObject({ effectiveSession: 'open' });
+  expect(withCalendar.allowEligible).toBe(false);
+
+  const ready = parseHyperliquidCandidate(
+    'GOLD',
+    data,
+    xyzBook,
+    at,
+    'xyz',
+    {
       source: 'dated exchange calendar',
       dates: { '2026-03-09': 'regular' },
+    },
+    xyzBenchmark(100, {
+      observedAt: new Date(at - 1_000).toISOString(),
+      retrievedAt: new Date(at).toISOString(),
     })
-  ).toMatchObject({ benchmarkSession: { effectiveSession: 'open' } });
+  );
+  expect(ready).toMatchObject({ status: 'VERIFIED', allowEligible: true });
 });

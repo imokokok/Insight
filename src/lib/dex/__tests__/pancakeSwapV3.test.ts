@@ -1,4 +1,5 @@
 import {
+  bnbPancakeSwapV3UsdtBtcbProfile,
   PANCAKE_SWAP_V3_BASE_CODE_IDENTITY,
   PANCAKE_SWAP_V3_BASE_USDC_USDT,
   listReviewedPancakeSwapV3Profiles,
@@ -97,6 +98,43 @@ describe('PancakeSwap V3 Base reviewed profile', () => {
       maxSourceAgeSeconds: 120,
       cacheTtlMs: 10000,
     });
+  });
+
+  it('pins the Telegram-only BNB USDT/BTCB 0.05% pool without widening the Guard allowlist', () => {
+    expect(bnbPancakeSwapV3UsdtBtcbProfile()).toEqual({
+      id: 'bnb-pancakeswap-v3-usdt-btcb-500',
+      chainId: 56,
+      venue: 'pancakeswap-v3',
+      market: 'USDT/BTCB',
+      factory: '0x0BFbCF9fa4f9C56B0F40a671Ad40E0805A091865',
+      quoterV2: '0xB048Bbc1Ee6b733FFfCFb9e9CeF7375518e25997',
+      pool: '0x46Cf1cF8c69595804ba91dFdd8d6b960c9B0a7C4',
+      codeIdentity: {
+        factory: '0x8191d3ab1d55d3da9822199f28865415c99566b6f1aee4a4b16713f57930678c',
+        quoterV2: '0x2734833b7d2a656d4797f4a7d959314654749a7424ec473267613ff26424138a',
+        pool: '0xb6dd7917097f643dee321616c53465e926fc586b9c110679c8cb9cf885956b89',
+      },
+      token0: {
+        address: '0x55d398326f99059fF775485246999027B3197955',
+        symbol: 'USDT',
+        decimals: 18,
+      },
+      token1: {
+        address: '0x7130d2A12B9BCbFAe4f2634d864A1Ee1Ce3Ead9c',
+        symbol: 'BTCB',
+        decimals: 18,
+      },
+      feeTier: 500,
+      twapWindowSeconds: 1800,
+      quoteAmountsToken0: [100, 1000, 10000],
+      rpcEndpoints: expect.arrayContaining([
+        'https://bsc-dataseed.binance.org',
+        'https://bsc.publicnode.com',
+      ]),
+      maxSourceAgeSeconds: 120,
+      cacheTtlMs: 10000,
+    });
+    expect(listReviewedPancakeSwapV3Profiles()).toHaveLength(3);
   });
 
   it('rejects a deadline before it attempts a quote or router read', async () => {

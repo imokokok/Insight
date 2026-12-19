@@ -177,6 +177,13 @@ const TelegramEvidenceV3ObservationSchema =
         .nullable(),
       verification: TelegramEvidenceVerificationSchema,
       requiredForAllow: z.boolean(),
+      // Optional for backward compatibility with already-signed v3 contracts;
+      // validV3Contract requires it on every verdict-relevant observation.
+      consumers: z
+        .array(z.string().regex(/^\/(?:input|callerPolicy)(?:\/[^/]+)*$/))
+        .min(1)
+        .max(16)
+        .optional(),
     })
     .strict();
 
@@ -232,6 +239,13 @@ const REQUIRED_FOR_ALLOW_KINDS = new Set([
   'oracle_assessment',
   'venue_market',
   'onchain_quote',
+]);
+
+/** Registered candidate perp venue providers. None has identity-bound replay yet. */
+const PERP_ADAPTER_VENUE_PROVIDERS = new Set([
+  'lighter-orderbook-api',
+  'hyperliquid-info-api',
+  'aster-fapi',
 ]);
 const MAX_INLINE_EVIDENCE_BYTES = 24 * 1_024;
 
@@ -290,14 +304,18 @@ function hasCompleteCriticalObservationCoverage(
   if (scenario === 'hyperliquid_perps') {
     const protocolId = typeof input.protocolId === 'string' ? input.protocolId : null;
     const venueRows = rowsOfKind('venue_market');
+    const oracleRows = rowsOfKind('oracle_assessment');
+    const legacyCoverage =
+      venueRows.some((row) => row.provider === protocolId) &&
+      hasExactProviders('oracle_assessment', ['insight-oracle:collateral', 'insight-oracle:loan']);
+    // Adapter-backed candidates bind the venue source directly; a missing
+    // independent benchmark may legitimately leave no oracle observation.
+    const adapterCoverage =
+      venueRows.some((row) => PERP_ADAPTER_VENUE_PROVIDERS.has(row.provider)) &&
+      oracleRows.length <= 1;
     return (
       protocolId !== null &&
-      venueRows.some((row) => row.provider === protocolId) &&
-      rowsOfKind('oracle_assessment').length === 2 &&
-      hasExactProviders('oracle_assessment', [
-        'insight-oracle:collateral',
-        'insight-oracle:loan',
-      ]) &&
+      (legacyCoverage || adapterCoverage) &&
       criticalRows.every((row) => row.kind === 'venue_market' || row.kind === 'oracle_assessment')
     );
   }
@@ -354,7 +372,55 @@ function sourceIdentityMatchesRequest(
   if (isAaveWethUsdcRequest(input) && source.marketId === aaveMarketId) {
     return aaveSourceIdentityMatches(observation, weth, usdc);
   }
+  if (request.scenario === 'hyperliquid_perps')
+    return perpSourceIdentityMatches(observation, input);
   return selectedSourceIdentityMatches(observation, input);
+}
+
+function perpSourceIdentityMatches(
+  observation: TelegramAssessmentEvidenceContractV3['observations'][number],
+  input: JsonRecord
+): boolean {
+  const { source } = observation;
+  const asset = typeof input.assetSymbol === 'string' ? input.assetSymbol.toUpperCase() : null;
+  const protocolId = typeof input.protocolId === 'string' ? input.protocolId : null;
+  if (asset === null || protocolId === null || source.marketId === null) return false;
+
+  if (observation.kind === 'venue_market') {
+    if (!PERP_ADAPTER_VENUE_PROVIDERS.has(observation.provider)) return false;
+    const provider =
+      protocolId === 'lighter-perps-mainnet'
+        ? 'lighter-orderbook-api'
+        : protocolId === 'aster-perps-bnb-mainnet'
+          ? 'aster-fapi'
+          : 'hyperliquid-info-api';
+    return (
+      observation.provider === provider &&
+      source.marketId.includes(asset) &&
+      source.assetIds.some((id) => id === `${provider.split('-')[0]}:asset:${asset}`)
+    );
+  }
+
+  if (observation.kind === 'oracle_assessment') {
+    const expected =
+      asset === 'HYPE'
+        ? {
+            provider: 'coingecko-simple-price:hyperliquid',
+            marketId: 'coingecko:asset:hyperliquid',
+            assetIds: ['coingecko:asset:hyperliquid'],
+          }
+        : {
+            provider: `coinbase-exchange-ticker:${asset}-USD`,
+            marketId: `coinbase:spot:${asset}-USD`,
+            assetIds: [`coinbase:product:${asset}-USD`],
+          };
+    return (
+      observation.provider === expected.provider &&
+      source.marketId === expected.marketId &&
+      JSON.stringify(source.assetIds) === JSON.stringify(expected.assetIds)
+    );
+  }
+  return false;
 }
 
 function isKaminoUsdcRequest(input: JsonRecord): boolean {
@@ -608,6 +674,98 @@ function selectedSourceIdentityMatches(
   );
 }
 
+function expectedConsumerPointers(
+  row: Pick<TelegramAssessmentEvidenceContractV3['observations'][number], 'kind' | 'provider'>,
+  request: JsonRecord
+): string[] {
+  if (request.scenario === 'base_lending') {
+    if (row.kind === 'protocol_parameters')
+      return [
+        '/input/protocolId',
+        '/input/chainId',
+        '/input/collateralSymbol',
+        '/input/loanSymbol',
+      ];
+    if (row.kind === 'oracle_assessment') {
+      if (row.provider === 'kamino-main-usdc-reserve:cached-price')
+        return ['/input/collateralSymbol', '/input/loanSymbol'];
+      if (row.provider.endsWith(':collateral')) return ['/input/collateralSymbol'];
+      if (row.provider.endsWith(':loan')) return ['/input/loanSymbol'];
+      return ['/input/collateralSymbol', '/input/loanSymbol'];
+    }
+  }
+  if (request.scenario === 'hyperliquid_perps') {
+    if (row.kind === 'venue_market')
+      return ['/input/protocolId', '/input/assetSymbol', '/input/action'];
+    if (row.kind === 'oracle_assessment') return ['/input/assetSymbol', '/input/marginAssetSymbol'];
+  }
+  if (request.scenario === 'dex_swap' && row.kind === 'onchain_quote')
+    return [
+      '/input/profileId',
+      '/input/direction',
+      '/input/amountIn',
+      '/input/deadlineUnixSeconds',
+    ];
+  return [];
+}
+
+/** A critical observation must name the exact signed request fields that its verdict consumes. */
+export function hasTelegramEvidenceConsumers(
+  row: TelegramAssessmentEvidenceContractV3['observations'][number],
+  request: JsonRecord
+): boolean {
+  if (!row.requiredForAllow) return true;
+  const expected = expectedConsumerPointers(row, request);
+  const actual = row.consumers ?? [];
+  if (expected.length === 0 || actual.length !== expected.length) return false;
+  const allowed = new Set(expected);
+  return (
+    actual.every((pointer) => allowed.has(pointer)) &&
+    expected.every((pointer) => resolveJsonPointer(request, pointer) !== undefined)
+  );
+}
+
+function hasChainAnchor(
+  chain: TelegramAssessmentEvidenceContractV3['observations'][number]['chain']
+): boolean {
+  return (
+    chain !== null &&
+    (Boolean(chain.blockNumber && chain.blockHash) ||
+      Boolean(chain.readWindow?.startBlock && chain.readWindow?.endBlock))
+  );
+}
+
+/** Source identity is mandatory for VERIFIED and SOURCE_REPORTED rows, regardless of kind. */
+function hasSourceIdentityProof(
+  observation: TelegramAssessmentEvidenceContractV3['observations'][number]
+): boolean {
+  const { source } = observation;
+  if (
+    source.sourceId !== observation.provider ||
+    source.sourceType === 'unknown' ||
+    !source.marketId ||
+    source.assetIds.length === 0 ||
+    !source.schemaVersion
+  )
+    return false;
+  if (source.sourceType === 'http_api') return source.endpoint !== null;
+  if (source.sourceType === 'evm_rpc' || source.sourceType === 'solana_rpc')
+    return (
+      source.contractAddress !== null && source.method !== null && hasChainAnchor(observation.chain)
+    );
+  return source.sourceType === 'signed_attestation' && observation.attestation !== null;
+}
+
+/** A hash alone is not replayable: require inline bytes or a locator to retrieve them. */
+function hasRetrievableEvidence(
+  observation: TelegramAssessmentEvidenceContractV3['observations'][number]
+): boolean {
+  const { payload, locator, digest } = observation.rawEvidence;
+  if (digest === null) return false;
+  if (payload !== null) return keccak256(toBytes(payload)).toLowerCase() === digest.toLowerCase();
+  return locator !== null;
+}
+
 function canonical(value: unknown): string {
   if (value === null || typeof value === 'string' || typeof value === 'boolean')
     return JSON.stringify(value);
@@ -695,18 +853,12 @@ function contractMatchesRequest(
 function hasVerifiedSourceProof(
   observation: TelegramAssessmentEvidenceContractV3['observations'][number]
 ): boolean {
-  const { source, verification, rawEvidence } = observation;
+  const { source, verification } = observation;
   if (
-    source.sourceId !== observation.provider ||
-    source.sourceType === 'unknown' ||
-    !source.marketId ||
-    source.assetIds.length === 0 ||
-    !source.schemaVersion ||
+    !hasSourceIdentityProof(observation) ||
+    !hasRetrievableEvidence(observation) ||
     observation.maxAgeSeconds === null ||
     !observation.observedAt ||
-    !rawEvidence.payload ||
-    !rawEvidence.digest ||
-    keccak256(toBytes(rawEvidence.payload)).toLowerCase() !== rawEvidence.digest.toLowerCase() ||
     verification.status !== 'passed' ||
     verification.method === 'none'
   )
@@ -719,26 +871,17 @@ function hasVerifiedSourceProof(
   if (needsIndependentReference && (!verification.independent || !verification.reference))
     return false;
 
-  if (source.sourceType === 'http_api')
-    return source.endpoint !== null && verification.method === 'api_payload_replay';
-  if (source.sourceType === 'evm_rpc' || source.sourceType === 'solana_rpc') {
-    const chain = observation.chain;
-    const anchoredRead =
-      chain !== null &&
-      (Boolean(chain.blockNumber && chain.blockHash) ||
-        Boolean(chain.readWindow?.startBlock && chain.readWindow?.endBlock));
-    return (
-      anchoredRead &&
-      source.contractAddress !== null &&
-      source.method !== null &&
-      verification.method === 'chain_state_replay'
-    );
-  }
-  return (
-    source.sourceType === 'signed_attestation' &&
-    observation.attestation !== null &&
-    verification.method === 'provider_attestation'
-  );
+  if (source.sourceType === 'http_api') return verification.method === 'api_payload_replay';
+  if (source.sourceType === 'evm_rpc' || source.sourceType === 'solana_rpc')
+    return verification.method === 'chain_state_replay';
+  return verification.method === 'provider_attestation';
+}
+
+/** Exported for the Telegram verifier's per-observation static review. */
+export function hasVerifiedTelegramObservationProof(
+  observation: TelegramAssessmentEvidenceContractV3['observations'][number]
+): boolean {
+  return hasVerifiedSourceProof(observation);
 }
 
 function validV3Observation(
@@ -748,7 +891,16 @@ function validV3Observation(
 ): boolean {
   if (
     observation.requiredForAllow !== REQUIRED_FOR_ALLOW_KINDS.has(observation.kind) ||
-    observation.source.sourceId !== observation.provider
+    observation.source.sourceId !== observation.provider ||
+    !hasTelegramEvidenceConsumers(observation, request)
+  )
+    return false;
+
+  if (
+    (observation.status === 'VERIFIED' || observation.status === 'SOURCE_REPORTED') &&
+    (!hasSourceIdentityProof(observation) ||
+      (observation.requiredForAllow &&
+        (observation.maxAgeSeconds === null || !hasRetrievableEvidence(observation))))
   )
     return false;
 
@@ -912,6 +1064,91 @@ export function summarizeTelegramAssessmentEvidence(
       status: row.status,
     })),
   };
+}
+
+export type TelegramEvidenceGateReview = {
+  allowEligible: boolean;
+  status?: TelegramAssessmentEvidenceStatus;
+  reasons?: Array<{
+    provider: string;
+    marketId: string | null;
+    status: TelegramAssessmentEvidenceStatus;
+  }>;
+};
+export type TelegramEvidenceGateResult = {
+  verdict: 'ALLOW' | 'CAUTION' | 'BLOCK';
+  reason: string | null;
+  evidenceStatus: TelegramAssessmentEvidenceStatus;
+};
+
+const TELEGRAM_EVIDENCE_GATE_POLICY: Record<
+  'base_lending' | 'hyperliquid_perps' | 'dex_swap',
+  Partial<Record<TelegramAssessmentEvidenceStatus, 'CAUTION' | 'BLOCK'>>
+> = {
+  // SOURCE_REPORTED rows here apply only when the per-market policy allows the
+  // downgrade (see TelegramEvidenceGateOptions.sourceReportedCautionAllowed);
+  // otherwise the gate fails closed with BLOCK.
+  base_lending: {
+    SOURCE_REPORTED: 'CAUTION',
+    CONFLICT: 'BLOCK',
+    UNAVAILABLE: 'CAUTION',
+    STALE: 'BLOCK',
+    UNMAPPED: 'BLOCK',
+  },
+  hyperliquid_perps: {
+    SOURCE_REPORTED: 'CAUTION',
+    CONFLICT: 'BLOCK',
+    UNAVAILABLE: 'CAUTION',
+    STALE: 'BLOCK',
+    UNMAPPED: 'BLOCK',
+  },
+  dex_swap: {
+    SOURCE_REPORTED: 'CAUTION',
+    CONFLICT: 'BLOCK',
+    UNAVAILABLE: 'BLOCK',
+    STALE: 'BLOCK',
+    UNMAPPED: 'CAUTION',
+  },
+};
+
+export type TelegramEvidenceGateOptions = {
+  /** Explicit per-market policy: SOURCE_REPORTED critical inputs may downgrade to CAUTION. */
+  sourceReportedCautionAllowed?: boolean;
+};
+
+/** Pure fail-closed verdict gate; weak evidence is downgraded with an explicit reason. */
+export function evaluateTelegramEvidenceVerdictGate(
+  verdict: 'ALLOW' | 'CAUTION' | 'BLOCK',
+  review: TelegramEvidenceGateReview,
+  scenario: 'base_lending' | 'hyperliquid_perps' | 'dex_swap' = 'base_lending',
+  options: TelegramEvidenceGateOptions = {}
+): TelegramEvidenceGateResult {
+  const evidenceStatus = review.status ?? (review.allowEligible ? 'VERIFIED' : 'SOURCE_REPORTED');
+  if (review.allowEligible) return { verdict, reason: null, evidenceStatus };
+  const target =
+    evidenceStatus === 'SOURCE_REPORTED' && options.sourceReportedCautionAllowed !== true
+      ? 'BLOCK'
+      : (TELEGRAM_EVIDENCE_GATE_POLICY[scenario][evidenceStatus] ?? 'BLOCK');
+  const ranked = { ALLOW: 0, CAUTION: 1, BLOCK: 2 } as const;
+  const gated = ranked[verdict] >= ranked[target] ? verdict : target;
+  const detail = (review.reasons ?? [])
+    .map((row) => `${row.status}: ${row.provider}${row.marketId ? ` (${row.marketId})` : ''}`)
+    .join(', ');
+  const reason =
+    gated === 'ALLOW'
+      ? null
+      : `Evidence gate: ${evidenceStatus} critical observations cannot support ALLOW${detail ? ` (${detail})` : ''}.`;
+  return { verdict: gated, reason, evidenceStatus };
+}
+
+/** Backward-compatible verdict-only wrapper around the pure gate. */
+export function applyTelegramEvidenceVerdictGate(
+  verdict: 'ALLOW' | 'CAUTION' | 'BLOCK',
+  review: TelegramEvidenceGateReview,
+  scenario: 'base_lending' | 'hyperliquid_perps' | 'dex_swap' = 'base_lending',
+  options: TelegramEvidenceGateOptions = {}
+): 'ALLOW' | 'CAUTION' | 'BLOCK' {
+  return evaluateTelegramEvidenceVerdictGate(verdict, review, scenario, options).verdict;
 }
 
 /** Validate the bounded read-only evidence contract and bind it to the exact request. */
@@ -1335,6 +1572,45 @@ function lendingObservations(assessment: JsonRecord, retrievedAt: string): Obser
 }
 
 function perpetualObservations(assessment: JsonRecord, retrievedAt: string): ObservationRows {
+  const descriptors = Array.isArray(assessment.sourceEvidence)
+    ? assessment.sourceEvidence.filter(isRecord)
+    : [];
+  if (descriptors.length > 0) {
+    const rows: ObservationRows = descriptors.map((descriptor) => {
+      const kind =
+        descriptor.kind === 'venue_market' || descriptor.kind === 'oracle_assessment'
+          ? descriptor.kind
+          : 'venue_market';
+      const provider =
+        typeof descriptor.provider === 'string' ? descriptor.provider : 'venue-market';
+      const observed = observedTime(descriptor.observedAt, retrievedAt);
+      return sourceRow(kind, provider, retrievedAt, {
+        status: descriptor.rawPayload === null ? 'unavailable' : 'observed',
+        observedAt: observed.observedAt,
+        freshnessSeconds: observed.freshnessSeconds,
+      });
+    });
+    if (isRecord(assessment.accountRead)) {
+      rows.push(
+        sourceRow(
+          'account_state',
+          typeof assessment.accountRead.provider === 'string'
+            ? assessment.accountRead.provider
+            : typeof assessment.scope === 'object' &&
+                assessment.scope !== null &&
+                typeof (assessment.scope as JsonRecord).protocolId === 'string'
+              ? ((assessment.scope as JsonRecord).protocolId as string)
+              : 'venue-public-account-api',
+          retrievedAt,
+          {
+            status: assessment.accountRead.status === 'observed' ? 'observed' : 'unavailable',
+          }
+        )
+      );
+    }
+    return rows;
+  }
+
   const venue = isRecord(assessment.venue) ? assessment.venue : {};
   const scope = isRecord(assessment.scope) ? assessment.scope : {};
   const provider = typeof scope.protocolId === 'string' ? scope.protocolId : 'venue-market';
@@ -1553,6 +1829,7 @@ function v3Observation(
     observedAt: ageSeconds !== null && ageSeconds >= 0 ? observedAt : null,
     freshnessSeconds: ageSeconds !== null && ageSeconds >= 0 ? ageSeconds : null,
   };
+  const consumers = expectedConsumerPointers(row, request);
   const candidate = {
     ...normalizedRow,
     status: 'UNMAPPED' as TelegramAssessmentEvidenceStatus,
@@ -1561,6 +1838,7 @@ function v3Observation(
     maxAgeSeconds,
     verification,
     requiredForAllow: REQUIRED_FOR_ALLOW_KINDS.has(row.kind),
+    ...(consumers.length > 0 ? { consumers } : {}),
   };
   const identityBound = sourceIdentityMatchesRequest({ ...candidate, source }, request);
   const mapped = hasMappedEvidenceSource(row, source, maxAgeSeconds, identityBound);

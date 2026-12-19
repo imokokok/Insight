@@ -105,7 +105,7 @@ test('the Telegram Mini App boundary accepts every reviewed lending route and it
 });
 
 test('the Telegram Mini App boundary accepts only reviewed perpetual venues, assets, and opt-in reads', () => {
-  assert.equal(TELEGRAM_PERP_VENUES.length, 3);
+  assert.equal(TELEGRAM_PERP_VENUES.length, 4);
 
   for (const venue of TELEGRAM_PERP_VENUES) {
     for (const assetSymbol of venue.assets) {
@@ -160,7 +160,7 @@ test('mismatched chains and unreviewed routes or assets fail closed', () => {
     parse('hyperliquid_perps', {
       protocolId: 'hyperliquid-perps-mainnet',
       action: 'open_long',
-      assetSymbol: 'HYPE',
+      assetSymbol: 'SUI',
       marginAssetSymbol: 'USDC',
       sizeUsd: 1_000,
       marginValueUsd: 500,

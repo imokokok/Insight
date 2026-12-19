@@ -4,6 +4,8 @@ import {
   HYPERLIQUID_HIP3_REVIEWED_MARKETS,
 } from '../dex/hyperliquidHip3Profiles.ts';
 
+import { getTelegramDexProfile } from './scenario-profiles.ts';
+
 /** Reviewed Telegram lending routes. The Mini App, parser, and assessment API share this registry. */
 const LENDING_PROTOCOL_CAPABILITIES = {
   'aave-v3-ethereum': { chainId: 1, label: 'Aave V3 · Ethereum' },
@@ -125,12 +127,35 @@ export function supportsTelegramLendingPositionRead(id: string): boolean {
 
 const HIP3_ASSETS = Object.values(HYPERLIQUID_HIP3_REVIEWED_MARKETS).map((market) => market.coin);
 
+/** Fixed numeric Lighter market IDs verified against the public orderBookDetails response. */
+export const LIGHTER_PERP_MARKET_IDS = { BTC: 1, ETH: 0 } as const;
+
+/**
+ * Expanded crypto assets are runtime-gated by the perps adapter: HYPE is only
+ * usable when a fresh, independent CoinGecko reference is available.
+ */
+const EXPANDED_CRYPTO_ASSETS = ['SOL', 'XRP', 'DOGE', 'PEPE', 'HYPE'] as const;
+
+/**
+ * CATALOG BOUNDARY: xyz HIP-3 indices/commodities stay closed because no
+ * independent benchmark feed is bound and commodity sessions lack an explicit
+ * holiday calendar. Variational (RFQ/OLP), THORChain (cross-chain swap) and
+ * HyperCore (native lending/spot) remain outside the Telegram perp allowlist.
+ */
+const PERP_CLOSED_CANDIDATES = [
+  'xyz HIP-3 indices/commodities: no independent bound benchmark or specified calendar',
+  'Variational: RFQ/OLP quotes are not CLOB depth and the public read API is legacy',
+  'THORChain: cross-chain swap requires a dedicated route/finality model',
+  'HyperCore: native lending/spot needs its own source and asset index evidence',
+] as const;
+export { PERP_CLOSED_CANDIDATES };
+
 /** Reviewed Telegram perpetual routes, including the market-specific account and size boundaries. */
 const PERP_VENUE_CAPABILITIES = {
   'hyperliquid-perps-mainnet': {
     label: 'Hyperliquid · Mainnet',
     marginAssetSymbol: 'USDC',
-    assets: ['BTC', 'ETH'],
+    assets: ['BTC', 'ETH', ...EXPANDED_CRYPTO_ASSETS],
     publicAccountRead: true,
   },
   [HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID]: {
@@ -144,8 +169,13 @@ const PERP_VENUE_CAPABILITIES = {
   'aster-perps-bnb-mainnet': {
     label: 'Aster · BNB Chain',
     marginAssetSymbol: 'USDT',
-    assets: ['BTC', 'ETH'],
+    assets: ['BTC', 'ETH', ...EXPANDED_CRYPTO_ASSETS],
     publicAccountRead: true,
+  },
+  'lighter-perps-mainnet': {
+    label: 'Lighter · Mainnet',
+    marginAssetSymbol: 'USDC',
+    assets: ['BTC', 'ETH'],
   },
 } as const;
 
@@ -177,4 +207,29 @@ export function getTelegramPerpVenue(id: string): TelegramPerpVenue | null {
 
 export function supportsTelegramPerpAccountRead(id: string): boolean {
   return getTelegramPerpVenue(id)?.publicAccountRead === true;
+}
+
+/**
+ * Per-market SOURCE_REPORTED verdict policy (market-expansion doc §5): critical
+ * inputs that are only SOURCE_REPORTED may downgrade an ALLOW to CAUTION only
+ * where the reviewed market registry explicitly allows it and the report
+ * discloses the limitation. Everything else fails closed (BLOCK).
+ */
+const SOURCE_REPORTED_FAIL_CLOSED_PROTOCOLS: ReadonlySet<string> = new Set([
+  'aave-v3-ethereum',
+  'spark-lend-ethereum',
+  'kamino-lend-main-usdc',
+]);
+
+export type TelegramEvidenceGateScenario = 'base_lending' | 'hyperliquid_perps' | 'dex_swap';
+
+/** Resolve whether this registered market permits SOURCE_REPORTED → CAUTION. */
+export function telegramSourceReportedCautionAllowed(
+  scenario: TelegramEvidenceGateScenario,
+  marketKey: string | undefined
+): boolean {
+  if (!marketKey || SOURCE_REPORTED_FAIL_CLOSED_PROTOCOLS.has(marketKey)) return false;
+  if (scenario === 'base_lending') return getTelegramLendingProtocol(marketKey) !== null;
+  if (scenario === 'hyperliquid_perps') return getTelegramPerpVenue(marketKey) !== null;
+  return getTelegramDexProfile(marketKey) !== null;
 }

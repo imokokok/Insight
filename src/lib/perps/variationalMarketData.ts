@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { CLOSED_PERP_CANDIDATES } from './closedPerpCandidates';
+
 const URL_STATS = 'https://omni-client-api.prod.ap-northeast-1.variational.io/metadata/v2/stats';
 const decimal = z
   .string()
@@ -101,6 +103,7 @@ export function parseVariationalMarket(
       updatedAt: market.quotes.updated_at,
       ageSeconds,
     },
+    telegramEligibility: CLOSED_PERP_CANDIDATES.variational,
   };
 }
 

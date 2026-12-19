@@ -63,6 +63,7 @@ test('shows source-reported market identity and withholds the ALLOW evidence gat
   assert.ok(summary?.includes('arbitrum:0xpool:3000'));
   assert.ok(summary?.includes('0/1 critical observations VERIFIED'));
   assert.ok(summary?.includes('ALLOW is withheld'));
+  assert.ok(summary?.includes('single-source report'));
 });
 
 test('renders evidence states in Chinese and does not show raw source payloads', () => {
@@ -84,6 +85,7 @@ test('renders evidence states in Chinese and does not show raw source payloads',
 
   assert.ok(summary?.includes('单源报告'));
   assert.ok(summary?.includes('未满足时不返回 ALLOW'));
+  assert.ok(summary?.includes('仅单源报告'));
   assert.equal(summary?.includes('private raw evidence body'), false);
 });
 

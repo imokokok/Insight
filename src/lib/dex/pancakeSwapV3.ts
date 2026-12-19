@@ -44,6 +44,8 @@ export const PANCAKE_SWAP_V3_BNB_USDT = '0x55d398326f99059fF775485246999027B3197
 export const PANCAKE_SWAP_V3_BNB_USDC = '0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d' as const;
 /** Canonical WBNB (wrapped BNB) of the reviewed BNB Smart Chain deployment. */
 export const PANCAKE_SWAP_V3_BNB_WBNB = '0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c' as const;
+/** Canonical Binance-Peg BTCB of the reviewed BNB Smart Chain deployment. */
+export const PANCAKE_SWAP_V3_BNB_BTCB = '0x7130d2A12B9BCbFAe4f2634d864A1Ee1Ce3Ead9c' as const;
 
 /** Runtime pins recorded from the reviewed BNB deployment. */
 export const PANCAKE_SWAP_V3_BNB_CODE_IDENTITY = {
@@ -70,6 +72,17 @@ export const PANCAKE_SWAP_V3_BNB_USDT_WBNB = {
   pool: '0x172fcD41E0913e95784454622d1c3724f546f849' as const,
   poolCodeHash: '0x6796316e56ef0dd38755758b3239f271b2398ef028c8200bcf7fc8cc00ae1cfd',
   feeTier: 100,
+  twapWindowSeconds: 1_800,
+} as const;
+
+/**
+ * Reviewed BTCB/USDT 0.05% pool. `factory.getPool(USDT, BTCB, 500)` and the
+ * pool's own token0/token1/fee were re-read before admission; USDT sorts first.
+ */
+export const PANCAKE_SWAP_V3_BNB_USDT_BTCB = {
+  pool: '0x46Cf1cF8c69595804ba91dFdd8d6b960c9B0a7C4' as const,
+  poolCodeHash: '0xb6dd7917097f643dee321616c53465e926fc586b9c110679c8cb9cf885956b89' as const,
+  feeTier: 500,
   twapWindowSeconds: 1_800,
 } as const;
 
@@ -231,6 +244,35 @@ function bnbPancakeSwapV3UsdtWbnbProfile(): UniswapV3MarketProfile {
     token1: { address: PANCAKE_SWAP_V3_BNB_WBNB, symbol: 'WBNB', decimals: 18 },
     feeTier: PANCAKE_SWAP_V3_BNB_USDT_WBNB.feeTier,
     twapWindowSeconds: PANCAKE_SWAP_V3_BNB_USDT_WBNB.twapWindowSeconds,
+    quoteAmountsToken0: [100, 1_000, 10_000],
+    rpcEndpoints: bnbRpcEndpoints(),
+    maxSourceAgeSeconds: 120,
+    cacheTtlMs: 10_000,
+  };
+}
+
+/** Telegram-only reviewed BTCB pool; kept outside the Guard profile union. */
+export function bnbPancakeSwapV3UsdtBtcbProfile(): UniswapV3MarketProfile {
+  return {
+    id: 'bnb-pancakeswap-v3-usdt-btcb-500',
+    chainId: PANCAKE_SWAP_V3_BNB_CHAIN_ID,
+    venue: 'pancakeswap-v3',
+    market: 'USDT/BTCB',
+    factory: PANCAKE_SWAP_V3_BNB_FACTORY,
+    quoterV2: PANCAKE_SWAP_V3_BNB_QUOTER_V2,
+    pool: PANCAKE_SWAP_V3_BNB_USDT_BTCB.pool,
+    codeIdentity: {
+      factory: PANCAKE_SWAP_V3_BNB_CODE_IDENTITY.factory,
+      quoterV2: PANCAKE_SWAP_V3_BNB_CODE_IDENTITY.quoterV2,
+      pool: PANCAKE_SWAP_V3_BNB_USDT_BTCB.poolCodeHash,
+    },
+    // USDT sorts before BTCB on this pool, so token0 is USDT. Both BSC
+    // tokens use 18 decimals; the pinned BTCB identity prevents a WBTC/BTC
+    // substitution during quote selection.
+    token0: { address: PANCAKE_SWAP_V3_BNB_USDT, symbol: 'USDT', decimals: 18 },
+    token1: { address: PANCAKE_SWAP_V3_BNB_BTCB, symbol: 'BTCB', decimals: 18 },
+    feeTier: PANCAKE_SWAP_V3_BNB_USDT_BTCB.feeTier,
+    twapWindowSeconds: PANCAKE_SWAP_V3_BNB_USDT_BTCB.twapWindowSeconds,
     quoteAmountsToken0: [100, 1_000, 10_000],
     rpcEndpoints: bnbRpcEndpoints(),
     maxSourceAgeSeconds: 120,
