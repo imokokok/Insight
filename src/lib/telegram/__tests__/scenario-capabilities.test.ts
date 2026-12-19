@@ -21,6 +21,12 @@ describe('Telegram scenario capability registry', () => {
     expect(telegramSourceReportedCautionAllowed('base_lending', 'spark-lend-ethereum')).toBe(false);
     expect(telegramSourceReportedCautionAllowed('base_lending', 'aave-v3-base')).toBe(true);
     expect(telegramSourceReportedCautionAllowed('base_lending', 'morpho-blue-ethereum')).toBe(true);
+    expect(telegramSourceReportedCautionAllowed('base_lending', 'jupiter-lend-earn-solana')).toBe(
+      true
+    );
+    expect(telegramSourceReportedCautionAllowed('base_lending', 'jupiter-lend-borrow-solana')).toBe(
+      true
+    );
     expect(telegramSourceReportedCautionAllowed('base_lending', 'unregistered-market')).toBe(false);
     expect(telegramSourceReportedCautionAllowed('hyperliquid_perps', 'lighter-perps-mainnet')).toBe(
       true
@@ -29,7 +35,7 @@ describe('Telegram scenario capability registry', () => {
     expect(telegramSourceReportedCautionAllowed('base_lending', undefined)).toBe(false);
   });
   it('keeps every reviewed lending option parseable with its required market reference', () => {
-    expect(TELEGRAM_LENDING_PROTOCOLS).toHaveLength(24);
+    expect(TELEGRAM_LENDING_PROTOCOLS).toHaveLength(26);
     expect(TELEGRAM_LENDING_CHAINS.map(([chainId]) => chainId).sort((a, b) => a - b)).toEqual(
       [...new Set(TELEGRAM_LENDING_PROTOCOLS.map((protocol) => protocol.chainId))].sort(
         (a, b) => a - b
@@ -48,6 +54,21 @@ describe('Telegram scenario capability registry', () => {
       };
       if (protocol.ref === 'marketId') input.marketId = BYTES32;
       if (protocol.ref === 'marketAddress') input.marketAddress = ADDRESS;
+      if (protocol.id === 'jupiter-lend-earn-solana') {
+        Object.assign(input, {
+          collateralSymbol: 'USDC',
+          loanSymbol: 'USDC',
+          debtValueUsd: 0,
+          assetMint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+        });
+      }
+      if (protocol.id === 'jupiter-lend-borrow-solana') {
+        Object.assign(input, {
+          collateralSymbol: 'WSOL',
+          loanSymbol: 'USDC',
+          vaultId: '1',
+        });
+      }
       if (protocol.ref === 'dolomite')
         Object.assign(input, { collateralMarketId: '1', loanMarketId: '2', accountNumber: '0' });
       if (protocol.collateralVaultRequiredForBorrow && input.action === 'borrow')

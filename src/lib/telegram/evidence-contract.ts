@@ -2,6 +2,11 @@ import { AaveV3Ethereum } from '@aave-dao/aave-address-book';
 import { keccak256, toBytes } from 'viem';
 import { z } from 'zod';
 
+import {
+  JUPITER_LEND_BORROW_MARKETS,
+  JUPITER_LEND_CLUSTER,
+  JUPITER_LEND_EARN_MARKETS,
+} from '../lending/jupiterLendReviewedMarkets.ts';
 import { SPARKLEND_ETHEREUM_MARKET } from '../lending/multichainEvmLendingProtocols.ts';
 import { XYZ_REFERENCES } from '../perps/perpBenchmarks.ts';
 import { isXyzMacroAsset } from '../perps/xyzMacroMarkets.ts';
@@ -372,6 +377,11 @@ function sourceIdentityMatchesRequest(
   if (isKaminoUsdcRequest(input)) return kaminoSourceIdentityMatches(observation);
   if (input.protocolId === 'morpho-blue-ethereum')
     return morphoBlueSourceIdentityMatches(observation, input);
+  if (
+    input.protocolId === 'jupiter-lend-earn-solana' ||
+    input.protocolId === 'jupiter-lend-borrow-solana'
+  )
+    return jupiterLendSourceIdentityMatches(observation, input);
   if (isSparkWethUsdcRequest(input)) return sparkSourceIdentityMatches(observation);
   if (isAaveWethUsdcRequest(input) && source.marketId === aaveMarketId) {
     return aaveSourceIdentityMatches(observation, weth, usdc);
@@ -467,6 +477,60 @@ function morphoBlueSourceIdentityMatches(
     source.assetIds.length === 2 &&
     new Set(source.assetIds).size === 2 &&
     source.assetIds.every((id) => assetPattern.test(id))
+  );
+}
+
+function jupiterLendSourceIdentityMatches(
+  observation: TelegramAssessmentEvidenceContractV3['observations'][number],
+  input: JsonRecord
+): boolean {
+  const { source } = observation;
+  if (
+    observation.kind !== 'protocol_parameters' ||
+    observation.provider !== 'jupiter-lend-api' ||
+    source.sourceType !== 'http_api' ||
+    source.sourceId !== 'jupiter-lend-api'
+  )
+    return false;
+  let endpoint: URL;
+  try {
+    endpoint = new URL(source.endpoint ?? '');
+  } catch {
+    return false;
+  }
+  if (endpoint.origin !== 'https://api.jup.ag') return false;
+  if (input.protocolId === 'jupiter-lend-earn-solana') {
+    const assetMint = typeof input.assetMint === 'string' ? input.assetMint : null;
+    const market = assetMint === null ? null : (JUPITER_LEND_EARN_MARKETS[assetMint] ?? null);
+    if (!market || assetMint === null) return false;
+    return (
+      endpoint.pathname === '/lend/v1/earn/tokens' &&
+      source.method ===
+        `GET https://api.jup.ag/lend/v1/earn/tokens reserve ${market.marketId} on Solana ${JUPITER_LEND_CLUSTER}` &&
+      source.schemaVersion === 'jupiter-lend-earn-v1' &&
+      source.marketId === `${JUPITER_LEND_CLUSTER}/jupiter-lend-earn:${assetMint}` &&
+      JSON.stringify(source.assetIds) ===
+        JSON.stringify([
+          `solana:${JUPITER_LEND_CLUSTER}/token:${market.assetMint}`,
+          `solana:${JUPITER_LEND_CLUSTER}/token:${market.shareMint}`,
+        ])
+    );
+  }
+  const vaultId = typeof input.vaultId === 'string' ? input.vaultId : null;
+  const vault = vaultId === null ? null : (JUPITER_LEND_BORROW_MARKETS[vaultId] ?? null);
+  if (!vault || vaultId === null) return false;
+  return (
+    endpoint.pathname === '/lend/v1/borrow/vaults' &&
+    endpoint.searchParams.get('market') === vault.market &&
+    source.method ===
+      `GET https://api.jup.ag/lend/v1/borrow/vaults?market=${vault.market} vault ${vault.vaultId} on Solana ${JUPITER_LEND_CLUSTER}` &&
+    source.schemaVersion === 'jupiter-lend-borrow-v1' &&
+    source.marketId === `${JUPITER_LEND_CLUSTER}/jupiter-lend-borrow:${vault.market}:${vaultId}` &&
+    JSON.stringify(source.assetIds) ===
+      JSON.stringify([
+        `solana:${JUPITER_LEND_CLUSTER}/token:${vault.collateralMint}`,
+        `solana:${JUPITER_LEND_CLUSTER}/token:${vault.debtMint}`,
+      ])
   );
 }
 
@@ -726,13 +790,17 @@ function expectedConsumerPointers(
   request: JsonRecord
 ): string[] {
   if (request.scenario === 'base_lending') {
-    if (row.kind === 'protocol_parameters')
+    if (row.kind === 'protocol_parameters') {
+      const input = isRecord(request.input) ? request.input : {};
       return [
         '/input/protocolId',
         '/input/chainId',
         '/input/collateralSymbol',
         '/input/loanSymbol',
+        ...(input.protocolId === 'jupiter-lend-earn-solana' ? ['/input/assetMint'] : []),
+        ...(input.protocolId === 'jupiter-lend-borrow-solana' ? ['/input/vaultId'] : []),
       ];
+    }
     if (row.kind === 'oracle_assessment') {
       if (row.provider === 'kamino-main-usdc-reserve:cached-price')
         return ['/input/collateralSymbol', '/input/loanSymbol'];
@@ -1441,6 +1509,12 @@ function inputSources(
       { path: '/input/loanSymbol', kind: 'user_selected' },
       { path: '/input/collateralValueUsd', kind: 'user_declared' },
       { path: '/input/debtValueUsd', kind: 'user_declared' },
+      ...(typeof input.assetMint === 'string'
+        ? [{ path: '/input/assetMint', kind: 'user_selected' as const }]
+        : []),
+      ...(typeof input.vaultId === 'string'
+        ? [{ path: '/input/vaultId', kind: 'user_selected' as const }]
+        : []),
       ...(typeof input.accountAddressHash === 'string'
         ? [{ path: '/input/accountAddressHash', kind: 'user_declared' as const }]
         : []),

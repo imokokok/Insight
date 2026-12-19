@@ -24,7 +24,7 @@ function parse(scenario: string, input: Record<string, unknown>, accountReadRequ
 }
 
 test('the Telegram Mini App boundary accepts every reviewed lending route and its registry policy', () => {
-  assert.equal(TELEGRAM_LENDING_PROTOCOLS.length, 24);
+  assert.equal(TELEGRAM_LENDING_PROTOCOLS.length, 26);
 
   for (const protocol of TELEGRAM_LENDING_PROTOCOLS) {
     const input: Record<string, unknown> = {
@@ -38,6 +38,21 @@ test('the Telegram Mini App boundary accepts every reviewed lending route and it
     };
     if (protocol.ref === 'marketId') input.marketId = BYTES32;
     if (protocol.ref === 'marketAddress') input.marketAddress = ADDRESS;
+    if (protocol.id === 'jupiter-lend-earn-solana') {
+      Object.assign(input, {
+        collateralSymbol: 'USDC',
+        loanSymbol: 'USDC',
+        debtValueUsd: 0,
+        assetMint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+      });
+    }
+    if (protocol.id === 'jupiter-lend-borrow-solana') {
+      Object.assign(input, {
+        collateralSymbol: 'WSOL',
+        loanSymbol: 'USDC',
+        vaultId: '1',
+      });
+    }
     if (protocol.ref === 'dolomite')
       Object.assign(input, { collateralMarketId: '1', loanMarketId: '2', accountNumber: '0' });
     if (protocol.collateralVaultRequiredForBorrow && input.action === 'borrow')
@@ -175,6 +190,35 @@ test('mismatched chains and unreviewed routes or assets fail closed', () => {
       marginAssetSymbol: 'USDC',
       sizeUsd: 1_000,
       marginValueUsd: 500,
+    }),
+    null
+  );
+});
+
+test('the Mini App boundary rejects unreviewed Jupiter Lend markets', () => {
+  assert.equal(
+    parse('base_lending', {
+      chainId: 0,
+      protocolId: 'jupiter-lend-earn-solana',
+      action: 'supply',
+      collateralSymbol: 'USDC',
+      loanSymbol: 'USDC',
+      collateralValueUsd: 1_000,
+      debtValueUsd: 0,
+      assetMint: 'So11111111111111111111111111111111111111112',
+    }),
+    null
+  );
+  assert.equal(
+    parse('base_lending', {
+      chainId: 0,
+      protocolId: 'jupiter-lend-borrow-solana',
+      action: 'borrow',
+      collateralSymbol: 'WSOL',
+      loanSymbol: 'USDC',
+      collateralValueUsd: 1_000,
+      debtValueUsd: 400,
+      vaultId: '999',
     }),
     null
   );

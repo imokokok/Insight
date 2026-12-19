@@ -21,6 +21,21 @@ const LENDING_PROTOCOL_CAPABILITIES = {
     label: 'Kamino Lend · Solana · Main Market USDC',
     supplyOnly: true,
   },
+  'jupiter-lend-earn-solana': {
+    chainId: 0,
+    label: 'Jupiter Lend Earn · Solana',
+    ref: 'assetMint',
+    cluster: 'mainnet-beta',
+    market: 'earn',
+    supplyOnly: true,
+  },
+  'jupiter-lend-borrow-solana': {
+    chainId: 0,
+    label: 'Jupiter Lend Borrow · Solana',
+    ref: 'vaultId',
+    cluster: 'mainnet-beta',
+    market: 'main',
+  },
   'aave-v3-base': { chainId: 8453, label: 'Aave V3 · Base', publicPositionRead: true },
   'morpho-blue-base': {
     chainId: 8453,
@@ -94,7 +109,9 @@ export type TelegramLendingProtocol = {
   id: TelegramLendingProtocolId;
   chainId: number;
   label: string;
-  ref?: 'marketId' | 'marketAddress' | 'dolomite';
+  ref?: 'marketId' | 'marketAddress' | 'dolomite' | 'assetMint' | 'vaultId';
+  cluster?: 'mainnet-beta';
+  market?: 'earn' | 'main';
   supplyOnly?: true;
   collateralVaultRequiredForBorrow?: true;
   publicPositionRead?: true;
@@ -150,6 +167,9 @@ const EXPANDED_CRYPTO_ASSETS = ['SOL', 'XRP', 'DOGE', 'PEPE', 'HYPE'] as const;
  * remain outside the Telegram perp allowlist; HyperCore native lending/spot
  * needs its own source and asset index evidence. xyz HIP-3 indices and
  * commodities are admitted through the evidence-bound candidate adapter.
+ * Jupiter Lend Earn/Borrow are admitted as source-reported Solana candidates
+ * with pinned market identity and freshness checks; Robinhood Chain markets
+ * remain closed pending per-market oracle and pool verification.
  */
 const PERP_CLOSED_CANDIDATES = [
   'Variational: RFQ/OLP quotes are not CLOB depth and the public read API is legacy',

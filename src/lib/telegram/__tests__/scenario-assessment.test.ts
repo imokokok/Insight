@@ -1,5 +1,7 @@
 import { privateKeyToAccount } from 'viem/accounts';
 
+import { readJupiterBorrowMarket } from '@/lib/lending/jupiterBorrowMarketData';
+import { readJupiterLendEarnMarket } from '@/lib/lending/jupiterLendMarketData';
 import { readMorphoBlueMarket } from '@/lib/lending/morphoBlueMarketData';
 
 import { buildKeyRegistryConfig } from '../../attestations/keyRegistryConfig';
@@ -55,6 +57,13 @@ jest.mock('@/lib/telegram/solana-kamino-pilot', () => ({
 
 jest.mock('@/lib/protocols/importer/rpcClient', () => ({
   getBlockNumber: async () => 100n,
+}));
+
+jest.mock('@/lib/lending/jupiterLendMarketData', () => ({
+  readJupiterLendEarnMarket: jest.fn(),
+}));
+jest.mock('@/lib/lending/jupiterBorrowMarketData', () => ({
+  readJupiterBorrowMarket: jest.fn(),
 }));
 
 jest.mock('@/lib/lending/morphoBlueMarketData', () => ({
@@ -744,5 +753,199 @@ describe('Morpho Blue Ethereum candidate', () => {
       evidenceReview: { status: 'UNAVAILABLE' },
     });
     expect((await verify(decision)).decision.assessment.verdict).toBe('BLOCK');
+  });
+});
+
+describe('Jupiter Lend Solana candidates', () => {
+  const earnRead = readJupiterLendEarnMarket as jest.MockedFunction<
+    typeof readJupiterLendEarnMarket
+  >;
+  const borrowRead = readJupiterBorrowMarket as jest.MockedFunction<typeof readJupiterBorrowMarket>;
+  const signer = privateKeyToAccount(`0x${'47'.repeat(32)}`);
+  const earnMint = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+  const shareMint = '9BEcn9aPEmhSPbPQeFGjidRiEKki46fVQDyPpSQXPA2D';
+
+  const earnRequest = () =>
+    TelegramScenarioInputSchema.parse({
+      scenario: 'base_lending',
+      input: {
+        chainId: 0,
+        protocolId: 'jupiter-lend-earn-solana',
+        action: 'supply',
+        collateralSymbol: 'USDC',
+        loanSymbol: 'USDC',
+        collateralValueUsd: 1_000,
+        debtValueUsd: 0,
+        assetMint: earnMint,
+      },
+    });
+  const borrowRequest = () =>
+    TelegramScenarioInputSchema.parse({
+      scenario: 'base_lending',
+      input: {
+        chainId: 0,
+        protocolId: 'jupiter-lend-borrow-solana',
+        action: 'borrow',
+        collateralSymbol: 'WSOL',
+        loanSymbol: 'USDC',
+        collateralValueUsd: 1_000,
+        debtValueUsd: 400,
+        vaultId: '1',
+      },
+    });
+  const earnData = (overrides: Record<string, unknown> = {}) => ({
+    marketId: 2,
+    shareMint,
+    assetMint: earnMint,
+    assetDecimals: 6,
+    shareDecimals: 6,
+    totalAssetsRaw: '400308720410792',
+    totalSupplyRaw: '399000000000000',
+    convertToAssets: '1.0032',
+    supplyRate: '370',
+    rewardsRate: '0',
+    totalRate: '370',
+    liquiditySupplyRaw: '100',
+    withdrawableRaw: '100',
+    reserveLastUpdateTimestamp: String(Math.floor(Date.now() / 1_000) - 5),
+    retrievedAt: new Date().toISOString(),
+    source: 'https://api.jup.ag/lend/v1/earn/tokens',
+    evidenceStatus: 'SOURCE_REPORTED' as const,
+    ...overrides,
+  });
+  const borrowData = (overrides: Record<string, unknown> = {}) => ({
+    market: 'main' as const,
+    vaultId: 1,
+    vaultAddress: 'FzYZoNRoRrLQuHgbdBaVjYk1rGcZfCqSE4iUvJnpF9x',
+    collateral: {
+      address: 'So11111111111111111111111111111111111111112',
+      chainId: 'solana' as const,
+      decimals: 9,
+      symbol: 'WSOL',
+    },
+    debt: {
+      address: earnMint,
+      chainId: 'solana' as const,
+      decimals: 6,
+      symbol: 'USDC',
+    },
+    totalSupplyRaw: '100',
+    totalBorrowRaw: '50',
+    collateralFactorRaw: '800',
+    liquidationThresholdRaw: '850',
+    borrowRateRaw: '464',
+    supplyRateRaw: '120',
+    withdrawableRaw: '50',
+    borrowableRaw: '25',
+    oracleTimestampRaw: Date.now() - 5_000,
+    totalPositions: 11609,
+    source: 'https://api.jup.ag/lend/v1/borrow/vaults',
+    retrievedAt: new Date().toISOString(),
+    ...overrides,
+  });
+  const verify = async (
+    request: ReturnType<typeof earnRequest> | ReturnType<typeof borrowRequest>,
+    decision: Awaited<ReturnType<typeof createTelegramScenarioAssessment>>
+  ) =>
+    verifyInsightTelegramScenarioAssessment({
+      request,
+      decision,
+      keyRegistry: buildKeyRegistryConfig(signer.address),
+      verifyEvidenceReplay: async () => true,
+    });
+
+  beforeEach(() => {
+    process.env.JUPITER_API_KEY = 'test-key';
+    earnRead.mockReset();
+    borrowRead.mockReset();
+  });
+
+  it('opens Earn as SOURCE_REPORTED CAUTION with identity-bound evidence', async () => {
+    earnRead.mockResolvedValue(
+      earnData() as unknown as Awaited<ReturnType<typeof readJupiterLendEarnMarket>>
+    );
+    const request = earnRequest();
+    const decision = await createTelegramScenarioAssessment(request);
+
+    expect(decision.assessment).toMatchObject({
+      verdict: 'CAUTION',
+      evidenceReview: { status: 'UNAVAILABLE', allowEligible: false },
+      scope: { protocolId: 'jupiter-lend-earn-solana', chainId: 0 },
+    });
+    expect(decision.assessment.evidenceContract.observations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: 'protocol_parameters',
+          provider: 'jupiter-lend-api',
+          status: 'SOURCE_REPORTED',
+        }),
+      ])
+    );
+    expect((await verify(request, decision)).decision.assessment.verdict).toBe('CAUTION');
+  });
+
+  it('opens Borrow as SOURCE_REPORTED CAUTION and binds the reviewed vault', async () => {
+    borrowRead.mockResolvedValue(
+      borrowData() as unknown as Awaited<ReturnType<typeof readJupiterBorrowMarket>>
+    );
+    const request = borrowRequest();
+    const decision = await createTelegramScenarioAssessment(request);
+
+    expect(decision.assessment).toMatchObject({
+      verdict: 'CAUTION',
+      scope: { protocolId: 'jupiter-lend-borrow-solana', chainId: 0 },
+    });
+    expect(borrowRead).toHaveBeenCalledWith(
+      {
+        market: 'main',
+        vaultId: 1,
+        collateralMint: 'So11111111111111111111111111111111111111112',
+        debtMint: earnMint,
+      },
+      'test-key'
+    );
+    expect((await verify(request, decision)).decision.assessment.verdict).toBe('CAUTION');
+  });
+
+  it('fails closed on stale provider timestamps, missing keys and identity mismatch', async () => {
+    earnRead.mockResolvedValueOnce(
+      earnData({
+        reserveLastUpdateTimestamp: String(Math.floor(Date.now() / 1_000) - 1_800),
+      }) as unknown as Awaited<ReturnType<typeof readJupiterLendEarnMarket>>
+    );
+    const stale = await createTelegramScenarioAssessment(earnRequest());
+    expect(stale.assessment.verdict).toBe('BLOCK');
+
+    delete process.env.JUPITER_API_KEY;
+    const missingKey = await createTelegramScenarioAssessment(earnRequest());
+    expect(missingKey.assessment.verdict).toBe('BLOCK');
+    expect(String(missingKey.assessment.limitations)).toContain('JUPITER_API_KEY_MISSING');
+
+    process.env.JUPITER_API_KEY = 'test-key';
+    borrowRead.mockResolvedValueOnce(
+      borrowData({ vaultId: 99 }) as unknown as Awaited<ReturnType<typeof readJupiterBorrowMarket>>
+    );
+    const mismatch = await createTelegramScenarioAssessment(borrowRequest());
+    expect(mismatch.assessment.verdict).toBe('BLOCK');
+    expect((await verify(borrowRequest(), mismatch)).decision.assessment.verdict).toBe('BLOCK');
+  });
+
+  it('rejects unreviewed market references at the input boundary', () => {
+    expect(
+      TelegramScenarioInputSchema.safeParse({
+        scenario: 'base_lending',
+        input: {
+          ...earnRequest().input,
+          assetMint: 'So11111111111111111111111111111111111111112',
+          collateralSymbol: 'USDC',
+        },
+      }).success
+    ).toBe(false);
+    expect(
+      TelegramScenarioInputSchema.safeParse({
+        scenario: 'base_lending',
+        input: { ...borrowRequest().input, vaultId: '999' },
+      }).success
+    ).toBe(false);
   });
 });
