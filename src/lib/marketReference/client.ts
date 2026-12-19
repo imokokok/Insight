@@ -12,19 +12,39 @@
 
 import { z } from 'zod';
 
-import { customerEligibleMarketReferenceVenues } from '@/lib/dataRights/evidenceRights';
-import { createServiceRoleClient } from '@/lib/supabase/server';
-import { getTursoOpsClient } from '@/lib/turso/ops/client';
 import {
-  readTursoLatestMarketReference,
-  readTursoMarketRefMode,
-} from '@/lib/turso/ops/marketReferenceRepository';
-import { ensureTursoOpsSchema } from '@/lib/turso/ops/schema';
+  readLatestMarketReference,
+  type MarketReferenceSourceSelection,
+} from '@/lib/d1/marketReferenceRepository';
+import {
+  customerEligibleMarketReferenceVenues,
+  MARKET_REFERENCE_SOURCE_RIGHTS,
+} from '@/lib/dataRights/evidenceRights';
 import { TTLCache } from '@/lib/utils/cache';
 import { roundTo } from '@/lib/utils/format';
 import { createLogger } from '@/lib/utils/logger';
 
 const logger = createLogger('MarketReferenceClient');
+
+type MarketReferenceDatabase = Parameters<typeof readLatestMarketReference>[0];
+type MarketReferenceBindingResolver = () => unknown | Promise<unknown>;
+let marketReferenceBindingResolver: MarketReferenceBindingResolver | undefined;
+
+/** Install the Worker-only D1 binding lookup. */
+export function installMarketReferenceWorkerBindingResolver(
+  resolver: MarketReferenceBindingResolver
+): void {
+  marketReferenceBindingResolver = resolver;
+}
+
+function isMarketReferenceDatabase(value: unknown): value is MarketReferenceDatabase {
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    typeof (value as Partial<MarketReferenceDatabase>).prepare === 'function' &&
+    typeof (value as Partial<MarketReferenceDatabase>).batch === 'function'
+  );
+}
 
 /** Rollup rows older than this are fail-closed absent (hours). */
 export const MAX_REF_AGE_HOURS = 3;
@@ -78,89 +98,69 @@ export function resetMarketReferenceCacheForTests(): void {
  * Stale (>= MAX_REF_AGE_HOURS behind now) is treated as absent — fail-closed.
  */
 export async function getMarketReference(symbol: string): Promise<MarketReference | null> {
-  // Keep customer paths fail-closed even before the database migration is
-  // applied: a legacy rollup cannot be consumed while the local rights
-  // register has no reviewed vendor source.
-  if (customerEligibleMarketReferenceVenues().length === 0) return null;
-  let readMode: ReturnType<typeof readTursoMarketRefMode>;
-  try {
-    readMode = readTursoMarketRefMode();
-  } catch (error) {
-    logger.warn('market reference client failed', {
-      symbol: symbol.toUpperCase(),
-      error: error instanceof Error ? error.message : String(error),
+  const sources: MarketReferenceSourceSelection[] = [];
+  for (const venue of customerEligibleMarketReferenceVenues()) {
+    const rights = MARKET_REFERENCE_SOURCE_RIGHTS[venue];
+    if (
+      rights.sourceId !== venue ||
+      !rights.agreementReference ||
+      (rights.deliveryPolicy !== 'derived-analytics-only' &&
+        rights.deliveryPolicy !== 'raw-data-permitted')
+    )
+      continue;
+    sources.push({
+      exchange: venue,
+      rightsReference: rights.agreementReference,
+      deliveryPolicy: rights.deliveryPolicy,
     });
-    return null;
   }
+  if (sources.length === 0) return null;
   const key = symbol.toUpperCase();
-  const cached = cache.get<{ ref: MarketReference | null }>(key);
+  // A changed or expired agreement must not reuse a previously cached rollup.
+  const cacheKey = JSON.stringify([key, sources]);
+  const cached = cache.get<{ ref: MarketReference | null }>(cacheKey);
   if (cached !== null) return cached.ref && isFresh(cached.ref) ? cached.ref : null;
-  const pending = inFlight.get(key);
+  const pending = inFlight.get(cacheKey);
   if (pending) return pending;
 
-  const request = loadMarketReference(key, readMode);
-  inFlight.set(key, request);
+  const request = loadMarketReference(key, sources);
+  inFlight.set(cacheKey, request);
   try {
     const ref = await request;
     // Brief negative caching absorbs unsupported-symbol polling and outages.
     const remainingFreshMs = ref
       ? MAX_REF_AGE_HOURS * 3_600_000 - (Date.now() - Date.parse(ref.refHour))
       : 15_000;
-    const positiveCacheTtl = readMode === 'turso' ? MARKET_REFERENCE_CACHE_TTL_MS : 60_000;
     cache.set(
-      key,
+      cacheKey,
       { ref },
-      ref ? Math.min(positiveCacheTtl, Math.max(0, remainingFreshMs)) : 15_000
+      ref ? Math.min(MARKET_REFERENCE_CACHE_TTL_MS, Math.max(0, remainingFreshMs)) : 15_000
     );
     return ref;
   } finally {
-    inFlight.delete(key);
+    inFlight.delete(cacheKey);
   }
 }
 
 async function loadMarketReference(
   key: string,
-  readMode: ReturnType<typeof readTursoMarketRefMode>
+  sources: MarketReferenceSourceSelection[]
 ): Promise<MarketReference | null> {
   try {
-    if (readMode === 'turso') {
-      const turso = getTursoOpsClient();
-      await ensureTursoOpsSchema(turso);
-      const row = await readTursoLatestMarketReference(turso, key);
-      if (!row) return null;
-      const ref: MarketReference = {
-        symbol: key,
-        refHour: row.ref_hour,
-        refPrice: row.ref_price,
-        exchangeCount: row.exchange_count,
-        crossExchangeSpreadPct: row.cross_exchange_spread_pct,
-        medianBidAskSpreadPct: row.median_bid_ask_spread_pct,
-        medianVolume: row.median_volume,
-      };
-      return isFresh(ref) ? ref : null;
-    }
+    const database = await marketReferenceBindingResolver?.();
+    if (!isMarketReferenceDatabase(database)) return null;
 
-    const supabase = createServiceRoleClient();
-    const { data, error } = await supabase
-      .rpc('get_latest_market_reference', { p_symbol: key })
-      .abortSignal(AbortSignal.timeout(10_000));
-
-    if (error) {
-      logger.warn('failed to read market reference rollup', { symbol: key, error: error.message });
-      return null;
-    }
-    const parsed = hourlyRefSchema.safeParse(Array.isArray(data) ? data[0] : null);
+    const row = await readLatestMarketReference(database, key, sources);
+    const parsed = hourlyRefSchema.safeParse(row);
     if (!parsed.success || parsed.data.symbol !== key) return null;
-    const row = parsed.data;
-
     const ref: MarketReference = {
       symbol: key,
-      refHour: row.ref_hour,
-      refPrice: row.ref_price,
-      exchangeCount: row.exchange_count ?? 0,
-      crossExchangeSpreadPct: row.cross_exchange_spread_pct,
-      medianBidAskSpreadPct: row.median_bid_ask_spread_pct,
-      medianVolume: row.median_volume,
+      refHour: parsed.data.ref_hour,
+      refPrice: parsed.data.ref_price,
+      exchangeCount: parsed.data.exchange_count ?? 0,
+      crossExchangeSpreadPct: parsed.data.cross_exchange_spread_pct,
+      medianBidAskSpreadPct: parsed.data.median_bid_ask_spread_pct,
+      medianVolume: parsed.data.median_volume,
     };
     return isFresh(ref) ? ref : null;
   } catch (error) {
