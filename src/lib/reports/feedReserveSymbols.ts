@@ -20,6 +20,38 @@ XAG XAU XRP XSOLVBTC XYZ100 ZEC WTI BRENT
     .split(/\s+/)
 );
 
+// P1 assets require an enabled market, exact asset identity and a consumer
+// binding. The current collector has no such binding, so defer these assets
+// until it can supply that evidence. An active price feed alone is insufficient.
+const UNBOUND_P1_ASSET_SYMBOLS = new Set([
+  'NEAR',
+  'ZEC',
+  'XMR',
+  'LIT',
+  'VVV',
+  'UNI',
+  'PRIME',
+  'USDBC',
+  'U',
+  'USD1',
+  'LISUSD',
+  'FRXUSD',
+  'SFRXUSD',
+  'SYRUPUSDG',
+  'SPUSDG',
+  'EURE',
+  'SUSDAI',
+  'REUSD',
+  'LIMUSD',
+  'USDHL',
+  'BRZ',
+  'ARGT',
+]);
+
+export function isUnboundP1AssetSymbol(symbol: string): boolean {
+  return UNBOUND_P1_ASSET_SYMBOLS.has(symbol.trim().toUpperCase());
+}
+
 export function isFeedReservePlanAssetSymbol(symbol: string): boolean {
   const normalized = symbol.trim().toUpperCase();
   return FEED_RESERVE_PLAN_SYMBOLS.has(normalized) || /^PT-KHYPE-[A-Z0-9-]+$/.test(normalized);
