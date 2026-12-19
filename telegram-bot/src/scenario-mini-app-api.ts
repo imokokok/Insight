@@ -1,5 +1,6 @@
 import { hyperliquidHip3MarketProfile } from '../../src/lib/dex/hyperliquidHip3Profiles.ts';
 import { SYNTHETIX_MAINNET_PERPS_PROTOCOL_ID } from '../../src/lib/perps/synthetixMainnetConstants.ts';
+import { isXyzMacroAsset } from '../../src/lib/perps/xyzMacroMarkets.ts';
 import {
   getTelegramLendingProtocol,
   getTelegramPerpVenue,
@@ -177,7 +178,8 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
       (venue.dex !== undefined &&
         (typeof input.dex !== 'string' ||
           input.dex !== venue.dex ||
-          hyperliquidHip3MarketProfile(input.dex, String(input.assetSymbol)) === null ||
+          (hyperliquidHip3MarketProfile(input.dex, String(input.assetSymbol)) === null &&
+            !(input.dex === 'xyz' && isXyzMacroAsset(String(input.assetSymbol).toUpperCase()))) ||
           maxNotionalUsd === undefined ||
           !boundedAmount(input.sizeUsd) ||
           input.sizeUsd > maxNotionalUsd ||

@@ -91,6 +91,93 @@ function contains(intervals: readonly SessionInterval[], minute: number) {
   return intervals.some(([start, end]) => minute >= start && minute < end);
 }
 
+/**
+ * Dated exchange holiday calendars for the benchmark futures. Dates come from
+ * the CME Group Globex holiday schedule (2026–2027) and the UK bank holiday
+ * schedule for ICE Brent. Early-close days are conservatively marked closed so
+ * the session check never treats a shortened trading day as a full session.
+ * Years without a published entry stay unknown and therefore fail closed.
+ */
+const CME_FULL_CLOSURES = {
+  '2026': [
+    '2026-01-01',
+    '2026-01-19',
+    '2026-02-16',
+    '2026-04-03',
+    '2026-05-25',
+    '2026-06-19',
+    '2026-07-03',
+    '2026-09-07',
+    '2026-11-26',
+    '2026-11-27',
+    '2026-12-24',
+    '2026-12-25',
+  ],
+  '2027': [
+    '2027-01-01',
+    '2027-01-18',
+    '2027-02-15',
+    '2027-03-26',
+    '2027-05-31',
+    '2027-06-18',
+    '2027-07-05',
+    '2027-09-06',
+    '2027-11-24',
+    '2027-11-25',
+    '2027-12-24',
+  ],
+} as const;
+
+const UK_BANK_HOLIDAYS = {
+  '2026': [
+    '2026-01-01',
+    '2026-04-03',
+    '2026-04-06',
+    '2026-05-04',
+    '2026-05-25',
+    '2026-08-31',
+    '2026-12-25',
+    '2026-12-28',
+  ],
+  '2027': [
+    '2027-01-01',
+    '2027-03-26',
+    '2027-03-29',
+    '2027-05-03',
+    '2027-05-31',
+    '2027-08-30',
+    '2027-12-27',
+    '2027-12-28',
+  ],
+} as const;
+
+function closureDates(symbol: Commodity, year: keyof typeof CME_FULL_CLOSURES) {
+  return symbol === 'BRENTOIL' ? UK_BANK_HOLIDAYS[year] : CME_FULL_CLOSURES[year];
+}
+
+export const COMMODITY_CALENDAR_SOURCES = {
+  CME: 'https://www.cmegroup.com/tools-information/holiday-calendar/',
+  ICE: 'https://www.ice.com/holidays',
+} as const;
+
+/** Built-in dated holiday calendar; uncovered dates remain unknown. */
+export function commodityHolidayCalendar(symbol: Commodity): CommodityCalendar {
+  if (!Object.hasOwn(COMMODITY_BENCHMARKS, symbol)) {
+    throw new Error('COMMODITY_SESSION_INPUT_INVALID');
+  }
+  const dates: Record<string, 'closed'> = {};
+  for (const year of ['2026', '2027'] as const) {
+    for (const date of closureDates(symbol, year)) dates[date] = 'closed';
+  }
+  return {
+    source:
+      symbol === 'BRENTOIL'
+        ? `${COMMODITY_CALENDAR_SOURCES.ICE} (UK bank holidays, early closes marked closed)`
+        : `${COMMODITY_CALENDAR_SOURCES.CME} (Globex holiday schedule, early closes marked closed)`,
+    dates,
+  };
+}
+
 /** Without a dated calendar entry, effective status remains unknown. */
 export function getCommoditySession(
   symbol: Commodity,

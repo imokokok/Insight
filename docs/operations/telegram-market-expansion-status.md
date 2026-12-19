@@ -1,12 +1,12 @@
 # Telegram 市场扩展交付状态
 
-核对时间为 2026-12-19，Asia/Shanghai。
+核对时间为 2026-12-20，Asia/Shanghai。
 
 ## 生产基线
 
-- 开发前核对的生产部署为 [1e26cf79](https://github.com/imokokok/Insight/commit/1e26cf7934a1b1a666d02fb5abb49d3969d48a83)，对应 [Production deploy run 50451433011](https://github.com/imokokok/Insight/actions/runs/50451433011) 成功，部署记录 8682381834，时间为 12-19 13:55（Asia/Shanghai）。
-- 本轮工作期间远端 main 前进到 `ebfafa34`，开发分支已 rebase 到该基线。
-- 本轮改动尚未部署，生产环境的应用版本、运行配置、allowlist 与上游 provider 版本均未核验。下方所有“开放”只表示代码层面的 Telegram allowlist，不表示线上已生效。
+- 本轮开发前核对的生产部署为 `aa1e4905c32d68988c4227701ac555e02cbd47ba`（`/api/health/release` 返回该 SHA，`/api/v1/health/ping` 返回 200）。
+- 本轮开始时远端 main 已前进到 `4eb66481`（D1 pool cost cron/构建刷新），开发分支在合入前 rebase 到该基线。
+- 下方“开放”表示代码层面的 Telegram allowlist 与证据路径；本轮部署后的生产 SHA 与线上实测在部署完成后另行记录。
 
 ## 证据层闭环
 
@@ -17,19 +17,21 @@
 
 ## 已开放 Telegram 风险评估的市场
 
-- 借贷：保留原有 20 个 EVM 协议与链组合。Ethereum Aave V3 WETH/USDC、Ethereum SparkLend WETH/USDC 与 Solana Kamino Main USDC（仅供给）是三个具备逐市场身份与证据回放的试点，其余组合仍按情景金额输入。
+- 借贷：注册表共 24 个协议与链组合。Ethereum Aave V3 WETH/USDC、Ethereum SparkLend WETH/USDC 与 Solana Kamino Main USDC（仅供给）是三个具备逐市场身份与证据回放的试点。新增 **Morpho Blue · Ethereum** 候选路径（`morpho-blue-ethereum`）：要求 32 字节 market ID，在固定以太坊区块读取 `idToMarketParams` 与 `market`，绑定部署地址、区块号/哈希、token 资产 ID 与原始 JSON 摘要；协议参数为 SOURCE_REPORTED，oracle 行保持 UNAVAILABLE，因此只返回 CAUTION，绝不返回 ALLOW。读取失败、区块超过 120 秒、部署或 market 身份不符均失败关闭为 BLOCK。其余组合仍按情景金额输入。
 - DEX：在原有 9 条固定路线之外新增 5 条 quote-only 单池路线，profile ID 为 `ethereum-uniswap-v3-usdc-weth-3000`、`ethereum-uniswap-v3-usdc-usdt-100`、`arbitrum-uniswap-v3-weth-usdc-500`、`base-uniswap-v3-usdc-cbbtc-500`、`bnb-pancakeswap-v3-usdt-btcb-500`。每条绑定精确池地址、fee tier、合约代码身份与 block 报价，并以 oracle-consensus 的独立 USD 基准做偏离检查。新路线只返回 CAUTION，不产生 ALLOW，也没有 guarded 模式。
 - 永续：新增 Lighter BTC（market ID 1）与 ETH（market ID 0）；Hyperliquid 与 Aster 的 SOL、XRP、DOGE、PEPE 开放；HYPE 仅在 CoinGecko HYPE-USD 参考新鲜且独立时开放。候选来源为 Lighter 公开订单簿、Hyperliquid Info、Aster fapi，独立基准为 Coinbase exchange ticker，HYPE 使用 CoinGecko。这些候选均为 SOURCE_REPORTED，证据门控后返回 CAUTION；基准缺失、过期或冲突时降级为 BLOCK 或 CAUTION，绝不返回 ALLOW。
+- **xyz HIP-3 宏观市场**（`hyperliquid-hip3-perps-mainnet` + `dex: xyz`）：SP500、XYZ100、GOLD、SILVER、CL、BRENTOIL 经证据绑定候选适配器接入。指数基准为 CNBC 1D 分钟 bar 的最后收盘价与交易所时间戳（120 秒时效），商品基准为 CNBC 前月期货公开报价（60 秒时效）；商品交易时段使用带日期的 CME/ICE 休市日历（2026–2027 完整休市日，提前收盘保守按休市处理，未覆盖年份仍为 unknown 并失败关闭）。基准缺失、过期、未来时间、时段未知或闭市、偏离超过 200 bps 均失败关闭；候选 observation 为 SOURCE_REPORTED，门控后只返回 CAUTION。当前 Hyperliquid xyz 宇宙未上线 SP500 与 BRENTOIL，运行时会失败关闭而不是伪造价格。
 
 ## 保持关闭的市场
 
-- xyz HIP-3 指数与商品：缺可复核的独立基准，商品缺指定日期日历，时段保持未知，不进入 Telegram allowlist。
-- Variational：RFQ/OLP 的 indicative quote 不是 CLOB 深度，公开 read API 为 Legacy 且有最长 600 秒缓存，不套用通用深度字段。
-- THORChain 跨链 swap、HyperCore 原生借贷与现货：需要专用路由、最终性或资产索引证据，非本轮单链 AMM 范围。
-- Robinhood Chain Morpho/Uniswap、Jupiter Lend Earn/Borrow、Morpho Blue Ethereum：数据读取存在，但 NAV 来源、独立基准或生产调用尚未达到逐市场准入标准，保持候选状态。
-- Jupiter Borrow 本地实测 HTTP 200、89 个 vault 全部解析成功；生产环境的 Jupiter 实际调用仍未核验。
+- Variational：2026-12-20 复查公开文档，读 API（`/metadata/v2/stats`）仍为 Legacy，trading API 标注仍在开发、尚不可用；indicative quote 不是 CLOB 深度且缓存最长 600 秒，不满足 size-specific RFQ quote 与严格 freshness 门槛，保持关闭。
+- THORChain：产品未承诺评估跨链路线，不实现专用 adapter（quote、RUNE 中间池、最终性/退款），保持关闭。
+- Robinhood Chain Morpho：逐 market 的 oracle 构造（Chainlink feed、heartbeat/deviation、Midas NAV 与赎回约束）与 NAV 准确性证明未完成，保持关闭。
+- Robinhood Chain Uniswap：4 个候选池只有单区块读取器；Robinhood Chain 尚无已审 oracle-consensus 独立基准与代码身份 pin，且候选包含代币化股票/长尾资产，按“不接长尾 token”保持关闭。
+- Jupiter Lend Earn/Borrow：读取器与单元测试已存在，但 2026-12-20 从本机无法访问 `api.jup.ag`（直连与代理均 HTTP 000），生产环境 Jupiter Borrow 实际调用仍未核验；按第 9 节要求须先核验生产调用，再把协议 ID、cluster、market 与证据路径接入 Telegram，保持关闭。
+- HyperCore Earn 与 Spot：reserve 响应没有来源时间戳（`observedAt` 为 null），spot 仅有订单簿时间；原始响应存证、token index、状态版本、独立复核路径及生产主网 precompile 能力尚未确认，保持关闭。
 
 ## 测试与验收边界
 
-- 本轮合并后的全量 Jest 在本地通过：493 个 suite 通过、1 个跳过，4255 个测试通过、1 个跳过。类型检查在依赖 reinstall 后复验。
-- 单元测试和本地代码通过不等于生产验收。四场景人工验收清单仍为 NOT RUN，生产部署与用户侧报告交付尚未执行；本轮不把这些项写成已完成。
+- 本轮合并前本地全量 Jest 通过：493 个 suite 通过、1 个跳过，4263 个测试通过、1 个跳过；telegram-bot worker 测试（`node --import tsx --test`）97 通过；改动文件通过 tsc、ESLint 与 Prettier。
+- 单元测试和本地代码通过不等于生产验收。四场景人工验收清单仍为 NOT RUN；生产环境 Jupiter Borrow 实际调用仍未核验；生产部署后需以 `/api/health/release` 与 `/api/v1/health/ping` 复核线上版本。

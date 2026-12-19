@@ -1,4 +1,4 @@
-import { hashTypedData, keccak256, toBytes } from 'viem';
+import { hashTypedData, keccak256, toBytes, type Hex } from 'viem';
 import { z } from 'zod';
 
 import { getAttesterAccount } from '@/lib/attestations/attesterAccount';
@@ -11,6 +11,11 @@ import {
 import { BaseLendingProtocolIdSchema } from '@/lib/lending/baseLendingAction';
 import { assessBaseLendingGuard } from '@/lib/lending/baseLendingGuard';
 import { assessHyperEvmLendingGuard } from '@/lib/lending/hyperEvmLendingGuard';
+import {
+  MORPHO_BLUE_DEPLOYMENTS,
+  MORPHO_BLUE_MARKET_METHOD,
+  readMorphoBlueMarket,
+} from '@/lib/lending/morphoBlueMarketData';
 import { assessMultichainEvmLendingGuard } from '@/lib/lending/multichainEvmLendingGuard';
 import { assessBnbPerpGuard, BNB_PERP_GUARD_ASTER_PROTOCOL_ID } from '@/lib/perps/bnbPerpGuard';
 import { readExpandedPerpMarket } from '@/lib/perps/expandedPerpMarketData';
@@ -22,6 +27,7 @@ import type {
   PerpEvidenceStatus,
   PerpSourceEvidenceInput,
 } from '@/lib/perps/perpEvidence';
+import { isXyzMacroAsset } from '@/lib/perps/xyzMacroMarkets';
 import { importPosition } from '@/lib/protocols/importer';
 import { getBlockNumber } from '@/lib/protocols/importer/rpcClient';
 import { getProtocolById } from '@/lib/protocols/protocolRegistry';
@@ -365,7 +371,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 type PerpCandidateSelection =
   | { kind: 'lighter'; marketId: number; expectedAsset: 'BTC' | 'ETH' }
   | { kind: 'hyperliquid'; asset: string }
-  | { kind: 'aster'; asset: string };
+  | { kind: 'aster'; asset: string }
+  | { kind: 'xyz'; asset: string };
 
 type CandidatePerpRead = {
   status: PerpEvidenceStatus;
@@ -395,6 +402,10 @@ function selectPerpCandidate(raw: unknown): PerpCandidateSelection | null {
   if (raw.protocolId === 'lighter-perps-mainnet') {
     if (asset !== 'BTC' && asset !== 'ETH') return null;
     return { kind: 'lighter', marketId: LIGHTER_PERP_MARKET_IDS[asset], expectedAsset: asset };
+  }
+  if (raw.protocolId === HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID) {
+    if (raw.dex !== 'xyz' || !isXyzMacroAsset(asset)) return null;
+    return { kind: 'xyz', asset };
   }
   if (!EXPANDED_PERP_ASSETS.has(asset)) return null;
   if (raw.protocolId === 'hyperliquid-perps-mainnet') return { kind: 'hyperliquid', asset };
@@ -440,7 +451,7 @@ function candidateBook(read: CandidatePerpRead) {
 
 function candidateProvider(selection: PerpCandidateSelection): string {
   if (selection.kind === 'lighter') return 'lighter-orderbook-api';
-  if (selection.kind === 'hyperliquid') return 'hyperliquid-info-api';
+  if (selection.kind === 'hyperliquid' || selection.kind === 'xyz') return 'hyperliquid-info-api';
   return 'aster-fapi';
 }
 
@@ -458,13 +469,17 @@ function candidateLimitations(
     selection.kind !== 'lighter' && selection.asset === 'HYPE'
       ? 'HYPE opens only with a fresh independent CoinGecko HYPE-USD reference; a missing, stale or venue-circular reference cannot support ALLOW. '
       : '';
+  const xyzNote =
+    selection.kind === 'xyz'
+      ? 'xyz HIP-3 macro markets open only with a fresh independent public benchmark (CNBC index bar or front-month futures quote) and, for commodities, an exchange holiday calendar covering the local date; missing, stale, closed-session or conflicting references fail closed. '
+      : '';
   const failureNote =
     status === 'VERIFIED'
       ? ''
       : `The perps adapter reported ${status}; critical inputs failed closed and ALLOW is withheld. `;
   return [
-    `${hypeNote}${failureNote}These candidate observations are evidence-v3 SOURCE_REPORTED until identity-bound replay is registered; the Telegram evidence gate downgrades ALLOW to CAUTION and escalates unavailable/stale/conflicting sources.`,
-    'xyz HIP-3 indices/commodities remain closed until an independent benchmark and explicit calendar are bound; Variational, THORChain and HyperCore remain outside this perp allowlist.',
+    `${hypeNote}${xyzNote}${failureNote}These candidate observations are evidence-v3 SOURCE_REPORTED until identity-bound replay is registered; the Telegram evidence gate downgrades ALLOW to CAUTION and escalates unavailable/stale/conflicting sources.`,
+    'Variational, THORChain and HyperCore remain outside this perp allowlist.',
     'Size and margin are caller-declared, and this assessment does not construct, authorize or submit an order.',
   ];
 }
@@ -530,6 +545,7 @@ function buildCandidatePerpAssessment(
       venue: selection.kind,
       network: 'mainnet',
       protocolId: input.protocolId,
+      ...(selection.kind === 'xyz' ? { dex: 'xyz' } : {}),
       marketId: read.marketId,
       marketIds:
         selection.kind === 'lighter' ? { [asset]: selection.marketId } : { [asset]: read.marketId },
@@ -914,7 +930,141 @@ function buildLendingAssessmentLimitations({
 
 export { applyTelegramEvidenceVerdictGate };
 
+const MORPHO_BLUE_ETHEREUM_PROVIDER = 'morpho-blue-ethereum-rpc';
+
+type MorphoBlueMarketRead = Awaited<ReturnType<typeof readMorphoBlueMarket>>;
+
+function morphoBlueMarketRef(marketId: string): string {
+  return `eip155:1/morpho-blue:${MORPHO_BLUE_DEPLOYMENTS[1].address.toLowerCase()}:${marketId.toLowerCase()}`;
+}
+
+function morphoBlueReadProblem(read: MorphoBlueMarketRead, marketId: string): string | null {
+  if (read.chainId !== 1) return 'MORPHO_BLUE_CHAIN_MISMATCH';
+  if (read.deployment.toLowerCase() !== MORPHO_BLUE_DEPLOYMENTS[1].address.toLowerCase())
+    return 'MORPHO_BLUE_DEPLOYMENT_MISMATCH';
+  if (read.marketId.toLowerCase() !== marketId.toLowerCase()) return 'MORPHO_BLUE_MARKET_MISMATCH';
+  const observedMs = Date.parse(read.observedAt);
+  const ageMs = Date.now() - observedMs;
+  if (!Number.isFinite(observedMs) || ageMs < -30_000 || ageMs > 120_000)
+    return 'MORPHO_BLUE_BLOCK_STALE';
+  return null;
+}
+
+function buildMorphoBlueEthereumDecision(
+  input: z.infer<typeof lending>,
+  read: MorphoBlueMarketRead
+): Record<string, unknown> {
+  const marketRef = morphoBlueMarketRef(read.marketId);
+  const rawPayload = JSON.stringify({
+    chainId: read.chainId,
+    deployment: read.deployment,
+    marketId: read.marketId,
+    blockNumber: read.blockNumber,
+    blockHash: read.blockHash,
+    observedAt: read.observedAt,
+    loanToken: read.loanToken,
+    collateralToken: read.collateralToken,
+    oracle: read.oracle,
+    irm: read.irm,
+    lltvWad: read.lltvWad,
+    state: read.state,
+  });
+  return {
+    schema: 'insight.telegram-lending-readonly-assessment.v1',
+    verdict: 'CAUTION',
+    reasons: [
+      'Morpho Blue market parameters and state were read at a pinned Ethereum block; oracle decoding and NAV verification are unavailable, so ALLOW is withheld.',
+    ],
+    market: {
+      marketId: marketRef,
+      parameterSource: MORPHO_BLUE_ETHEREUM_PROVIDER,
+      collateralSymbol: input.collateralSymbol.toUpperCase(),
+      loanSymbol: input.loanSymbol.toUpperCase(),
+    },
+    oracleChecks: {},
+    scope: {
+      chainId: 1,
+      protocolRiskEnforcement: 'source_reported_market_state',
+      transactionAuthority: 'none',
+    },
+    chainReadBlock: { number: read.blockNumber, hash: read.blockHash },
+    sourceEvidence: [
+      {
+        kind: 'protocol_parameters',
+        provider: MORPHO_BLUE_ETHEREUM_PROVIDER,
+        retrievedAt: read.retrievedAt,
+        observedAt: read.observedAt,
+        source: {
+          sourceType: 'evm_rpc',
+          sourceId: MORPHO_BLUE_ETHEREUM_PROVIDER,
+          endpoint: null,
+          contractAddress: read.deployment,
+          method: MORPHO_BLUE_MARKET_METHOD,
+          schemaVersion: 'morpho-blue-market-v1',
+          marketId: marketRef,
+          assetIds: [
+            `eip155:1/erc20:${read.loanToken.toLowerCase()}`,
+            `eip155:1/erc20:${read.collateralToken.toLowerCase()}`,
+          ],
+        },
+        rawPayload,
+        payloadLocator: null,
+        payloadDigest: keccak256(toBytes(rawPayload)),
+        maxAgeSeconds: 120,
+        verification: {
+          method: 'none',
+          status: 'not_attempted',
+          reference: null,
+          independent: false,
+        },
+      },
+    ],
+    limitations: [
+      'Morpho Blue Ethereum candidate reads market parameters and state at one pinned block; oracle decoding and NAV verification are not implemented, so the oracle rows remain UNAVAILABLE and the verdict is capped at CAUTION. USD scenario values remain caller-declared.',
+    ],
+  };
+}
+
+function failClosedMorphoBlueEthereumDecision(
+  input: z.infer<typeof lending>,
+  error: unknown
+): Record<string, unknown> {
+  const reason = error instanceof Error ? error.message : 'MORPHO_BLUE_READ_FAILED';
+  return {
+    schema: 'insight.telegram-lending-readonly-assessment.v1',
+    verdict: 'BLOCK',
+    reasons: [`Morpho Blue market read failed closed: ${reason}`],
+    market: {
+      marketId: null,
+      parameterSource: MORPHO_BLUE_ETHEREUM_PROVIDER,
+      collateralSymbol: input.collateralSymbol.toUpperCase(),
+      loanSymbol: input.loanSymbol.toUpperCase(),
+    },
+    oracleChecks: {},
+    scope: {
+      chainId: 1,
+      protocolRiskEnforcement: 'source_reported_market_state',
+      transactionAuthority: 'none',
+    },
+    limitations: [
+      `Morpho Blue market read failed closed (${reason}); no source evidence was accepted and ALLOW is withheld.`,
+    ],
+  };
+}
+
 async function evaluateLendingScenario(input: z.infer<typeof lending>, chainId: number) {
+  let morphoBlueRead: MorphoBlueMarketRead | null = null;
+  let morphoBlueError: unknown = null;
+  if (input.protocolId === 'morpho-blue-ethereum' && input.marketId) {
+    try {
+      const read = await readMorphoBlueMarket(1, input.marketId as Hex);
+      const problem = morphoBlueReadProblem(read, input.marketId);
+      if (problem) morphoBlueError = new Error(problem);
+      else morphoBlueRead = read;
+    } catch (error) {
+      morphoBlueError = error;
+    }
+  }
   const kaminoPilot =
     input.protocolId === 'kamino-lend-main-usdc'
       ? await collectSolanaKaminoPilotEvidence(input.collateralValueUsd)
@@ -929,8 +1079,9 @@ async function evaluateLendingScenario(input: z.infer<typeof lending>, chainId: 
     kaminoPilot?.chainReadWindow.startBlock ??
     aavePilot?.chain.blockNumber ??
     sparkPilot?.chain.blockNumber ??
+    morphoBlueRead?.blockNumber ??
     null;
-  if (!aavePilot && !sparkPilot && !kaminoPilot) {
+  if (!aavePilot && !sparkPilot && !kaminoPilot && !morphoBlueRead) {
     try {
       startBlock = (await getBlockNumber(chainId)).toString();
     } catch {
@@ -941,7 +1092,11 @@ async function evaluateLendingScenario(input: z.infer<typeof lending>, chainId: 
 
   const { chainId: _declaredChainId, accountAddress: _accountAddress, ...guardInput } = input;
   let decision: object;
-  if (kaminoPilot) {
+  if (input.protocolId === 'morpho-blue-ethereum') {
+    decision = morphoBlueRead
+      ? buildMorphoBlueEthereumDecision(input, morphoBlueRead)
+      : failClosedMorphoBlueEthereumDecision(input, morphoBlueError);
+  } else if (kaminoPilot) {
     decision = {
       schema: 'insight.telegram-kamino-supply-assessment.v1',
       verdict: kaminoPilot.verdict,
@@ -1012,8 +1167,9 @@ async function evaluateLendingScenario(input: z.infer<typeof lending>, chainId: 
     kaminoPilot?.chainReadWindow.endBlock ??
     aavePilot?.chain.blockNumber ??
     sparkPilot?.chain.blockNumber ??
+    morphoBlueRead?.blockNumber ??
     null;
-  if (!aavePilot && !sparkPilot && !kaminoPilot) {
+  if (!aavePilot && !sparkPilot && !kaminoPilot && !morphoBlueRead) {
     try {
       endBlock = (await getBlockNumber(chainId)).toString();
     } catch {
@@ -1125,15 +1281,18 @@ export async function createTelegramScenarioAssessment(raw: unknown) {
         protocolId: input.protocolId,
         transactionAuthority: 'none',
       },
-      limitations: buildLendingAssessmentLimitations({
-        protocolId: input.protocolId,
-        aavePilot,
-        aavePilotVerified,
-        sparkPilot,
-        sparkPilotVerified,
-        kaminoPilot,
-        accountRead,
-      }),
+      limitations: [
+        ...(Array.isArray(decisionRecord.limitations) ? decisionRecord.limitations : []),
+        ...buildLendingAssessmentLimitations({
+          protocolId: input.protocolId,
+          aavePilot,
+          aavePilotVerified,
+          sparkPilot,
+          sparkPilotVerified,
+          kaminoPilot,
+          accountRead,
+        }),
+      ],
     };
   } else if (request.scenario === 'hyperliquid_perps') {
     const input = request.input;
