@@ -1,4 +1,8 @@
 import { hyperliquidHip3MarketProfile } from '../../src/lib/dex/hyperliquidHip3Profiles.ts';
+import {
+  jupiterLendBorrowMarket,
+  jupiterLendEarnMarket,
+} from '../../src/lib/lending/jupiterLendReviewedMarkets.ts';
 import { SYNTHETIX_MAINNET_PERPS_PROTOCOL_ID } from '../../src/lib/perps/synthetixMainnetConstants.ts';
 import { isXyzMacroAsset } from '../../src/lib/perps/xyzMacroMarkets.ts';
 import {
@@ -28,6 +32,7 @@ type ScenarioAccountAddressPayload = {
 const DEX_PROFILES = new Set<string>(TELEGRAM_DEX_PROFILE_IDS);
 const EVM_ADDRESS = /^0x[a-fA-F0-9]{40}$/;
 const MORPHO_MARKET_ID = /^0x[a-fA-F0-9]{64}$/;
+const SOLANA_MINT = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const UINT = /^(?:0|[1-9][0-9]*)$/;
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -88,6 +93,8 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
     const protocol = getTelegramLendingProtocol(protocolId);
     const requiresMarketId = protocol?.ref === 'marketId';
     const requiresMarketAddress = protocol?.ref === 'marketAddress';
+    const requiresAssetMint = protocol?.ref === 'assetMint';
+    const requiresVaultId = protocol?.ref === 'vaultId';
     const requiresDolomite = protocol?.ref === 'dolomite';
     const expectedKeys = [
       'chainId',
@@ -99,6 +106,8 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
       'debtValueUsd',
       ...(requiresMarketId ? ['marketId'] : []),
       ...(requiresMarketAddress ? ['marketAddress'] : []),
+      ...(requiresAssetMint ? ['assetMint'] : []),
+      ...(requiresVaultId ? ['vaultId'] : []),
       ...(protocol?.collateralVaultRequiredForBorrow && input.action === 'borrow'
         ? ['collateralVaultAddress']
         : []),
@@ -123,6 +132,20 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
         (typeof input.marketId !== 'string' || !MORPHO_MARKET_ID.test(input.marketId))) ||
       (requiresMarketAddress &&
         (typeof input.marketAddress !== 'string' || !EVM_ADDRESS.test(input.marketAddress))) ||
+      (requiresAssetMint &&
+        (typeof input.assetMint !== 'string' ||
+          !SOLANA_MINT.test(input.assetMint) ||
+          jupiterLendEarnMarket(input.assetMint)?.symbol !==
+            String(input.collateralSymbol).toUpperCase() ||
+          jupiterLendEarnMarket(input.assetMint)?.symbol !==
+            String(input.loanSymbol).toUpperCase())) ||
+      (requiresVaultId &&
+        (typeof input.vaultId !== 'string' ||
+          !UINT.test(input.vaultId) ||
+          jupiterLendBorrowMarket(input.vaultId)?.collateralSymbol !==
+            String(input.collateralSymbol).toUpperCase() ||
+          jupiterLendBorrowMarket(input.vaultId)?.debtSymbol !==
+            String(input.loanSymbol).toUpperCase())) ||
       (protocol.collateralVaultRequiredForBorrow &&
         input.action === 'borrow' &&
         (typeof input.collateralVaultAddress !== 'string' ||
