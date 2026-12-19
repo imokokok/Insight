@@ -140,17 +140,46 @@ function median(values: number[]): number | null {
   return sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
 }
 
-// Existing consumer must check the current source-rights register before read.
-// Only the latest eligible hour contributes; each venue gets one median vote.
+export interface MarketReferenceSourceSelection {
+  exchange: string;
+  rightsReference: string;
+  deliveryPolicy: 'derived-analytics-only' | 'raw-data-permitted';
+}
+
+// The caller supplies currently eligible sources. Match the persisted agreement
+// and delivery policy as well as the venue before aggregating any observations.
 export async function readLatestMarketReference(
   db: Database,
   symbol: string,
+  sources: readonly MarketReferenceSourceSelection[],
   now: Date = new Date()
 ): Promise<LatestMarketReference | null> {
   const key = typeof symbol === 'string' ? symbol.toUpperCase() : '';
   const nowMs = now.getTime();
   if (!SYMBOLS.has(key) || !Number.isFinite(nowMs))
     throw new Error('Invalid market-reference read');
+  if (!Array.isArray(sources) || sources.length > 3) throw new Error('Invalid reference sources');
+  if (sources.length === 0) return null;
+  const seen = new Set<string>();
+  for (const source of sources) {
+    const exchange = text(source.exchange, 64);
+    text(source.rightsReference, 512);
+    if (
+      seen.has(exchange) ||
+      !['derived-analytics-only', 'raw-data-permitted'].includes(source.deliveryPolicy)
+    ) {
+      throw new Error('Invalid reference source selection');
+    }
+    seen.add(exchange);
+  }
+  const sourceFilter = sources
+    .map(() => '(exchange = ? AND rights_reference = ? AND delivery_policy = ?)')
+    .join(' OR ');
+  const sourceArgs = sources.flatMap((source) => [
+    source.exchange,
+    source.rightsReference,
+    source.deliveryPolicy,
+  ]);
   const currentHour = Math.floor(nowMs / HOUR) * HOUR;
   const lower = currentHour - 2 * HOUR;
   const result = await db
@@ -159,9 +188,16 @@ export async function readLatestMarketReference(
     FROM market_reference_snapshots
     WHERE symbol = ? AND is_success = 1 AND rights_scope = 'vendor-licensed'
       AND snapshot_ts >= ? AND snapshot_ts < ? AND ref_price > 0
+      AND (${sourceFilter})
     ORDER BY snapshot_ts DESC LIMIT ?`
     )
-    .bind(key, new Date(lower).toISOString(), new Date(nowMs + 1).toISOString(), MAX_READ_ROWS + 1)
+    .bind(
+      key,
+      new Date(lower).toISOString(),
+      new Date(nowMs + 1).toISOString(),
+      ...sourceArgs,
+      MAX_READ_ROWS + 1
+    )
     .all<ReadRow>();
   if (!result.success || !Array.isArray(result.results) || result.results.length > MAX_READ_ROWS) {
     throw new Error('Market-reference read failed or exceeds bound');
