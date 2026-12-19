@@ -45,9 +45,7 @@ const check = process.argv.includes('--check');
 const outdir = check ? await mkdtemp(join(tmpdir(), 'insight-cron-bundles-')) : committedOutdir;
 
 const entryPoints = {
-  'backfill-market-reference': 'scripts/backfill-market-reference.ts',
   billing: 'scripts/billing.ts',
-  'collect-market-reference': 'scripts/collect-market-reference.ts',
   'collect-market-reference-d1': 'scripts/collect-market-reference-d1.mts',
   'collect-manip-cost': 'scripts/collect-manip-cost.ts',
   'check-collect-continuity': 'scripts/check-collect-continuity.mts',

@@ -150,8 +150,5 @@ jobs:
       - name: Collect feed-health snapshots into Turso
         run: node .github/cron-dist/collect-feed-health.mjs
 
-      - name: Collect market reference
-        run: node .github/cron-dist/collect-market-reference.mjs
-
       - name: Collect coverage sample and SLO summary
         run: node .github/cron-dist/coverage-slo.mjs

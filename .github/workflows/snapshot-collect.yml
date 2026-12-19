@@ -221,28 +221,3 @@ jobs:
           node -e 'const raw=process.env.CRON_SCHEDULED_FOR; const date=new Date(raw); if(!raw || !Number.isFinite(date.getTime()) || !raw.endsWith("Z") || date.getUTCMinutes() % 15 !== 0) { console.error("::error title=Invalid scheduled_for::Expected a UTC ISO-8601 timestamp on a 15-minute boundary."); process.exit(1); }'
       - name: Capture and verify one Staging slot
         run: node --import tsx scripts/collect-snapshot.ts
-
-  # Evidence collection has a separate job result from raw capture. A transient
-  # Supabase schema-cache or evidence-source issue remains visible in Actions,
-  # but can never turn a captured Turso slot into a failed collection run.
-  evidence:
-    if: ${{ github.ref_name == 'main' && !(github.event_name == 'workflow_dispatch' && (inputs.turso_only_manual_validation || inputs.staging_validation)) }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-
-      - name: Verify required secrets
-        run: |
-          set -u
-          if [ -z "${SUPABASE_URL}" ] || [ -z "${SUPABASE_SERVICE_ROLE_KEY}" ]; then
-            echo "::error::SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required."
-            exit 1
-          fi
-
-      # External truth layer. The checked-in source-rights gate makes this a
-      # no-op until a reviewed vendor agreement is recorded; it cannot be
-      # enabled by a repository variable alone.
-      - name: Collect market reference
-        run: node .github/cron-dist/collect-market-reference.mjs
