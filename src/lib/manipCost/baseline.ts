@@ -20,6 +20,8 @@
  * presented as the manipulation cost of a different chain's reference market.
  */
 
+import { z } from 'zod';
+
 import type { ForwardOnlyD1Database } from '@/lib/d1/forwardOnlyFeedRegistryPublisher';
 import { TTLCache } from '@/lib/utils/cache';
 import { createLogger } from '@/lib/utils/logger';
@@ -156,6 +158,22 @@ interface SnapshotRow {
   cost_curve: unknown;
 }
 
+const D1SnapshotRowSchema = z
+  .object({
+    pool_key: z.string().min(1).max(128),
+    dex: z.string().min(1).max(64),
+    fee_tier: z.string().max(32).nullable(),
+    snapshot_ts: z.string().datetime(),
+    block_number: z.number().int().nonnegative().nullable(),
+    mid_price: z.number().finite().nullable(),
+    tvl_usd: z.number().finite().nullable(),
+    cost_curve_json: z
+      .string()
+      .max(256 * 1024)
+      .nullable(),
+  })
+  .strict();
+
 function buildCurve(raw: unknown): ManipCostCurvePoint[] | null {
   if (!Array.isArray(raw) || raw.length === 0) return null;
   const out: ManipCostCurvePoint[] = [];
@@ -249,9 +267,7 @@ async function loadManipCostAdvisory(
         )
         .bind(key)
     );
-    const batches = await database.batch<
-      Omit<SnapshotRow, 'cost_curve'> & { cost_curve_json: string | null }
-    >(statements);
+    const batches = await database.batch<unknown>(statements);
     if (
       batches.length !== keys.length ||
       batches.some((batch) => batch.success !== true || !Array.isArray(batch.results))
@@ -259,7 +275,8 @@ async function loadManipCostAdvisory(
       throw new Error('D1 pool snapshot read failed');
     }
     const data: SnapshotRow[] = batches.flatMap((batch) =>
-      (batch.results ?? []).map((row) => {
+      (batch.results ?? []).map((raw) => {
+        const row = D1SnapshotRowSchema.parse(raw);
         let curve: unknown = null;
         if (typeof row.cost_curve_json === 'string' && row.cost_curve_json.length <= 256 * 1024) {
           try {
