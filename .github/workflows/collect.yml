@@ -98,7 +98,6 @@ jobs:
       TURSO_FEED_HEALTH_MODE: turso
       TURSO_COVERAGE_SLO_MODE: turso
       TURSO_MARKET_REF_MODE: turso
-      TURSO_MANIP_COST_MODE: turso
       TURSO_PRICE_READ_CUTOVER_AT: ${{ vars.TURSO_PRICE_READ_CUTOVER_AT || '' }}
       SNAPSHOT_TRIGGER_SOURCE: github_actions
       SNAPSHOT_SLOT_INTERVAL_MS: '1800000'
@@ -153,15 +152,6 @@ jobs:
 
       - name: Collect market reference
         run: node .github/cron-dist/collect-market-reference.mjs
-
-      - name: Collect manipulation cost
-        id: manipulation_cost
-        continue-on-error: true
-        run: node .github/cron-dist/collect-manip-cost.mjs
-
-      - name: Report deferred manipulation-cost evidence
-        if: steps.manipulation_cost.outcome == 'failure'
-        run: echo "::warning title=Manipulation-cost evidence deferred::The optional layer failed; the raw Turso slot remains durable."
 
       - name: Collect coverage sample and SLO summary
         run: node .github/cron-dist/coverage-slo.mjs
