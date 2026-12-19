@@ -666,8 +666,6 @@ export async function routeMarketQuote(
       const profileId = resolvePancakeProfile('get_market_quote', args.venue, args.profile_id);
       return callLegacy('get_pancakeswap_v3_market', { profileId }, context);
     }
-    case 'base_quickswap_v2':
-      return callLegacy('get_quickswap_v2_market', {}, context);
     case 'base_venue_identity':
       return callLegacy('get_base_dex_venue_integrations', { venues: args.venues }, context);
     case 'solana_jupiter':

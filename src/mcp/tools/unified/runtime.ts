@@ -30,7 +30,6 @@ import { getCrossChainSpreadsTool } from '../crossChainTools';
 import {
   getAerodromeSlipstreamMarketTool,
   getPancakeSwapV3MarketTool,
-  getQuickSwapV2MarketTool,
   getBaseDexMarketTool,
   getBaseDexVenueIntegrationsTool,
   getHyperliquidPerpMarketTool,
@@ -153,7 +152,6 @@ const LEGACY_IMPLEMENTATION_TOOLS: McpToolDefinition[] = [
   verifyBaseAgentSwapGuardSettlementTool,
   getPancakeSwapV3MarketTool,
   preparePancakeSwapV3SwapTool,
-  getQuickSwapV2MarketTool,
   getSolanaDexRouteTool,
   getHyperliquidPerpMarketTool,
   prepareHyperliquidPerpOrderTool,
