@@ -1,6 +1,8 @@
 name: D1 pool cost collection
 
 on:
+  schedule:
+    - cron: '*/15 * * * *'
   workflow_dispatch:
     inputs:
       expected_sha:
@@ -28,6 +30,7 @@ jobs:
         with:
           node-version: 22.23.2
       - name: Verify the production revision
+        if: github.event_name == 'workflow_dispatch'
         env:
           EXPECTED_SHA: ${{ inputs.expected_sha }}
         run: |

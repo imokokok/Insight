@@ -75,8 +75,6 @@ env:
   # Market-reference egress retirement (2026-11): Turso is canonical; the
   # variable remains available for explicit Supabase rollback/parity modes.
   TURSO_MARKET_REF_MODE: ${{ vars.TURSO_MARKET_REF_MODE || 'turso' }}
-  # Manipulation-cost egress retirement (2026-11): same ops data plane.
-  TURSO_MANIP_COST_MODE: ${{ vars.TURSO_MANIP_COST_MODE || 'supabase' }}
   TURSO_PRICE_READ_CUTOVER_AT: ${{ vars.TURSO_PRICE_READ_CUTOVER_AT || '' }}
   SNAPSHOT_TRIGGER_SOURCE: github_actions
   # Preserve this workflow's existing 15-minute slot contract until the new
@@ -248,18 +246,3 @@ jobs:
       # enabled by a repository variable alone.
       - name: Collect market reference
         run: node .github/cron-dist/collect-market-reference.mjs
-
-      # Manipulation-cost layer (foundation block ②: DEX pool depth -> cost to
-      # move price). Evidence failure is isolated to this job and does not
-      # affect the raw capture lease or its projection acknowledgement.
-      - name: Collect manipulation cost
-        id: manipulation_cost
-        # This is auxiliary evidence. Preserve its failure visibly while
-        # allowing an independently durable Turso capture to succeed and be
-        # projected once the Supabase quota is restored.
-        continue-on-error: true
-        run: node .github/cron-dist/collect-manip-cost.mjs
-
-      - name: Report deferred manipulation-cost evidence
-        if: steps.manipulation_cost.outcome == 'failure'
-        run: echo "::warning title=Manipulation-cost evidence deferred::The collector could not persist optional evidence. Raw capture remains durable; retry after restoring Supabase write availability."
