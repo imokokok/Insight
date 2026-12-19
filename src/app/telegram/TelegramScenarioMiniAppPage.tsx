@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 
 import Script from 'next/script';
 
-import { SYNTHETIX_MAINNET_PERPS_PROTOCOL_ID } from '@/lib/perps/synthetixMainnetConstants';
 import {
   supportsTelegramPerpAccountRead,
   supportsTelegramLendingPositionRead,
@@ -93,7 +92,6 @@ const copy = {
       'Guarded mode requires each supported caller limit below. Quote-only mode can leave them blank and use Insight’s configured checks only.',
     size: 'Position notional (USD)',
     margin: 'Margin amount (USD)',
-    synthetixMarginReference: 'USD estimate · USDT settlement reference',
     accountAddress: 'Public account address',
     accountReadOptIn: 'Read one public position after confirmation',
     accountAddressPrompt: 'Enter a public address for this one-time read',
@@ -139,11 +137,8 @@ const copy = {
     marketRefRequired: 'Enter the required market reference before continuing.',
     assetHint:
       'Enter an asset symbol or choose an example. Availability is checked against the selected protocol.',
-    synthetixMarketsLoading: 'Loading currently open Synthetix Mainnet markets…',
-    synthetixMarketsUnavailable: 'Could not load current Synthetix markets. Try again.',
-    synthetixMarketRetry: 'Retry market list',
     perpHint:
-      'Position size and margin are your estimates. Insight checks venue rules and oracle data; Synthetix Exchange also uses current Ethereum Mainnet market status, margin tiers, prices, funding, and visible order-book depth. A public account read is optional for Hyperliquid or Aster. No order is placed.',
+      'Position size and margin are your estimates. Insight checks venue rules and oracle data.  A public account read is optional for Hyperliquid or Aster. No order is placed.',
     hip3Scope:
       'HIP-3 currently assesses only XYZ markets AAPL, AMZN, TSLA, GOOGL, NVDA, and COIN. It uses BNB Chain independent oracle coverage, a reviewed 3× cap, and a $250,000 notional ceiling. Missing deployer margin tiers or shallow books result in CAUTION. Other HIP-3 markets remain unavailable for assessment.',
     swapHint:
@@ -205,7 +200,6 @@ const copy = {
       'Guarded 模式需要填写下方所有受支持的用户上限。Quote-only 模式可以留空，只使用 Insight 配置的检查。',
     size: '仓位名义价值（美元）',
     margin: '保证金（美元）',
-    synthetixMarginReference: '美元估值 · USDT 结算参考',
     accountAddress: '公开账户地址',
     accountReadOptIn: '确认后读取一次公开仓位',
     accountAddressPrompt: '输入本次读取使用的公开地址',
@@ -246,11 +240,8 @@ const copy = {
     marketRefHint: '该协议要求指定具体市场。请填写市场标识，Bot 会读取当前链上数据进行校验。',
     marketRefRequired: '请先填写该协议要求的市场标识。',
     assetHint: '输入资产代码或选择常见示例。系统会根据所选协议检查该资产是否可用。',
-    synthetixMarketsLoading: '正在读取 Synthetix Mainnet 当前开放市场…',
-    synthetixMarketsUnavailable: '无法读取 Synthetix 当前市场，请重试。',
-    synthetixMarketRetry: '重试读取市场',
     perpHint:
-      '仓位和保证金使用你填写的估值。评估会核对平台规则和预言机数据；Synthetix Exchange 还会读取 Ethereum Mainnet 当前市场状态、保证金阶梯、价格、资金费率和可见订单簿。Hyperliquid 和 Aster 可选读取公开账户。不会提交订单。',
+      '仓位和保证金使用你填写的估值。评估会核对平台规则和预言机数据。Hyperliquid 和 Aster 可选读取公开账户。不会提交订单。',
     hip3Scope:
       '目前 HIP-3 仅评估 XYZ 的 AAPL、AMZN、TSLA、GOOGL、NVDA 和 COIN；使用 BNB Chain 独立预言机覆盖，最高 3 倍杠杆，单笔名义金额上限 25 万美元。缺少部署方保证金阶梯或订单簿深度不足时会给出 CAUTION。其他 HIP-3 市场暂不支持评估。',
     swapHint:
@@ -287,40 +278,6 @@ function boundedNumber(value: string, minimum: number, maximum: number): number 
   if (!/^(?:0|[1-9]\d*)(?:\.\d{1,4})?$/.test(value)) return null;
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed >= minimum && parsed <= maximum ? parsed : null;
-}
-
-type SynthetixMarketOption = { assetSymbol: string; symbol: string };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
-function parseSynthetixMarketOptions(value: unknown): SynthetixMarketOption[] {
-  if (!isRecord(value) || value.success !== true || !isRecord(value.data))
-    throw new Error('Invalid Synthetix market catalog response');
-  const markets = value.data.markets;
-  if (!Array.isArray(markets) || markets.length === 0 || markets.length > 100)
-    throw new Error('Invalid Synthetix market catalog response');
-  const seen = new Set<string>();
-  return markets.map((entry) => {
-    if (
-      !isRecord(entry) ||
-      typeof entry.assetSymbol !== 'string' ||
-      typeof entry.symbol !== 'string'
-    )
-      throw new Error('Invalid Synthetix market catalog response');
-    const assetSymbol = entry.assetSymbol.toUpperCase();
-    const symbol = entry.symbol.toUpperCase();
-    if (
-      !/^[A-Z0-9][A-Z0-9.-]{0,15}$/.test(assetSymbol) ||
-      symbol !== `${assetSymbol}-USDT` ||
-      seen.has(assetSymbol)
-    ) {
-      throw new Error('Invalid Synthetix market catalog response');
-    }
-    seen.add(assetSymbol);
-    return { assetSymbol, symbol };
-  });
 }
 
 function tenMinuteSwapDeadlineUnixSeconds(): number {
@@ -368,10 +325,6 @@ export function TelegramScenarioMiniAppPage() {
   const [loanMarketId, setLoanMarketId] = useState('');
   const [accountNumber, setAccountNumber] = useState('');
   const [assetSymbol, setAssetSymbol] = useState<string>('BTC');
-  const [synthetixMarketOptions, setSynthetixMarketOptions] = useState<SynthetixMarketOption[]>([]);
-  const [synthetixMarketsStatus, setSynthetixMarketsStatus] = useState<
-    'idle' | 'loading' | 'ready' | 'unavailable'
-  >('idle');
   const [perpVenueId, setPerpVenueId] = useState<(typeof PERP_VENUES)[number]['id']>(
     PERP_VENUES[0].id
   );
@@ -410,40 +363,14 @@ export function TelegramScenarioMiniAppPage() {
   const isEthereumFixedPairPilot = isEthereumFixedPairLendingPilot(protocolId);
   const isKaminoPilot = isKaminoMainUsdcPilot(protocolId);
   const selectedPerpVenue = PERP_VENUES.find((venue) => venue.id === perpVenueId) ?? PERP_VENUES[0];
-  const { isSynthetixVenue, perpMarketOptions, selectedPerpAssetSymbol } =
-    getTelegramPerpMarketState(selectedPerpVenue, synthetixMarketOptions, assetSymbol);
+  const { perpMarketOptions, selectedPerpAssetSymbol } = getTelegramPerpMarketState(
+    selectedPerpVenue,
+    assetSymbol
+  );
   const canReadLendingAccount = supportsTelegramLendingPositionRead(protocolId);
   const protocolsForChain = LENDING_PROTOCOLS.filter((protocol) => protocol.chainId === chainId);
   const dexRoutesForNetwork = DEX_ROUTES.filter(([, , network]) => network === dexNetwork);
   const miniApp = typeof window !== 'undefined' ? window.Telegram?.WebApp : undefined;
-
-  useEffect(() => {
-    if (
-      perpVenueId !== SYNTHETIX_MAINNET_PERPS_PROTOCOL_ID ||
-      (synthetixMarketsStatus !== 'idle' && synthetixMarketsStatus !== 'loading')
-    ) {
-      return;
-    }
-    const controller = new AbortController();
-    void fetch('/api/telegram/synthetix/markets', {
-      headers: { accept: 'application/json' },
-      signal: controller.signal,
-    })
-      .then(async (response) => {
-        if (!response.ok) throw new Error('Synthetix market catalog unavailable');
-        return parseSynthetixMarketOptions(await response.json());
-      })
-      .then((markets) => {
-        setSynthetixMarketOptions(markets);
-        setSynthetixMarketsStatus('ready');
-      })
-      .catch(() => {
-        if (controller.signal.aborted) return;
-        setSynthetixMarketOptions([]);
-        setSynthetixMarketsStatus('unavailable');
-      });
-    return () => controller.abort();
-  }, [perpVenueId, synthetixMarketsStatus]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -586,16 +513,8 @@ export function TelegramScenarioMiniAppPage() {
     const size = positive(sizeUsd);
     const margin = positive(marginValueUsd);
     const maxNotionalUsd = selectedPerpVenue.maxNotionalUsd;
-    if (isSynthetixVenue && synthetixMarketsStatus !== 'ready') {
-      setNotice(
-        synthetixMarketsStatus === 'unavailable'
-          ? t.synthetixMarketsUnavailable
-          : t.synthetixMarketsLoading
-      );
-      return null;
-    }
     if (!selectedPerpAssetSymbol) {
-      setNotice(t.synthetixMarketsUnavailable);
+      setNotice(t.amountHint);
       return null;
     }
     if (
@@ -1116,9 +1035,6 @@ export function TelegramScenarioMiniAppPage() {
                           setPerpVenueId(venue.id);
                           setIncludeAccountRead(false);
                           setAssetSymbol(venue.assets[0] ?? '');
-                          setSynthetixMarketsStatus(
-                            venue.id === SYNTHETIX_MAINNET_PERPS_PROTOCOL_ID ? 'loading' : 'idle'
-                          );
                         }}
                       >
                         {PERP_VENUES.map((venue) => (
@@ -1132,35 +1048,17 @@ export function TelegramScenarioMiniAppPage() {
                       {t.market}
                       <select
                         value={selectedPerpAssetSymbol}
-                        disabled={isSynthetixVenue && synthetixMarketsStatus !== 'ready'}
                         onChange={(event) => setAssetSymbol(event.target.value)}
                       >
-                        {isSynthetixVenue && synthetixMarketsStatus !== 'ready' && (
-                          <option value="">
-                            {synthetixMarketsStatus === 'unavailable'
-                              ? t.synthetixMarketsUnavailable
-                              : t.synthetixMarketsLoading}
-                          </option>
-                        )}
                         {perpMarketOptions.map((market) => (
                           <option value={market.assetSymbol} key={market.symbol}>
-                            {isSynthetixVenue
-                              ? market.symbol
-                              : selectedPerpVenue.dex
-                                ? `${selectedPerpVenue.dex}:${market.assetSymbol}-PERP`
-                                : `${market.assetSymbol}-PERP`}
+                            {selectedPerpVenue.dex
+                              ? `${selectedPerpVenue.dex}:${market.assetSymbol}-PERP`
+                              : `${market.assetSymbol}-PERP`}
                           </option>
                         ))}
                       </select>
                     </label>
-                    {isSynthetixVenue && synthetixMarketsStatus === 'unavailable' && (
-                      <p className="telegram-field-help" role="status">
-                        {t.synthetixMarketsUnavailable}{' '}
-                        <button type="button" onClick={() => setSynthetixMarketsStatus('loading')}>
-                          {t.synthetixMarketRetry}
-                        </button>
-                      </p>
-                    )}
                     <label>
                       {t.side}
                       <select
@@ -1182,9 +1080,7 @@ export function TelegramScenarioMiniAppPage() {
                       />
                     </label>
                     <label>
-                      {selectedPerpVenue.id === SYNTHETIX_MAINNET_PERPS_PROTOCOL_ID
-                        ? t.synthetixMarginReference
-                        : `${t.margin} (${selectedPerpVenue.marginAssetSymbol})`}
+                      {`${t.margin} (${selectedPerpVenue.marginAssetSymbol})`}
                       <input
                         inputMode="decimal"
                         value={marginValueUsd}
@@ -1459,20 +1355,18 @@ export function TelegramScenarioMiniAppPage() {
 
 function getTelegramPerpMarketState(
   selectedVenue: (typeof PERP_VENUES)[number],
-  synthetixMarkets: SynthetixMarketOption[],
   selectedAssetSymbol: string
 ) {
-  const isSynthetixVenue = selectedVenue.id === SYNTHETIX_MAINNET_PERPS_PROTOCOL_ID;
-  const marketOptions = isSynthetixVenue
-    ? synthetixMarkets
-    : selectedVenue.assets.map((asset) => ({ assetSymbol: asset, symbol: `${asset}-PERP` }));
+  const marketOptions = selectedVenue.assets.map((asset) => ({
+    assetSymbol: asset,
+    symbol: `${asset}-PERP`,
+  }));
   const currentAssetSymbol = marketOptions.some(
     (market) => market.assetSymbol === selectedAssetSymbol
   )
     ? selectedAssetSymbol
     : (marketOptions[0]?.assetSymbol ?? '');
   return {
-    isSynthetixVenue,
     perpMarketOptions: marketOptions,
     selectedPerpAssetSymbol: currentAssetSymbol,
   };

@@ -331,7 +331,6 @@ describe('Telegram scenario contract', () => {
   it('accepts each supported perpetual Guard venue only with its margin asset', () => {
     const common = { action: 'open_long', sizeUsd: 600, marginValueUsd: 300 };
     const cases = [
-      { protocolId: 'synthetix-perps-mainnet', assetSymbol: '1000PEPE', marginAssetSymbol: 'USDT' },
       { protocolId: 'aster-perps-bnb-mainnet', assetSymbol: 'BTC', marginAssetSymbol: 'USDT' },
     ];
     for (const input of cases)
@@ -352,17 +351,17 @@ describe('Telegram scenario contract', () => {
         },
       }).success
     ).toBe(false);
-    expect(
-      TelegramScenarioInputSchema.safeParse({
-        scenario: 'hyperliquid_perps',
-        input: {
-          ...common,
-          protocolId: 'drift-v2-mainnet',
-          assetSymbol: 'SOL',
-          marginAssetSymbol: 'USDC',
-        },
-      }).success
-    ).toBe(false);
+    for (const [protocolId, assetSymbol, marginAssetSymbol] of [
+      ['synthetix-perps-mainnet', '1000PEPE', 'USDT'],
+      ['drift-v2-mainnet', 'SOL', 'USDC'],
+    ]) {
+      expect(
+        TelegramScenarioInputSchema.safeParse({
+          scenario: 'hyperliquid_perps',
+          input: { ...common, protocolId, assetSymbol, marginAssetSymbol },
+        }).success
+      ).toBe(false);
+    }
   });
 
   it('accepts reviewed Base Aerodrome read-only swap inputs', () => {

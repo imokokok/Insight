@@ -3,7 +3,6 @@ import {
   HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID,
   HYPERLIQUID_HIP3_REVIEWED_MARKETS,
 } from '../dex/hyperliquidHip3Profiles.ts';
-import { SYNTHETIX_MAINNET_PERPS_PROTOCOL_ID } from '../perps/synthetixMainnetConstants.ts';
 
 /** Reviewed Telegram lending routes. The Mini App, parser, and assessment API share this registry. */
 const LENDING_PROTOCOL_CAPABILITIES = {
@@ -141,12 +140,6 @@ const PERP_VENUE_CAPABILITIES = {
     assets: HIP3_ASSETS,
     publicAccountRead: true,
     maxNotionalUsd: HYPERLIQUID_HIP3_MAX_NOTIONAL_USD,
-  },
-  [SYNTHETIX_MAINNET_PERPS_PROTOCOL_ID]: {
-    label: 'Synthetix Exchange · Ethereum Mainnet',
-    marginAssetSymbol: 'USDT',
-    // The live Mainnet catalog supplies current markets to the Mini App.
-    assets: [],
   },
   'aster-perps-bnb-mainnet': {
     label: 'Aster · BNB Chain',
