@@ -1,8 +1,10 @@
+import { commodityHolidayCalendar } from '../../marketSessions/commoditySessions';
 import {
   parseAsterCandidate,
   parseHyperliquidCandidate,
   readExpandedPerpMarket,
 } from '../expandedPerpMarketData';
+import { fetchXyzBenchmark } from '../perpBenchmarks';
 
 import type { PerpBenchmarkObservation } from '../perpEvidence';
 
@@ -60,16 +62,17 @@ function xyzBenchmark(price: number, overrides: Partial<PerpBenchmarkObservation
   const observedAt = new Date(now - 1_000).toISOString();
   return {
     kind: 'oracle_assessment' as const,
-    provider: 'cmex-reference:GC',
-    marketId: 'COMEX:GC',
+    provider: 'cnbc-quote:@GC.1',
+    marketId: 'cnbc:future:@GC.1',
     assetIds: ['commodity:xau'],
-    endpoint: 'https://www.cmegroup.com/markets/metals/precious/gold/specs',
-    method: 'GET public COMEX GC reference; caller-supplied replayable snapshot',
-    schemaVersion: 'xyz-public-benchmark-v1',
+    endpoint:
+      'https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol?symbols=%40GC.1',
+    method: 'GET restQuote; public front-month futures last price',
+    schemaVersion: 'cnbc-quote-v1',
     observedAt,
     retrievedAt: new Date(now).toISOString(),
-    rawPayload: JSON.stringify({ benchmark: 'COMEX GC', price: String(price), time: observedAt }),
-    maxAgeSeconds: 30,
+    rawPayload: JSON.stringify({ symbol: '@GC.1', last: String(price), last_time: observedAt }),
+    maxAgeSeconds: 60,
     price,
     ...overrides,
   };
@@ -239,11 +242,14 @@ test('includes the US cash reference session for xyz indices', () => {
   });
 });
 
-test('keeps commodity sessions unknown without a dated calendar and requires a reference', () => {
+test('keeps commodity sessions unknown when a calendar omits the local date and requires a reference', () => {
   const at = Date.parse('2026-03-09T15:00:00Z');
   const data = [{ universe: [{ name: 'xyz:GOLD', szDecimals: 2, maxLeverage: 20 }] }, ctx];
   const xyzBook = { ...snapshot, coin: 'xyz:GOLD', time: at };
-  const unknown = parseHyperliquidCandidate('GOLD', data, xyzBook, at, 'xyz');
+  const unknown = parseHyperliquidCandidate('GOLD', data, xyzBook, at, 'xyz', {
+    source: 'dated exchange calendar',
+    dates: {},
+  });
   expect(unknown).toMatchObject({
     benchmarkSession: { benchmark: 'COMEX GC', effectiveSession: 'unknown' },
     status: 'UNAVAILABLE',
@@ -272,4 +278,99 @@ test('keeps commodity sessions unknown without a dated calendar and requires a r
     })
   );
   expect(ready).toMatchObject({ status: 'VERIFIED', allowEligible: true });
+});
+
+test('uses the built-in dated commodity calendar and fails closed on covered holidays', () => {
+  const holiday = Date.parse('2026-04-03T15:00:00Z');
+  const data = [{ universe: [{ name: 'xyz:GOLD', szDecimals: 2, maxLeverage: 20 }] }, ctx];
+  const result = parseHyperliquidCandidate(
+    'GOLD',
+    data,
+    { ...snapshot, coin: 'xyz:GOLD', time: holiday },
+    holiday,
+    'xyz'
+  );
+  expect(result).toMatchObject({
+    benchmarkSession: { effectiveSession: 'closed' },
+    status: 'UNAVAILABLE',
+    allowEligible: false,
+  });
+});
+
+test('fetches venue-independent CNBC benchmarks for xyz indices and commodities', async () => {
+  const streamResponse = (payload: unknown) => {
+    const bytes = new TextEncoder().encode(JSON.stringify(payload));
+    return {
+      ok: true,
+      status: 200,
+      body: {
+        getReader() {
+          let sent = false;
+          return {
+            read: async () =>
+              sent
+                ? { done: true, value: undefined }
+                : ((sent = true), { done: false, value: bytes }),
+            cancel: async () => undefined,
+          };
+        },
+      },
+    } as unknown as Response;
+  };
+  const indexNow = Date.parse('2026-12-18T15:30:05Z');
+  const indexFetcher = (async () =>
+    streamResponse({
+      barData: {
+        priceBars: [
+          { close: '7290.00', tradeTimeinMills: indexNow - 61_000 },
+          { close: '7301.33', tradeTimeinMills: indexNow - 1_000 },
+        ],
+      },
+    })) as unknown as typeof fetch;
+  const index = await fetchXyzBenchmark('SP500', indexFetcher, indexNow);
+  expect(index).toMatchObject({
+    provider: 'cnbc-chart:index:.SPX',
+    marketId: 'cnbc:index:.SPX',
+    assetIds: ['index:sp500'],
+    price: 7301.33,
+    maxAgeSeconds: 120,
+  });
+
+  const quoteNow = Date.parse('2026-12-18T15:30:05Z');
+  const quoteFetcher = (async () =>
+    streamResponse({
+      FormattedQuoteResult: {
+        FormattedQuote: [
+          {
+            symbol: '@GC.1',
+            code: 0,
+            last: '3,675.10',
+            last_time: new Date(quoteNow - 2_000).toISOString(),
+          },
+        ],
+      },
+    })) as unknown as typeof fetch;
+  const gold = await fetchXyzBenchmark('GOLD', quoteFetcher, quoteNow);
+  expect(gold).toMatchObject({
+    provider: 'cnbc-quote:@GC.1',
+    marketId: 'cnbc:future:@GC.1',
+    assetIds: ['commodity:xau'],
+    price: 3675.1,
+    maxAgeSeconds: 60,
+  });
+
+  const stale = await fetchXyzBenchmark('GOLD', quoteFetcher, quoteNow + 120_000);
+  expect(stale).toBeNull();
+});
+
+test('provides dated holiday calendars for CME commodities and ICE Brent', () => {
+  const gold = commodityHolidayCalendar('GOLD');
+  expect(gold.dates['2026-04-03']).toBe('closed');
+  expect(gold.dates['2026-12-25']).toBe('closed');
+  expect(gold.dates['2026-03-09']).toBeUndefined();
+  expect(gold.source).toContain('cmegroup.com');
+  const brent = commodityHolidayCalendar('BRENTOIL');
+  expect(brent.dates['2026-04-03']).toBe('closed');
+  expect(brent.dates['2026-12-28']).toBe('closed');
+  expect(brent.source).toContain('ice.com');
 });

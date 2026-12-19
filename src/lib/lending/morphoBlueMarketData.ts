@@ -14,6 +14,12 @@ const DEPLOYMENTS = {
   },
 } as const;
 
+/** Public deployment addresses pinned per supported chain. */
+export const MORPHO_BLUE_DEPLOYMENTS = DEPLOYMENTS;
+
+export const MORPHO_BLUE_MARKET_METHOD =
+  'eth_call idToMarketParams(bytes32) + market(bytes32) at pinned block';
+
 const abi = parseAbi([
   'function idToMarketParams(bytes32 id) view returns (address loanToken, address collateralToken, address oracle, address irm, uint256 lltv)',
   'function market(bytes32 id) view returns (uint128 totalSupplyAssets, uint128 totalSupplyShares, uint128 totalBorrowAssets, uint128 totalBorrowShares, uint128 lastUpdate, uint128 fee)',

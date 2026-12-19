@@ -274,10 +274,53 @@ describe('Telegram perp candidate market expansion', () => {
     expect(String(decision.assessment.limitations)).toContain('CoinGecko HYPE-USD');
   });
 
-  it('keeps xyz indices/commodities and unimplemented venues outside the allowlist', () => {
+  it('admits xyz macro markets through the evidence-bound adapter and never claims ALLOW', async () => {
+    const xyzVenue = descriptor({
+      kind: 'venue_market',
+      provider: 'hyperliquid-info-api',
+      marketId: 'xyz:perp:xyz:GOLD:0',
+      assetIds: ['xyz:market:xyz:GOLD', 'xyz:assetIndex:0', 'xyz:asset:GOLD'],
+      endpoint: 'https://api.hyperliquid.xyz/info',
+    });
+    const xyzReference = descriptor({
+      kind: 'oracle_assessment',
+      provider: 'cnbc-quote:@GC.1',
+      marketId: 'cnbc:future:@GC.1',
+      assetIds: ['commodity:xau'],
+      endpoint:
+        'https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol?symbols=%40GC.1',
+      maxAgeSeconds: 60,
+    });
+    expandedRead.mockResolvedValue(
+      readResult(xyzVenue, xyzReference) as unknown as Awaited<
+        ReturnType<typeof readExpandedPerpMarket>
+      >
+    );
+    const parsed = TelegramScenarioInputSchema.parse({
+      scenario: 'hyperliquid_perps',
+      input: {
+        protocolId: 'hyperliquid-hip3-perps-mainnet',
+        dex: 'xyz',
+        action: 'open_long',
+        assetSymbol: 'GOLD',
+        marginAssetSymbol: 'USDC',
+        sizeUsd: 600,
+        marginValueUsd: 300,
+      },
+    });
+    const { decision, verified } = await assessAndVerify(parsed);
+    expect(expandedRead).toHaveBeenCalledWith('xyz', 'GOLD', globalThis.fetch);
+    expect(verified.decision.assessment.verdict).toBe('CAUTION');
+    expect(decision.assessment).toMatchObject({
+      verdict: 'CAUTION',
+      evidenceReview: { status: 'SOURCE_REPORTED', allowEligible: false },
+      scope: { venue: 'xyz', dex: 'xyz', marketId: 'xyz:perp:xyz:GOLD:0' },
+    });
+    expect(String(decision.assessment.limitations)).toContain('xyz HIP-3 macro markets');
+  });
+
+  it('keeps unimplemented venues outside the allowlist', () => {
     for (const [protocolId, assetSymbol] of [
-      ['hyperliquid-hip3-perps-mainnet', 'SP500'],
-      ['hyperliquid-hip3-perps-mainnet', 'GOLD'],
       ['variational-perps-mainnet', 'BTC'],
       ['thorchain-swap-mainnet', 'BTC'],
       ['hypercore-lending-mainnet', 'HYPE'],
@@ -287,7 +330,6 @@ describe('Telegram perp candidate market expansion', () => {
           scenario: 'hyperliquid_perps',
           input: {
             protocolId,
-            dex: protocolId === 'hyperliquid-hip3-perps-mainnet' ? 'xyz' : undefined,
             action: 'open_long',
             assetSymbol,
             marginAssetSymbol: 'USDC',

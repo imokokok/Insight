@@ -3,25 +3,27 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 
 import {
+  commodityHolidayCalendar,
   getCommoditySession,
   type Commodity,
   type CommodityCalendar,
-} from '../marketSessions/commoditySessions';
-import { usEquityCoreSession } from '../marketSessions/usEquityCoreSession';
+} from '../marketSessions/commoditySessions.ts';
+import { usEquityCoreSession } from '../marketSessions/usEquityCoreSession.ts';
 
 import {
   cryptoBenchmarkExpectation,
   fetchCryptoBenchmark,
+  fetchXyzBenchmark,
   xyzBenchmarkExpectation,
   type CryptoPerpAsset,
   type XyzPerpAsset,
-} from './perpBenchmarks';
+} from './perpBenchmarks.ts';
 import {
   assessPerpEvidence,
   digestPayload,
   type PerpBenchmarkExpectation,
   type PerpBenchmarkObservation,
-} from './perpEvidence';
+} from './perpEvidence.ts';
 
 export const EXPANDED_PERP_CANDIDATES = {
   hyperliquid: ['HYPE', 'SOL', 'XRP', 'DOGE', 'PEPE'],
@@ -150,7 +152,7 @@ export function parseHyperliquidCandidate(
       benchmarkSession = getCommoditySession(
         asset as Commodity,
         new Date(nowMs),
-        commodityCalendar
+        commodityCalendar ?? commodityHolidayCalendar(asset as Commodity)
       );
       expectation = xyzBenchmarkExpectation(
         asset as XyzPerpAsset,
@@ -221,9 +223,13 @@ export function parseHyperliquidCandidate(
     assetIndex: index,
     profile,
     context: ctx,
+    markPrice: Number(ctx.markPx),
+    indexPrice: Number(ctx.oraclePx),
+    openInterest: Number(ctx.openInterest),
     book: l2,
     bookAgeSeconds: ageSeconds,
     observedAt,
+    retrievedAt,
     observedAtBasis: 'l2Book.time' as const,
     contextObservedAt: observedAt,
     contextObservedAtBasis: 'l2Book.time proxy' as const,
@@ -348,6 +354,9 @@ export async function readExpandedPerpMarket(
   let benchmark = options.benchmark;
   if (benchmark === undefined && venue !== 'xyz' && isCryptoAsset(asset)) {
     benchmark = await fetchCryptoBenchmark(asset, fetcher, nowMs);
+  }
+  if (benchmark === undefined && venue === 'xyz') {
+    benchmark = await fetchXyzBenchmark(asset as XyzPerpAsset, fetcher, nowMs);
   }
 
   if (venue === 'hyperliquid' || venue === 'xyz') {

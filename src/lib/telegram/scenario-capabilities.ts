@@ -3,6 +3,7 @@ import {
   HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID,
   HYPERLIQUID_HIP3_REVIEWED_MARKETS,
 } from '../dex/hyperliquidHip3Profiles.ts';
+import { XYZ_MACRO_ASSETS } from '../perps/xyzMacroMarkets.ts';
 
 import { getTelegramDexProfile } from './scenario-profiles.ts';
 
@@ -10,6 +11,11 @@ import { getTelegramDexProfile } from './scenario-profiles.ts';
 const LENDING_PROTOCOL_CAPABILITIES = {
   'aave-v3-ethereum': { chainId: 1, label: 'Aave V3 · Ethereum' },
   'spark-lend-ethereum': { chainId: 1, label: 'SparkLend · Ethereum' },
+  'morpho-blue-ethereum': {
+    chainId: 1,
+    label: 'Morpho Blue · Ethereum',
+    ref: 'marketId',
+  },
   'kamino-lend-main-usdc': {
     chainId: 0,
     label: 'Kamino Lend · Solana · Main Market USDC',
@@ -125,7 +131,10 @@ export function supportsTelegramLendingPositionRead(id: string): boolean {
   return getTelegramLendingProtocol(id)?.publicPositionRead === true;
 }
 
-const HIP3_ASSETS = Object.values(HYPERLIQUID_HIP3_REVIEWED_MARKETS).map((market) => market.coin);
+const HIP3_ASSETS = [
+  ...Object.values(HYPERLIQUID_HIP3_REVIEWED_MARKETS).map((market) => market.coin),
+  ...XYZ_MACRO_ASSETS,
+];
 
 /** Fixed numeric Lighter market IDs verified against the public orderBookDetails response. */
 export const LIGHTER_PERP_MARKET_IDS = { BTC: 1, ETH: 0 } as const;
@@ -137,13 +146,12 @@ export const LIGHTER_PERP_MARKET_IDS = { BTC: 1, ETH: 0 } as const;
 const EXPANDED_CRYPTO_ASSETS = ['SOL', 'XRP', 'DOGE', 'PEPE', 'HYPE'] as const;
 
 /**
- * CATALOG BOUNDARY: xyz HIP-3 indices/commodities stay closed because no
- * independent benchmark feed is bound and commodity sessions lack an explicit
- * holiday calendar. Variational (RFQ/OLP), THORChain (cross-chain swap) and
- * HyperCore (native lending/spot) remain outside the Telegram perp allowlist.
+ * CATALOG BOUNDARY: Variational (RFQ/OLP) and THORChain (cross-chain swap)
+ * remain outside the Telegram perp allowlist; HyperCore native lending/spot
+ * needs its own source and asset index evidence. xyz HIP-3 indices and
+ * commodities are admitted through the evidence-bound candidate adapter.
  */
 const PERP_CLOSED_CANDIDATES = [
-  'xyz HIP-3 indices/commodities: no independent bound benchmark or specified calendar',
   'Variational: RFQ/OLP quotes are not CLOB depth and the public read API is legacy',
   'THORChain: cross-chain swap requires a dedicated route/finality model',
   'HyperCore: native lending/spot needs its own source and asset index evidence',

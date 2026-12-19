@@ -1,5 +1,7 @@
 import { privateKeyToAccount } from 'viem/accounts';
 
+import { readMorphoBlueMarket } from '@/lib/lending/morphoBlueMarketData';
+
 import { buildKeyRegistryConfig } from '../../attestations/keyRegistryConfig';
 import { verifyInsightTelegramScenarioAssessment } from '../bot-verification';
 import {
@@ -53,6 +55,21 @@ jest.mock('@/lib/telegram/solana-kamino-pilot', () => ({
 
 jest.mock('@/lib/protocols/importer/rpcClient', () => ({
   getBlockNumber: async () => 100n,
+}));
+
+jest.mock('@/lib/lending/morphoBlueMarketData', () => ({
+  MORPHO_BLUE_DEPLOYMENTS: {
+    1: {
+      address: '0xBBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb',
+      rpc: 'https://ethereum.publicnode.com',
+    },
+    4663: {
+      address: '0x9d53d5e3bd5e8d4cbfa6db1ca238aea02e651010',
+      rpc: 'https://rpc.mainnet.chain.robinhood.com',
+    },
+  },
+  MORPHO_BLUE_MARKET_METHOD: 'eth_call idToMarketParams(bytes32) + market(bytes32) at pinned block',
+  readMorphoBlueMarket: jest.fn(),
 }));
 
 describe('Telegram scenario contract', () => {
@@ -610,5 +627,122 @@ describe('Telegram route to verifier integration', () => {
       evidenceReview: { status: 'UNMAPPED', allowEligible: false },
     });
     expect(String(verified.decision.assessment.limitations)).toContain('Evidence gate');
+  });
+});
+
+describe('Morpho Blue Ethereum candidate', () => {
+  const morphoRead = readMorphoBlueMarket as jest.MockedFunction<typeof readMorphoBlueMarket>;
+  const marketId = `0x${'11'.repeat(32)}`;
+  const signer = privateKeyToAccount(`0x${'47'.repeat(32)}`);
+  const morphoRequest = () =>
+    TelegramScenarioInputSchema.parse({
+      scenario: 'base_lending',
+      input: {
+        chainId: 1,
+        protocolId: 'morpho-blue-ethereum',
+        action: 'supply',
+        collateralSymbol: 'WETH',
+        loanSymbol: 'USDC',
+        collateralValueUsd: 1_000,
+        debtValueUsd: 0,
+        marketId,
+      },
+    });
+  const read = (overrides: Record<string, unknown> = {}) => ({
+    chainId: 1,
+    marketId,
+    deployment: '0xBBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb',
+    loanToken: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
+    collateralToken: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2',
+    oracle: '0x0000000000000000000000000000000000000001',
+    irm: '0x0000000000000000000000000000000000000002',
+    lltvWad: '860000000000000000',
+    state: {
+      totalSupplyAssets: '1',
+      totalSupplyShares: '1',
+      totalBorrowAssets: '0',
+      totalBorrowShares: '0',
+      lastUpdate: '1',
+      feeWad: '0',
+    },
+    blockNumber: '24000000',
+    blockHash: `0x${'ab'.repeat(32)}`,
+    observedAt: new Date(Date.now() - 5_000).toISOString(),
+    oracleAssessment: 'unavailable',
+    retrievedAt: new Date().toISOString(),
+    ...overrides,
+  });
+  const verify = async (decision: Awaited<ReturnType<typeof createTelegramScenarioAssessment>>) =>
+    verifyInsightTelegramScenarioAssessment({
+      request: morphoRequest(),
+      decision,
+      keyRegistry: buildKeyRegistryConfig(signer.address),
+      verifyEvidenceReplay: async () => true,
+    });
+
+  it('opens only as SOURCE_REPORTED with UNAVAILABLE oracles and verifies as CAUTION', async () => {
+    morphoRead.mockResolvedValue(
+      read() as unknown as Awaited<ReturnType<typeof readMorphoBlueMarket>>
+    );
+    const decision = await createTelegramScenarioAssessment(morphoRequest());
+    expect(decision.assessment).toMatchObject({
+      verdict: 'CAUTION',
+      evidenceReview: { status: 'UNAVAILABLE', allowEligible: false },
+      scope: { protocolId: 'morpho-blue-ethereum', chainId: 1 },
+      chainReadBlock: { number: '24000000' },
+    });
+    expect(decision.assessment.evidenceContract.observations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: 'protocol_parameters',
+          provider: 'morpho-blue-ethereum-rpc',
+          status: 'SOURCE_REPORTED',
+        }),
+        expect.objectContaining({
+          kind: 'oracle_assessment',
+          provider: 'insight-oracle:collateral',
+          status: 'UNAVAILABLE',
+        }),
+      ])
+    );
+    const verified = await verify(decision);
+    expect(verified.decision.assessment.verdict).toBe('CAUTION');
+  });
+
+  it('blocks a stale pinned block and a failed read', async () => {
+    morphoRead.mockResolvedValueOnce(
+      read({ observedAt: new Date(Date.now() - 600_000).toISOString() }) as unknown as Awaited<
+        ReturnType<typeof readMorphoBlueMarket>
+      >
+    );
+    const stale = await createTelegramScenarioAssessment(morphoRequest());
+    expect(stale.assessment).toMatchObject({
+      verdict: 'BLOCK',
+      evidenceReview: { status: 'UNAVAILABLE' },
+    });
+    expect((await verify(stale)).decision.assessment.verdict).toBe('BLOCK');
+
+    morphoRead.mockRejectedValueOnce(new Error('MORPHO_MARKET_UNAVAILABLE'));
+    const failed = await createTelegramScenarioAssessment(morphoRequest());
+    expect(failed.assessment).toMatchObject({
+      verdict: 'BLOCK',
+      evidenceReview: { status: 'UNAVAILABLE' },
+    });
+    expect(String(failed.assessment.limitations)).toContain('MORPHO_MARKET_UNAVAILABLE');
+    expect((await verify(failed)).decision.assessment.verdict).toBe('BLOCK');
+  });
+
+  it('blocks a deployment identity mismatch', async () => {
+    morphoRead.mockResolvedValue(
+      read({ deployment: '0x0000000000000000000000000000000000000009' }) as unknown as Awaited<
+        ReturnType<typeof readMorphoBlueMarket>
+      >
+    );
+    const decision = await createTelegramScenarioAssessment(morphoRequest());
+    expect(decision.assessment).toMatchObject({
+      verdict: 'BLOCK',
+      evidenceReview: { status: 'UNAVAILABLE' },
+    });
+    expect((await verify(decision)).decision.assessment.verdict).toBe('BLOCK');
   });
 });

@@ -3,6 +3,8 @@ import { keccak256, toBytes } from 'viem';
 import { z } from 'zod';
 
 import { SPARKLEND_ETHEREUM_MARKET } from '../lending/multichainEvmLendingProtocols.ts';
+import { XYZ_REFERENCES } from '../perps/perpBenchmarks.ts';
+import { isXyzMacroAsset } from '../perps/xyzMacroMarkets.ts';
 
 import { SOLANA_KAMINO_PILOT_IDENTITY } from './solana-kamino-identity.ts';
 
@@ -368,6 +370,8 @@ function sourceIdentityMatchesRequest(
   const usdc = AaveV3Ethereum.ASSETS.USDC.UNDERLYING.toLowerCase();
   const aaveMarketId = `eip155:1/aave-v3:${AaveV3Ethereum.POOL.toLowerCase()}:${weth}:${usdc}`;
   if (isKaminoUsdcRequest(input)) return kaminoSourceIdentityMatches(observation);
+  if (input.protocolId === 'morpho-blue-ethereum')
+    return morphoBlueSourceIdentityMatches(observation, input);
   if (isSparkWethUsdcRequest(input)) return sparkSourceIdentityMatches(observation);
   if (isAaveWethUsdcRequest(input) && source.marketId === aaveMarketId) {
     return aaveSourceIdentityMatches(observation, weth, usdc);
@@ -388,6 +392,14 @@ function perpSourceIdentityMatches(
 
   if (observation.kind === 'venue_market') {
     if (!PERP_ADAPTER_VENUE_PROVIDERS.has(observation.provider)) return false;
+    if (protocolId === 'hyperliquid-hip3-perps-mainnet') {
+      return (
+        isXyzMacroAsset(asset) &&
+        observation.provider === 'hyperliquid-info-api' &&
+        source.marketId.startsWith(`xyz:perp:xyz:${asset}:`) &&
+        source.assetIds.includes(`xyz:asset:${asset}`)
+      );
+    }
     const provider =
       protocolId === 'lighter-perps-mainnet'
         ? 'lighter-orderbook-api'
@@ -403,17 +415,23 @@ function perpSourceIdentityMatches(
 
   if (observation.kind === 'oracle_assessment') {
     const expected =
-      asset === 'HYPE'
+      protocolId === 'hyperliquid-hip3-perps-mainnet' && isXyzMacroAsset(asset)
         ? {
-            provider: 'coingecko-simple-price:hyperliquid',
-            marketId: 'coingecko:asset:hyperliquid',
-            assetIds: ['coingecko:asset:hyperliquid'],
+            provider: XYZ_REFERENCES[asset].provider,
+            marketId: XYZ_REFERENCES[asset].marketId,
+            assetIds: [...XYZ_REFERENCES[asset].assetIds],
           }
-        : {
-            provider: `coinbase-exchange-ticker:${asset}-USD`,
-            marketId: `coinbase:spot:${asset}-USD`,
-            assetIds: [`coinbase:product:${asset}-USD`],
-          };
+        : asset === 'HYPE'
+          ? {
+              provider: 'coingecko-simple-price:hyperliquid',
+              marketId: 'coingecko:asset:hyperliquid',
+              assetIds: ['coingecko:asset:hyperliquid'],
+            }
+          : {
+              provider: `coinbase-exchange-ticker:${asset}-USD`,
+              marketId: `coinbase:spot:${asset}-USD`,
+              assetIds: [`coinbase:product:${asset}-USD`],
+            };
     return (
       observation.provider === expected.provider &&
       source.marketId === expected.marketId &&
@@ -421,6 +439,35 @@ function perpSourceIdentityMatches(
     );
   }
   return false;
+}
+
+const MORPHO_BLUE_ETHEREUM_DEPLOYMENT = '0xbbbbbbbbbb9cc5e90e3b3af64bdaf62c37eeffcb';
+const MORPHO_BLUE_ETHEREUM_METHOD =
+  'eth_call idToMarketParams(bytes32) + market(bytes32) at pinned block';
+
+function morphoBlueSourceIdentityMatches(
+  observation: TelegramAssessmentEvidenceContractV3['observations'][number],
+  input: JsonRecord
+): boolean {
+  const { source } = observation;
+  const marketId = typeof input.marketId === 'string' ? input.marketId.toLowerCase() : null;
+  if (
+    marketId === null ||
+    observation.kind !== 'protocol_parameters' ||
+    observation.provider !== 'morpho-blue-ethereum-rpc'
+  )
+    return false;
+  const assetPattern = /^eip155:1\/erc20:0x[\da-f]{40}$/;
+  return (
+    source.sourceType === 'evm_rpc' &&
+    source.contractAddress?.toLowerCase() === MORPHO_BLUE_ETHEREUM_DEPLOYMENT &&
+    source.method === MORPHO_BLUE_ETHEREUM_METHOD &&
+    source.schemaVersion === 'morpho-blue-market-v1' &&
+    source.marketId === `eip155:1/morpho-blue:${MORPHO_BLUE_ETHEREUM_DEPLOYMENT}:${marketId}` &&
+    source.assetIds.length === 2 &&
+    new Set(source.assetIds).size === 2 &&
+    source.assetIds.every((id) => assetPattern.test(id))
+  );
 }
 
 function isKaminoUsdcRequest(input: JsonRecord): boolean {

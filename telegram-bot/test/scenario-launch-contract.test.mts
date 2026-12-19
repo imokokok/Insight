@@ -24,7 +24,7 @@ function parse(scenario: string, input: Record<string, unknown>, accountReadRequ
 }
 
 test('the Telegram Mini App boundary accepts every reviewed lending route and its registry policy', () => {
-  assert.equal(TELEGRAM_LENDING_PROTOCOLS.length, 23);
+  assert.equal(TELEGRAM_LENDING_PROTOCOLS.length, 24);
 
   for (const protocol of TELEGRAM_LENDING_PROTOCOLS) {
     const input: Record<string, unknown> = {
