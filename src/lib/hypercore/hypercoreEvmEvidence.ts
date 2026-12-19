@@ -1,4 +1,4 @@
-import { createPublicClient, http, toHex, type Hex } from 'viem';
+import type { Hex } from 'viem';
 
 /** HyperEVM production RPC and the documented L1 read precompile addresses. */
 export const HYPERCORE_EVM_RPC = 'https://rpc.hyperliquid.xyz/evm';
@@ -50,35 +50,86 @@ export function decodeHypercoreReserveState(result: Hex): DecodedReserve {
   };
 }
 
+type RpcResponse<T> = {
+  result?: T;
+  error?: { message?: string };
+};
+
+type RpcBlock = {
+  number?: string;
+  hash?: string;
+  timestamp?: string;
+};
+
+function hexWord(value: bigint): Hex {
+  return `0x${value.toString(16).padStart(64, '0')}` as Hex;
+}
+
+async function rpc<T>(method: string, params: unknown[]): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(HYPERCORE_EVM_RPC, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+      signal: AbortSignal.timeout(8_000),
+      cache: 'no-store',
+    });
+  } catch {
+    throw new Error('HYPERCORE_RPC_FETCH_FAILED');
+  }
+  if (!response.ok) throw new Error('HYPERCORE_RPC_HTTP_ERROR');
+  const text = await response.text();
+  if (text.length > 4_000_000) throw new Error('HYPERCORE_RPC_RESPONSE_TOO_LARGE');
+  const body = JSON.parse(text) as RpcResponse<T>;
+  if (body.error) {
+    const message = String(body.error.message ?? '');
+    if (/rate limit/i.test(message)) throw new Error('HYPERCORE_RPC_RATE_LIMITED');
+    if (/timeout|timed out/i.test(message)) throw new Error('HYPERCORE_RPC_TIMEOUT');
+    throw new Error('HYPERCORE_RPC_ERROR');
+  }
+  if (body.result === undefined || body.result === null) throw new Error('HYPERCORE_RPC_EMPTY');
+  return body.result;
+}
+
 /** Read HyperCore native reserve state from the production EVM precompile at one block. */
 export async function readHypercoreReserveAtPinnedBlock(tokenIndex: number) {
   if (!Number.isSafeInteger(tokenIndex) || tokenIndex < 0) {
     throw new Error('HYPERCORE_TOKEN_INDEX_INVALID');
   }
-  const client = createPublicClient({
-    transport: http(HYPERCORE_EVM_RPC, { timeout: 8_000, retryCount: 0 }),
-  });
-  if ((await client.getChainId()) !== HYPERCORE_CHAIN_ID) {
+  const chainId = await rpc<string>('eth_chainId', []);
+  if (!/^0x[\da-fA-F]+$/.test(chainId) || Number(BigInt(chainId)) !== HYPERCORE_CHAIN_ID) {
     throw new Error('HYPERCORE_CHAIN_MISMATCH');
   }
-  const block = await client.getBlock({ blockTag: 'latest' });
-  if (!block.hash) throw new Error('HYPERCORE_BLOCK_HASH_MISSING');
-  const callResult = await client.call({
-    to: HYPERCORE_L1_READ.borrowLendReserveState,
-    data: toHex(BigInt(tokenIndex), { size: 32 }),
-    blockNumber: block.number,
-  });
-  if (!callResult) throw new Error('HYPERCORE_L1_READ_EMPTY');
-  const result = callResult as unknown as Hex;
+  const block = await rpc<RpcBlock>('eth_getBlockByNumber', ['latest', false]);
+  if (
+    !block.number ||
+    !/^0x[\da-fA-F]+$/.test(block.number) ||
+    !block.hash ||
+    !/^0x[\da-fA-F]{64}$/.test(block.hash) ||
+    !block.timestamp ||
+    !/^0x[\da-fA-F]+$/.test(block.timestamp)
+  ) {
+    throw new Error('HYPERCORE_BLOCK_INVALID');
+  }
+  const callResult = await rpc<Hex>('eth_call', [
+    {
+      to: HYPERCORE_L1_READ.borrowLendReserveState,
+      data: hexWord(BigInt(tokenIndex)),
+    },
+    block.number,
+  ]);
+  if (!/^0x[\da-fA-F]+$/.test(callResult)) throw new Error('HYPERCORE_L1_READ_INVALID');
+  const result = callResult;
   return {
     chainId: HYPERCORE_CHAIN_ID,
     tokenIndex,
     precompile: HYPERCORE_L1_READ.borrowLendReserveState,
     method: HYPERCORE_RESERVE_METHOD,
     schemaVersion: HYPERCORE_RESERVE_SCHEMA,
-    blockNumber: block.number.toString(),
+    blockNumber: block.number,
     blockHash: block.hash,
-    blockTimestamp: new Date(Number(block.timestamp) * 1_000).toISOString(),
+    blockTimestamp: new Date(Number(BigInt(block.timestamp)) * 1_000).toISOString(),
     result,
     ...decodeHypercoreReserveState(result),
     retrievedAt: new Date().toISOString(),
