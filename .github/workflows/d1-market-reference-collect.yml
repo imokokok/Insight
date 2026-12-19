@@ -1,11 +1,6 @@
 name: D1 market reference collection
 
 on:
-  schedule:
-    - cron: '3 * * * *'
-    - cron: '18 * * * *'
-    - cron: '33 * * * *'
-    - cron: '48 * * * *'
   workflow_dispatch:
     inputs:
       expected_sha:
