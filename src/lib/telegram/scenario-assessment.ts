@@ -8,6 +8,17 @@ import {
   createTelegramDexAssessment,
   TelegramDexAssessmentInputSchema,
 } from '@/lib/dex/telegramDexAssessment';
+import {
+  HYPERCORE_CHAIN_ID,
+  HYPERCORE_L1_READ,
+  readHypercoreReserveAtPinnedBlock,
+} from '@/lib/hypercore/hypercoreEvmEvidence';
+import { readHypercoreNamedReserve } from '@/lib/hypercore/hypercoreMarketData';
+import {
+  HYPERCORE_EARN_MARKET,
+  HYPERCORE_L1_CLUSTER,
+  parseHypercoreEarnAssetRef,
+} from '@/lib/hypercore/hypercoreReviewedMarkets';
 import { BaseLendingProtocolIdSchema } from '@/lib/lending/baseLendingAction';
 import { assessBaseLendingGuard } from '@/lib/lending/baseLendingGuard';
 import { assessHyperEvmLendingGuard } from '@/lib/lending/hyperEvmLendingGuard';
@@ -75,7 +86,7 @@ function expectedLendingChainId(protocolId: (typeof TELEGRAM_LENDING_PROTOCOL_ID
   return protocol.chainId;
 }
 
-const lending = z
+const lendingShape = z
   .object({
     chainId: z.number().int().optional(),
     protocolId: z.enum(TELEGRAM_LENDING_PROTOCOL_IDS),
@@ -112,169 +123,203 @@ const lending = z
       .string()
       .regex(/^(?:0|[1-9][0-9]*)$/)
       .optional(),
-    assetMint: z
-      .string()
-      .regex(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/)
-      .optional(),
+    assetMint: z.string().min(1).max(120).optional(),
     vaultId: z
       .string()
       .regex(/^(?:0|[1-9][0-9]*)$/)
       .optional(),
+    tokenIndex: z
+      .string()
+      .regex(/^(?:0|[1-9][0-9]*)$/)
+      .optional(),
   })
-  .strict()
-  .superRefine((input, context) => {
-    const expectedChainId = expectedLendingChainId(input.protocolId);
-    if (input.chainId !== undefined && input.chainId !== expectedChainId) {
-      context.addIssue({
-        code: 'custom',
-        path: ['chainId'],
-        message: 'Chain does not match protocol',
-      });
+  .strict();
+
+type LendingInput = z.infer<typeof lendingShape>;
+type TelegramLendingProtocolConfig = NonNullable<ReturnType<typeof getTelegramLendingProtocol>>;
+
+function addLendingIssue(
+  context: z.RefinementCtx,
+  path: keyof LendingInput,
+  message: string
+): void {
+  context.addIssue({ code: 'custom', path: [path], message });
+}
+
+function validateLendingChain(input: LendingInput, context: z.RefinementCtx): void {
+  const expectedChainId = expectedLendingChainId(input.protocolId);
+  if (input.chainId !== undefined && input.chainId !== expectedChainId) {
+    addLendingIssue(context, 'chainId', 'Chain does not match protocol');
+  }
+  if (input.chainId === undefined && expectedChainId !== 8453) {
+    addLendingIssue(context, 'chainId', 'A chain ID is required outside Base');
+  }
+}
+
+function validateLendingRefs(
+  input: LendingInput,
+  protocol: TelegramLendingProtocolConfig,
+  context: z.RefinementCtx
+): void {
+  if (input.accountAddress && !supportsTelegramLendingPositionRead(input.protocolId)) {
+    addLendingIssue(
+      context,
+      'accountAddress',
+      'This Telegram route has no configured public position importer for the selected deployment'
+    );
+  }
+  if (protocol.ref === 'marketId' && !input.marketId) {
+    addLendingIssue(context, 'marketId', 'Select or enter a market ID');
+  }
+  if (protocol.ref === 'marketAddress' && !input.marketAddress) {
+    addLendingIssue(context, 'marketAddress', 'A market address is required');
+  }
+  if (input.assetMint && protocol.ref !== 'assetMint') {
+    addLendingIssue(context, 'assetMint', 'Asset mint is not used by this protocol');
+  }
+  if (input.tokenIndex && input.protocolId !== 'hypercore-earn') {
+    addLendingIssue(context, 'tokenIndex', 'Token index is only used by HyperCore Earn');
+  }
+  if (input.vaultId && protocol.ref !== 'vaultId') {
+    addLendingIssue(context, 'vaultId', 'Vault ID is not used by this protocol');
+  }
+  if (protocol.ref === 'assetMint' && !input.assetMint) {
+    addLendingIssue(context, 'assetMint', 'A reviewed Solana asset mint is required');
+  }
+  if (protocol.ref === 'vaultId' && !input.vaultId) {
+    addLendingIssue(context, 'vaultId', 'A reviewed Jupiter Borrow vault ID is required');
+  }
+  if (
+    protocol.collateralVaultRequiredForBorrow &&
+    input.action === 'borrow' &&
+    !input.collateralVaultAddress
+  ) {
+    addLendingIssue(
+      context,
+      'collateralVaultAddress',
+      'A collateral vault address is required for this borrow scenario'
+    );
+  }
+  if (protocol.supplyOnly && input.action !== 'supply') {
+    addLendingIssue(context, 'action', `${protocol.label} supports supply-only scenarios`);
+  }
+}
+
+function validateJupiterLendRefs(input: LendingInput, context: z.RefinementCtx): void {
+  if (input.protocolId === 'jupiter-lend-earn-solana' && input.assetMint) {
+    const market = jupiterLendEarnMarket(input.assetMint);
+    if (!market || market.symbol !== input.collateralSymbol.toUpperCase()) {
+      addLendingIssue(
+        context,
+        'assetMint',
+        'Earn asset mint is not a reviewed market for this collateral'
+      );
     }
-    if (input.chainId === undefined && expectedChainId !== 8453) {
-      context.addIssue({
-        code: 'custom',
-        path: ['chainId'],
-        message: 'A chain ID is required outside Base',
-      });
+    if (input.loanSymbol.toUpperCase() !== market?.symbol) {
+      addLendingIssue(context, 'loanSymbol', 'Earn loan symbol must match the reviewed asset');
     }
-    const protocol = getTelegramLendingProtocol(input.protocolId);
-    if (!protocol) {
-      context.addIssue({
-        code: 'custom',
-        path: ['protocolId'],
-        message: 'Lending protocol is not in the reviewed Telegram registry',
-      });
-      return;
-    }
-    if (input.accountAddress && !supportsTelegramLendingPositionRead(input.protocolId)) {
-      context.addIssue({
-        code: 'custom',
-        path: ['accountAddress'],
-        message:
-          'This Telegram route has no configured public position importer for the selected deployment',
-      });
-    }
-    if (protocol.ref === 'marketId' && !input.marketId) {
-      context.addIssue({
-        code: 'custom',
-        path: ['marketId'],
-        message: 'Select or enter a market ID',
-      });
-    }
-    if (protocol.ref === 'marketAddress' && !input.marketAddress) {
-      context.addIssue({
-        code: 'custom',
-        path: ['marketAddress'],
-        message: 'A market address is required',
-      });
-    }
-    if (protocol.ref === 'assetMint' && !input.assetMint) {
-      context.addIssue({
-        code: 'custom',
-        path: ['assetMint'],
-        message: 'A reviewed Solana asset mint is required',
-      });
-    }
-    if (protocol.ref === 'vaultId' && !input.vaultId) {
-      context.addIssue({
-        code: 'custom',
-        path: ['vaultId'],
-        message: 'A reviewed Jupiter Borrow vault ID is required',
-      });
-    }
-    if (input.protocolId === 'jupiter-lend-earn-solana' && input.assetMint) {
-      const market = jupiterLendEarnMarket(input.assetMint);
-      if (!market || market.symbol !== input.collateralSymbol.toUpperCase()) {
-        context.addIssue({
-          code: 'custom',
-          path: ['assetMint'],
-          message: 'Earn asset mint is not a reviewed market for this collateral',
-        });
-      }
-      if (input.loanSymbol.toUpperCase() !== market?.symbol) {
-        context.addIssue({
-          code: 'custom',
-          path: ['loanSymbol'],
-          message: 'Earn loan symbol must match the reviewed asset',
-        });
-      }
-    }
-    if (input.protocolId === 'jupiter-lend-borrow-solana' && input.vaultId) {
-      const vault = jupiterLendBorrowMarket(input.vaultId);
-      if (
-        !vault ||
-        vault.collateralSymbol !== input.collateralSymbol.toUpperCase() ||
-        vault.debtSymbol !== input.loanSymbol.toUpperCase()
-      ) {
-        context.addIssue({
-          code: 'custom',
-          path: ['vaultId'],
-          message: 'Borrow vault ID is not a reviewed market for this asset pair',
-        });
-      }
-    }
+  }
+  if (input.protocolId === 'jupiter-lend-borrow-solana' && input.vaultId) {
+    const vault = jupiterLendBorrowMarket(input.vaultId);
     if (
-      protocol.collateralVaultRequiredForBorrow &&
-      input.action === 'borrow' &&
-      !input.collateralVaultAddress
+      !vault ||
+      vault.collateralSymbol !== input.collateralSymbol.toUpperCase() ||
+      vault.debtSymbol !== input.loanSymbol.toUpperCase()
     ) {
-      context.addIssue({
-        code: 'custom',
-        path: ['collateralVaultAddress'],
-        message: 'A collateral vault address is required for this borrow scenario',
-      });
+      addLendingIssue(
+        context,
+        'vaultId',
+        'Borrow vault ID is not a reviewed market for this asset pair'
+      );
     }
-    if (protocol.supplyOnly && input.action !== 'supply') {
-      context.addIssue({
-        code: 'custom',
-        path: ['action'],
-        message: `${protocol.label} supports supply-only scenarios`,
-      });
-    }
-    if (
-      input.protocolId === 'kamino-lend-main-usdc' &&
-      (input.collateralSymbol.toUpperCase() !== 'USDC' ||
-        input.loanSymbol.toUpperCase() !== 'USDC' ||
-        input.debtValueUsd !== 0)
-    ) {
-      context.addIssue({
-        code: 'custom',
-        path: ['collateralSymbol'],
-        message: 'The Kamino Telegram pilot is limited to USDC supply with zero declared debt',
-      });
-    }
-    if (
-      protocol.ref === 'dolomite' &&
-      (!input.collateralMarketId || !input.loanMarketId || input.accountNumber === undefined)
-    ) {
-      context.addIssue({
-        code: 'custom',
-        path: ['collateralMarketId'],
-        message: 'Dolomite needs both market IDs and an account number',
-      });
-    }
-    if (
-      input.protocolId === 'aave-v3-ethereum' &&
-      (input.collateralSymbol.toUpperCase() !== 'WETH' || input.loanSymbol.toUpperCase() !== 'USDC')
-    ) {
-      context.addIssue({
-        code: 'custom',
-        path: ['collateralSymbol'],
-        message: 'The Ethereum Aave pilot is limited to the reviewed WETH/USDC reserve pair',
-      });
-    }
-    if (
-      input.protocolId === 'spark-lend-ethereum' &&
-      (input.collateralSymbol.toUpperCase() !== 'WETH' || input.loanSymbol.toUpperCase() !== 'USDC')
-    ) {
-      context.addIssue({
-        code: 'custom',
-        path: ['collateralSymbol'],
-        message: 'The Ethereum SparkLend pilot is limited to the reviewed WETH/USDC reserve pair',
-      });
-    }
-  });
+  }
+}
+
+function validateHypercoreEarnRefs(input: LendingInput, context: z.RefinementCtx): void {
+  if (input.protocolId !== 'hypercore-earn') return;
+  const asset = input.assetMint ? parseHypercoreEarnAssetRef(input.assetMint) : null;
+  if (
+    asset === null ||
+    asset !== input.collateralSymbol.toUpperCase() ||
+    asset !== input.loanSymbol.toUpperCase() ||
+    !input.tokenIndex
+  ) {
+    addLendingIssue(
+      context,
+      'assetMint',
+      'HyperCore Earn needs a reviewed native asset and its current token index'
+    );
+  }
+}
+
+function validatePilotLimits(
+  input: LendingInput,
+  protocol: TelegramLendingProtocolConfig,
+  context: z.RefinementCtx
+): void {
+  if (
+    input.protocolId === 'kamino-lend-main-usdc' &&
+    (input.collateralSymbol.toUpperCase() !== 'USDC' ||
+      input.loanSymbol.toUpperCase() !== 'USDC' ||
+      input.debtValueUsd !== 0)
+  ) {
+    addLendingIssue(
+      context,
+      'collateralSymbol',
+      'The Kamino Telegram pilot is limited to USDC supply with zero declared debt'
+    );
+  }
+  if (
+    protocol.ref === 'dolomite' &&
+    (!input.collateralMarketId || !input.loanMarketId || input.accountNumber === undefined)
+  ) {
+    addLendingIssue(
+      context,
+      'collateralMarketId',
+      'Dolomite needs both market IDs and an account number'
+    );
+  }
+  if (
+    input.protocolId === 'aave-v3-ethereum' &&
+    (input.collateralSymbol.toUpperCase() !== 'WETH' || input.loanSymbol.toUpperCase() !== 'USDC')
+  ) {
+    addLendingIssue(
+      context,
+      'collateralSymbol',
+      'The Ethereum Aave pilot is limited to the reviewed WETH/USDC reserve pair'
+    );
+  }
+  if (
+    input.protocolId === 'spark-lend-ethereum' &&
+    (input.collateralSymbol.toUpperCase() !== 'WETH' || input.loanSymbol.toUpperCase() !== 'USDC')
+  ) {
+    addLendingIssue(
+      context,
+      'collateralSymbol',
+      'The Ethereum SparkLend pilot is limited to the reviewed WETH/USDC reserve pair'
+    );
+  }
+}
+
+function validateLendingInput(input: LendingInput, context: z.RefinementCtx): void {
+  validateLendingChain(input, context);
+  const protocol = getTelegramLendingProtocol(input.protocolId);
+  if (!protocol) {
+    addLendingIssue(
+      context,
+      'protocolId',
+      'Lending protocol is not in the reviewed Telegram registry'
+    );
+    return;
+  }
+  validateLendingRefs(input, protocol, context);
+  validateJupiterLendRefs(input, context);
+  validateHypercoreEarnRefs(input, context);
+  validatePilotLimits(input, protocol, context);
+}
+
+const lending = lendingShape.strict().superRefine(validateLendingInput);
+
 const perps = z
   .object({
     protocolId: z.enum(TELEGRAM_PERP_PROTOCOL_IDS),
@@ -1313,6 +1358,182 @@ function failClosedJupiterDecision(
   };
 }
 
+type HypercoreEarnHttpRead = Awaited<ReturnType<typeof readHypercoreNamedReserve>>;
+type HypercoreEarnEvmRead = Awaited<ReturnType<typeof readHypercoreReserveAtPinnedBlock>>;
+
+function isHypercoreEarnProtocol(input: z.infer<typeof lending>): boolean {
+  return input.protocolId === 'hypercore-earn';
+}
+
+function withinTolerance(observed: number, reported: string, tolerancePct: number): boolean {
+  const expected = Number(reported);
+  return (
+    Number.isFinite(observed) &&
+    Number.isFinite(expected) &&
+    expected > 0 &&
+    Math.abs(observed - expected) / expected <= tolerancePct / 100
+  );
+}
+
+async function readHypercoreEarnForAssessment(input: z.infer<typeof lending>): Promise<{
+  http: HypercoreEarnHttpRead | null;
+  evm: HypercoreEarnEvmRead | null;
+  error: string | null;
+}> {
+  const asset = input.assetMint ? parseHypercoreEarnAssetRef(input.assetMint) : null;
+  if (!asset || !input.tokenIndex)
+    return { http: null, evm: null, error: 'HYPERCORE_ASSET_UNMAPPED' };
+  try {
+    const http = await readHypercoreNamedReserve(asset);
+    if (http.tokenIndex.toString() !== input.tokenIndex) {
+      throw new Error('HYPERCORE_TOKEN_INDEX_MISMATCH');
+    }
+    const evm = await readHypercoreReserveAtPinnedBlock(http.tokenIndex);
+    const ageSeconds = (Date.now() - Date.parse(evm.blockTimestamp)) / 1_000;
+    if (!Number.isFinite(ageSeconds) || ageSeconds < -30 || ageSeconds > 120) {
+      throw new Error('HYPERCORE_BLOCK_STALE');
+    }
+    const reportedLtvBps = Math.round(Number(http.ltv) * 10_000);
+    if (!Number.isFinite(reportedLtvBps) || evm.ltvBps !== reportedLtvBps.toString()) {
+      throw new Error('HYPERCORE_LTV_MISMATCH');
+    }
+    if (!withinTolerance(Number(evm.oraclePxRaw) / 1_000_000, http.oraclePx, 2)) {
+      throw new Error('HYPERCORE_ORACLE_MISMATCH');
+    }
+    if (!withinTolerance(Number(evm.totalSuppliedRaw) / 1_000_000, http.totalSupplied, 2)) {
+      throw new Error('HYPERCORE_SUPPLY_MISMATCH');
+    }
+    return { http, evm, error: null };
+  } catch (error) {
+    return {
+      http: null,
+      evm: null,
+      error: error instanceof Error ? error.message : 'HYPERCORE_READ_FAILED',
+    };
+  }
+}
+
+function buildHypercoreEarnDecision(
+  input: z.infer<typeof lending>,
+  http: HypercoreEarnHttpRead,
+  evm: HypercoreEarnEvmRead
+): Record<string, unknown> {
+  const asset = input.assetMint ? parseHypercoreEarnAssetRef(input.assetMint) : null;
+  if (!asset || !input.tokenIndex) throw new Error('HYPERCORE_ASSET_UNMAPPED');
+  const marketId = `hypercore:${HYPERCORE_L1_CLUSTER}/earn:${asset}:${input.tokenIndex}`;
+  const assetId = `hypercore:${HYPERCORE_L1_CLUSTER}/token:${input.tokenIndex}:${asset}`;
+  const rawPayload = JSON.stringify({
+    chainId: evm.chainId,
+    tokenIndex: evm.tokenIndex,
+    precompile: evm.precompile,
+    blockNumber: evm.blockNumber,
+    blockHash: evm.blockHash,
+    blockTimestamp: evm.blockTimestamp,
+    reserve: {
+      borrowYearlyRateBps: evm.borrowYearlyRateBps,
+      supplyYearlyRateBps: evm.supplyYearlyRateBps,
+      balanceRaw: evm.balanceRaw,
+      utilizationBps: evm.utilizationBps,
+      oraclePxRaw: evm.oraclePxRaw,
+      ltvBps: evm.ltvBps,
+      totalSuppliedRaw: evm.totalSuppliedRaw,
+      totalBorrowedRaw: evm.totalBorrowedRaw,
+    },
+    infoApi: {
+      tokenName: http.tokenName,
+      oraclePx: http.oraclePx,
+      ltv: http.ltv,
+      totalSupplied: http.totalSupplied,
+    },
+  });
+  return {
+    schema: 'insight.telegram-lending-readonly-assessment.v1',
+    verdict: 'CAUTION',
+    reasons: [
+      'HyperCore native reserve state was cross-checked between the production L1 read precompile at a pinned HyperEVM block and the public Info API; no independent benchmark or redemption proof is available, so ALLOW is withheld.',
+    ],
+    market: {
+      marketId,
+      parameterSource: 'hypercore-l1-read-precompile',
+      cluster: HYPERCORE_L1_CLUSTER,
+      market: HYPERCORE_EARN_MARKET,
+      tokenIndex: input.tokenIndex,
+      asset,
+      collateralSymbol: asset,
+      loanSymbol: asset,
+    },
+    oracleChecks: {},
+    scope: {
+      chainId: HYPERCORE_CHAIN_ID,
+      protocolRiskEnforcement: 'chain_state_replay_cross_check',
+      transactionAuthority: 'none',
+    },
+    chainReadBlock: { number: evm.blockNumber, hash: evm.blockHash },
+    sourceEvidence: [
+      {
+        kind: 'protocol_parameters',
+        provider: 'hypercore-l1-read-precompile',
+        retrievedAt: evm.retrievedAt,
+        observedAt: evm.blockTimestamp,
+        source: {
+          sourceType: 'evm_rpc',
+          sourceId: 'hypercore-l1-read-precompile',
+          endpoint: null,
+          contractAddress: evm.precompile,
+          method: evm.method,
+          schemaVersion: evm.schemaVersion,
+          marketId,
+          assetIds: [assetId],
+        },
+        rawPayload,
+        payloadLocator: null,
+        payloadDigest: keccak256(toBytes(rawPayload)),
+        maxAgeSeconds: 120,
+        verification: {
+          method: 'chain_state_replay',
+          status: 'passed',
+          reference: HYPERCORE_L1_READ.borrowLendReserveState,
+          independent: false,
+        },
+      },
+    ],
+    limitations: [
+      'HyperCore Earn state is bound to a pinned HyperEVM block and cross-checked with the public Info API. The production L1 read precompile was confirmed live, but there is no independent benchmark, share-price proof or redemption guarantee; USD scenario values remain caller-declared.',
+      'The Info API reserve response has no provider timestamp, so the block timestamp is used as the observed time and the cross-check is disclosed rather than treated as an independent source.',
+    ],
+  };
+}
+
+function failClosedHypercoreDecision(
+  input: z.infer<typeof lending>,
+  reason: string
+): Record<string, unknown> {
+  return {
+    schema: 'insight.telegram-lending-readonly-assessment.v1',
+    verdict: 'BLOCK',
+    reasons: [`HyperCore Earn read failed closed: ${reason}`],
+    market: {
+      marketId: null,
+      parameterSource: 'hypercore-l1-read-precompile',
+      cluster: HYPERCORE_L1_CLUSTER,
+      market: HYPERCORE_EARN_MARKET,
+      ...(input.assetMint ? { assetMint: input.assetMint } : {}),
+      ...(input.tokenIndex ? { tokenIndex: input.tokenIndex } : {}),
+      collateralSymbol: input.collateralSymbol.toUpperCase(),
+      loanSymbol: input.loanSymbol.toUpperCase(),
+    },
+    oracleChecks: {},
+    scope: {
+      chainId: HYPERCORE_CHAIN_ID,
+      protocolRiskEnforcement: 'chain_state_replay_cross_check',
+      transactionAuthority: 'none',
+    },
+    limitations: [
+      `HyperCore Earn read failed closed (${reason}); no source evidence was accepted and ALLOW is withheld.`,
+    ],
+  };
+}
+
 function isJupiterLendProtocol(input: z.infer<typeof lending>): boolean {
   return (
     input.protocolId === 'jupiter-lend-earn-solana' ||
@@ -1373,23 +1594,23 @@ function buildJupiterLendDecision(
   }
 }
 
-async function evaluateLendingScenario(input: z.infer<typeof lending>, chainId: number) {
-  const jupiter = isJupiterLendProtocol(input)
-    ? await readJupiterForAssessment(input)
-    : { read: null, error: null };
-  const jupiterRead = jupiter.read;
-  let morphoBlueRead: MorphoBlueMarketRead | null = null;
-  let morphoBlueError: unknown = null;
+async function readMorphoForAssessment(input: z.infer<typeof lending>) {
+  let read: MorphoBlueMarketRead | null = null;
+  let error: unknown = null;
   if (input.protocolId === 'morpho-blue-ethereum' && input.marketId) {
     try {
-      const read = await readMorphoBlueMarket(1, input.marketId as Hex);
-      const problem = morphoBlueReadProblem(read, input.marketId);
-      if (problem) morphoBlueError = new Error(problem);
-      else morphoBlueRead = read;
-    } catch (error) {
-      morphoBlueError = error;
+      const candidate = await readMorphoBlueMarket(1, input.marketId as Hex);
+      const problem = morphoBlueReadProblem(candidate, input.marketId);
+      if (problem) error = new Error(problem);
+      else read = candidate;
+    } catch (readError) {
+      error = readError;
     }
   }
+  return { read, error };
+}
+
+async function collectLendingPilots(input: z.infer<typeof lending>) {
   const kaminoPilot =
     input.protocolId === 'kamino-lend-main-usdc'
       ? await collectSolanaKaminoPilotEvidence(input.collateralValueUsd)
@@ -1398,26 +1619,57 @@ async function evaluateLendingScenario(input: z.infer<typeof lending>, chainId: 
   const sparkPilot = await collectSparkPilotForAssessment(
     input.protocolId === 'spark-lend-ethereum'
   );
-  const aavePilotVerified = aavePilotReplayPassed(aavePilot) ? aavePilot : null;
-  const sparkPilotVerified = sparkPilotReplayPassed(sparkPilot) ? sparkPilot : null;
+  return {
+    kaminoPilot,
+    aavePilot,
+    sparkPilot,
+    aavePilotVerified: aavePilotReplayPassed(aavePilot) ? aavePilot : null,
+    sparkPilotVerified: sparkPilotReplayPassed(sparkPilot) ? sparkPilot : null,
+  };
+}
+
+async function resolveChainBlock(chainId: number, hasLocalRead: boolean): Promise<string | null> {
+  if (hasLocalRead) return null;
+  try {
+    return (await getBlockNumber(chainId)).toString();
+  } catch {
+    return null;
+  }
+}
+
+async function evaluateLendingScenario(input: z.infer<typeof lending>, chainId: number) {
+  const jupiter = isJupiterLendProtocol(input)
+    ? await readJupiterForAssessment(input)
+    : { read: null, error: null };
+  const jupiterRead = jupiter.read;
+  const hypercore = isHypercoreEarnProtocol(input)
+    ? await readHypercoreEarnForAssessment(input)
+    : { http: null, evm: null, error: null };
+  const morpho = await readMorphoForAssessment(input);
+  const morphoBlueRead = morpho.read;
+  const morphoBlueError = morpho.error;
+  const pilots = await collectLendingPilots(input);
+  const { kaminoPilot, aavePilot, sparkPilot, aavePilotVerified, sparkPilotVerified } = pilots;
+  const hasLocalRead = Boolean(
+    aavePilot || sparkPilot || kaminoPilot || morphoBlueRead || jupiterRead || hypercore.evm
+  );
   let startBlock =
     kaminoPilot?.chainReadWindow.startBlock ??
     aavePilot?.chain.blockNumber ??
     sparkPilot?.chain.blockNumber ??
     morphoBlueRead?.blockNumber ??
+    hypercore.evm?.blockNumber ??
     null;
-  if (!aavePilot && !sparkPilot && !kaminoPilot && !morphoBlueRead && !jupiterRead) {
-    try {
-      startBlock = (await getBlockNumber(chainId)).toString();
-    } catch {
-      // The guard still performs its own fail-closed source checks. Keep the
-      // missing snapshot boundary explicit in the signed provenance contract.
-    }
-  }
+  startBlock = (await resolveChainBlock(chainId, hasLocalRead)) ?? startBlock;
 
   const { chainId: _declaredChainId, accountAddress: _accountAddress, ...guardInput } = input;
   let decision: object;
-  if (isJupiterLendProtocol(input)) {
+  if (isHypercoreEarnProtocol(input)) {
+    decision =
+      hypercore.http && hypercore.evm
+        ? buildHypercoreEarnDecision(input, hypercore.http, hypercore.evm)
+        : failClosedHypercoreDecision(input, hypercore.error ?? 'HYPERCORE_READ_UNAVAILABLE');
+  } else if (isJupiterLendProtocol(input)) {
     decision = buildJupiterLendDecision(input, jupiterRead, jupiter.error);
   } else if (input.protocolId === 'morpho-blue-ethereum') {
     decision = morphoBlueRead
@@ -1495,14 +1747,9 @@ async function evaluateLendingScenario(input: z.infer<typeof lending>, chainId: 
     aavePilot?.chain.blockNumber ??
     sparkPilot?.chain.blockNumber ??
     morphoBlueRead?.blockNumber ??
+    hypercore.evm?.blockNumber ??
     null;
-  if (!aavePilot && !sparkPilot && !kaminoPilot && !morphoBlueRead && !jupiterRead) {
-    try {
-      endBlock = (await getBlockNumber(chainId)).toString();
-    } catch {
-      // Preserve a partial read window rather than imply a pinned snapshot.
-    }
-  }
+  endBlock = (await resolveChainBlock(chainId, hasLocalRead)) ?? endBlock;
 
   return {
     aavePilot,
