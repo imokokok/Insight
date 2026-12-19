@@ -1,12 +1,12 @@
 import { z } from 'zod';
 
-import { COMMODITY_BENCHMARKS, type Commodity } from '../marketSessions/commoditySessions';
+import { COMMODITY_BENCHMARKS, type Commodity } from '../marketSessions/commoditySessions.ts';
 
 import {
   type PerpBenchmarkExpectation,
   type PerpBenchmarkObservation,
   readJsonWithEvidence,
-} from './perpEvidence';
+} from './perpEvidence.ts';
 
 export type CryptoPerpAsset = 'BTC' | 'ETH' | 'SOL' | 'XRP' | 'DOGE' | 'PEPE' | 'HYPE';
 export type XyzPerpAsset = 'SP500' | 'XYZ100' | Commodity;

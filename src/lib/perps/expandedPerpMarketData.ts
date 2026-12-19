@@ -7,8 +7,8 @@ import {
   getCommoditySession,
   type Commodity,
   type CommodityCalendar,
-} from '../marketSessions/commoditySessions';
-import { usEquityCoreSession } from '../marketSessions/usEquityCoreSession';
+} from '../marketSessions/commoditySessions.ts';
+import { usEquityCoreSession } from '../marketSessions/usEquityCoreSession.ts';
 
 import {
   cryptoBenchmarkExpectation,
@@ -17,13 +17,13 @@ import {
   xyzBenchmarkExpectation,
   type CryptoPerpAsset,
   type XyzPerpAsset,
-} from './perpBenchmarks';
+} from './perpBenchmarks.ts';
 import {
   assessPerpEvidence,
   digestPayload,
   type PerpBenchmarkExpectation,
   type PerpBenchmarkObservation,
-} from './perpEvidence';
+} from './perpEvidence.ts';
 
 export const EXPANDED_PERP_CANDIDATES = {
   hyperliquid: ['HYPE', 'SOL', 'XRP', 'DOGE', 'PEPE'],
