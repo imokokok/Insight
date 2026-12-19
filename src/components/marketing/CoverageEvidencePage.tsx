@@ -24,7 +24,7 @@ const SCENARIO_COVERAGE = [
     index: '02',
     title: 'Perpetuals',
     status: 'Reviewed profiles',
-    scope: 'Synthetix Exchange · Ethereum Mainnet; Hyperliquid and other reviewed venue profiles',
+    scope: 'Hyperliquid and other reviewed venue profiles',
     checks:
       'Underlying and margin prices, declared leverage against the selected cap, and venue-specific order-book context where supported.',
     boundary: 'The guard does not reproduce a venue’s liquidation engine or submit orders.',

@@ -15,8 +15,6 @@ import { assessMultichainEvmLendingGuard } from '@/lib/lending/multichainEvmLend
 import { assessBnbPerpGuard, BNB_PERP_GUARD_ASTER_PROTOCOL_ID } from '@/lib/perps/bnbPerpGuard';
 import { assessHyperliquidHip3PerpGuard } from '@/lib/perps/hyperliquidHip3Guard';
 import { assessHyperliquidPerpGuard } from '@/lib/perps/hyperliquidPerpGuard';
-import { SYNTHETIX_MAINNET_PERPS_PROTOCOL_ID } from '@/lib/perps/synthetixMainnetConstants';
-import { assessSynthetixMainnetPerpGuard } from '@/lib/perps/synthetixMainnetPerpGuard';
 import { importPosition } from '@/lib/protocols/importer';
 import { getBlockNumber } from '@/lib/protocols/importer/rpcClient';
 import { getProtocolById } from '@/lib/protocols/protocolRegistry';
@@ -235,10 +233,7 @@ const perps = z
         message: 'Public account reads are not configured for the selected venue',
       });
     }
-    if (
-      input.protocolId !== SYNTHETIX_MAINNET_PERPS_PROTOCOL_ID &&
-      !venue.assets.includes(input.assetSymbol.toUpperCase())
-    ) {
+    if (!venue.assets.includes(input.assetSymbol.toUpperCase())) {
       context.addIssue({
         code: 'custom',
         path: ['assetSymbol'],
@@ -899,11 +894,7 @@ export async function createTelegramScenarioAssessment(raw: unknown) {
           ? await assessHyperliquidHip3PerpGuard(
               guardInput as Parameters<typeof assessHyperliquidHip3PerpGuard>[0]
             )
-          : input.protocolId === SYNTHETIX_MAINNET_PERPS_PROTOCOL_ID
-            ? await assessSynthetixMainnetPerpGuard(
-                guardInput as Parameters<typeof assessSynthetixMainnetPerpGuard>[0]
-              )
-            : await assessBnbPerpGuard(guardInput as Parameters<typeof assessBnbPerpGuard>[0]);
+          : await assessBnbPerpGuard(guardInput as Parameters<typeof assessBnbPerpGuard>[0]);
     assessment = {
       ...decision,
       ...(input.accountAddress
@@ -931,11 +922,6 @@ export async function createTelegramScenarioAssessment(raw: unknown) {
         ...(input.protocolId === HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID
           ? [
               'The deployer halt state is not independently verified by the available HIP-3 Info response; verify operational status with the DEX before acting.',
-            ]
-          : []),
-        ...(input.protocolId === SYNTHETIX_MAINNET_PERPS_PROTOCOL_ID
-          ? [
-              'Synthetix venue status, open-market configuration, live prices, funding, and the top 20 order-book levels come from its public Mainnet API. Margin and position size are caller estimates; displayed depth is not a fill or slippage simulation, and the bot does not read account collateral or liquidation state.',
             ]
           : []),
       ],

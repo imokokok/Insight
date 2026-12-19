@@ -1,4 +1,3 @@
-import { SYNTHETIX_MAINNET_PERPS_PROTOCOL_ID } from '../../perps/synthetixMainnetConstants';
 import { TelegramScenarioInputSchema } from '../scenario-assessment';
 import {
   getTelegramLendingProtocol,
@@ -81,34 +80,10 @@ describe('Telegram scenario capability registry', () => {
   });
 
   it('keeps every reviewed perpetual venue and market bounded to its registry policy', () => {
-    expect(TELEGRAM_PERP_VENUES).toHaveLength(4);
+    expect(TELEGRAM_PERP_VENUES).toHaveLength(3);
+    expect(getTelegramPerpVenue('synthetix-perps-mainnet')).toBeNull();
 
     for (const venue of TELEGRAM_PERP_VENUES) {
-      if (venue.id === SYNTHETIX_MAINNET_PERPS_PROTOCOL_ID) {
-        expect(venue.assets).toEqual([]);
-        const dynamicMarketInput = {
-          protocolId: venue.id,
-          action: 'open_long',
-          assetSymbol: '1000PEPE',
-          marginAssetSymbol: venue.marginAssetSymbol,
-          sizeUsd: 1_000,
-          marginValueUsd: 500,
-        };
-        expect(
-          TelegramScenarioInputSchema.safeParse({
-            scenario: 'hyperliquid_perps',
-            input: dynamicMarketInput,
-          }).success
-        ).toBe(true);
-        expect(
-          TelegramScenarioInputSchema.safeParse({
-            scenario: 'hyperliquid_perps',
-            input: { ...dynamicMarketInput, marginAssetSymbol: 'USDC' },
-          }).success
-        ).toBe(false);
-        expect(getTelegramPerpVenue(venue.id)).toEqual(venue);
-        continue;
-      }
       expect(venue.assets.length).toBeGreaterThan(0);
       expect(getTelegramPerpVenue(venue.id)).toEqual(venue);
 

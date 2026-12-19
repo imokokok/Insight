@@ -138,7 +138,6 @@ test('Telegram Mini App accepts reviewed lending, perp, and DEX inputs', () => {
     'hyperliquid_perps'
   );
   for (const [protocolId, assetSymbol, marginAssetSymbol] of [
-    ['synthetix-perps-mainnet', '1000PEPE', 'USDT'],
     ['aster-perps-bnb-mainnet', 'BTC', 'USDT'],
   ]) {
     assert.equal(
