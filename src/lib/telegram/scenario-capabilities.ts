@@ -102,6 +102,14 @@ const LENDING_PROTOCOL_CAPABILITIES = {
     collateralVaultRequiredForBorrow: true,
   },
   'hyperlend-core-hyperevm': { chainId: 999, label: 'HyperLend Core · HyperEVM' },
+  'hypercore-earn': {
+    chainId: 999,
+    label: 'HyperCore Earn · Hyperliquid L1',
+    ref: 'assetMint',
+    cluster: 'hyperliquid-l1',
+    market: 'earn',
+    supplyOnly: true,
+  },
 } as const;
 
 export type TelegramLendingProtocolId = keyof typeof LENDING_PROTOCOL_CAPABILITIES;
@@ -110,7 +118,7 @@ export type TelegramLendingProtocol = {
   chainId: number;
   label: string;
   ref?: 'marketId' | 'marketAddress' | 'dolomite' | 'assetMint' | 'vaultId';
-  cluster?: 'mainnet-beta';
+  cluster?: 'mainnet-beta' | 'hyperliquid-l1';
   market?: 'earn' | 'main';
   supplyOnly?: true;
   collateralVaultRequiredForBorrow?: true;
