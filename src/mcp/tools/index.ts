@@ -16,7 +16,6 @@ import {
   AerodromeSlipstreamSwapPreparationJsonSchema,
   PancakeSwapV3MarketJsonSchema,
   PancakeSwapV3SwapPreparationJsonSchema,
-  QuickSwapV2MarketJsonSchema,
   AnomaliesJsonSchema,
   BaseDexMarketJsonSchema,
   BaseDexVenueIntegrationJsonSchema,
@@ -321,11 +320,6 @@ const JSON_SCHEMA_MAP: Record<
     required?: string[];
   },
   prepare_pancakeswap_v3_swap: PancakeSwapV3SwapPreparationJsonSchema.toJSONSchema() as {
-    type: 'object';
-    properties?: Record<string, unknown>;
-    required?: string[];
-  },
-  get_quickswap_v2_market: QuickSwapV2MarketJsonSchema.toJSONSchema() as {
     type: 'object';
     properties?: Record<string, unknown>;
     required?: string[];
