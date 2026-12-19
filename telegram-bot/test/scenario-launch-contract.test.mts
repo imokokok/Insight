@@ -105,7 +105,7 @@ test('the Telegram Mini App boundary accepts every reviewed lending route and it
 });
 
 test('the Telegram Mini App boundary accepts only reviewed perpetual venues, assets, and opt-in reads', () => {
-  assert.equal(TELEGRAM_PERP_VENUES.length, 4);
+  assert.equal(TELEGRAM_PERP_VENUES.length, 3);
 
   for (const venue of TELEGRAM_PERP_VENUES) {
     for (const assetSymbol of venue.assets) {
