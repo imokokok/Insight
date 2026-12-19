@@ -20,17 +20,29 @@
  * presented as the manipulation cost of a different chain's reference market.
  */
 
-import { getTursoOpsClient } from '@/lib/turso/ops/client';
-import {
-  readTursoManipCostAdvisoryRows,
-  readTursoManipCostMode,
-} from '@/lib/turso/ops/manipCostRepository';
+import { z } from 'zod';
+
+import type { ForwardOnlyD1Database } from '@/lib/d1/forwardOnlyFeedRegistryPublisher';
 import { TTLCache } from '@/lib/utils/cache';
 import { createLogger } from '@/lib/utils/logger';
 
-import type { SupabaseClient } from '@supabase/supabase-js';
-
 const logger = createLogger('manip-cost-baseline');
+
+let manipCostBindingResolver: (() => unknown | Promise<unknown>) | undefined;
+
+/** Install the production Worker D1 binding. */
+export function installManipCostBindingResolver(resolver: () => unknown | Promise<unknown>): void {
+  manipCostBindingResolver = resolver;
+}
+
+function isD1Database(value: unknown): value is ForwardOnlyD1Database {
+  return (
+    !!value &&
+    typeof value === 'object' &&
+    typeof (value as Partial<ForwardOnlyD1Database>).prepare === 'function' &&
+    typeof (value as Partial<ForwardOnlyD1Database>).batch === 'function'
+  );
+}
 
 /**
  * Max age of the freshest acceptable snapshot. The collector runs every 15
@@ -146,6 +158,22 @@ interface SnapshotRow {
   cost_curve: unknown;
 }
 
+const D1SnapshotRowSchema = z
+  .object({
+    pool_key: z.string().min(1).max(128),
+    dex: z.string().min(1).max(64),
+    fee_tier: z.string().max(32).nullable(),
+    snapshot_ts: z.string().datetime(),
+    block_number: z.number().int().nonnegative().nullable(),
+    mid_price: z.number().finite().nullable(),
+    tvl_usd: z.number().finite().nullable(),
+    cost_curve_json: z
+      .string()
+      .max(256 * 1024)
+      .nullable(),
+  })
+  .strict();
+
 function buildCurve(raw: unknown): ManipCostCurvePoint[] | null {
   if (!Array.isArray(raw) || raw.length === 0) return null;
   const out: ManipCostCurvePoint[] = [];
@@ -183,13 +211,13 @@ function buildCurve(raw: unknown): ManipCostCurvePoint[] | null {
  * MANIP_COST_MAX_AGE_MS. Never throws.
  */
 export async function getManipCostAdvisory(
-  supabase: SupabaseClient,
+  databaseOverride: unknown,
   symbol: string,
   opts?: { now?: Date; maxAgeMs?: number }
 ): Promise<ManipCostAdvisory | null> {
   // Explicit timing options are used for deterministic callers/tests and must
   // observe the supplied clock exactly rather than a warm-instance value.
-  if (opts) return loadManipCostAdvisory(supabase, symbol, opts);
+  if (opts) return loadManipCostAdvisory(databaseOverride, symbol, opts);
 
   const key = advisoryCacheKey(symbol);
   const cached = advisoryCache.get<ManipCostAdvisory>(key);
@@ -197,7 +225,7 @@ export async function getManipCostAdvisory(
 
   let request = advisoryInFlight.get(key);
   if (!request) {
-    request = loadManipCostAdvisory(supabase, symbol);
+    request = loadManipCostAdvisory(databaseOverride, symbol);
     advisoryInFlight.set(key, request);
   }
 
@@ -215,7 +243,7 @@ export async function getManipCostAdvisory(
 }
 
 async function loadManipCostAdvisory(
-  supabase: SupabaseClient,
+  databaseOverride: unknown,
   symbol: string,
   opts?: { now?: Date; maxAgeMs?: number }
 ): Promise<ManipCostAdvisory | null> {
@@ -226,35 +254,40 @@ async function loadManipCostAdvisory(
   const maxAgeMs = opts?.maxAgeMs ?? MANIP_COST_MAX_AGE_MS;
 
   try {
-    // Egress retirement (2026-11): under TURSO_MANIP_COST_MODE=turso the
-    // advisory reads the Turso ops data plane (backfilled history + collector
-    // writes) instead of the PostgREST gateway.
-    let data: SnapshotRow[];
-    if (readTursoManipCostMode() === 'turso') {
-      const tursoRows = await readTursoManipCostAdvisoryRows(
-        getTursoOpsClient(),
-        keys,
-        keys.length * 10
-      );
-      // Text-ORDER BY mixes collector rows (".000Z") with backfilled rows
-      // ("+00:00"); re-sort by the parsed timestamp for exact freshness.
-      data = tursoRows.sort((a, b) => Date.parse(b.snapshot_ts) - Date.parse(a.snapshot_ts));
-    } else {
-      // Over-fetch slightly so a single missing pool is distinguishable from a
-      // short result window; dedupe to the newest row per pool below.
-      const { data: rows, error } = await supabase
-        .from('manip_cost_pool_snapshots')
-        .select(
-          'pool_key, dex, fee_tier, snapshot_ts, block_number, mid_price, tvl_usd, cost_curve'
-        )
-        .in('pool_key', keys)
-        .eq('is_success', true)
-        .order('snapshot_ts', { ascending: false })
-        .limit(keys.length * 10);
+    const database = (await manipCostBindingResolver?.()) ?? databaseOverride;
+    if (!isD1Database(database)) return null;
 
-      if (error) throw new Error(error.message);
-      data = (rows ?? []) as SnapshotRow[];
+    // One indexed latest-row lookup per configured pool in a single D1 batch.
+    const statements = keys.map((key) =>
+      database
+        .prepare(
+          `SELECT pool_key, dex, fee_tier, snapshot_ts, block_number,
+        mid_price, tvl_usd, cost_curve_json FROM manip_cost_pool_snapshots
+        WHERE pool_key = ? AND is_success = 1 ORDER BY snapshot_ts DESC LIMIT 1`
+        )
+        .bind(key)
+    );
+    const batches = await database.batch<unknown>(statements);
+    if (
+      batches.length !== keys.length ||
+      batches.some((batch) => batch.success !== true || !Array.isArray(batch.results))
+    ) {
+      throw new Error('D1 pool snapshot read failed');
     }
+    const data: SnapshotRow[] = batches.flatMap((batch) =>
+      (batch.results ?? []).map((raw) => {
+        const row = D1SnapshotRowSchema.parse(raw);
+        let curve: unknown = null;
+        if (typeof row.cost_curve_json === 'string' && row.cost_curve_json.length <= 256 * 1024) {
+          try {
+            curve = JSON.parse(row.cost_curve_json);
+          } catch {
+            /* malformed evidence is withheld */
+          }
+        }
+        return { ...row, cost_curve: curve };
+      })
+    );
     if (data.length === 0) return null;
 
     const freshestByPool = new Map<string, SnapshotRow>();

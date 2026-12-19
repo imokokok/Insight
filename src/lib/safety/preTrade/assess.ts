@@ -1330,14 +1330,9 @@ async function fetchManipCostAdvisorySafe(
   asset: string,
   chainId: number
 ): Promise<ManipCostAdvisory | undefined> {
-  // Avoid constructing a database client for an asset that the fixed v0 pool
-  // map cannot possibly cover. The helper has the same guard internally, but
-  // this hot-path check prevents needless work for every unsupported symbol.
   if (chainId !== 1 || !isManipCostCoveredSymbol(asset)) return undefined;
   try {
-    const { createServiceRoleClient } = await import('@/lib/supabase/server');
-    const supabase = createServiceRoleClient();
-    return (await getManipCostAdvisory(supabase, asset)) ?? undefined;
+    return (await getManipCostAdvisory(undefined, asset)) ?? undefined;
   } catch (e) {
     logger.warn('Manipulation-cost advisory fetch failed; advisory omitted', {
       asset,

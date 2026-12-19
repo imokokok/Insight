@@ -12,6 +12,7 @@ import {
   publishForwardOnlyFeedRegistrySnapshot,
 } from '@/lib/d1/forwardOnlyFeedRegistryPublisher';
 import type { ForwardOnlyD1Database } from '@/lib/d1/forwardOnlyFeedRegistryPublisher';
+import { installManipCostBindingResolver } from '@/lib/manipCost/baseline';
 import { collectPythForwardOnlyFeedRegistrySnapshot } from '@/lib/oracles/services/feedDiscovery/pythForwardOnlyFeedRegistrySource';
 import { createLogger } from '@/lib/utils/logger';
 
@@ -24,6 +25,7 @@ const ACTIVE_MARKET_FEED_KEYS: readonly string[] = [];
 
 installFeedRegistryWorkerBindingResolver(() => env.INSIGHT_TIMESERIES);
 installFeedCadenceWorkerBindingResolver(() => env.INSIGHT_TIMESERIES);
+installManipCostBindingResolver(() => env.INSIGHT_TIMESERIES);
 
 export async function scheduled(
   controller: ScheduledController,

@@ -1632,7 +1632,7 @@ describe('preTradeSafetyCheck — manipulation-cost advisory', () => {
 
     const result = await preTradeSafetyCheck(makeInput({ asset: 'ETH', chainId: 1 }));
 
-    expect(mockedGetManipCostAdvisory).toHaveBeenCalledWith(expect.anything(), 'ETH');
+    expect(mockedGetManipCostAdvisory).toHaveBeenCalledWith(undefined, 'ETH');
     expect(result.manipulationCost).toBeDefined();
     expect(result.manipulationCost?.cheapestMove1PctUsd).toBe(600_000);
     expect(result.manipulationCost?.advisoryOnly).toBe(true);
