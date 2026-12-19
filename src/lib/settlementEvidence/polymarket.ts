@@ -63,6 +63,21 @@ const SLUG_ASSET_PREFIXES: Record<string, string> = {
   hb: 'HYPE',
 };
 
+// Collection scope is narrower than the general slug parser. This is an
+// asset filter only; individual market IDs and resolution rules still need
+// their own reviewed binding.
+const SETTLEMENT_FEED_PREFIXES = new Set([
+  'btc',
+  'eth',
+  'sol',
+  'xrp',
+  'doge',
+  'link',
+  'bnb',
+  'ltc',
+  'hb',
+]);
+
 /** e.g. `btc-updown-5m-1766162100` */
 const UPDOWN_SLUG_PATTERN = /^([a-z0-9]+)-updown-(\d+)m-(\d{10,})$/;
 
@@ -149,6 +164,8 @@ export function buildWatchRow({
     // fetch filter already narrows to the updown series, so this is expected.
     return null;
   }
+  const prefix = market.slug.trim().toLowerCase().split('-', 1)[0];
+  if (!prefix || !SETTLEMENT_FEED_PREFIXES.has(prefix)) return null;
   const endDateMs = market.endDate ? Date.parse(market.endDate) : NaN;
   // The slug's start epoch plus the window length must agree with the endDate
   // within tolerance; a large disagreement is a data error we refuse to paper
