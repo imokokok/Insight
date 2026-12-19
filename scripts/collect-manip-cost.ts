@@ -11,6 +11,7 @@
  * Requires: SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY (writes); RPC via
  * ALCHEMY_ETHEREUM_RPC with public fallbacks.
  */
+import { writeD1ManipCostRows } from '@/lib/d1/manipCostWriter';
 import { collectManipCost, type ManipCostRow } from '@/lib/manipCost/collector';
 import {
   readTursoManipCostMode,
@@ -69,7 +70,11 @@ async function main(): Promise<void> {
   const snapshotTs = new Date();
 
   const { rows, summary } = await collectManipCost(snapshotTs);
-  const inserted = await upsertRows(rows);
+  const d1 = process.argv.includes('--d1');
+  if (d1 && (summary.failed.length > 0 || summary.covered.length !== rows.length)) {
+    throw new Error('All configured pools must have usable evidence before D1 publication');
+  }
+  const inserted = d1 ? await writeD1ManipCostRows(rows) : await upsertRows(rows);
 
   console.log(
     `[collect-manip-cost] rows=${rows.length} inserted=${inserted} ` +
