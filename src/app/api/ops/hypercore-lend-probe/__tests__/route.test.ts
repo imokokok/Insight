@@ -108,4 +108,24 @@ describe('GET /api/ops/hypercore-lend-probe', () => {
     expect(response.status).toBe(503);
     await expect(response.json()).resolves.toMatchObject({ code: 'HYPERCORE_L1_READ_EMPTY' });
   });
+
+  it('maps a generic Info API failure to a staged code', async () => {
+    mockReadNamedReserve.mockRejectedValue(new Error('fetch failed'));
+    const { GET } = await import('../route');
+
+    const response = await GET(request());
+
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toMatchObject({ code: 'HYPERCORE_INFO_READ_FAILED' });
+  });
+
+  it('maps a generic precompile failure to a staged code', async () => {
+    mockReadPinnedReserve.mockRejectedValue(new Error('transport closed'));
+    const { GET } = await import('../route');
+
+    const response = await GET(request());
+
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toMatchObject({ code: 'HYPERCORE_EVM_READ_FAILED' });
+  });
 });
