@@ -1,5 +1,7 @@
 import { privateKeyToAccount } from 'viem/accounts';
 
+import { readHypercoreReserveAtPinnedBlock } from '@/lib/hypercore/hypercoreEvmEvidence';
+import { readHypercoreNamedReserve } from '@/lib/hypercore/hypercoreMarketData';
 import { readJupiterBorrowMarket } from '@/lib/lending/jupiterBorrowMarketData';
 import { readJupiterLendEarnMarket } from '@/lib/lending/jupiterLendMarketData';
 import { readMorphoBlueMarket } from '@/lib/lending/morphoBlueMarketData';
@@ -57,6 +59,15 @@ jest.mock('@/lib/telegram/solana-kamino-pilot', () => ({
 
 jest.mock('@/lib/protocols/importer/rpcClient', () => ({
   getBlockNumber: async () => 100n,
+}));
+
+jest.mock('@/lib/hypercore/hypercoreEvmEvidence', () => ({
+  ...jest.requireActual('@/lib/hypercore/hypercoreEvmEvidence'),
+  readHypercoreReserveAtPinnedBlock: jest.fn(),
+}));
+jest.mock('@/lib/hypercore/hypercoreMarketData', () => ({
+  ...jest.requireActual('@/lib/hypercore/hypercoreMarketData'),
+  readHypercoreNamedReserve: jest.fn(),
 }));
 
 jest.mock('@/lib/lending/jupiterLendMarketData', () => ({
@@ -946,6 +957,156 @@ describe('Jupiter Lend Solana candidates', () => {
         scenario: 'base_lending',
         input: { ...borrowRequest().input, vaultId: '999' },
       }).success
+    ).toBe(false);
+  });
+});
+
+describe('HyperCore Earn candidate', () => {
+  const evmRead = readHypercoreReserveAtPinnedBlock as jest.MockedFunction<
+    typeof readHypercoreReserveAtPinnedBlock
+  >;
+  const httpRead = readHypercoreNamedReserve as jest.MockedFunction<
+    typeof readHypercoreNamedReserve
+  >;
+  const signer = privateKeyToAccount(`0x${'47'.repeat(32)}`);
+  const request = () =>
+    TelegramScenarioInputSchema.parse({
+      scenario: 'base_lending',
+      input: {
+        chainId: 999,
+        protocolId: 'hypercore-earn',
+        action: 'supply',
+        collateralSymbol: 'HYPE',
+        loanSymbol: 'HYPE',
+        collateralValueUsd: 1_000,
+        debtValueUsd: 0,
+        assetMint: 'hypercore:hyperliquid-l1:HYPE',
+        tokenIndex: '150',
+      },
+    });
+  const httpData = (overrides: Record<string, unknown> = {}) => ({
+    tokenIndex: 150,
+    tokenName: 'HYPE',
+    borrowYearlyRate: '0.05',
+    supplyYearlyRate: '0',
+    balance: '1628864544.07246',
+    utilization: '0',
+    oraclePx: '66.010493',
+    ltv: '0.65',
+    totalSupplied: '1628864544.07246',
+    totalBorrowed: '0',
+    observedAt: null,
+    retrievedAt: new Date().toISOString(),
+    ...overrides,
+  });
+  const evmData = (overrides: Record<string, unknown> = {}) => ({
+    chainId: 999,
+    tokenIndex: 150,
+    precompile: '0x0000000000000000000000000000000000000812',
+    method: 'eth_call L1Read.borrowLendReserveState(uint64) at pinned HyperEVM block',
+    schemaVersion: 'hypercore-l1-borrow-lend-reserve-v1',
+    blockNumber: '54321',
+    blockHash: `0x${'cd'.repeat(32)}`,
+    blockTimestamp: new Date(Date.now() - 5_000).toISOString(),
+    result: `0x${'00'.repeat(256)}`,
+    borrowYearlyRateBps: '500',
+    supplyYearlyRateBps: '0',
+    balanceRaw: '1628864544072460',
+    utilizationBps: '0',
+    oraclePxRaw: '66010493',
+    ltvBps: '6500',
+    totalSuppliedRaw: '1628864544072460',
+    totalBorrowedRaw: '0',
+    retrievedAt: new Date().toISOString(),
+    ...overrides,
+  });
+  const verify = async (decision: Awaited<ReturnType<typeof createTelegramScenarioAssessment>>) =>
+    verifyInsightTelegramScenarioAssessment({
+      request: request(),
+      decision,
+      keyRegistry: buildKeyRegistryConfig(signer.address),
+      verifyEvidenceReplay: async () => true,
+    });
+
+  beforeEach(() => {
+    httpRead.mockReset();
+    evmRead.mockReset();
+  });
+
+  it('opens as a chain-anchored CAUTION and verifies against the signed request', async () => {
+    httpRead.mockResolvedValue(
+      httpData() as unknown as Awaited<ReturnType<typeof readHypercoreNamedReserve>>
+    );
+    evmRead.mockResolvedValue(
+      evmData() as unknown as Awaited<ReturnType<typeof readHypercoreReserveAtPinnedBlock>>
+    );
+
+    const decision = await createTelegramScenarioAssessment(request());
+
+    expect(decision.assessment).toMatchObject({
+      verdict: 'CAUTION',
+      evidenceReview: { status: 'UNAVAILABLE', allowEligible: false },
+      scope: { protocolId: 'hypercore-earn', chainId: 999 },
+      chainReadBlock: { number: '54321' },
+    });
+    expect(decision.assessment.evidenceContract.observations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: 'protocol_parameters',
+          provider: 'hypercore-l1-read-precompile',
+          status: 'VERIFIED',
+        }),
+      ])
+    );
+    expect((await verify(decision)).decision.assessment.verdict).toBe('CAUTION');
+  });
+
+  it('fails closed on a stale block, oracle mismatch and token index mismatch', async () => {
+    httpRead.mockResolvedValueOnce(
+      httpData() as unknown as Awaited<ReturnType<typeof readHypercoreNamedReserve>>
+    );
+    evmRead.mockResolvedValueOnce(
+      evmData({
+        blockTimestamp: new Date(Date.now() - 600_000).toISOString(),
+      }) as unknown as Awaited<ReturnType<typeof readHypercoreReserveAtPinnedBlock>>
+    );
+    expect((await createTelegramScenarioAssessment(request())).assessment.verdict).toBe('BLOCK');
+
+    httpRead.mockResolvedValueOnce(
+      httpData() as unknown as Awaited<ReturnType<typeof readHypercoreNamedReserve>>
+    );
+    evmRead.mockResolvedValueOnce(
+      evmData({ oraclePxRaw: '99000000' }) as unknown as Awaited<
+        ReturnType<typeof readHypercoreReserveAtPinnedBlock>
+      >
+    );
+    const mismatch = await createTelegramScenarioAssessment(request());
+    expect(mismatch.assessment.verdict).toBe('BLOCK');
+    expect(String(mismatch.assessment.limitations)).toContain('HYPERCORE_ORACLE_MISMATCH');
+
+    httpRead.mockResolvedValueOnce(
+      httpData({ tokenIndex: 151 }) as unknown as Awaited<
+        ReturnType<typeof readHypercoreNamedReserve>
+      >
+    );
+    expect((await createTelegramScenarioAssessment(request())).assessment.verdict).toBe('BLOCK');
+  });
+
+  it('rejects unreviewed HyperCore assets and missing token index', () => {
+    expect(
+      TelegramScenarioInputSchema.safeParse({
+        scenario: 'base_lending',
+        input: {
+          ...request().input,
+          assetMint: 'hypercore:hyperliquid-l1:UNKNOWN',
+        },
+      }).success
+    ).toBe(false);
+    const missingIndex = { ...request().input } as Record<string, unknown>;
+    delete missingIndex.tokenIndex;
+    expect(
+      TelegramScenarioInputSchema.safeParse({ scenario: 'base_lending', input: missingIndex })
+        .success
     ).toBe(false);
   });
 });
