@@ -27,7 +27,10 @@ import {
   type SnapshotBatchPriceClient,
   type SnapshotBatchPriceRequest,
 } from '@/lib/oracles/utils/snapshotBatch';
-import { isFeedReservePlanAssetSymbol } from '@/lib/reports/feedReserveSymbols';
+import {
+  isFeedReservePlanAssetSymbol,
+  isUnboundP1AssetSymbol,
+} from '@/lib/reports/feedReserveSymbols';
 import {
   reportService,
   REPORT_ASSETS,
@@ -52,7 +55,10 @@ const REPORT_FETCH_CONCURRENCY = 8;
 // Rotate non-report feeds instead of issuing thousands of extra calls per tick.
 const ADDITIONAL_HEALTH_LIMIT = 100;
 const ADDITIONAL_HEALTH_TIMEOUT_MS = 10_000;
-const reportSymbols = new Set<string>(REPORT_ASSETS);
+// Report and health collection both defer P1 assets until a market-specific
+// identity and consumer binding is available.
+const reportAssets = REPORT_ASSETS.filter((symbol) => !isUnboundP1AssetSymbol(symbol));
+const reportSymbols = new Set<string>(reportAssets);
 
 function lastHealthCheck(feed: OracleFeed): number {
   return Math.max(
@@ -175,7 +181,7 @@ async function fetchBatchPrices(
     reportFeedsByProvider.set(provider, feedsBySymbol);
   }
 
-  for (const symbol of REPORT_ASSETS) {
+  for (const symbol of reportAssets) {
     for (const provider of REPORT_PROVIDERS) {
       const upperSymbol = symbol.toUpperCase();
       const client = factory.getClient(provider);
@@ -248,7 +254,8 @@ async function fetchBatchPrices(
         REPORT_PROVIDERS.includes(feed.provider as OracleProvider) &&
         isUsdDenominatedFeedSymbol(feed.symbol) &&
         !reportSymbols.has(extractBaseSymbol(feed.symbol).toUpperCase()) &&
-        isFeedReservePlanAssetSymbol(extractBaseSymbol(feed.symbol))
+        isFeedReservePlanAssetSymbol(extractBaseSymbol(feed.symbol)) &&
+        !isUnboundP1AssetSymbol(extractBaseSymbol(feed.symbol))
     )
     .sort(
       (a, b) =>
