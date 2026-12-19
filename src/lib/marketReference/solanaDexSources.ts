@@ -1,31 +1,25 @@
 /**
- * Solana DEX-derived market-reference universe.
+ * Solana DEX-derived market-reference identities.
  *
- * The CAIP-19 registry (`SOLANA_SPL_TOKEN_ADDRESSES`) is the single source of
- * truth for which Solana assets exist in this project. Both Solana
- * DEX-derived price sources — GeckoTerminal and Jupiter — price exactly that
- * registry, so a token registered for CAIP-19 identity automatically gains
- * market-reference coverage, and an unregistered symbol is never priced.
- *
- * Resource discipline: GeckoTerminal accepts up to 100 comma-separated
- * addresses, and Jupiter accepts a comma-separated `ids` batch. Each adapter
- * memoizes one request per collection run, so adding a Solana asset does not
- * add another request.
+ * Only the existing USDC and USDT market-reference sources are selected.
+ * The broader CAIP-19 identity registry also serves other callers and does not
+ * authorize market-reference collection for every registered token.
  */
-
 import { SOLANA_SPL_TOKEN_ADDRESSES } from '@/lib/attestations/caip19';
 
-/**
- * Symbol → SPL mint for every registered Solana asset. Solana uses the
- * project-internal chainId 0 (see caip19.ts), which is the only key present.
- */
-export const SOLANA_DEX_PRICE_MINTS: Readonly<Record<string, string>> = Object.freeze(
-  Object.fromEntries(
-    Object.entries(SOLANA_SPL_TOKEN_ADDRESSES).map(([symbol, byChain]) => [symbol, byChain[0]])
-  )
-);
+export const SOLANA_DEX_PRICE_MINTS: Readonly<Record<string, string>> = Object.freeze({
+  USDC: SOLANA_SPL_TOKEN_ADDRESSES.USDC![0]!,
+  USDT: SOLANA_SPL_TOKEN_ADDRESSES.USDT![0]!,
+});
 
-/** Whether a market-reference symbol is priced by the Solana DEX sources. */
+/** Select only mints requested for this collection pass. */
+export function selectedSolanaMarketReferenceMints(symbols: readonly string[]): string[] {
+  return symbols.flatMap((symbol) => {
+    const mint = SOLANA_DEX_PRICE_MINTS[symbol];
+    return mint ? [mint] : [];
+  });
+}
+
 export function isSolanaDexPricedSymbol(symbol: string): boolean {
   return Boolean(SOLANA_DEX_PRICE_MINTS[symbol]);
 }

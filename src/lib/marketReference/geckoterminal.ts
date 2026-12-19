@@ -16,7 +16,7 @@
  * re-served; only Insight-derived consensus and analytics are.
  */
 
-import { SOLANA_DEX_PRICE_MINTS } from './solanaDexSources';
+import { selectedSolanaMarketReferenceMints, SOLANA_DEX_PRICE_MINTS } from './solanaDexSources';
 
 import type { BoundSpotFetcher } from './collector';
 
@@ -56,9 +56,10 @@ function indexTokensByMint(data: unknown[]): Map<string, Record<string, unknown>
  */
 export function createGeckoTerminalFetcher(
   fetchImpl: typeof fetch,
-  _now: () => number
+  _now: () => number,
+  symbols: readonly string[]
 ): BoundSpotFetcher {
-  const mints = Object.values(SOLANA_DEX_PRICE_MINTS);
+  const mints = selectedSolanaMarketReferenceMints(symbols);
   let batchPromise: Promise<Map<string, Record<string, unknown>>> | null = null;
 
   const loadBatch = (): Promise<Map<string, Record<string, unknown>>> => {
