@@ -11,6 +11,15 @@ import {
 import { BaseLendingProtocolIdSchema } from '@/lib/lending/baseLendingAction';
 import { assessBaseLendingGuard } from '@/lib/lending/baseLendingGuard';
 import { assessHyperEvmLendingGuard } from '@/lib/lending/hyperEvmLendingGuard';
+import { readJupiterBorrowMarket } from '@/lib/lending/jupiterBorrowMarketData';
+import { readJupiterLendEarnMarket } from '@/lib/lending/jupiterLendMarketData';
+import {
+  JUPITER_LEND_BORROW_ENDPOINT,
+  JUPITER_LEND_CLUSTER,
+  JUPITER_LEND_EARN_ENDPOINT,
+  jupiterLendBorrowMarket,
+  jupiterLendEarnMarket,
+} from '@/lib/lending/jupiterLendReviewedMarkets';
 import {
   MORPHO_BLUE_DEPLOYMENTS,
   MORPHO_BLUE_MARKET_METHOD,
@@ -103,6 +112,14 @@ const lending = z
       .string()
       .regex(/^(?:0|[1-9][0-9]*)$/)
       .optional(),
+    assetMint: z
+      .string()
+      .regex(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/)
+      .optional(),
+    vaultId: z
+      .string()
+      .regex(/^(?:0|[1-9][0-9]*)$/)
+      .optional(),
   })
   .strict()
   .superRefine((input, context) => {
@@ -151,6 +168,51 @@ const lending = z
         path: ['marketAddress'],
         message: 'A market address is required',
       });
+    }
+    if (protocol.ref === 'assetMint' && !input.assetMint) {
+      context.addIssue({
+        code: 'custom',
+        path: ['assetMint'],
+        message: 'A reviewed Solana asset mint is required',
+      });
+    }
+    if (protocol.ref === 'vaultId' && !input.vaultId) {
+      context.addIssue({
+        code: 'custom',
+        path: ['vaultId'],
+        message: 'A reviewed Jupiter Borrow vault ID is required',
+      });
+    }
+    if (input.protocolId === 'jupiter-lend-earn-solana' && input.assetMint) {
+      const market = jupiterLendEarnMarket(input.assetMint);
+      if (!market || market.symbol !== input.collateralSymbol.toUpperCase()) {
+        context.addIssue({
+          code: 'custom',
+          path: ['assetMint'],
+          message: 'Earn asset mint is not a reviewed market for this collateral',
+        });
+      }
+      if (input.loanSymbol.toUpperCase() !== market?.symbol) {
+        context.addIssue({
+          code: 'custom',
+          path: ['loanSymbol'],
+          message: 'Earn loan symbol must match the reviewed asset',
+        });
+      }
+    }
+    if (input.protocolId === 'jupiter-lend-borrow-solana' && input.vaultId) {
+      const vault = jupiterLendBorrowMarket(input.vaultId);
+      if (
+        !vault ||
+        vault.collateralSymbol !== input.collateralSymbol.toUpperCase() ||
+        vault.debtSymbol !== input.loanSymbol.toUpperCase()
+      ) {
+        context.addIssue({
+          code: 'custom',
+          path: ['vaultId'],
+          message: 'Borrow vault ID is not a reviewed market for this asset pair',
+        });
+      }
     }
     if (
       protocol.collateralVaultRequiredForBorrow &&
@@ -1052,7 +1114,270 @@ function failClosedMorphoBlueEthereumDecision(
   };
 }
 
+const JUPITER_LEND_PROVIDER = 'jupiter-lend-api';
+const JUPITER_LEND_MAX_AGE_SECONDS = 900;
+
+type JupiterEarnRead = Awaited<ReturnType<typeof readJupiterLendEarnMarket>>;
+type JupiterBorrowRead = Awaited<ReturnType<typeof readJupiterBorrowMarket>>;
+
+function jupiterLendApiKey(): string | null {
+  return process.env.JUPITER_API_KEY?.trim() || null;
+}
+
+function jupiterObservedAt(timestamp: string | number | null, unit: 'seconds' | 'milliseconds') {
+  if (timestamp === null) return null;
+  const numeric = typeof timestamp === 'number' ? timestamp : Number(timestamp);
+  if (!Number.isFinite(numeric) || numeric <= 0) return null;
+  const observedMs = unit === 'seconds' ? numeric * 1_000 : numeric;
+  if (!Number.isFinite(observedMs)) return null;
+  const ageSeconds = (Date.now() - observedMs) / 1_000;
+  if (ageSeconds < -30 || ageSeconds > JUPITER_LEND_MAX_AGE_SECONDS) return null;
+  return new Date(observedMs).toISOString();
+}
+
+function jupiterSourceDescriptor(source: {
+  endpoint: string;
+  method: string;
+  schemaVersion: string;
+  marketId: string;
+  assetIds: string[];
+}) {
+  return {
+    sourceType: 'http_api' as const,
+    sourceId: JUPITER_LEND_PROVIDER,
+    endpoint: source.endpoint,
+    contractAddress: null,
+    method: source.method,
+    schemaVersion: source.schemaVersion,
+    marketId: source.marketId,
+    assetIds: source.assetIds,
+  };
+}
+
+function buildJupiterEarnDecision(input: z.infer<typeof lending>, read: JupiterEarnRead) {
+  const market = jupiterLendEarnMarket(read.assetMint);
+  if (!market || !input.assetMint) throw new Error('JUPITER_LEND_EARN_MARKET_MISMATCH');
+  const observedAt = jupiterObservedAt(read.reserveLastUpdateTimestamp, 'seconds');
+  if (!observedAt) throw new Error('JUPITER_LEND_EARN_TIMESTAMP_STALE');
+  const marketId = `${JUPITER_LEND_CLUSTER}/jupiter-lend-earn:${input.assetMint}`;
+  const rawPayload = JSON.stringify(read);
+  return {
+    schema: 'insight.telegram-lending-readonly-assessment.v1',
+    verdict: 'CAUTION',
+    reasons: [
+      'Jupiter Lend Earn state was read from the provider API at a pinned reserve timestamp; the response is provider-reported and has no independent replay on the Telegram path, so ALLOW is withheld.',
+    ],
+    market: {
+      marketId,
+      parameterSource: JUPITER_LEND_PROVIDER,
+      cluster: JUPITER_LEND_CLUSTER,
+      market: 'earn',
+      assetMint: input.assetMint,
+      collateralSymbol: input.collateralSymbol.toUpperCase(),
+      loanSymbol: input.loanSymbol.toUpperCase(),
+    },
+    oracleChecks: {},
+    scope: {
+      chainId: 0,
+      protocolRiskEnforcement: 'source_reported_market_state',
+      transactionAuthority: 'none',
+    },
+    sourceEvidence: [
+      {
+        kind: 'protocol_parameters',
+        provider: JUPITER_LEND_PROVIDER,
+        retrievedAt: read.retrievedAt,
+        observedAt,
+        source: jupiterSourceDescriptor({
+          endpoint: JUPITER_LEND_EARN_ENDPOINT,
+          method: `GET ${JUPITER_LEND_EARN_ENDPOINT} reserve ${market.marketId} on Solana ${JUPITER_LEND_CLUSTER}`,
+          schemaVersion: 'jupiter-lend-earn-v1',
+          marketId,
+          assetIds: [
+            `solana:${JUPITER_LEND_CLUSTER}/token:${read.assetMint}`,
+            `solana:${JUPITER_LEND_CLUSTER}/token:${read.shareMint}`,
+          ],
+        }),
+        rawPayload,
+        payloadLocator: null,
+        payloadDigest: keccak256(toBytes(rawPayload)),
+        maxAgeSeconds: JUPITER_LEND_MAX_AGE_SECONDS,
+        verification: {
+          method: 'api_payload_replay',
+          status: 'not_attempted',
+          reference: null,
+          independent: false,
+        },
+      },
+    ],
+    limitations: [
+      'Jupiter Lend Earn is admitted as a source-reported candidate: the endpoint, reserve ID, asset/share mints and provider timestamp are bound into evidence v3, but the Telegram verifier does not re-call the API and there is no independent NAV or share-price proof. ALLOW is withheld.',
+      'USD scenario values remain caller-declared; the provider-reported supply rate and total assets are not treated as verified valuation.',
+    ],
+  };
+}
+
+function buildJupiterBorrowDecision(input: z.infer<typeof lending>, read: JupiterBorrowRead) {
+  const vault = jupiterLendBorrowMarket(input.vaultId ?? '');
+  if (!vault || !input.vaultId || read.vaultId !== vault.vaultId)
+    throw new Error('JUPITER_LEND_BORROW_MARKET_MISMATCH');
+  const observedAt = jupiterObservedAt(read.oracleTimestampRaw, 'milliseconds');
+  if (!observedAt) throw new Error('JUPITER_LEND_BORROW_TIMESTAMP_STALE');
+  const marketId = `${JUPITER_LEND_CLUSTER}/jupiter-lend-borrow:${read.market}:${input.vaultId}`;
+  const rawPayload = JSON.stringify(read);
+  return {
+    schema: 'insight.telegram-lending-readonly-assessment.v1',
+    verdict: 'CAUTION',
+    reasons: [
+      'Jupiter Lend Borrow vault state was read from the provider API at a pinned oracle timestamp; the response is provider-reported and has no independent replay or liquidation-engine proof on the Telegram path, so ALLOW is withheld.',
+    ],
+    market: {
+      marketId,
+      parameterSource: JUPITER_LEND_PROVIDER,
+      cluster: JUPITER_LEND_CLUSTER,
+      market: read.market,
+      vaultId: input.vaultId,
+      vaultAddress: read.vaultAddress,
+      collateralSymbol: input.collateralSymbol.toUpperCase(),
+      loanSymbol: input.loanSymbol.toUpperCase(),
+    },
+    oracleChecks: {},
+    scope: {
+      chainId: 0,
+      protocolRiskEnforcement: 'source_reported_market_state',
+      transactionAuthority: 'none',
+    },
+    sourceEvidence: [
+      {
+        kind: 'protocol_parameters',
+        provider: JUPITER_LEND_PROVIDER,
+        retrievedAt: read.retrievedAt,
+        observedAt,
+        source: jupiterSourceDescriptor({
+          endpoint: `${JUPITER_LEND_BORROW_ENDPOINT}?market=${read.market}`,
+          method: `GET ${JUPITER_LEND_BORROW_ENDPOINT}?market=${read.market} vault ${input.vaultId} on Solana ${JUPITER_LEND_CLUSTER}`,
+          schemaVersion: 'jupiter-lend-borrow-v1',
+          marketId,
+          assetIds: [
+            `solana:${JUPITER_LEND_CLUSTER}/token:${read.collateral.address}`,
+            `solana:${JUPITER_LEND_CLUSTER}/token:${read.debt.address}`,
+          ],
+        }),
+        rawPayload,
+        payloadLocator: null,
+        payloadDigest: keccak256(toBytes(rawPayload)),
+        maxAgeSeconds: JUPITER_LEND_MAX_AGE_SECONDS,
+        verification: {
+          method: 'api_payload_replay',
+          status: 'not_attempted',
+          reference: null,
+          independent: false,
+        },
+      },
+    ],
+    limitations: [
+      'Jupiter Lend Borrow is admitted as a source-reported candidate: the endpoint, market, vault ID, collateral/debt mints and provider oracle timestamp are bound into evidence v3, but the Telegram verifier does not re-call the API and there is no independent price or liquidation validation. ALLOW is withheld.',
+      'USD scenario values remain caller-declared; collateral factor and liquidation threshold retain provider units.',
+    ],
+  };
+}
+
+function failClosedJupiterDecision(
+  input: z.infer<typeof lending>,
+  reason: string
+): Record<string, unknown> {
+  const isEarn = input.protocolId === 'jupiter-lend-earn-solana';
+  return {
+    schema: 'insight.telegram-lending-readonly-assessment.v1',
+    verdict: 'BLOCK',
+    reasons: [`Jupiter Lend read failed closed: ${reason}`],
+    market: {
+      marketId: null,
+      parameterSource: JUPITER_LEND_PROVIDER,
+      cluster: JUPITER_LEND_CLUSTER,
+      market: isEarn ? 'earn' : 'main',
+      ...(input.assetMint ? { assetMint: input.assetMint } : {}),
+      ...(input.vaultId ? { vaultId: input.vaultId } : {}),
+      collateralSymbol: input.collateralSymbol.toUpperCase(),
+      loanSymbol: input.loanSymbol.toUpperCase(),
+    },
+    oracleChecks: {},
+    scope: {
+      chainId: 0,
+      protocolRiskEnforcement: 'source_reported_market_state',
+      transactionAuthority: 'none',
+    },
+    limitations: [
+      `Jupiter Lend read failed closed (${reason}); no source evidence was accepted and ALLOW is withheld.`,
+    ],
+  };
+}
+
+function isJupiterLendProtocol(input: z.infer<typeof lending>): boolean {
+  return (
+    input.protocolId === 'jupiter-lend-earn-solana' ||
+    input.protocolId === 'jupiter-lend-borrow-solana'
+  );
+}
+
+async function readJupiterForAssessment(input: z.infer<typeof lending>): Promise<{
+  read: JupiterEarnRead | JupiterBorrowRead | null;
+  error: string | null;
+}> {
+  const apiKey = jupiterLendApiKey();
+  if (!apiKey) return { read: null, error: 'JUPITER_API_KEY_MISSING' };
+  try {
+    if (input.protocolId === 'jupiter-lend-earn-solana' && input.assetMint) {
+      return { read: await readJupiterLendEarnMarket(input.assetMint, apiKey), error: null };
+    }
+    if (input.protocolId === 'jupiter-lend-borrow-solana' && input.vaultId) {
+      const vault = jupiterLendBorrowMarket(input.vaultId);
+      if (!vault) throw new Error('JUPITER_LEND_BORROW_MARKET_UNMAPPED');
+      return {
+        read: await readJupiterBorrowMarket(
+          {
+            market: vault.market,
+            vaultId: vault.vaultId,
+            collateralMint: vault.collateralMint,
+            debtMint: vault.debtMint,
+          },
+          apiKey
+        ),
+        error: null,
+      };
+    }
+    throw new Error('JUPITER_LEND_MARKET_UNMAPPED');
+  } catch (error) {
+    return {
+      read: null,
+      error: error instanceof Error ? error.message : 'JUPITER_LEND_READ_FAILED',
+    };
+  }
+}
+
+function buildJupiterLendDecision(
+  input: z.infer<typeof lending>,
+  read: JupiterEarnRead | JupiterBorrowRead | null,
+  readError: string | null
+): Record<string, unknown> {
+  if (!read) return failClosedJupiterDecision(input, readError ?? 'JUPITER_LEND_READ_UNAVAILABLE');
+  try {
+    return input.protocolId === 'jupiter-lend-earn-solana'
+      ? buildJupiterEarnDecision(input, read as JupiterEarnRead)
+      : buildJupiterBorrowDecision(input, read as JupiterBorrowRead);
+  } catch (error) {
+    return failClosedJupiterDecision(
+      input,
+      error instanceof Error ? error.message : 'JUPITER_LEND_READ_INVALID'
+    );
+  }
+}
+
 async function evaluateLendingScenario(input: z.infer<typeof lending>, chainId: number) {
+  const jupiter = isJupiterLendProtocol(input)
+    ? await readJupiterForAssessment(input)
+    : { read: null, error: null };
+  const jupiterRead = jupiter.read;
   let morphoBlueRead: MorphoBlueMarketRead | null = null;
   let morphoBlueError: unknown = null;
   if (input.protocolId === 'morpho-blue-ethereum' && input.marketId) {
@@ -1081,7 +1406,7 @@ async function evaluateLendingScenario(input: z.infer<typeof lending>, chainId: 
     sparkPilot?.chain.blockNumber ??
     morphoBlueRead?.blockNumber ??
     null;
-  if (!aavePilot && !sparkPilot && !kaminoPilot && !morphoBlueRead) {
+  if (!aavePilot && !sparkPilot && !kaminoPilot && !morphoBlueRead && !jupiterRead) {
     try {
       startBlock = (await getBlockNumber(chainId)).toString();
     } catch {
@@ -1092,7 +1417,9 @@ async function evaluateLendingScenario(input: z.infer<typeof lending>, chainId: 
 
   const { chainId: _declaredChainId, accountAddress: _accountAddress, ...guardInput } = input;
   let decision: object;
-  if (input.protocolId === 'morpho-blue-ethereum') {
+  if (isJupiterLendProtocol(input)) {
+    decision = buildJupiterLendDecision(input, jupiterRead, jupiter.error);
+  } else if (input.protocolId === 'morpho-blue-ethereum') {
     decision = morphoBlueRead
       ? buildMorphoBlueEthereumDecision(input, morphoBlueRead)
       : failClosedMorphoBlueEthereumDecision(input, morphoBlueError);
@@ -1169,7 +1496,7 @@ async function evaluateLendingScenario(input: z.infer<typeof lending>, chainId: 
     sparkPilot?.chain.blockNumber ??
     morphoBlueRead?.blockNumber ??
     null;
-  if (!aavePilot && !sparkPilot && !kaminoPilot && !morphoBlueRead) {
+  if (!aavePilot && !sparkPilot && !kaminoPilot && !morphoBlueRead && !jupiterRead) {
     try {
       endBlock = (await getBlockNumber(chainId)).toString();
     } catch {
