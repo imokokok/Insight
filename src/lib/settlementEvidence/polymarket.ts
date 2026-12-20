@@ -16,6 +16,8 @@
 
 import { createLogger } from '@/lib/utils/logger';
 
+import { matchesGammaSettlementBinding, SETTLEMENT_MARKET_BINDINGS } from './marketBindings';
+
 import type { SettlementMarketWatchRow, SettlementVenue, SettlementOutcome } from './types';
 
 const logger = createLogger('SettlementPolymarket');
@@ -174,6 +176,7 @@ export function buildWatchRow({
     return null;
   }
   if (!isDocumentedSettlementMarket(market.slug, parsed.asset)) return null;
+  if (!matchesGammaSettlementBinding(market, parsed.asset)) return null;
   // When Gamma supplies an end date, it must agree with the slug window.
   // An absent date leaves the machine-readable slug as the window source.
   const windowEndMs = parsed.windowStartMs + parsed.windowSeconds * 1000;
@@ -267,6 +270,9 @@ export async function fetchPriceContractMarkets(options?: {
   pageSize?: number;
   timeoutMs?: number;
 }): Promise<{ markets: GammaMarket[]; summary: GammaFetchSummary }> {
+  if (SETTLEMENT_MARKET_BINDINGS.length === 0) {
+    return { markets: [], summary: { openSeen: 0, closedSeen: 0 } };
+  }
   const baseUrl = options?.baseUrl?.trim() || DEFAULT_GAMMA_BASE_URL;
   const pageSize = options?.pageSize ?? 100;
   const timeoutMs = options?.timeoutMs ?? 15_000;
@@ -309,7 +315,9 @@ export async function fetchPriceContractMarkets(options?: {
     const { markets: pageMarkets, count } = await fetchGammaPage(baseUrl, params, timeoutMs);
     openSeen += count;
     for (const market of pageMarkets) {
-      if (isPriceContract(market)) markets.set(market.slug, market);
+      const parsed = parseUpdownSlug(market.slug);
+      if (parsed && matchesGammaSettlementBinding(market, parsed.asset))
+        markets.set(market.slug, market);
     }
     if (count < pageSize) break;
     if (page === openPages - 1) logger.warn('Gamma open market page cap reached');
@@ -329,7 +337,9 @@ export async function fetchPriceContractMarkets(options?: {
     const { markets: pageMarkets, count } = await fetchGammaPage(baseUrl, params, timeoutMs);
     closedSeen += count;
     for (const market of pageMarkets) {
-      if (isPriceContract(market)) markets.set(market.slug, market);
+      const parsed = parseUpdownSlug(market.slug);
+      if (parsed && matchesGammaSettlementBinding(market, parsed.asset))
+        markets.set(market.slug, market);
     }
     if (count < pageSize) break;
     if (page === closedPages - 1) logger.warn('Gamma closed market page cap reached');
