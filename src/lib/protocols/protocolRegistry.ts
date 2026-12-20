@@ -454,7 +454,7 @@ export const PROTOCOL_REGISTRY: ProtocolConfig[] = [
       borrows: [{ symbol: 'USDC', amount: 1000 }],
     },
     contracts: {
-      comptroller: '0xfD36E2c2a6789Df231b53C25fF7a1858cE130693',
+      comptroller: '0xfd36e2c2a6789db23113685031d7f16329158384',
     },
   },
 ];
