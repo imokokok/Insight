@@ -1,6 +1,16 @@
 # Telegram 市场扩展交付状态
 
-核对时间为 2026-12-20，Asia/Shanghai。
+核对时间为 2026-12-21，Asia/Shanghai。
+
+## 当前发布与范围
+
+- [PR #1159](https://github.com/imokokok/Insight/pull/1159) 的市场预览代码已合入并部署，生产 SHA 为 `7b74285815f459b42f470a39420e65cba36df4c9`。[Production run 50651763248](https://github.com/imokokok/Insight/actions/runs/50651763248) 的 Telegram Worker 部署与烟测通过，release 接口返回同一 SHA，ping 返回 `live`。
+- Telegram 的 `/market` 新增 HyperCore Spot 盘口估算、xyz 目录、Robinhood 发行方个股报价和 Variational 指示性规模报价四个只读入口。命令、覆盖范围和限制见[市场预览说明](./telegram-market-previews.md)。
+- 预览不生成正式风险评级。HyperCore Earn、Jupiter 等既有风险评估路径维持原有准入边界。个股独立基准与商业授权、休市时效政策、Variational 正式规模报价条件和 HyperCore Spot 独立基准仍待解决。
+- 2026-12-20 23:36（Asia/Shanghai）公共 xyz 目录实测包含 SP500 和 BRENTOIL，均未标记下架。挂牌状态不证明基准可用；本机 CNBC 两个报价端点请求失败，生产可用性未据此确认。
+- Robinhood WETH/USDG 的历史 RPC 限流阻塞已通过 PR #1157 的专用 RPC 配置解决，[生产探针 run 50639869351](https://github.com/imokokok/Insight/actions/runs/50639869351) 通过。四场景人工验收仍为 NOT RUN。
+
+以下记录保留各轮实施与历史诊断过程，当前状态以上述发布记录为准。
 
 ## 生产基线
 
@@ -27,17 +37,17 @@
 - **Jupiter Lend Solana** 候选路径：`jupiter-lend-earn-solana`（USDC/WSOL/USDT 三个已审 reserve，用 `assetMint` 选择）与 `jupiter-lend-borrow-solana`（main market 的 vault 1 WSOL/USDC、vault 4 JupSOL/WSOL，用 `vaultId` 选择）。绑定 `mainnet-beta` cluster、market、精确 mint/vault ID、API endpoint/schema/原始响应摘要及 provider 时间戳；Earn 使用 reserve 更新时间，Borrow 使用 oracle 时间戳，超过 900 秒即失败关闭。协议参数为 SOURCE_REPORTED，oracle 行保持 UNAVAILABLE，只返回 CAUTION。缺少 `JUPITER_API_KEY`、读取失败、时间戳过期或 market 身份不符均 BLOCK。Mini App 边界与 verifier 使用同一已审市场清单。生产调用已由 run 50525426805 核验。
 - **HyperCore Earn（HYPE，asset 150）** 候选路径（`hypercore-earn-hype`）：证据链为 HyperCore Info API 命名 reserve 读取 + HyperEVM pinned block 的 L1 precompile 直读（`0x...0812`，`L1Read.borrowLendReserveState(uint64)`），跨核 token index、LTV（Info 侧换算 bps 与 precompile 字段一致）、oracle 价格（1e6 定点）、supply（1e8 定点，`HYPERCORE_AMOUNT_SCALE`）与区块新鲜度（120 秒）。协议参数为 SOURCE_REPORTED，oracle 行保持 UNAVAILABLE，只返回 CAUTION，绝不返回 ALLOW。Info 或 EVM 读取失败、链 ID/区块不符、LTV/oracle/supply 不一致、区块过期均失败关闭为 BLOCK。生产调用已由 run 50537208394 核验。
 - DEX：在原有 9 条固定路线之外新增 6 条 quote-only 单池路线，profile ID 为 `ethereum-uniswap-v3-usdc-weth-3000`、`ethereum-uniswap-v3-usdc-usdt-100`、`arbitrum-uniswap-v3-weth-usdc-500`、`base-uniswap-v3-usdc-cbbtc-500`、`bnb-pancakeswap-v3-usdt-btcb-500`、`robinhood-uniswap-v3-weth-usdg-100`。每条绑定精确池地址、fee tier、合约代码身份与 block 报价，并以独立 USD 基准做偏离检查。新路线只返回 CAUTION，不产生 ALLOW，也没有 guarded 模式。
-- **Robinhood Chain WETH/USDG** 候选路径（`robinhood-uniswap-v3-weth-usdg-100`，chain 4663）：绑定 0.01% WETH/USDG 池 `0x52e65b17fb6e5ba00ed806f37afcd2daa50271ca`，factory/quoter/pool 运行时代码身份按块复核（2026-12-20 在块 142411948 实测固化），WETH 为 token0、USDG 为 token1，ETH 原生资产名与 WETH 同等准入（沿用 Base 车道惯例）。独立基准为混合形态：ETH/USD 走 oracle-consensus（≥2 个新鲜 provider 的既有 quorum 门槛），USDG/USD 走 Robinhood Chain 上的 Chainlink `USDG / USD` 聚合器（`0x61B7e5650328764B076A108EFF5fa7282a1B9aD2`）——生产 feed registry 中无任何 USDG 活跃 feed、consensus quorum 不可满足，故该腿按 HYPE 单一独立参考先例接入：逐块读取 `latestRoundData`，description/decimals 精确 pin、86400 秒 heartbeat 时效、价格 0.95–1.05 硬边界，全部失败关闭。偏离门限沿用 150 bps，超出即 `REVIEWED_V3_INDEPENDENT_BENCHMARK_CONFLICT`。生产调用由 `/api/ops/robinhood-weth-usdg-probe`（cron secret 认证）与手动 workflow `verify-robinhood-production.yml` 尝试核验，探针只返回身份与时间；**生产探针至今未通过，原因见下方「Robinhood 生产探针阻塞」小节，该路线不计为已核验**。
+- **Robinhood Chain WETH/USDG** 候选路径（`robinhood-uniswap-v3-weth-usdg-100`，chain 4663）：绑定 0.01% WETH/USDG 池 `0x52e65b17fb6e5ba00ed806f37afcd2daa50271ca`，factory/quoter/pool 运行时代码身份按块复核（2026-12-20 在块 142411948 实测固化），WETH 为 token0、USDG 为 token1，ETH 原生资产名与 WETH 同等准入（沿用 Base 车道惯例）。独立基准为混合形态：ETH/USD 走 oracle-consensus（≥2 个新鲜 provider 的既有 quorum 门槛），USDG/USD 走 Robinhood Chain 上的 Chainlink `USDG / USD` 聚合器（`0x61B7e5650328764B076A108EFF5fa7282a1B9aD2`）——生产 feed registry 中无任何 USDG 活跃 feed、consensus quorum 不可满足，故该腿按 HYPE 单一独立参考先例接入：逐块读取 `latestRoundData`，description/decimals 精确 pin、86400 秒 heartbeat 时效、价格 0.95–1.05 硬边界，全部失败关闭。偏离门限沿用 150 bps，超出即 `REVIEWED_V3_INDEPENDENT_BENCHMARK_CONFLICT`。生产调用经 PR #1157 配置专用 RPC 后，由 [run 50639869351](https://github.com/imokokok/Insight/actions/runs/50639869351) 核验通过。
 
-### Robinhood 生产探针阻塞（2026-12-20）
+### Robinhood 生产探针历史阻塞（2026-12-20，已解除）
 
 - `/api/ops/robinhood-weth-usdg-probe` 与 `verify-robinhood-production.yml` 自引入起持续返回 503，失败码在 `ROBINHOOD_RPC_BLOCK_NUMBER_FAILED`、`GET_POOL_FAILED`、`POOL_TOKEN0_FAILED`、`POOL_FEE_FAILED`、`POOL_SLOT0_FAILED` 等阶段间随机跳变。
 - 从 Cloudflare Worker 内部诊断 endpoint 直接实测：`eth_blockNumber` 单发 200；18 并发仅 2 个成功、16 个 429；18 串行 14 个成功；JSON-RPC 批量 18 个返回 429。进一步抓取 429 响应头与 body 得到 `retry-after: 14` 与 `{"error":{"code":429,"message":"Rate Limit Hit, limit will reset in 60 seconds"}}`，以及 burst 场景的 `Too Many Requests`。
 - 决定性证据：完全相同的 `eth_call`（WETH/USDG 池 `token0()`）从本机经代理直连返回 200，从 Worker egress 在 60 秒冷却后仍返回 429。即 Robinhood 公共 RPC 对 Cloudflare Worker 的共享出口 IP 做了持续限流，这是外部基础设施限制，不是快照读取代码缺陷。
 - 已尝试的软件侧缓解（均已合入 main 并有测试背书）：有界重试（PR #1133）、串行化 + 429 退避（PR #1141/#1147）、同 tick 调用合并为单个 JSON-RPC batch（PR #1152）、探针预算放宽到 60 秒。这些改动本身是通用韧性改进，但都无法绕过共享出口 IP 的外部限流。临时诊断 endpoint 与 workflow 诊断 step 已在清理 PR 中移除。
-- 结论与前置条件：在 Robinhood 公共 RPC 对 Worker 出口 IP 解除限流，或提供专用/白名单 RPC endpoint（`EXECUTION_RPC_4663` 逃逸口已就位，需注入付费或白名单 provider）之前，生产探针不可达；该候选路径保持代码层开放但生产调用未核验，不参与人工验收清单的通过判定。
+- 以上为历史阻塞。PR #1157 注入专用 RPC 并完成部署，生产探针 [run 50639869351](https://github.com/imokokok/Insight/actions/runs/50639869351) 已通过。
 - 永续：新增 Lighter BTC（market ID 1）与 ETH（market ID 0）；Hyperliquid 与 Aster 的 SOL、XRP、DOGE、PEPE 开放；HYPE 仅在 CoinGecko HYPE-USD 参考新鲜且独立时开放。候选来源为 Lighter 公开订单簿、Hyperliquid Info、Aster fapi，独立基准为 Coinbase exchange ticker，HYPE 使用 CoinGecko。这些候选均为 SOURCE_REPORTED，证据门控后返回 CAUTION；基准缺失、过期或冲突时降级为 BLOCK 或 CAUTION，绝不返回 ALLOW。
-- **xyz HIP-3 宏观市场**（`hyperliquid-hip3-perps-mainnet` + `dex: xyz`）：SP500、XYZ100、GOLD、SILVER、CL、BRENTOIL 经证据绑定候选适配器接入。指数基准为 CNBC 1D 分钟 bar 的最后收盘价与交易所时间戳（120 秒时效），商品基准为 CNBC 前月期货公开报价（60 秒时效）；商品交易时段使用带日期的 CME/ICE 休市日历（2026–2027 完整休市日，提前收盘保守按休市处理，未覆盖年份仍为 unknown 并失败关闭）。基准缺失、过期、未来时间、时段未知或闭市、偏离超过 200 bps 均失败关闭；候选 observation 为 SOURCE_REPORTED，门控后只返回 CAUTION。当前 Hyperliquid xyz 宇宙未上线 SP500 与 BRENTOIL，运行时会失败关闭而不是伪造价格。
+- **xyz HIP-3 宏观市场**（`hyperliquid-hip3-perps-mainnet` + `dex: xyz`）：SP500、XYZ100、GOLD、SILVER、CL、BRENTOIL 经证据绑定候选适配器接入。指数基准为 CNBC 1D 分钟 bar 的最后收盘价与交易所时间戳（120 秒时效），商品基准为 CNBC 前月期货公开报价（60 秒时效）；商品交易时段使用带日期的 CME/ICE 休市日历（2026–2027 完整休市日，提前收盘保守按休市处理，未覆盖年份仍为 unknown 并失败关闭）。基准缺失、过期、未来时间、时段未知或闭市、偏离超过 200 bps 均失败关闭；候选 observation 为 SOURCE_REPORTED，门控后只返回 CAUTION。2026-12-20 23:36（Asia/Shanghai）公共目录中 SP500 与 BRENTOIL 均已挂牌且未标记下架。独立基准与时效仍需满足条件。
 
 ## 保持关闭的市场
 
@@ -49,4 +59,4 @@
 ## 测试与验收边界
 
 - 本地全量 Jest 通过：497 个 suite 通过、1 个跳过，4298 个测试通过、1 个跳过；telegram-bot worker 测试（`node --test`）98 通过；改动文件通过 tsc、ESLint 与 Prettier。
-- 单元测试和本地代码通过不等于生产验收。四场景人工验收清单仍为 NOT RUN。线上版本已用 `/api/health/release` 与 `/api/v1/health/ping` 复核，CLI/Worker 部署与 smoke 由各 Production deploy run 验证；Jupiter 生产调用由 run 50525426805 核验，HyperCore 生产调用由 run 50537208394 核验；Robinhood Chain Uniswap 生产调用未核验，被 Worker 出口 IP 的外部限流阻断（见「Robinhood 生产探针阻塞」）。
+- 单元测试和本地代码通过不等于生产验收。四场景人工验收仍为 NOT RUN。Jupiter 生产调用由 run 50525426805 核验，HyperCore Earn 由 run 50537208394 核验，Robinhood WETH/USDG 由 run 50639869351 核验通过。最新预览发布及烟测见上方记录。
