@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+
 import { verifyCronSecret } from '@/lib/api/cronAuth';
 
 export const dynamic = 'force-dynamic';
