@@ -50,11 +50,27 @@ export interface AssetRiskParam {
   exchangeRate: number;
 }
 
+/** Immutable Morpho market parameters from the corresponding CreateMarket event. */
+export interface MorphoMarketRiskIdentity {
+  chainId: number;
+  morpho: string;
+  marketId: `0x${string}`;
+  collateralToken: `0x${string}`;
+  loanToken: `0x${string}`;
+  oracle: `0x${string}`;
+  irm: `0x${string}`;
+  /** Decimal representation of the original 18-decimal LLTV mantissa. */
+  lltvWad: string;
+  collateralSymbol: string;
+}
+
 export interface ProtocolRiskParamsResult {
   protocolId: string;
   params: AssetRiskParam[];
   source: 'on-chain' | 'fallback' | 'unsupported';
   error?: string;
+  /** Available for supported Morpho markets read from creation events. */
+  morphoMarkets?: MorphoMarketRiskIdentity[];
 }
 
 interface AaveReserveConfig {
@@ -650,7 +666,8 @@ async function readTokenSymbol(chainId: number, token: `0x${string}`): Promise<s
 }
 
 async function fetchMorphoBlueRiskParams(
-  protocol: ProtocolConfig
+  protocol: ProtocolConfig,
+  includeMarkets = false
 ): Promise<ProtocolRiskParamsResult> {
   const morpho = protocol.contracts?.morpho;
   if (!morpho) {
@@ -670,7 +687,14 @@ async function fetchMorphoBlueRiskParams(
     });
 
     const supportedSymbols = new Set(protocol.assets.map((a) => a.symbol));
-    const markets: { collateralToken: `0x${string}`; lltv: bigint }[] = [];
+    const markets: {
+      id: `0x${string}`;
+      collateralToken: `0x${string}`;
+      loanToken: `0x${string}`;
+      oracle: `0x${string}`;
+      irm: `0x${string}`;
+      lltv: bigint;
+    }[] = [];
 
     for (const log of logs) {
       try {
@@ -688,7 +712,14 @@ async function fetchMorphoBlueRiskParams(
           irm: `0x${string}`;
           lltv: bigint;
         };
-        markets.push({ collateralToken: params.collateralToken, lltv: params.lltv });
+        markets.push({
+          id: decoded.args.id,
+          collateralToken: params.collateralToken,
+          loanToken: params.loanToken,
+          oracle: params.oracle,
+          irm: params.irm,
+          lltv: params.lltv,
+        });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         logger.warn(
@@ -711,6 +742,25 @@ async function fetchMorphoBlueRiskParams(
     for (const result of symbolResults) {
       if (result.status !== 'fulfilled' || !result.value.symbol) continue;
       symbolByToken.set(result.value.token, result.value.symbol);
+    }
+
+    // Preserve distinct markets for consumers that need exact loan, oracle and IRM
+    // identities. The legacy symbol projection below remains unchanged.
+    const morphoMarkets: MorphoMarketRiskIdentity[] = [];
+    for (const market of includeMarkets ? markets : []) {
+      const collateralSymbol = symbolByToken.get(market.collateralToken);
+      if (!collateralSymbol || !supportedSymbols.has(collateralSymbol)) continue;
+      morphoMarkets.push({
+        chainId,
+        morpho,
+        marketId: market.id,
+        collateralToken: market.collateralToken,
+        loanToken: market.loanToken,
+        oracle: market.oracle,
+        irm: market.irm,
+        lltvWad: market.lltv.toString(),
+        collateralSymbol,
+      });
     }
 
     // Keep the highest LLTV per supported collateral symbol to match registry defaults.
@@ -753,6 +803,7 @@ async function fetchMorphoBlueRiskParams(
       protocolId: protocol.id,
       params,
       source: 'on-chain',
+      ...(includeMarkets ? { morphoMarkets } : {}),
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -762,7 +813,8 @@ async function fetchMorphoBlueRiskParams(
 }
 
 async function fetchProtocolRiskParams(
-  protocol: ProtocolConfig
+  protocol: ProtocolConfig,
+  options: { includeMorphoMarkets?: boolean } = {}
 ): Promise<ProtocolRiskParamsResult> {
   try {
     if (protocol.id.startsWith('aave-v3')) {
@@ -772,7 +824,7 @@ async function fetchProtocolRiskParams(
       return await fetchCompoundV3RiskParams(protocol);
     }
     if (protocol.id.startsWith('morpho-blue')) {
-      return await fetchMorphoBlueRiskParams(protocol);
+      return await fetchMorphoBlueRiskParams(protocol, options.includeMorphoMarkets === true);
     }
     if (protocol.id === 'venus-bnb-chain') {
       return await fetchVenusRiskParams(protocol);
@@ -797,7 +849,7 @@ async function fetchProtocolRiskParams(
  */
 export async function fetchProtocolRiskParamsForId(
   protocolId: string,
-  options: { assetSymbols?: readonly string[] } = {}
+  options: { assetSymbols?: readonly string[]; includeMorphoMarkets?: boolean } = {}
 ): Promise<ProtocolRiskParamsResult> {
   const protocol = PROTOCOL_REGISTRY.find((candidate) => candidate.id === protocolId);
   if (!protocol) {
@@ -811,7 +863,7 @@ export async function fetchProtocolRiskParamsForId(
   if (protocolId === 'aave-v3-base' && options.assetSymbols !== undefined) {
     return fetchAaveV3BaseRiskParams(protocol, options.assetSymbols);
   }
-  return fetchProtocolRiskParams(protocol);
+  return fetchProtocolRiskParams(protocol, options);
 }
 
 // Bound parallel on-chain RPC fetches so concurrent protocols don't
