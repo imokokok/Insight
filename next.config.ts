@@ -31,7 +31,30 @@ const contentSecurityPolicy = [
   'upgrade-insecure-requests',
 ].join('; ');
 
+const telegramMiniAppContentSecurityPolicy = contentSecurityPolicy
+  .replace("frame-ancestors 'none'; ", '')
+  .replace(
+    "script-src 'self' 'unsafe-inline'",
+    "script-src 'self' 'unsafe-inline' https://telegram.org"
+  );
+
+const commonSecurityHeaders = [
+  { key: 'X-Content-Type-Options', value: 'nosniff' },
+  { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+  {
+    key: 'Permissions-Policy',
+    value:
+      'camera=(), microphone=(), geolocation=(), payment=(), usb=(), magnetometer=(), gyroscope=()',
+  },
+  { key: 'X-DNS-Prefetch-Control', value: 'on' },
+  { key: 'Strict-Transport-Security', value: 'max-age=31536000; includeSubDomains' },
+];
+
 const nextConfig: NextConfig = {
+  // Keep client navigation and cached assets tied to the exact release. This
+  // lets Vinext detect a browser tab that predates a deployment and reload it
+  // instead of rendering a route with stale client chunks.
+  deploymentId: process.env.NEXT_DEPLOYMENT_ID ?? process.env.GITHUB_SHA,
   // Hash framework bundles at build time so production can enforce a strict
   // CSP without turning every public, cacheable page into nonce-based SSR.
   // Nonce CSP would disable static generation across this App Router site.
@@ -49,6 +72,17 @@ const nextConfig: NextConfig = {
     '@noble/curves',
     '@noble/ed25519',
   ],
+  webpack(config, { dev }) {
+    if (dev) {
+      // Local Next/Webpack has no Cloudflare runtime resolver. Treat this
+      // platform-only module as absent so rateLimitStore can use its dev store.
+      config.resolve.alias = {
+        ...config.resolve.alias,
+        'cloudflare:workers': false,
+      };
+    }
+    return config;
+  },
   compiler: {
     removeConsole: process.env.NODE_ENV === 'production' ? { exclude: ['error', 'warn'] } : false,
   },
@@ -123,19 +157,20 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       {
-        source: '/:path*',
+        // Telegram Web opens Mini Apps in an iframe. Exclude that route from
+        // the site-wide frame denial and CSP so Telegram's WebView can embed it.
+        source: '/((?!telegram(?:/|$)).*)',
         headers: [
           { key: 'X-Frame-Options', value: 'DENY' },
-          { key: 'X-Content-Type-Options', value: 'nosniff' },
-          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
-          {
-            key: 'Permissions-Policy',
-            value:
-              'camera=(), microphone=(), geolocation=(), payment=(), usb=(), magnetometer=(), gyroscope=()',
-          },
-          { key: 'X-DNS-Prefetch-Control', value: 'on' },
-          { key: 'Strict-Transport-Security', value: 'max-age=31536000; includeSubDomains' },
+          ...commonSecurityHeaders,
           { key: 'Content-Security-Policy', value: contentSecurityPolicy },
+        ],
+      },
+      {
+        source: '/telegram/:path*',
+        headers: [
+          ...commonSecurityHeaders,
+          { key: 'Content-Security-Policy', value: telegramMiniAppContentSecurityPolicy },
         ],
       },
       {

@@ -6,31 +6,27 @@ import {
   resetManipCostAdvisoryCacheForTests,
 } from '../baseline';
 
-import type { SupabaseClient } from '@supabase/supabase-js';
-
 // ---------------------------------------------------------------------------
-// Fake Supabase client: only the chain used by getManipCostAdvisory.
-// ---------------------------------------------------------------------------
-
+// D1 batch fixture for the latest successful row of each requested pool.
 type Row = Record<string, unknown>;
 
-function fakeSupabase(result: { data?: Row[] | null; error?: { message: string } | null }) {
-  const builder = {
-    select: jest.fn().mockReturnThis(),
-    in: jest.fn().mockReturnThis(),
-    eq: jest.fn().mockReturnThis(),
-    order: jest.fn().mockReturnThis(),
-    limit: jest.fn().mockReturnThis(),
-    then: (
-      resolve: (v: { data: Row[] | null; error: { message: string } | null }) => unknown,
-      reject: (e: unknown) => unknown
-    ) =>
-      Promise.resolve({ data: result.data ?? null, error: result.error ?? null }).then(
-        resolve,
-        reject
-      ),
-  };
-  return { from: jest.fn().mockReturnValue(builder) } as unknown as SupabaseClient;
+function fakeD1(result: { data?: Row[] | null; error?: { message: string } | null }) {
+  const prepare = jest.fn().mockImplementation(() => ({
+    bind: (key: string) => ({ key }),
+  }));
+  const batch = jest.fn().mockImplementation(async (statements: { key: string }[]) => {
+    if (result.error) throw new Error(result.error.message);
+    return statements.map(({ key }) => ({
+      success: true,
+      results: (result.data ?? [])
+        .filter((row) => row.pool_key === key)
+        .map(({ cost_curve, ...row }) => ({
+          ...row,
+          cost_curve_json: JSON.stringify(cost_curve),
+        })),
+    }));
+  });
+  return { prepare, batch };
 }
 
 // ---------------------------------------------------------------------------
@@ -76,7 +72,7 @@ afterEach(() => {
 // ---------------------------------------------------------------------------
 
 describe('manipCostPoolKeysForSymbol', () => {
-  it('maps ETH and WETH to the two ETH/USDC pools (not the WBTC pool)', () => {
+  it('maps ETH and WETH to the two ETH/USDC pools', () => {
     expect(manipCostPoolKeysForSymbol('ETH')).toEqual([
       'uniswap-v3-eth-usdc-005',
       'uniswap-v2-usdc-weth',
@@ -84,12 +80,12 @@ describe('manipCostPoolKeysForSymbol', () => {
     expect(manipCostPoolKeysForSymbol('weth')).toEqual(manipCostPoolKeysForSymbol('ETH'));
   });
 
-  it('maps USDC to the ETH/USDC pools and WBTC to its own pool', () => {
+  it('maps USDC to the ETH/USDC pools and leaves WBTC uncovered', () => {
     expect(manipCostPoolKeysForSymbol('usdc')).toEqual([
       'uniswap-v3-eth-usdc-005',
       'uniswap-v2-usdc-weth',
     ]);
-    expect(manipCostPoolKeysForSymbol('WBTC')).toEqual(['uniswap-v3-wbtc-weth-030']);
+    expect(manipCostPoolKeysForSymbol('WBTC')).toBeNull();
   });
 
   it('returns null for uncovered symbols', () => {
@@ -110,12 +106,12 @@ describe('getManipCostAdvisory', () => {
       snapshotRow('uniswap-v3-eth-usdc-005', 5),
       snapshotRow('uniswap-v2-usdc-weth', 7),
     ];
-    const client = fakeSupabase({ data: rows });
+    const client = fakeD1({ data: rows });
 
     const first = await getManipCostAdvisory(client, 'ETH');
     const second = await getManipCostAdvisory(client, 'ETH');
 
-    expect(client.from).toHaveBeenCalledTimes(1);
+    expect(client.prepare).toHaveBeenCalledTimes(2);
     expect(second).toEqual(first);
   });
 
@@ -124,7 +120,7 @@ describe('getManipCostAdvisory', () => {
       snapshotRow('uniswap-v3-eth-usdc-005', 5),
       snapshotRow('uniswap-v2-usdc-weth', 7),
     ];
-    const advisory = await getManipCostAdvisory(fakeSupabase({ data: rows }), 'ETH', { now: NOW });
+    const advisory = await getManipCostAdvisory(fakeD1({ data: rows }), 'ETH', { now: NOW });
 
     expect(advisory).not.toBeNull();
     expect(advisory?.symbol).toBe('ETH');
@@ -147,20 +143,20 @@ describe('getManipCostAdvisory', () => {
       snapshotRow('uniswap-v3-eth-usdc-005', 5),
       snapshotRow('uniswap-v2-usdc-weth', 7),
     ];
-    const advisory = await getManipCostAdvisory(fakeSupabase({ data: rows }), 'WETH', { now: NOW });
+    const advisory = await getManipCostAdvisory(fakeD1({ data: rows }), 'WETH', { now: NOW });
     expect(advisory?.symbol).toBe('ETH');
   });
 
   it('returns null for uncovered symbols without querying', async () => {
-    const client = fakeSupabase({ data: [] });
+    const client = fakeD1({ data: [] });
     const advisory = await getManipCostAdvisory(client, 'APE', { now: NOW });
     expect(advisory).toBeNull();
-    expect(client.from).not.toHaveBeenCalled();
+    expect(client.prepare).not.toHaveBeenCalled();
   });
 
   it('returns null when any mapped pool has no successful snapshot (fail-closed)', async () => {
     const rows = [snapshotRow('uniswap-v3-eth-usdc-005', 5)]; // v2 pool missing
-    const advisory = await getManipCostAdvisory(fakeSupabase({ data: rows }), 'ETH', { now: NOW });
+    const advisory = await getManipCostAdvisory(fakeD1({ data: rows }), 'ETH', { now: NOW });
     expect(advisory).toBeNull();
   });
 
@@ -170,7 +166,7 @@ describe('getManipCostAdvisory', () => {
       snapshotRow('uniswap-v3-eth-usdc-005', staleAgeMinutes),
       snapshotRow('uniswap-v2-usdc-weth', staleAgeMinutes),
     ];
-    const advisory = await getManipCostAdvisory(fakeSupabase({ data: rows }), 'ETH', { now: NOW });
+    const advisory = await getManipCostAdvisory(fakeD1({ data: rows }), 'ETH', { now: NOW });
     expect(advisory).toBeNull();
   });
 
@@ -178,13 +174,13 @@ describe('getManipCostAdvisory', () => {
     const bad = snapshotRow('uniswap-v3-eth-usdc-005', 5);
     bad.cost_curve = [{ move_pct: 1, up_usd: 'oops', down_usd: 620_000 }];
     const rows = [bad, snapshotRow('uniswap-v2-usdc-weth', 7)];
-    const advisory = await getManipCostAdvisory(fakeSupabase({ data: rows }), 'ETH', { now: NOW });
+    const advisory = await getManipCostAdvisory(fakeD1({ data: rows }), 'ETH', { now: NOW });
     expect(advisory).toBeNull();
   });
 
   it('returns null on query error', async () => {
     const advisory = await getManipCostAdvisory(
-      fakeSupabase({ data: null, error: { message: 'connection refused' } }),
+      fakeD1({ data: null, error: { message: 'connection refused' } }),
       'ETH',
       { now: NOW }
     );
@@ -193,10 +189,11 @@ describe('getManipCostAdvisory', () => {
 
   it('returns null when the client itself throws (never propagates)', async () => {
     const client = {
-      from: jest.fn().mockImplementation(() => {
+      batch: jest.fn(),
+      prepare: jest.fn().mockImplementation(() => {
         throw new Error('client unavailable');
       }),
-    } as unknown as SupabaseClient;
+    };
     const advisory = await getManipCostAdvisory(client, 'ETH', { now: NOW });
     expect(advisory).toBeNull();
   });

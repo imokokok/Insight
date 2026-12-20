@@ -1,7 +1,7 @@
 /* eslint-disable no-console */
 /**
- * Settlement-evidence collector entry (runs as a step inside
- * snapshot-collect.yml's evidence job, every 15 minutes).
+ * Settlement-evidence collector entry for the dedicated Neon-only schedule
+ * in settlement-evidence-neon.yml, every 30 minutes.
  *
  * Watches public Polymarket crypto price contracts, collects independent
  * Kraken 1-minute candles for windows that just settled, and builds + signs
@@ -9,10 +9,14 @@
  * library: raw Kraken candles stay internal; only derived analytics are
  * persisted into the delivered pack.
  *
+ * Settlement reads and writes go to Neon only. Oracle-consensus observations
+ * stay explicitly unavailable until a forward-only Neon source is wired; this
+ * collector never reads Turso or backfills old rows.
+ *
  * Run locally:
  *   npx tsx --env-file=.env.local scripts/collect-settlement-evidence.ts
  *
- * Requires: TURSO_PRICE_DATABASE_URL + TURSO_PRICE_AUTH_TOKEN.
+ * Requires: NEON_SETTLEMENT_DATABASE_URL + NEON_SETTLEMENT_READ_ENABLED=true.
  * Optional: ATTESTATION_SIGNER_PRIVATE_KEY (packs stay unsigned without it),
  *           POLYMARKET_GAMMA_BASE_URL (defaults to the public API).
  */

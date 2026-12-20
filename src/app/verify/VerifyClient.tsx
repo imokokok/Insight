@@ -211,6 +211,21 @@ export default function VerifyClient() {
   return (
     <div className="editorial-workspace evidence-workbench trust-workbench verify-workbench min-h-screen">
       <div className="editorial-frame mx-auto max-w-[1440px] px-5 pb-20 pt-4 sm:px-8 lg:px-12 lg:pb-28">
+        <nav
+          aria-label="Evidence navigation"
+          className="mb-5 flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-slate-900/10 pb-3 text-xs"
+        >
+          <Link href="/coverage" className="font-semibold text-blue-700 hover:text-blue-950">
+            Coverage &amp; Evidence
+          </Link>
+          <span aria-hidden="true" className="text-slate-400">
+            /
+          </span>
+          <span className="text-slate-600">Verify a receipt</span>
+          <Link href="/trust" className="ml-auto font-semibold text-slate-600 hover:text-blue-800">
+            Trust and methodology
+          </Link>
+        </nav>
         <EditorialWorkspaceHeader
           index="06"
           stage="Verify"

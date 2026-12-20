@@ -64,9 +64,10 @@ test('approved timestamp migrations remain recognized for ledger and duplicate c
   const file = '20261206103658_p3_account_domain_baseline.sql';
   const forwardValidation =
     '20261213230517_0163_p3_validate_credit_purchase_positive_constraints.sql';
+  const coverageCadence = '20261213234811_0164_coverage_slo_30m_namespace.sql';
   const version = parseMigrationVersion(file);
   assert.equal(version, '20261206103658');
-  assert.deepEqual(findUnapprovedTimestampMigrations([forwardValidation]), []);
+  assert.deepEqual(findUnapprovedTimestampMigrations([forwardValidation, coverageCadence]), []);
   assert.deepEqual(findUnapprovedTimestampMigrations([...APPROVED_TIMESTAMP_MIGRATIONS]), []);
   assert.deepEqual(findDuplicateMigrationNumbers([file, '20261206103658_duplicate.sql']), [
     {
@@ -145,10 +146,24 @@ test('a contiguous sequence and unnumbered files have no gaps', () => {
 });
 
 test('supabase/migrations has no duplicate numeric prefix and only the recorded gap', async () => {
-  const files = [
-    ...(await readdir(new URL('../../supabase/migrations/', import.meta.url))),
-    ...(await readdir(new URL('../../supabase-new/migrations/', import.meta.url))),
-  ];
+  const files = (
+    await Promise.all(
+      ['../../supabase/migrations/', '../../supabase-new/migrations/'].map(async (directory) => {
+        try {
+          return await readdir(new URL(directory, import.meta.url));
+        } catch (error) {
+          if (
+            error instanceof Error &&
+            'code' in error &&
+            (error as NodeJS.ErrnoException).code === 'ENOENT'
+          ) {
+            return [];
+          }
+          throw error;
+        }
+      })
+    )
+  ).flat();
   const duplicates = findDuplicateMigrationNumbers(files);
   assert.equal(duplicates.length, 0, formatDuplicateMigrationNumbers(duplicates));
   const unapprovedTimestamps = findUnapprovedTimestampMigrations(files);

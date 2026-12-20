@@ -1,0 +1,119 @@
+name: D1 feed registry schema migration
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Full main commit SHA to authorize this apply
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: d1-insight-timeseries-schema
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    name: Migrate the dedicated Insight D1 schema
+    runs-on: ubuntu-24.04
+    environment: Production
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22.23.2
+          cache: npm
+      - name: Verify the authorized main revision
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::D1 registry migrations can run only from main" >&2
+            exit 1
+          fi
+          if [[ ! "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ || "$EXPECTED_SHA" != "$GITHUB_SHA" ]]; then
+            echo "::error::expected_sha must match the dispatched main commit" >&2
+            exit 1
+          fi
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Confirm production Cloudflare credentials
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN"
+          test -n "$CLOUDFLARE_ACCOUNT_ID"
+      - name: Reconcile the native D1 migration ledger
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          npm exec -- wrangler d1 execute insight-timeseries --remote --config wrangler.d1-feed-registry.jsonc --command "SELECT id, name FROM d1_migrations ORDER BY id LIMIT 100" --json > "$RUNNER_TEMP/d1-ledger.json"
+          node --import tsx scripts/maintenance/check-d1-migration-ledger.mts "$RUNNER_TEMP/d1-ledger.json"
+      - name: List pending migrations on the pinned target
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: npm exec -- wrangler d1 migrations list insight-timeseries --remote --config wrangler.d1-feed-registry.jsonc
+      - name: Apply pending migrations to the pinned target
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: npm exec -- wrangler d1 migrations apply insight-timeseries --remote --config wrangler.d1-feed-registry.jsonc
+      - name: Verify the native D1 ledger after applying
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          npm exec -- wrangler d1 execute insight-timeseries --remote --config wrangler.d1-feed-registry.jsonc --command "SELECT id, name FROM d1_migrations ORDER BY id LIMIT 100" --json > "$RUNNER_TEMP/d1-ledger.json"
+          node --import tsx scripts/maintenance/check-d1-migration-ledger.mts "$RUNNER_TEMP/d1-ledger.json" --require-current
+      - name: Verify the production schema on the primary
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          npm exec -- wrangler d1 execute insight-timeseries --remote --config wrangler.d1-feed-registry.jsonc --command "SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('price_records', 'feed_registry_versions', 'feed_registry_state', 'feed_registry_provider_manifest', 'feed_registry_rows', 'feed_registry_excluded_candidates', 'feed_registry_run_receipts', 'manip_cost_pool_snapshots', 'market_reference_snapshots', 'daily_report_artifacts', 'protocol_risk_publications', 'protocol_risk_active', 'protocol_risk_assets', 'morpho_market_risk_params') ORDER BY name" --json > "$RUNNER_TEMP/insight-timeseries-schema.json"
+          node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          const path = process.env.RUNNER_TEMP + '/insight-timeseries-schema.json';
+          const batches = JSON.parse(readFileSync(path, 'utf8'));
+          const rows = Array.isArray(batches)
+            ? batches.flatMap((batch) => (Array.isArray(batch?.results) ? batch.results : []))
+            : [];
+          const expected = [
+            'price_records',
+            'feed_registry_versions',
+            'feed_registry_state',
+            'feed_registry_provider_manifest',
+            'feed_registry_rows',
+            'feed_registry_excluded_candidates',
+            'feed_registry_run_receipts',
+            'manip_cost_pool_snapshots',
+            'market_reference_snapshots',
+            'daily_report_artifacts',
+            'protocol_risk_publications',
+            'protocol_risk_active',
+            'protocol_risk_assets',
+            'morpho_market_risk_params',
+          ];
+          const actual = new Set(rows.map((row) => row?.name).filter((name) => typeof name === 'string'));
+          const missing = expected.filter((name) => !actual.has(name));
+          if (missing.length > 0) {
+            throw new Error('D1 schema readback is missing tables: ' + missing.join(', '));
+          }
+          console.log('Verified ' + expected.length + ' required tables on insight-timeseries.');
+          NODE

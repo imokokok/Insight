@@ -10,10 +10,16 @@ name: Snapshot Collect
 #   - price_snapshots (append, 15-min grain) — ML / anomaly detection, 4x
 #     denser signal than the previous hourly-only cadence
 #
-# Public repo → unlimited Actions minutes. 120 days of 15-min data is retained
-# by the price-snapshots-cleanup pg_cron job (migration 0043). This run also
-# keeps Supabase active (free tier pauses after 1 week of inactivity), which is
-# why the former weekly keep-alive ping in feed-discovery.yml was removed.
+# Standard GitHub-hosted runner minutes are currently non-billable for this
+# public repository, but Actions queues still have platform limits. Production
+# collection remains dispatched by its Supabase pg_cron job. P1 W2 has one
+# Staging clock: the explicitly activated Staging pg_cron + pg_net dispatcher,
+# which calls this workflow through workflow_dispatch with Staging-only inputs.
+# This workflow has no native schedule trigger.
+# 120 days of 15-min data is retained by the price-snapshots-cleanup pg_cron
+# job (migration 0043). This run also keeps Supabase active (free tier pauses
+# after 1 week of inactivity), which is why the former weekly keep-alive ping
+# in feed-discovery.yml was removed.
 
 on:
   workflow_dispatch:
@@ -32,6 +38,14 @@ on:
         type: boolean
         default: false
 
+      staging_validation:
+        description: Route this dispatch only to the isolated Staging Turso capture
+        required: false
+        type: boolean
+        default: false
+
+run-name: ${{ inputs.staging_validation && 'Staging W2' || 'Snapshot collect' }} / ${{ inputs.scheduled_for || 'manual' }}
+
 # Prevent overlapping 15-min runs. If a run exceeds 15 min (extremely
 # unlikely — typical runtime is ~50s), queue the new run instead of
 # cancelling the stale one. Previously used cancel-in-progress: true,
@@ -45,7 +59,7 @@ on:
 # The upsert on hourly_price_snapshots is idempotent and each
 # price_snapshots row is independent, so overlapping runs are data-safe.
 concurrency:
-  group: snapshot-collect
+  group: ${{ github.event_name == 'workflow_dispatch' && inputs.staging_validation && 'snapshot-collect-staging' || 'snapshot-collect' }}
   cancel-in-progress: false
 
 permissions:
@@ -61,10 +75,11 @@ env:
   # Market-reference egress retirement (2026-11): Turso is canonical; the
   # variable remains available for explicit Supabase rollback/parity modes.
   TURSO_MARKET_REF_MODE: ${{ vars.TURSO_MARKET_REF_MODE || 'turso' }}
-  # Manipulation-cost egress retirement (2026-11): same ops data plane.
-  TURSO_MANIP_COST_MODE: ${{ vars.TURSO_MANIP_COST_MODE || 'supabase' }}
   TURSO_PRICE_READ_CUTOVER_AT: ${{ vars.TURSO_PRICE_READ_CUTOVER_AT || '' }}
   SNAPSHOT_TRIGGER_SOURCE: github_actions
+  # Preserve this workflow's existing 15-minute slot contract until the new
+  # 30-minute collect workflow has passed the P1 cutover gate.
+  SNAPSHOT_SLOT_INTERVAL_MS: '900000'
   SNAPSHOT_TURSO_ONLY_MANUAL_VALIDATION: ${{ github.event_name == 'workflow_dispatch' && inputs.turso_only_manual_validation }}
   CRON_WORKFLOW: snapshot-collect.yml
   CRON_DISPATCH_ID: ${{ inputs.dispatch_id || '' }}
@@ -90,6 +105,7 @@ env:
 
 jobs:
   collect:
+    if: ${{ github.ref_name == 'main' && !(github.event_name == 'workflow_dispatch' && inputs.staging_validation) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -133,77 +149,75 @@ jobs:
           CRON_CONCLUSION: ${{ job.status }}
         run: node scripts/cron-control.mjs finish
 
-  # Evidence collection has a separate job result from raw capture. A transient
-  # Supabase schema-cache or evidence-source issue remains visible in Actions,
-  # but can never turn a captured Turso slot into a failed collection run.
-  evidence:
-    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.turso_only_manual_validation) }}
+  collect-staging:
+    if: ${{ (github.ref_name == 'main' || github.ref_name == 'wt/feat-p1-collect-scheduler') && github.event_name == 'workflow_dispatch' && inputs.staging_validation }}
+    environment:
+      name: Staging
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 20
     env:
-      # Settlement-evidence signing is optional: without the key, packs are
-      # persisted unsigned and the collection run still succeeds.
-      ATTESTATION_SIGNER_PRIVATE_KEY: ${{ secrets.ATTESTATION_SIGNER_PRIVATE_KEY }}
-      # Settlement writes target Neon (Postgres) when configured; without the
-      # connection string the collector falls back to Turso unchanged.
-      NEON_SETTLEMENT_DATABASE_URL: ${{ secrets.NEON_SETTLEMENT_DATABASE_URL }}
-      POLYMARKET_GAMMA_BASE_URL: ${{ vars.POLYMARKET_GAMMA_BASE_URL || '' }}
-      # Optional webhook (Slack-compatible `{ text }`) pinged when a graded
-      # window resolves against Insight's independent verdict. Delivery is
-      # best-effort and never fails the collection run.
-      SETTLEMENT_ALERT_WEBHOOK_URL: ${{ secrets.SETTLEMENT_ALERT_WEBHOOK_URL || '' }}
+      SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ''
+      TURSO_PRICE_DATABASE_URL: ${{ vars.TURSO_PRICE_DATABASE_URL }}
+      TURSO_PRICE_AUTH_TOKEN: ${{ secrets.STAGING_TURSO_PRICE_AUTH_TOKEN }}
+      TURSO_PRICE_PARTITION_KEY: staging-p1-w2
+      TURSO_PRICE_WRITE_MODE: primary
+      TURSO_PRICE_READ_CUTOVER_AT: 2026-12-01T00:00:00.000Z
+      SNAPSHOT_TRIGGER_SOURCE: manual
+      SNAPSHOT_TURSO_ONLY_MANUAL_VALIDATION: 'true'
+      STAGING_VALIDATION: ${{ inputs.staging_validation }}
+      CRON_WORKFLOW: snapshot-collect.yml
+      CRON_DISPATCH_ID: ''
+      CRON_SCHEDULED_FOR: ${{ inputs.scheduled_for }}
+      ALCHEMY_ETHEREUM_RPC: ''
+      ALCHEMY_ARBITRUM_RPC: ''
+      ALCHEMY_OPTIMISM_RPC: ''
+      ALCHEMY_POLYGON_RPC: ''
+      ALCHEMY_BASE_RPC: ''
+      ALCHEMY_BNB_RPC: ''
+      ALCHEMY_AVALANCHE_RPC: ''
+      ALCHEMY_ZKSYNC_RPC: ''
+      ALCHEMY_SCROLL_RPC: ''
+      ALCHEMY_MANTLE_RPC: ''
+      ALCHEMY_LINEA_RPC: ''
+      ALCHEMY_SOLANA_RPC: ''
+      TRON_RPC_URL: ''
+      TRON_SOLIDITY_RPC: ''
+      TRON_FULLNODE_RPC: ''
+      TRONGRID_API_KEY: ''
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-
-      - name: Verify required secrets
+      - name: Setup Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22.23.2
+          cache: npm
+      - name: Install direct runner dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify isolated Staging target and slot
         run: |
-          set -u
-          if [ -z "${SUPABASE_URL}" ] || [ -z "${SUPABASE_SERVICE_ROLE_KEY}" ]; then
-            echo "::error::SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required."
+          set -eu
+          if { [ "$GITHUB_REF_NAME" != "main" ] && [ "$GITHUB_REF_NAME" != "wt/feat-p1-collect-scheduler" ]; } || [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ] || [ "$STAGING_VALIDATION" != "true" ]; then
+            echo "::error::Staging capture is restricted to an explicit Staging dispatch on main or the reviewed P1 branch."
             exit 1
           fi
-
-      # External truth layer. The checked-in source-rights gate makes this a
-      # no-op until a reviewed vendor agreement is recorded; it cannot be
-      # enabled by a repository variable alone.
-      - name: Collect market reference
-        run: node .github/cron-dist/collect-market-reference.mjs
-
-      # Manipulation-cost layer (foundation block ②: DEX pool depth -> cost to
-      # move price). Evidence failure is isolated to this job and does not
-      # affect the raw capture lease or its projection acknowledgement.
-      - name: Collect manipulation cost
-        id: manipulation_cost
-        # This is auxiliary evidence. Preserve its failure visibly while
-        # allowing an independently durable Turso capture to succeed and be
-        # projected once the Supabase quota is restored.
-        continue-on-error: true
-        run: node .github/cron-dist/collect-manip-cost.mjs
-
-      - name: Report deferred manipulation-cost evidence
-        if: steps.manipulation_cost.outcome == 'failure'
-        run: echo "::warning title=Manipulation-cost evidence deferred::The collector could not persist optional evidence. Raw capture remains durable; retry after restoring Supabase write availability."
-
-      # Prediction-market settlement evidence (Gamma watch → Kraken candles →
-      # signed packs). Kraken is the only rights-cleared collection venue; the
-      # library fails closed and every step above tolerates an upstream outage.
-      #
-      # Run on each scheduler-provided 15-minute slot. The collector's market
-      # discovery, candle writes, and evidence-pack writes are idempotent; the
-      # shorter interval reduces the chance of missing fast-resolving markets.
-      - name: Validate settlement slot
-        id: settlement_gate
-        run: |
-          slot="${{ inputs.scheduled_for }}"
-          if [ -z "$slot" ]; then
-            echo "::error title=Missing scheduled_for::Cannot resolve the settlement slot without CRON_SCHEDULED_FOR."
+          if [ "$SUPABASE_URL" != "https://xrcgknyremzuaibvmkoz.supabase.co" ]; then
+            echo "::error::SUPABASE_URL does not match the approved empty Staging project."
             exit 1
           fi
-          date -u -d "$slot" +%s >/dev/null
-          echo "run=true" >> "$GITHUB_OUTPUT"
-          echo "settlement slot: scheduler-provided 15-minute interval"
-
-      - name: Collect settlement evidence
-        if: steps.settlement_gate.outputs.run == 'true'
-        run: node .github/cron-dist/collect-settlement-evidence.mjs
+          if [ "$TURSO_PRICE_DATABASE_URL" != "libsql://insight-staging-imokokok.aws-ap-southeast-1.turso.io" ]; then
+            echo "::error::TURSO_PRICE_DATABASE_URL does not match the isolated Staging database."
+            exit 1
+          fi
+          if [ -z "$TURSO_PRICE_AUTH_TOKEN" ]; then
+            echo "::error::The Staging-only Turso token is required."
+            exit 1
+          fi
+          if [ "$TURSO_PRICE_WRITE_MODE" != "primary" ] || [ "$SNAPSHOT_TURSO_ONLY_MANUAL_VALIDATION" != "true" ]; then
+            echo "::error::Staging validation must write only to Turso primary mode."
+            exit 1
+          fi
+          node -e 'const raw=process.env.CRON_SCHEDULED_FOR; const date=new Date(raw); if(!raw || !Number.isFinite(date.getTime()) || !raw.endsWith("Z") || date.getUTCMinutes() % 15 !== 0) { console.error("::error title=Invalid scheduled_for::Expected a UTC ISO-8601 timestamp on a 15-minute boundary."); process.exit(1); }'
+      - name: Capture and verify one Staging slot
+        run: node --import tsx scripts/collect-snapshot.ts

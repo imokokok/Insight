@@ -1,9 +1,8 @@
 /**
  * Exact-order binding for the Hyperliquid Perp Guard.
  *
- * The Base perp guard binds a decision to EVM calldata. Hyperliquid orders are
- * not EVM transactions: the caller signs a specialised L1 action envelope in
- * their own wallet process. This module therefore binds a guard assessment to
+ * Hyperliquid orders are not EVM transactions: the caller signs a specialised
+ * L1 action envelope in their own wallet process. This module binds a guard assessment to
  * the exact unsigned exchange envelope produced by the reviewed IOC order
  * preflight (prepareHyperliquidPerpOrder) — one order, IOC-only, no resting
  * order, no substitution of any field after assessment.

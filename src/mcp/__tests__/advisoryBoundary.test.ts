@@ -34,7 +34,7 @@ jest.mock('@/lib/billing/creditWallet', () => ({
   recordWaivedCredit: (...args: unknown[]) => recordWaivedCreditMock(...(args as [])),
 }));
 
-jest.mock('@/lib/api/apiKey', () => ({
+jest.mock('@/lib/api/apiKeyUsage', () => ({
   logApiKeyUsage: () => Promise.resolve(undefined),
 }));
 
@@ -48,7 +48,6 @@ jest.mock('@/lib/api/middleware/rateLimitStore', () => ({
 
 jest.mock('../tools', () => ({
   executeTool: (...args: unknown[]) => executeToolMock(...(args as [])),
-  canonicalizeToolCall: (name: unknown, args: unknown) => ({ name, args }),
   getToolDefinitions: () => [
     {
       name: 'get_symbols',

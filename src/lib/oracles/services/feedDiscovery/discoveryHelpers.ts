@@ -193,11 +193,7 @@ export function getChainlinkDiscoverySymbols(): string[] {
     'EURS',
     'XSGD',
     'XAUT',
-
-    // === RWA (Real World Assets) ===
     'PAXG',
-    'DGX',
-    'PMGT',
 
     // === Newer DeFi ===
     'PENDLE',

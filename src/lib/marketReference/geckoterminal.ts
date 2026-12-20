@@ -3,7 +3,7 @@
  *
  * GeckoTerminal indexes public on-chain DEX liquidity pools. Its free token
  * endpoint accepts up to 100 comma-separated addresses, so ONE request prices
- * the whole Solana registry per run. Together with DexScreener it forms the
+ * the whole Solana registry per run. Together with Jupiter it forms the
  * two-source cross-check for Solana assets (both independent of the CEX layer,
  * derived from on-chain pools rather than order books).
  *
@@ -16,7 +16,7 @@
  * re-served; only Insight-derived consensus and analytics are.
  */
 
-import { SOLANA_DEX_PRICE_MINTS } from './solanaDexSources';
+import { selectedSolanaMarketReferenceMints, SOLANA_DEX_PRICE_MINTS } from './solanaDexSources';
 
 import type { BoundSpotFetcher } from './collector';
 
@@ -56,9 +56,10 @@ function indexTokensByMint(data: unknown[]): Map<string, Record<string, unknown>
  */
 export function createGeckoTerminalFetcher(
   fetchImpl: typeof fetch,
-  _now: () => number
+  _now: () => number,
+  symbols: readonly string[]
 ): BoundSpotFetcher {
-  const mints = Object.values(SOLANA_DEX_PRICE_MINTS);
+  const mints = selectedSolanaMarketReferenceMints(symbols);
   let batchPromise: Promise<Map<string, Record<string, unknown>>> | null = null;
 
   const loadBatch = (): Promise<Map<string, Record<string, unknown>>> => {

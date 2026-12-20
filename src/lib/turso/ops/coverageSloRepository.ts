@@ -41,6 +41,48 @@ export interface TursoCoverageSample {
   recordedAt: string;
 }
 
+export type CoverageSlotCadenceSeconds = 900 | 1800;
+
+function sampleTable(cadenceSeconds: CoverageSlotCadenceSeconds): string {
+  if (cadenceSeconds === 900) return 'coverage_slo_samples';
+  if (cadenceSeconds === 1800) return 'coverage_slo_samples_30m';
+  throw new Error('Unsupported coverage cadence');
+}
+
+/**
+ * A cadence is usable only after its rollout marker has been provisioned and
+ * enabled. The 900-second marker bounds the legacy table to post-cutover rows;
+ * earlier ambiguous rows remain auditable but cannot inflate either cadence.
+ */
+export async function readTursoCoverageCadenceStartSlot(
+  client: Client,
+  cadenceSeconds: CoverageSlotCadenceSeconds
+): Promise<number> {
+  try {
+    await client.execute(`SELECT 1 FROM ${sampleTable(cadenceSeconds)} LIMIT 0`);
+    const result = await client.execute({
+      sql: `SELECT rollout_start_slot FROM coverage_slo_cadence_rollout
+            WHERE cadence_seconds = ? AND enabled = 1`,
+      args: [cadenceSeconds],
+    });
+    const startSlot = Number(result.rows[0]?.rollout_start_slot);
+    if (!Number.isSafeInteger(startSlot) || startSlot < 0 || startSlot % cadenceSeconds !== 0) {
+      throw new Error('invalid rollout marker');
+    }
+    return startSlot;
+  } catch {
+    throw new Error(
+      cadenceSeconds === 1800
+        ? 'COVERAGE_SLO_30M_SCHEMA_UNAVAILABLE'
+        : 'COVERAGE_SLO_900_SCHEMA_UNAVAILABLE'
+    );
+  }
+}
+
+export async function readTursoCoverage30mStartSlot(client: Client): Promise<number> {
+  return readTursoCoverageCadenceStartSlot(client, 1800);
+}
+
 /** Idempotent enrollment, mirroring `onConflict: 'id', ignoreDuplicates`. */
 export async function enrollTursoCoverageTarget(
   client: Client,
@@ -68,30 +110,34 @@ export async function enrollTursoCoverageTarget(
 export async function hasTursoCoverageSample(
   client: Client,
   targetId: string,
-  slot: number
+  slot: number,
+  cadenceSeconds: CoverageSlotCadenceSeconds = 900
 ): Promise<boolean> {
   const result = await client.execute({
-    sql: 'SELECT 1 FROM coverage_slo_samples WHERE target_id = ? AND slot = ?',
+    sql: `SELECT 1 FROM ${sampleTable(cadenceSeconds)} WHERE target_id = ? AND slot = ?`,
     args: [targetId, slot],
   });
   return result.rows.length > 0;
 }
 
-const INSERT_SAMPLE_SQL = `
-  INSERT INTO coverage_slo_samples (
+function insertSampleSql(cadenceSeconds: CoverageSlotCadenceSeconds): string {
+  return `
+  INSERT INTO ${sampleTable(cadenceSeconds)} (
     target_id, slot, status, signed_ready, reasons, proof, recorded_at
   ) VALUES (?, ?, ?, ?, ?, ?, ?)
   ON CONFLICT (target_id, slot) DO NOTHING
 `;
+}
 
 /** Duplicate-tolerant sample insert, mirroring the Supabase upsert. */
 export async function insertTursoCoverageSample(
   client: Client,
-  sample: TursoCoverageSample
-): Promise<void> {
+  sample: TursoCoverageSample,
+  cadenceSeconds: CoverageSlotCadenceSeconds = 900
+): Promise<boolean> {
   const statements: InStatement[] = [
     {
-      sql: INSERT_SAMPLE_SQL,
+      sql: insertSampleSql(cadenceSeconds),
       args: [
         sample.targetId,
         sample.slot,
@@ -103,7 +149,8 @@ export async function insertTursoCoverageSample(
       ] satisfies InValue[],
     },
   ];
-  await client.batch(statements, 'write');
+  const results = await client.batch(statements, 'write');
+  return Number(results[0]?.rowsAffected ?? 0) > 0;
 }
 
 export interface TursoCoverageAlertHistoryRow {
@@ -118,16 +165,18 @@ export async function readTursoCoverageAlertHistory(
   client: Client,
   targetIds: readonly string[],
   fromSlot: number,
-  toSlotExclusive: number
+  toSlotExclusive: number,
+  cadenceSeconds: CoverageSlotCadenceSeconds = 900
 ): Promise<TursoCoverageAlertHistoryRow[]> {
   if (targetIds.length === 0) return [];
+  const rolloutStartSlot = await readTursoCoverageCadenceStartSlot(client, cadenceSeconds);
   const placeholders = targetIds.map(() => '?').join(', ');
   const result = await client.execute({
     sql: `SELECT target_id, slot, status, signed_ready
-          FROM coverage_slo_samples
+          FROM ${sampleTable(cadenceSeconds)}
           WHERE target_id IN (${placeholders}) AND slot >= ? AND slot < ?
           ORDER BY target_id, slot`,
-    args: [...targetIds, fromSlot, toSlotExclusive],
+    args: [...targetIds, Math.max(fromSlot, rolloutStartSlot), toSlotExclusive],
   });
   return result.rows.map((row) => ({
     target_id: String(row.target_id),
@@ -141,17 +190,22 @@ export async function readTursoCoverageAlertHistory(
 export async function trimTursoCoverageSamples(
   client: Client,
   retentionDays: number,
-  now: Date = new Date()
+  now: Date = new Date(),
+  cadenceSeconds: CoverageSlotCadenceSeconds = 900
 ): Promise<number> {
   if (!Number.isSafeInteger(retentionDays) || retentionDays < 1) {
     throw new Error('retentionDays must be a positive integer');
   }
   const cutoff = new Date(now.getTime() - retentionDays * 86_400_000).toISOString();
   const result = await client.execute({
-    sql: 'DELETE FROM coverage_slo_samples WHERE recorded_at < ?',
+    sql: `DELETE FROM ${sampleTable(cadenceSeconds)} WHERE recorded_at < ?`,
     args: [cutoff],
   });
-  return Number(result.rowsAffected ?? 0);
+  const deleted = Number(result.rowsAffected);
+  if (!Number.isSafeInteger(deleted) || deleted < 0) {
+    throw new Error('COVERAGE_SLO_RETENTION_DELETE_COUNT_UNAVAILABLE');
+  }
+  return deleted;
 }
 
 export interface TursoCoverageSummaryRow {
@@ -178,20 +232,27 @@ export interface TursoCoverageSummaryRow {
 const SUPPORTED_WINDOWS = [24, 168, 672] as const;
 
 /**
- * JS port of the coverage_slo_summary Postgres RPC (migration 0056): per
- * target, aggregate the samples inside the slot window
- * [max(enrolled_slot, end_slot - window), end_slot) and attach the newest
- * sample. The repository does not filter by policy — callers do that.
+ * JS port of the cadence-specific coverage summary: per target, aggregate
+ * samples inside [max(enrolled_slot, rollout_slot, end_slot - window), end)
+ * and attach the newest post-rollout sample. The repository does not filter
+ * by policy — callers do that.
  */
 export async function readTursoCoverageSummary(
   client: Client,
   windowHours: 24 | 168 | 672,
-  now: Date = new Date()
+  now: Date = new Date(),
+  cadenceSeconds: CoverageSlotCadenceSeconds = 900
 ): Promise<TursoCoverageSummaryRow[]> {
   if (!SUPPORTED_WINDOWS.includes(windowHours)) {
     throw new Error('Unsupported SLO window');
   }
-  const endSlot = Math.floor(now.getTime() / 900_000) * 900;
+  if (cadenceSeconds !== 900 && cadenceSeconds !== 1800) {
+    throw new Error('Unsupported coverage cadence');
+  }
+  const intervalMs = cadenceSeconds * 1000;
+  const endSlot = Math.floor(now.getTime() / intervalMs) * cadenceSeconds;
+  const rolloutStartSlot = await readTursoCoverageCadenceStartSlot(client, cadenceSeconds);
+  const table = sampleTable(cadenceSeconds);
   const targets = await client.execute(
     `SELECT id, asset, chain_id, policy_id, objective_bps, enrolled_at
      FROM coverage_slo_targets ORDER BY asset, chain_id, policy_id`
@@ -202,11 +263,13 @@ export async function readTursoCoverageSummary(
     const enrolledMs = Date.parse(String(target.enrolled_at ?? ''));
     // Rows enrolled before the v5 column existed carry an empty string; treat
     // them as enrolled at the epoch so the full window is evaluated.
-    const enrolledSlot = Number.isFinite(enrolledMs) ? Math.ceil(enrolledMs / 900_000) * 900 : 0;
-    const startSlot = Math.max(enrolledSlot, endSlot - windowHours * 3600);
+    const enrolledSlot = Number.isFinite(enrolledMs)
+      ? Math.ceil(enrolledMs / intervalMs) * cadenceSeconds
+      : 0;
+    const startSlot = Math.max(enrolledSlot, rolloutStartSlot, endSlot - windowHours * 3600);
     const samples = await client.execute({
       sql: `SELECT slot, status, signed_ready, reasons, proof
-            FROM coverage_slo_samples
+            FROM ${table}
             WHERE target_id = ? AND slot >= ? AND slot < ?
             ORDER BY slot ASC`,
       args: [String(target.id), startSlot, endSlot],
@@ -215,10 +278,10 @@ export async function readTursoCoverageSummary(
     // written for the in-progress slot is still visible to alert checks.
     const newest = await client.execute({
       sql: `SELECT slot, status, signed_ready, reasons, proof
-            FROM coverage_slo_samples
-            WHERE target_id = ?
+            FROM ${table}
+            WHERE target_id = ? AND slot >= ?
             ORDER BY slot DESC LIMIT 1`,
-      args: [String(target.id)],
+      args: [String(target.id), rolloutStartSlot],
     });
 
     let dataReady = 0;
@@ -257,7 +320,7 @@ export async function readTursoCoverageSummary(
       };
     }
 
-    const expected = Math.max(0, Math.floor((endSlot - startSlot) / 900));
+    const expected = Math.max(0, Math.floor((endSlot - startSlot) / cadenceSeconds));
     const observed = samples.rows.length;
     rows.push({
       id: String(target.id),

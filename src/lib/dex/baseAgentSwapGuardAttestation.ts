@@ -22,9 +22,9 @@ import { nowInSeconds } from '@/lib/utils/time';
 import {
   BASE_AGENT_SWAP_GUARD_SCHEMA,
   baseAgentSwapGuardDecisionHash,
-  type BaseAgentSwapGuardChainId,
-  type BaseAgentSwapGuardResult,
-} from './baseAgentSwapGuard';
+} from './baseAgentSwapGuardContract';
+
+import type { BaseAgentSwapGuardChainId, BaseAgentSwapGuardResult } from './baseAgentSwapGuard';
 
 const logger = createLogger('BaseAgentSwapGuardAttestation');
 

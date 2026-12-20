@@ -105,13 +105,5 @@ export async function proxy(request: NextRequest) {
 // Keep the edge proxy off public marketing/content routes. These are the only
 // UI surfaces that need authentication or the signed free-product token.
 export const config = {
-  matcher: [
-    '/settings/:path*',
-    '/ops/:path*',
-    '/price-insight/:path*',
-    '/safety-check/:path*',
-    '/peg-risk/:path*',
-    '/stablecoin-depeg/:path*',
-    '/ai/:path*',
-  ],
+  matcher: ['/settings/:path*', '/ops/:path*', '/ai/:path*'],
 };

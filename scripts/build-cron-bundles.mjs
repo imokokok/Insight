@@ -15,6 +15,20 @@ import { build } from 'esbuild';
 
 import { assertWorktreeDependencies } from './worktree-deps-guard.mjs';
 
+const canonicalNodeVersion = (await readFile('.node-version', 'utf8')).trim();
+if (
+  process.platform !== 'linux' ||
+  process.arch !== 'x64' ||
+  process.versions.node !== canonicalNodeVersion
+) {
+  console.error(
+    `[build-cron-bundles] canonical output requires ubuntu-24.04 x64 with Node ${canonicalNodeVersion}; ` +
+      `current host is ${process.platform}/${process.arch} with Node ${process.versions.node}. ` +
+      'Use the "Rebuild cron bundles" GitHub Actions artifact, then commit through npm run wt -- ship.'
+  );
+  process.exit(1);
+}
+
 // A managed worktree must not bundle with node_modules borrowed from another
 // branch: the output differs and the committed-bundle comparison reports a
 // false "stale" result. Fail with the remedy before esbuild even loads a
@@ -31,12 +45,14 @@ const check = process.argv.includes('--check');
 const outdir = check ? await mkdtemp(join(tmpdir(), 'insight-cron-bundles-')) : committedOutdir;
 
 const entryPoints = {
-  'backfill-market-reference': 'scripts/backfill-market-reference.ts',
   billing: 'scripts/billing.ts',
-  'collect-market-reference': 'scripts/collect-market-reference.ts',
+  'collect-market-reference-d1': 'scripts/collect-market-reference-d1.mts',
   'collect-manip-cost': 'scripts/collect-manip-cost.ts',
+  'check-collect-continuity': 'scripts/check-collect-continuity.mts',
+  'collect-feed-health': 'scripts/collect-feed-health.mts',
   'collect-snapshot': 'scripts/collect-snapshot.ts',
   'collect-settlement-evidence': 'scripts/collect-settlement-evidence.ts',
+  'coverage-slo': 'scripts/coverage-slo.mts',
   'project-turso-price': 'scripts/project-turso-price.ts',
   'daily-report-publish': 'scripts/daily-report-publish.ts',
   'erc8004-anchor': 'scripts/anchor-erc8004-reputation.ts',
@@ -44,7 +60,6 @@ const entryPoints = {
   'protocol-metrics': 'scripts/protocol-metrics.ts',
   reputation: 'scripts/reputation.ts',
   'safety-outcome': 'scripts/safety-outcome.ts',
-  'sync-feeds': 'scripts/sync-feeds.ts',
 };
 
 const esmCompatibilityBanner = [

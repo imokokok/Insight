@@ -38,7 +38,6 @@ describe('position lifecycle plan', () => {
 
   it('covers the eight position-guard families with a bounded budget', () => {
     expect(POSITION_LIFECYCLE_GUARD_FAMILIES).toEqual([
-      'base_perp',
       'hyperliquid_perp',
       'bnb_perp',
       'base_lending',

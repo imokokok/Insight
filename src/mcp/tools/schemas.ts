@@ -5,7 +5,6 @@ import { DecisionInputQuoteTimestampSchema } from '@/lib/decisionInputTrust/vali
 import { REVIEWED_AERODROME_SLIPSTREAM_PROFILE_IDS } from '@/lib/dex/aerodromeSlipstream';
 import { BASE_DEX_VENUE_IDS } from '@/lib/dex/baseDexVenues';
 import { REVIEWED_PANCAKE_SWAP_V3_PROFILE_IDS } from '@/lib/dex/pancakeSwapV3';
-import { REVIEWED_QUICKSWAP_V2_PROFILE_IDS } from '@/lib/dex/quickSwapV2';
 import { boundedIntegerInput } from '@/lib/security/boundedIntegerInput';
 import { SafeProviderSchema, SafeSymbolSchema, SafeChainSchema } from '@/lib/security/validation';
 import { STABLECOINS, type StablecoinSymbol } from '@/lib/stablecoins/config';
@@ -268,14 +267,6 @@ export const PancakeSwapV3MarketInputSchema = z.object({
     .describe(
       'Reviewed PancakeSwap V3 pool id (Base or BNB Smart Chain); defaults to Base USDC/USDT 0.01%'
     ),
-});
-
-/** A fixed profile id selects one code-reviewed QuickSwap V2 Base pair. */
-export const QuickSwapV2MarketInputSchema = z.object({
-  profileId: z
-    .enum(REVIEWED_QUICKSWAP_V2_PROFILE_IDS)
-    .optional()
-    .describe('Reviewed QuickSwap V2 pair id; defaults to Base USDC/USDT'),
 });
 
 /** No caller input: this tool exposes one reviewed Solana route market only. */
@@ -865,7 +856,6 @@ export const PositionLifecycleGuardInputSchema = z.object({
     .describe('The one-time lifecycle token returned by position_lifecycle_begin (plc_<hex>)'),
   family: z
     .enum([
-      'base_perp',
       'bnb_perp',
       'hyperliquid_perp',
       'solana_perp',

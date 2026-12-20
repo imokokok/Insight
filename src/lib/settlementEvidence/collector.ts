@@ -1,7 +1,7 @@
 /**
  * Settlement-evidence collector — the scheduled orchestration.
  *
- * One Actions run (every 15 minutes alongside the snapshot pipeline):
+ * One Actions run (every 30 minutes alongside the snapshot pipeline):
  *   1. refresh the watch list from the public Polymarket Gamma API,
  *   2. collect independent Kraken 1-minute candles for windows that ended
  *      within the lookback horizon (public OHLC keeps ~720 minutes),

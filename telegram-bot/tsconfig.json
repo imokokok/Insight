@@ -1,0 +1,17 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "allowImportingTsExtensions": true,
+    "incremental": false
+  },
+  "include": [
+    "./worker-configuration.d.ts",
+    "./src/**/*.ts",
+    "../src/types/supra-oracle-sdk.d.ts",
+    "../src/lib/telegram/evidence-contract.ts",
+    "../src/lib/telegram/bot-verification.ts",
+    "../src/lib/telegram/polymarket-*.ts",
+    "../src/lib/telegram/scenario-profiles.ts"
+  ],
+  "exclude": ["./test/**"]
+}

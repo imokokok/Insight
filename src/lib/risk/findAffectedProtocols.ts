@@ -1,5 +1,8 @@
 import { chainNames } from '@/lib/constants';
-import { getAllProtocolsWithDynamicData } from '@/lib/protocols/dynamicData';
+import {
+  getAllProtocolsWithDynamicData,
+  hasAvailableD1RiskAsset,
+} from '@/lib/protocols/dynamicData';
 import { TTLCache } from '@/lib/utils/cache';
 import type { Blockchain } from '@/types/oracle';
 
@@ -108,11 +111,15 @@ async function loadAffectedProtocols(
   for (const protocol of protocols) {
     // Skip DEX-type protocols: they don't have borrow/liquidation mechanics.
     if (protocol.protocolType !== 'lending') continue;
+    if (protocol.dynamicData?.riskStatus && !hasAvailableD1RiskAsset(protocol.dynamicData, symbol))
+      continue;
 
     const asset = protocol.assets.find((a) => a.symbol === symbol);
     if (!asset) continue;
 
-    const ltPercent = (1 / asset.liquidationThreshold) * 100;
+    const isBorrowOnly = !!protocol.dynamicData?.riskStatus && asset.liquidationThreshold === 0;
+    if (isBorrowOnly && !includeBorrowRole) continue;
+    const ltPercent = isBorrowOnly ? 0 : (1 / asset.liquidationThreshold) * 100;
     const chainName = chainNames[protocol.chain as Blockchain] ?? protocol.chain;
 
     const base: Omit<AffectedProtocol, 'assetRole' | 'impactDirection' | 'riskSummary'> = {
@@ -125,13 +132,15 @@ async function loadAffectedProtocols(
       estimatedImpact,
     };
 
-    results.push({
-      ...base,
-      assetRole: 'collateral',
-      impactDirection: 'collateral-down',
-      chainName,
-      ltPercent,
-    });
+    if (!isBorrowOnly) {
+      results.push({
+        ...base,
+        assetRole: 'collateral',
+        impactDirection: 'collateral-down',
+        chainName,
+        ltPercent,
+      });
+    }
 
     if (includeBorrowRole) {
       results.push({

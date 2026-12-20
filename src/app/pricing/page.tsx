@@ -1,8 +1,14 @@
 import Link from 'next/link';
 
-import { ArrowRight, BookOpen, ShieldCheck, Terminal } from 'lucide-react';
+import { ShieldCheck, Terminal } from 'lucide-react';
 
-import { EditorialWorkspaceHeader, EvidenceProcessRail } from '@/components/editorial';
+import {
+  MarketingCTA,
+  MarketingFlow,
+  MarketingPageFrame,
+  MarketingPageHeader,
+  MarketingSectionHeading,
+} from '@/components/marketing/MarketingPrimitives';
 import { DataAccessTierMatrix, PricingSection } from '@/components/pricing';
 import { METERING_CLASS_ORDER, creditCostRange } from '@/lib/billing/metering';
 
@@ -73,7 +79,7 @@ const PRODUCT_PRICES = [
     unit: 'per call, op-priced',
     summary: 'Read-only checks and trade-safety checks have different rates.',
     detail:
-      'Read-only ops cost 2–4 credits ($0.002–$0.004). The trade-safety ops (check_safety, prepare_swap, prepare_perp_order) cost 40 credits ($0.040), which is both the per-call price and the product ceiling; the 13 deprecated alias spellings are callable at the same price until 2027-01-06. price_analytics batch mode is billed per asset at 2 credits each: MCP accepts at most 10 assets, so the op caps at 20 credits ($0.020). A 20-item cap applies only to get_oracle_prices_batch.queries and the REST /api/v1/prices/batch route, not to MCP price_analytics.',
+      'Read-only ops cost 2–4 credits ($0.002–$0.004). The trade-safety ops (check_safety, prepare_swap, prepare_perp_order) cost 40 credits ($0.040), which is both the per-call price and the product ceiling price_analytics batch mode is billed per asset at 2 credits each: MCP accepts at most 10 assets, so the op caps at 20 credits ($0.020). A 20-item cap applies only to get_oracle_prices_batch.queries and the REST /api/v1/prices/batch route, not to MCP price_analytics.',
     credits: '2–40 credits (40 = per trade-safety op, also the ceiling)',
   },
   {
@@ -98,46 +104,42 @@ const PRODUCT_PRICES = [
 
 export default function PricingPage() {
   return (
-    <div className="editorial-workspace evidence-workbench commercial-workbench pricing-workbench min-h-screen">
-      <section className="editorial-frame mx-auto max-w-[1440px] px-5 pt-4 sm:px-8 lg:px-12">
-        <EditorialWorkspaceHeader
-          index="13"
-          stage="Choose"
-          eyebrow="Capacity, not feature gates · Website access stays public; REST API, AI/MCP, and Guard SDK calls draw from one credit wallet"
-          title="Pay for the evidence your system actually uses."
-          description="Choose a monthly capacity allowance or add prepaid credits when you need them. REST API, AI/MCP, and Guard SDK are distinct integration paths over the same endpoints, tools, risk analysis, verification features, and credit wallet."
-          evidence={['One credit wallet', 'All endpoints', 'Transparent metering']}
-          action={
-            <div className="flex flex-wrap items-center gap-2">
-              <Link
-                href="/register?redirect=/pricing"
-                className="inline-flex items-center gap-2 border border-slate-950 bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition-colors hover:border-blue-700 hover:bg-blue-700"
-              >
-                Start with 400 credits
-                <ArrowRight className="h-4 w-4" />
-              </Link>
-              <Link
-                href="/docs/api"
-                className="inline-flex items-center gap-2 border border-slate-900/20 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition-colors hover:border-blue-500 hover:text-blue-700"
-              >
-                <BookOpen className="h-4 w-4" />
-                Read metering docs
-              </Link>
-            </div>
-          }
-        />
-
-        <EvidenceProcessRail
-          label="Trial to continued use"
-          items={[
-            { label: 'Start free', detail: 'Verify email · get 400 one-time credits' },
-            { label: 'Use Insight', detail: 'API · MCP · Guard SDK share one wallet' },
-            {
-              label: 'Keep going',
-              detail: 'HTTP 402 → monthly plan or prepaid pack → retry',
-            },
+    <>
+      <MarketingPageFrame className="pricing-marketing-page">
+        <MarketingPageHeader
+          index="05"
+          eyebrow="Insight pricing"
+          title="Clear pricing for oracle evidence and decision assessments."
+          description="Start with a one-time credit grant, choose a monthly or annual allowance, or pay per call. REST API, AI/MCP, and Guard SDK share one Insight credit wallet and the same endpoint access."
+          actions={[
+            { href: '/register?redirect=/pricing', label: 'Start with 400 credits' },
+            { href: '/docs/api', label: 'Read metering docs' },
           ]}
         />
+
+        <div className="py-8 sm:py-10">
+          <MarketingFlow
+            label="From first call to scale"
+            steps={[
+              {
+                title: 'Start free',
+                description: 'Verify your email to receive 400 one-time credits.',
+              },
+              {
+                title: 'Choose an interface',
+                description: 'Use REST, MCP, or Guard SDK with the same wallet.',
+              },
+              {
+                title: 'Scale usage',
+                description: 'Choose a subscription or add prepaid credits.',
+              },
+              {
+                title: 'Pay per call',
+                description: 'Use x402 when agents need account-free access.',
+              },
+            ]}
+          />
+        </div>
 
         <div className="pricing-fact-ledger grid border-b border-slate-900/15 sm:grid-cols-2 lg:grid-cols-4">
           {BILLING_FACTS.map((fact, index) => (
@@ -158,41 +160,24 @@ export default function PricingPage() {
             </div>
           ))}
         </div>
-      </section>
 
-      <section className="pricing-plan-section py-14 sm:py-20">
-        <div className="editorial-frame mx-auto max-w-[1440px] px-5 sm:px-8 lg:px-12">
-          <div className="grid gap-4 border-b border-slate-900/15 pb-5 lg:grid-cols-[0.8fr_1.7fr]">
-            <p className="editorial-index">01 — Select capacity</p>
-            <div>
-              <h2 className="text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl">
-                One evidence layer. Four operating scales.
-              </h2>
-              <p className="mt-4 max-w-2xl text-lg leading-relaxed text-slate-600">
-                Starter and the Usage Pack tiers are usage allowances: monthly credits and a fixed
-                request rate. Enterprise removes the monthly cap under a separate agreement.
-              </p>
-            </div>
-          </div>
+        <section className="home-chapter border-b border-slate-900/10 py-12 sm:py-16 lg:py-20">
+          <MarketingSectionHeading
+            index="01"
+            eyebrow="Select capacity"
+            title="One evidence layer. Four operating scales."
+            description="Starter and Usage Pack tiers provide monthly credits and a fixed request rate. Enterprise removes the monthly cap under a separate agreement."
+          />
           <PricingSection />
-        </div>
-      </section>
+        </section>
 
-      <section className="pricing-plan-section py-14 sm:py-20">
-        <div className="editorial-frame mx-auto max-w-[1440px] px-5 sm:px-8 lg:px-12">
-          <div className="grid gap-4 border-b border-slate-900/15 pb-5 lg:grid-cols-[0.8fr_1.7fr]">
-            <p className="editorial-index">02 — Product prices</p>
-            <div>
-              <h2 className="text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl">
-                Four product tools, metered by the work they do.
-              </h2>
-              <p className="mt-4 max-w-2xl text-lg leading-relaxed text-slate-600">
-                Trade Guard is priced by operation rather than a single flat rate. The other three
-                tools have one product price. Listed prices are available through the credit wallet
-                or x402.
-              </p>
-            </div>
-          </div>
+        <section className="home-chapter border-b border-slate-900/10 py-12 sm:py-16 lg:py-20">
+          <MarketingSectionHeading
+            index="02"
+            eyebrow="Product pricing"
+            title="Product tools, metered by the work they do."
+            description="Trade Guard is priced by operation rather than a single flat rate. Other tools have one product price. Listed prices are available through the credit wallet or x402."
+          />
           <div className="pricing-fact-ledger grid border-b border-slate-900/15 sm:grid-cols-2 lg:grid-cols-4">
             {PRODUCT_PRICES.map((product, index) => (
               <div
@@ -230,67 +215,56 @@ export default function PricingPage() {
             equivalent <span className="font-semibold text-slate-700">500 credits</span> with an API
             key.
           </p>
-        </div>
-      </section>
+        </section>
 
-      <section
-        id="x402-pay-per-call"
-        className="pricing-plan-section py-14 sm:py-20"
-        aria-labelledby="x402-pay-per-call-title"
-      >
-        <div className="editorial-frame mx-auto max-w-[1440px] px-5 sm:px-8 lg:px-12">
-          <div className="grid gap-4 border-b border-slate-900/15 pb-5 lg:grid-cols-[0.8fr_1.7fr]">
-            <p className="editorial-index">03 — For agents · pay per call</p>
-            <div>
-              <h2
-                id="x402-pay-per-call-title"
-                className="text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl"
-              >
-                For agents: pay per call, with no account or subscription.
-              </h2>
-              <p className="mt-4 max-w-2xl text-lg leading-relaxed text-slate-600">
-                An agent gets a route-specific quote, pays for each request, and retries for its
-                result. No API key or monthly commitment is needed. Frequent workloads can use the
-                shared credit wallet instead.
+        <section
+          id="x402-pay-per-call"
+          className="home-chapter py-12 sm:py-16 lg:py-20"
+          aria-labelledby="x402-pay-per-call-title"
+        >
+          <MarketingSectionHeading
+            index="03"
+            eyebrow="For agents · pay per call"
+            title="Pay per call, with no account or subscription."
+            titleId="x402-pay-per-call-title"
+            description="An agent gets a route-specific quote, pays for each request, and retries for its result. No API key or monthly commitment is needed. Frequent workloads can use the shared credit wallet instead."
+          />
+          <div className="lg:pl-[calc(35%+3rem)]">
+            <details className="pricing-rate-details mt-4 max-w-3xl border-y border-slate-900/10 py-3">
+              <summary className="cursor-pointer text-sm font-semibold text-slate-700 hover:text-blue-700">
+                Route, protocol, and rate details
+              </summary>
+              <p className="mt-3 text-sm leading-relaxed text-slate-500">
+                <code className="font-mono text-base">GET /api/v1/safety/pre-trade</code> speaks the
+                x402 and optional MPP protocols. A request without credentials receives an HTTP 402
+                quote; the agent pays the quoted USDC price on one of the rails in that
+                challenge&apos;s <code className="font-mono text-base">accepts[]</code> — currently
+                HyperEVM (eip155:999), Base (eip155:8453) and Solana mainnet for generic MCP calls,
+                while chain-bound guard routes quote their own chain — and retries with a signed
+                payment to receive the full result. The REST pre-trade risk verdict is $0.02 (C3).
+                On the MCP surface, the <code className="font-mono text-base">trade_guard</code>{' '}
+                trade-safety ops (<code className="font-mono text-base">check_safety</code>,{' '}
+                <code className="font-mono text-base">prepare_swap</code>,{' '}
+                <code className="font-mono text-base">prepare_perp_order</code>) are $0.040 each;
+                read-only Trade Guard ops start at $0.002. Humans and teams with ongoing volume
+                should use the credit plans above instead.
               </p>
-              <details className="pricing-rate-details mt-4 max-w-3xl border-y border-slate-900/10 py-3">
-                <summary className="cursor-pointer text-sm font-semibold text-slate-700 hover:text-blue-700">
-                  Route, protocol, and rate details
-                </summary>
-                <p className="mt-3 text-sm leading-relaxed text-slate-500">
-                  <code className="font-mono text-base">GET /api/v1/safety/pre-trade</code> speaks
-                  the x402 and optional MPP protocols. A request without credentials receives an
-                  HTTP 402 quote; the agent pays the quoted USDC price on one of the rails in that
-                  challenge&apos;s <code className="font-mono text-base">accepts[]</code> —
-                  currently HyperEVM (eip155:999), Base (eip155:8453) and Solana mainnet for generic
-                  MCP calls, while chain-bound guard routes quote their own chain — and retries with
-                  a signed payment to receive the full result. The REST pre-trade risk verdict is
-                  $0.02 (C3). On the MCP surface, the{' '}
-                  <code className="font-mono text-base">trade_guard</code> trade-safety ops (
-                  <code className="font-mono text-base">check_safety</code>,{' '}
-                  <code className="font-mono text-base">prepare_swap</code>,{' '}
-                  <code className="font-mono text-base">prepare_perp_order</code>) are $0.040 each;
-                  read-only Trade Guard ops start at $0.002, and the 13 deprecated alias spellings
-                  are charged the same as their canonical op. Humans and teams with ongoing volume
-                  should use the credit plans above instead.
-                </p>
-              </details>
-              <div className="mt-6 flex flex-wrap gap-3">
-                <Link
-                  href="/docs/x402"
-                  className="inline-flex items-center gap-2 border border-slate-950 bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition-colors hover:border-blue-700 hover:bg-blue-700"
-                >
-                  <Terminal className="h-4 w-4" />
-                  Copy-paste quickstart
-                </Link>
-                <Link
-                  href="/docs/x402#verify"
-                  className="inline-flex items-center gap-2 border border-slate-900/20 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition-colors hover:border-blue-500 hover:text-blue-700"
-                >
-                  <ShieldCheck className="h-4 w-4" />
-                  Verify a receipt
-                </Link>
-              </div>
+            </details>
+            <div className="mt-6 flex flex-wrap gap-3">
+              <Link
+                href="/docs/x402"
+                className="inline-flex items-center gap-2 border border-slate-950 bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition-colors hover:border-blue-700 hover:bg-blue-700"
+              >
+                <Terminal className="h-4 w-4" />
+                Copy-paste quickstart
+              </Link>
+              <Link
+                href="/docs/x402#verify"
+                className="inline-flex items-center gap-2 border border-slate-900/20 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition-colors hover:border-blue-500 hover:text-blue-700"
+              >
+                <ShieldCheck className="h-4 w-4" />
+                Verify a receipt
+              </Link>
             </div>
           </div>
           <div className="pricing-fact-ledger grid border-b border-slate-900/15 sm:grid-cols-2 lg:grid-cols-4">
@@ -312,12 +286,24 @@ export default function PricingPage() {
               </div>
             ))}
           </div>
-        </div>
-      </section>
+        </section>
+      </MarketingPageFrame>
 
-      <div className="border-t border-slate-900/10">
+      <div className="border-y border-slate-900/10">
         <DataAccessTierMatrix />
       </div>
-    </div>
+
+      <MarketingPageFrame className="pricing-marketing-page">
+        <MarketingCTA
+          eyebrow="Use Insight in your workflow"
+          title="Start with the interface that fits your team."
+          description="Browse public evidence on the website, connect through REST or MCP, or use the Guard SDK for application workflows."
+          actions={[
+            { href: '/register?redirect=/pricing', label: 'Create an Insight account' },
+            { href: '/developers', label: 'Explore developer options' },
+          ]}
+        />
+      </MarketingPageFrame>
+    </>
   );
 }

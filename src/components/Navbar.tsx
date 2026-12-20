@@ -10,7 +10,6 @@ import { usePathname, useSearchParams } from 'next/navigation';
 import { Menu } from 'lucide-react';
 
 import { Button } from '@/components/ui/Button';
-import { useKeyboardShortcuts } from '@/hooks/ui/useKeyboardShortcuts';
 
 import { DropdownMenu, MegaMenu, MobileDrawer, navigationConfig } from './navigation';
 import {
@@ -18,9 +17,7 @@ import {
   isNavigationLinkActive,
 } from './navigation/isNavigationLinkActive';
 import { type NavGroup, type NavStructure } from './navigation/types';
-import { SearchButton } from './search/SearchButton';
 
-const GlobalSearch = dynamic(() => import('./search').then((m) => m.GlobalSearch), { ssr: false });
 const AuthNavigation = dynamic(
   () => import('./navigation/AuthNavigation').then((m) => m.AuthNavigation),
   { ssr: false }
@@ -43,35 +40,18 @@ function NavbarSearchAware() {
 function NavbarContent({ currentSearch }: { currentSearch: string }) {
   const pathname = usePathname();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
-  const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isOpsOwner, setIsOpsOwner] = useState(false);
   const mobileMenuTriggerRef = useRef<HTMLButtonElement>(null);
-
-  const navItems: NavStructure = navigationConfig;
 
   const currentPath = useMemo(() => {
     if (!pathname) return '/';
     const pathWithoutQuery = pathname.split('?')[0];
     return pathWithoutQuery;
   }, [pathname]);
+  const navItems: NavStructure = navigationConfig;
   const isActive = (href: string) => {
     return isNavigationLinkActive(href, currentPath, currentSearch);
   };
-
-  useKeyboardShortcuts([
-    {
-      key: 'k',
-      metaKey: true,
-      handler: () => setIsSearchOpen(true),
-      preventDefault: true,
-    },
-    {
-      key: 'k',
-      ctrlKey: true,
-      handler: () => setIsSearchOpen(true),
-      preventDefault: true,
-    },
-  ]);
 
   return (
     <>
@@ -93,7 +73,7 @@ function NavbarContent({ currentSearch }: { currentSearch: string }) {
                     Insight
                   </div>
                   <div className="mt-1 hidden font-mono text-[8px] uppercase tracking-[0.24em] text-slate-400 xl:block">
-                    Oracle evidence
+                    Oracle intelligence
                   </div>
                 </div>
               </Link>
@@ -103,11 +83,10 @@ function NavbarContent({ currentSearch }: { currentSearch: string }) {
               {navItems.map((navItem) => {
                 if ('items' in navItem) {
                   const group = navItem as NavGroup;
-                  const isGroupActive = isNavigationGroupActive(
-                    group.items,
-                    currentPath,
-                    currentSearch
-                  );
+                  const isGroupActive =
+                    (group.href
+                      ? isNavigationLinkActive(group.href, currentPath, currentSearch)
+                      : false) || isNavigationGroupActive(group.items, currentPath, currentSearch);
 
                   if (group.megaMenu) {
                     return (
@@ -151,9 +130,14 @@ function NavbarContent({ currentSearch }: { currentSearch: string }) {
             </div>
 
             <div className="flex items-center gap-1">
-              <SearchButton onClick={() => setIsSearchOpen(true)} />
-
               <AuthNavigation onOpsOwnerChange={setIsOpsOwner} />
+
+              <Link
+                href="/solutions"
+                className="hidden items-center justify-center border border-blue-700 bg-blue-700 px-3 py-2 text-xs font-semibold text-white transition-colors hover:border-slate-950 hover:bg-slate-950 lg:inline-flex"
+              >
+                Explore solutions
+              </Link>
 
               <Button
                 variant="ghost"
@@ -179,10 +163,10 @@ function NavbarContent({ currentSearch }: { currentSearch: string }) {
           currentSearch={currentSearch}
           isOpsOwner={isOpsOwner}
           triggerRef={mobileMenuTriggerRef}
+          primaryAction={{ href: '/solutions', label: 'Explore solutions' }}
+          accountAction={{ href: '/login', label: 'Sign in' }}
         />
       </nav>
-
-      <GlobalSearch isOpen={isSearchOpen} onClose={() => setIsSearchOpen(false)} />
     </>
   );
 }

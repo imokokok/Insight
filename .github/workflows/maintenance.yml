@@ -1,0 +1,104 @@
+name: Database Maintenance Readiness
+
+on:
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: database-maintenance-readiness
+  cancel-in-progress: false
+
+jobs:
+  readiness-report:
+    runs-on: ubuntu-24.04
+    environment:
+      name: Production
+      deployment: false
+    timeout-minutes: 10
+    # Pass boolean secret-presence flags and non-secret usage snapshots only.
+    # No database connection or provider write credential is passed to this report.
+    env:
+      MAINTENANCE_HAS_SUPABASE_NEW_DATABASE_URL: ${{ secrets.SUPABASE_NEW_DATABASE_URL != '' }}
+      MAINTENANCE_HAS_NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL != '' || secrets.NEON_SETTLEMENT_DATABASE_URL != '' }}
+      MAINTENANCE_HAS_TURSO_OPS_DATABASE_URL: ${{ secrets.TURSO_OPS_DATABASE_URL != '' }}
+      MAINTENANCE_HAS_TURSO_OPS_AUTH_TOKEN: ${{ secrets.TURSO_OPS_AUTH_TOKEN != '' }}
+      MAINTENANCE_HAS_NEON_API_AUDIT_DATABASE_URL: ${{ secrets.NEON_API_AUDIT_DATABASE_URL != '' }}
+      MAINTENANCE_HAS_NEON_TURSO_ARCHIVE_DATABASE_URL: ${{ secrets.NEON_TURSO_ARCHIVE_DATABASE_URL != '' }}
+      MAINTENANCE_HAS_TURSO_BACKUP_WRITE_AUTH_TOKEN: ${{ secrets.TURSO_BACKUP_WRITE_AUTH_TOKEN != '' }}
+      MAINTENANCE_BACKUP_TOPOLOGY_APPROVED: ${{ vars.P4_BACKUP_TOPOLOGY_APPROVED == 'true' }}
+      MAINTENANCE_NEON_API_AUDIT_APPROVED: ${{ vars.P4_NEON_API_AUDIT_APPROVED == 'true' }}
+      P4_AUDIT_OBSERVED_AT: ${{ vars.P4_AUDIT_OBSERVED_AT }}
+      P4_AUDIT_EVIDENCE_SOURCE: ${{ vars.P4_AUDIT_EVIDENCE_SOURCE }}
+      P4_NEON_USAGE_OBSERVED_AT: ${{ vars.P4_NEON_USAGE_OBSERVED_AT }}
+      P4_NEON_USAGE_EVIDENCE_SOURCE: ${{ vars.P4_NEON_USAGE_EVIDENCE_SOURCE }}
+      P4_BACKUP_ARTIFACT_OBSERVED_AT: ${{ vars.P4_BACKUP_ARTIFACT_OBSERVED_AT }}
+      P4_BACKUP_EVIDENCE_SOURCE: ${{ vars.P4_BACKUP_EVIDENCE_SOURCE }}
+      P4_PROJECTION_OBSERVED_AT: ${{ vars.P4_PROJECTION_OBSERVED_AT }}
+      P4_PROJECTION_EVIDENCE_SOURCE: ${{ vars.P4_PROJECTION_EVIDENCE_SOURCE }}
+      P4_COST_POLICY_OBSERVED_AT: ${{ vars.P4_COST_POLICY_OBSERVED_AT }}
+      P4_COST_POLICY_EVIDENCE_SOURCE: ${{ vars.P4_COST_POLICY_EVIDENCE_SOURCE }}
+      P4_NEON_BASE_STORAGE_BYTES: ${{ vars.P4_NEON_BASE_STORAGE_BYTES }}
+      P4_NEON_STORAGE_LIMIT_BYTES: ${{ vars.P4_NEON_STORAGE_LIMIT_BYTES }}
+      P4_TURSO_BACKUP_GENERATION_BYTES: ${{ vars.P4_TURSO_BACKUP_GENERATION_BYTES }}
+      P4_TURSO_BACKUP_RETENTION_GENERATIONS: ${{ vars.P4_TURSO_BACKUP_RETENTION_GENERATIONS }}
+      P4_API_AUDIT_EVENTS_90D: ${{ vars.P4_API_AUDIT_EVENTS_90D }}
+      P4_API_AUDIT_BYTES_PER_EVENT: ${{ vars.P4_API_AUDIT_BYTES_PER_EVENT }}
+      P4_NEON_GROWTH_RESERVE_BYTES: ${{ vars.P4_NEON_GROWTH_RESERVE_BYTES }}
+      # CU values use integer milli-CU-hours (1 CU-hour = 1,000 milli-CU-hours).
+      # BASELINE_REMAINING is forecast baseline consumption for the rest of this billing month.
+      P4_NEON_CU_MILLI_HOURS_USED: ${{ vars.P4_NEON_CU_MILLI_HOURS_USED }}
+      P4_NEON_CU_MILLI_HOURS_LIMIT: ${{ vars.P4_NEON_CU_MILLI_HOURS_LIMIT }}
+      P4_NEON_CU_MILLI_HOURS_BASELINE_REMAINING: ${{ vars.P4_NEON_CU_MILLI_HOURS_BASELINE_REMAINING }}
+      P4_API_AUDIT_WRITE_MILLI_CU_HOURS: ${{ vars.P4_API_AUDIT_WRITE_MILLI_CU_HOURS }}
+      P4_TURSO_BACKUP_WRITE_MILLI_CU_HOURS: ${{ vars.P4_TURSO_BACKUP_WRITE_MILLI_CU_HOURS }}
+      P4_NEON_EGRESS_BYTES_USED: ${{ vars.P4_NEON_EGRESS_BYTES_USED }}
+      P4_NEON_EGRESS_LIMIT_BYTES: ${{ vars.P4_NEON_EGRESS_LIMIT_BYTES }}
+      P4_NEON_EGRESS_BASELINE_REMAINING: ${{ vars.P4_NEON_EGRESS_BASELINE_REMAINING }}
+      P4_API_AUDIT_READ_EGRESS_BYTES: ${{ vars.P4_API_AUDIT_READ_EGRESS_BYTES }}
+      P4_TURSO_BACKUP_RESTORE_EGRESS_BYTES: ${{ vars.P4_TURSO_BACKUP_RESTORE_EGRESS_BYTES }}
+      P4_NEON_BILLING_MODE: ${{ vars.P4_NEON_BILLING_MODE }}
+      P4_TURSO_OVERAGES_ENABLED: ${{ vars.P4_TURSO_OVERAGES_ENABLED }}
+      MAINTENANCE_HAS_BACKUP_ENCRYPTION_KEY_B64: ${{ secrets.BACKUP_ENCRYPTION_KEY_B64 != '' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .node-version
+
+      - name: Install runner dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      # W4's first phase is report-only for one week. This job deliberately
+      # does not connect to a database, export data, run retention, or restore data.
+      - name: Build readiness report
+        id: report
+        run: |
+          set -euo pipefail
+          report_path="$RUNNER_TEMP/database-maintenance-readiness.md"
+          set +e
+          node --import tsx scripts/maintenance/maintenance-plan.mts --format markdown > "$report_path"
+          result=$?
+          set -e
+          if [ "$result" -ne 0 ] && [ "$result" -ne 2 ]; then
+            cat "$report_path"
+            exit "$result"
+          fi
+          cp "$report_path" database-maintenance-readiness.md
+          echo "status=blocked" >> "$GITHUB_OUTPUT"
+          cat "$report_path"
+
+      - name: Upload report artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: database-maintenance-readiness-${{ github.run_id }}
+          path: database-maintenance-readiness.md
+          if-no-files-found: warn
+          retention-days: 14

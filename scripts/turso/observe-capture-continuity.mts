@@ -3,8 +3,8 @@
  * Weekly capture-continuity baseline for the Turso price control plane.
  *
  * Metrics (all from the production receipt ledger, read-only):
- *   - captured slots per UTC day against the nominal 96 (15-minute cadence)
- *   - receipt gaps > 15 minutes with first-receipt recovery lag after each gap
+ *   - captured slots per UTC day against the nominal 48 (30-minute cadence)
+ *   - receipt gaps > 30 minutes with first-receipt recovery lag after each gap
  *   - max and p50 projection lag (projected_at - snapshot_ts) per day
  *   - dispatcher ledger failures per day (cron_dispatch_runs)
  *   - pg_cron `job startup timeout` failures per day (needs the Supabase CLI;
@@ -19,7 +19,7 @@ import { spawnSync } from 'node:child_process';
 
 import { createServiceRoleClient } from '@/lib/supabase/server';
 
-const SLOT_INTERVAL_MS = 15 * 60 * 1000;
+const SLOT_INTERVAL_MS = 30 * 60 * 1000;
 const SLOTS_PER_DAY = (24 * 60 * 60 * 1000) / SLOT_INTERVAL_MS;
 
 function readDays(): number {
@@ -176,7 +176,7 @@ const summary = {
   startupTimeouts: readStartupTimeoutsViaCli(),
   thresholds: {
     slotsPerDayNominal: SLOTS_PER_DAY,
-    note: 'A healthy week has 0 gap events, missingSlots 0-1 per day, max startup timeouts 0 after migration 0141, and projection lag within maxLagSeconds (1800).',
+    note: 'A healthy week has 0 gap events, missingSlots 0-1 per day, max startup timeouts 0 after migration 0141, and projection lag within maxLagSeconds (3600).',
   },
 };
 

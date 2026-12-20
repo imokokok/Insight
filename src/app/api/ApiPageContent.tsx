@@ -40,9 +40,9 @@ const FEATURES = [
   },
   {
     icon: Database,
-    title: '15-Minute Snapshots',
+    title: '30-Minute Snapshots',
     description:
-      'Reliability snapshots polled every 15 minutes — consensus price, per-provider deviation and latency, with a 90-day history window.',
+      'Reliability snapshots polled every 30 minutes — consensus price, per-provider deviation and latency, with a 90-day history window.',
   },
   {
     icon: Layers,
@@ -65,7 +65,7 @@ const FEATURES = [
     icon: Activity,
     title: 'Oracle Reliability',
     description:
-      'Hourly reputation scores, 15-minute feed health, deviation events and shared-source dependency analysis.',
+      'Hourly reputation scores, 30-minute feed health, deviation events and shared-source dependency analysis.',
   },
   {
     icon: BarChart3,
@@ -156,7 +156,7 @@ const FAQ_ITEMS = [
   },
   {
     q: 'How often is the data updated?',
-    a: 'Insight collects price snapshots every 15 minutes and recalculates reputation scores hourly. Prices are also fetched on demand (5-minute cache). Daily reports aggregate the day\u2019s deviation events and liquidation stress tests. Polling faster than 15 minutes yields no fresher snapshot data, so clients should cache accordingly.',
+    a: 'Insight collects price snapshots every 30 minutes and recalculates reputation scores hourly. Prices are also fetched on demand (5-minute cache). Daily reports aggregate the day\u2019s deviation events and liquidation stress tests. Polling faster than 30 minutes yields no fresher snapshot data, so clients should cache accordingly.',
   },
   {
     q: 'What happens if I run out of quota / credits?',
@@ -172,7 +172,7 @@ const FAQ_ITEMS = [
   },
   {
     q: 'What are the rate limits?',
-    a: 'Starter: 120 req/min, Usage Pack 120K: 400 req/min, Usage Pack 500K: 1,200 req/min, Enterprise: no limit. These are sized to the 15-minute data cadence while allowing production traffic bursts. Rate limit headers (X-RateLimit-*) are included in every response so you can implement client-side backoff.',
+    a: 'Starter: 120 req/min, Usage Pack 120K: 400 req/min, Usage Pack 500K: 1,200 req/min, Enterprise: no limit. These are sized to the 30-minute data cadence while allowing production traffic bursts. Rate limit headers (X-RateLimit-*) are included in every response so you can implement client-side backoff.',
   },
   {
     q: 'Do you offer a free trial?',

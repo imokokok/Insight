@@ -51,7 +51,7 @@ test('manual Turso-only snapshot validation skips Supabase side effects and evid
     snapshotWorkflow,
     /SNAPSHOT_TURSO_ONLY_MANUAL_VALIDATION:.*inputs\.turso_only_manual_validation/
   );
-  assert.match(snapshotWorkflow, /evidence:\s+if:.*inputs\.turso_only_manual_validation/);
+  assert.doesNotMatch(snapshotWorkflow, /^  evidence:|collect-market-reference\.mjs/m);
   assert.doesNotMatch(
     snapshotWorkflow,
     /TURSO_PRICE_RECORDS_MODE|TURSO_PRICE_RECORDS_FALLBACK_ON_MISS/
@@ -61,5 +61,8 @@ test('manual Turso-only snapshot validation skips Supabase side effects and evid
   assert.match(collector, /SNAPSHOT_TURSO_ONLY_MANUAL_VALIDATION === 'true'/);
   assert.match(ingest, /tursoOnlyManualValidation/);
   assert.match(ingest, /SELECT slot_ms FROM snapshot_slots WHERE slot_ms=\? LIMIT 1/);
-  assert.match(ingest, /skipped price-cache and feed-health side effects/);
+  assert.match(
+    ingest,
+    /if \(tursoOnlyManualValidation \|\| options\.skipLegacySideEffects\)[\s\S]*?Turso-primary capture skipped legacy Supabase cache and feed-health writes/
+  );
 });

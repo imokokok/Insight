@@ -13,10 +13,6 @@
  *   2026-04-01 and the official repo was archived with "comment out all ixs".
  *   => status STALE + activityStatus FROZEN ("parameters consistent but venue
  *   no longer active"). This is the case the heartbeat must reproduce.
- * - Synthetix V3 Base (`synthetix-perps-v3-base`): proxy still has code,
- *   getMarkets() returns 108 markets incl. all 6 reviewed ids. Constants
- *   correct; activity not independently observed -> activityStatus UNKNOWN.
- *
  * Extension: add a descriptor to the relevant group below (or call
  * `registerReviewedProfile`). A future decoder is referenced by `decoderId`;
  * nothing here switches on profileId.
@@ -700,29 +696,6 @@ const SOLANA_ORCA_SWAP: ReviewedProfileDescriptor[] = [
 // ---------------------------------------------------------------------------
 const PERP: ReviewedProfileDescriptor[] = [
   {
-    profileId: 'synthetix-perps-v3-base',
-    family: 'perp',
-    chainId: 8453,
-    reviewedAt: REVIEW_DATE,
-    evidenceRefs: [
-      ev('src/lib/perps/basePerpGuard.ts:26', 'official', 'SYNTHETIX_PERPS_V3_BASE_PROTOCOL_ID'),
-      ev('src/lib/perps/basePerpAction.ts:28', 'official', 'PERPS_MARKET_PROXY'),
-      ev('src/lib/perps/basePerpAction.ts:34-41', 'official', '6 reviewed market ids'),
-      P0_1_CHAIN('B1/B2：代理仍有 610 字节代码，getMarkets() 返回 108 市场含全部 6 个 reviewed ID'),
-      P0_1_CHAIN('B7：官方仓库 archived（≠链上停用）；链上活性未独立观测'),
-    ],
-    chainAnchor: {
-      proxy: '0x0A2AF931eFFd34b81ebcc57E3d3c9B1E1dE1C9Ce',
-      marketAccounts: ['100', '200', '400', '7100', '800', '1200'],
-      paramSlot: 'getMarkets()@0xec2c9016 -> 108 ids',
-      activitySignal: { kind: 'onchainTimestamp', maxSilenceHours: 24 },
-    },
-    lastHeartbeatAt: null,
-    status: 'ACTIVE',
-    activityStatus: 'UNKNOWN',
-    notes: 'P0-1：常量正确不改；代理仍部署且可调用。活性未观测 -> UNKNOWN，不得当 ACTIVE。',
-  },
-  {
     profileId: 'aster-perps-bnb-mainnet',
     family: 'perp',
     chainId: 56,
@@ -839,30 +812,6 @@ const PREDICTION: ReviewedProfileDescriptor[] = [
     status: 'ACTIVE',
     activityStatus: 'UNKNOWN',
     notes: '链无关（Gamma API）；metadata 是唯一评估输入，transport/shape 失败即 BLOCK。',
-  },
-  {
-    profileId: 'kalshi-prediction-mainnet',
-    family: 'prediction',
-    chainId: 'chain-agnostic',
-    reviewedAt: REVIEW_DATE,
-    evidenceRefs: [
-      ev('src/lib/prediction/kalshi.ts:3', 'official', 'KALSHI_GUARD_PROTOCOL_ID'),
-      ev('https://docs.kalshi.com/welcome', 'official', 'REST/WebSocket prediction APIs'),
-      ev(
-        'https://docs.kalshi.com/getting_started/quick_start_market_data.md',
-        'official',
-        'public market metadata and orderbook access'
-      ),
-    ],
-    chainAnchor: {
-      paramSlot: 'kalshi-prediction-mainnet',
-      activitySignal: { kind: 'venueApi', maxSilenceHours: 24 },
-    },
-    lastHeartbeatAt: null,
-    status: 'ACTIVE',
-    activityStatus: 'UNKNOWN',
-    notes:
-      '链无关（Kalshi official API）；只读 metadata/quote screen。结算是 off-chain official-API-declared，不能独立重算；不处理 API 私钥或订单执行。',
   },
 ];
 

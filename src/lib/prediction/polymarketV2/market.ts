@@ -222,6 +222,13 @@ export type NormalizedPolymarketEvent = {
   markets: NormalizedPolymarketMarket[];
 };
 
+export type NormalizedPolymarketEventGroup = Omit<NormalizedPolymarketEvent, 'markets'> & {
+  markets: NormalizedPolymarketMarket[];
+  marketCount: number;
+  normalizationFailures: number;
+  fetchedAt: string;
+};
+
 function normalizePolymarketEvent(value: unknown): NormalizedPolymarketEvent | null {
   const raw = record(value);
   if (
@@ -380,6 +387,56 @@ export async function getPolymarketMarketById(
   const detailParams = new URLSearchParams({ id: marketId, closed: 'any', limit: '1' });
   const payload = await gamma('/markets', detailParams, deadlineAt);
   return Array.isArray(payload) ? normalizePolymarketMarket(payload[0]) : null;
+}
+
+/** Read every event child, including closed rows, so group coverage is auditable. */
+export async function getPolymarketEventGroupBySlug(
+  slug: string,
+  deadlineAt?: number
+): Promise<NormalizedPolymarketEventGroup | null> {
+  const normalizedSlug = slug.trim();
+  if (!/^[a-z0-9][a-z0-9_-]{1,199}$/i.test(normalizedSlug))
+    throw new TypeError('Polymarket event slug is invalid');
+  const raw = record(
+    await gamma(
+      `/events/slug/${encodeURIComponent(normalizedSlug)}`,
+      new URLSearchParams(),
+      deadlineAt
+    )
+  );
+  if (!raw) return null;
+  const rawMarkets = raw.markets;
+  if (!Array.isArray(rawMarkets) || rawMarkets.length > 500)
+    throw new Error('Polymarket Gamma returned an incomplete event market list');
+  const normalized = rawMarkets.map(normalizePolymarketMarket);
+  const markets = normalized.filter(
+    (market): market is NormalizedPolymarketMarket => market !== null
+  );
+  const slugValue = boundedText(raw.slug, 200);
+  const title = boundedText(raw.title ?? raw.question, 2_000);
+  if (!slugValue || !title?.trim()) return null;
+  const eventNegativeRisk = bool(raw.negRisk ?? raw.neg_risk);
+  const negativeRisk =
+    eventNegativeRisk ??
+    (markets.some((market) => market.negativeRisk === true)
+      ? true
+      : markets.length > 0 && markets.every((market) => market.negativeRisk === false)
+        ? false
+        : null);
+  return {
+    id: String(raw.id ?? slugValue),
+    slug: slugValue,
+    title,
+    description: boundedText(raw.description, 4_000) ?? '',
+    category: boundedText(raw.category, 100),
+    active: bool(raw.active),
+    closed: bool(raw.closed),
+    negativeRisk,
+    markets,
+    marketCount: rawMarkets.length,
+    normalizationFailures: rawMarkets.length - markets.length,
+    fetchedAt: new Date().toISOString(),
+  };
 }
 
 async function boundedJson(response: Response, maxBytes: number, source: string): Promise<unknown> {
@@ -797,6 +854,79 @@ async function getBook(assetId: string): Promise<OrderBook> {
     ? `0x${rawHash.replace(/^0x/i, '').toLowerCase()}`
     : null;
   return { timestamp, hash, bid, ask };
+}
+
+export type PolymarketBatchBook = {
+  assetId: string;
+  timestamp: number | null;
+  hash: `0x${string}` | null;
+  bid: { price: number; size: number } | null;
+  ask: { price: number; size: number } | null;
+};
+
+/** Fetch up to 100 token books in one public CLOB request. */
+export async function getPolymarketOrderBooks(
+  assetIds: string[],
+  fetcher: typeof fetch = fetch
+): Promise<Map<string, PolymarketBatchBook | null>> {
+  if (
+    assetIds.length < 1 ||
+    assetIds.length > 100 ||
+    assetIds.some((id) => !/^[1-9]\d{0,77}$/.test(id)) ||
+    new Set(assetIds).size !== assetIds.length
+  ) {
+    throw new TypeError('Polymarket batch book request is outside the supported bounds');
+  }
+  const response = await fetcher(`${CLOB}/books`, {
+    method: 'POST',
+    headers: { accept: 'application/json', 'content-type': 'application/json' },
+    body: JSON.stringify(assetIds.map((token_id) => ({ token_id }))),
+    signal: AbortSignal.timeout(8_000),
+    cache: 'no-store',
+  });
+  if (!response.ok) throw new Error(`Polymarket CLOB batch books returned ${response.status}`);
+  const payload = await boundedJson(response, 8_000_000, 'CLOB batch books');
+  if (!Array.isArray(payload) || payload.length > assetIds.length)
+    throw new Error('Polymarket CLOB batch books response is malformed');
+  const requested = new Set(assetIds);
+  const result = new Map<string, PolymarketBatchBook | null>(assetIds.map((id) => [id, null]));
+  for (const value of payload) {
+    const raw = record(value);
+    const id = typeof raw?.asset_id === 'string' ? raw.asset_id : raw?.token_id;
+    if (typeof id !== 'string' || !requested.has(id) || result.get(id) !== null)
+      throw new Error('Polymarket CLOB returned an unexpected or duplicate asset book');
+    const levels = (input: unknown): Array<{ price: number; size: number }> => {
+      if (!Array.isArray(input) || input.length > 5_000)
+        throw new Error('Polymarket CLOB batch book levels are malformed');
+      return input.map((entry) => {
+        const level = record(entry);
+        const price = finite(level?.price);
+        const size = finite(level?.size);
+        if (price === null || price < 0 || price > 1 || size === null || size <= 0)
+          throw new Error('Polymarket CLOB batch book level is invalid');
+        return { price, size };
+      });
+    };
+    const bids = levels(raw?.bids);
+    const asks = levels(raw?.asks);
+    const bestBid = bids.reduce<(typeof bids)[number] | null>(
+      (best, level) => (!best || level.price > best.price ? level : best),
+      null
+    );
+    const bestAsk = asks.reduce<(typeof asks)[number] | null>(
+      (best, level) => (!best || level.price < best.price ? level : best),
+      null
+    );
+    const rawTime = finite(raw?.timestamp);
+    const timestamp =
+      rawTime === null ? null : rawTime < 100_000_000_000 ? rawTime * 1000 : rawTime;
+    const rawHash = typeof raw?.hash === 'string' ? raw.hash : '';
+    const hash = /^(?:0x)?[\da-f]{64}$/i.test(rawHash)
+      ? (`0x${rawHash.replace(/^0x/i, '').toLowerCase()}` as `0x${string}`)
+      : null;
+    result.set(id, { assetId: id, timestamp, hash, bid: bestBid, ask: bestAsk });
+  }
+  return result;
 }
 
 /** Conservative binary-market screening. It reports market quality; it is not a forecast or trade instruction. */

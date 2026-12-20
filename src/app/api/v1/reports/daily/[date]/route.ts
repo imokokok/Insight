@@ -9,6 +9,11 @@ import {
   V1_READ_ONLY_MIDDLEWARES,
 } from '@/lib/api/handler';
 import { createCachedJsonResponse } from '@/lib/api/utils';
+import {
+  isDailyReportsD1ReadEnabled,
+  readDailyReport,
+  resolveDailyReportsWorkerBinding,
+} from '@/lib/d1/dailyReportsRepository';
 import { reportService } from '@/lib/reports/reportService';
 import { getTodayUtc } from '@/lib/utils/date';
 
@@ -21,7 +26,21 @@ export const OPTIONS = createOptionsHandler();
 export const GET = createApiHandler(
   async (_request: NextRequest, context) => {
     const { date } = context.validated!.params!;
-    const report = await reportService.getReportByDate(date);
+    let report;
+    if (isDailyReportsD1ReadEnabled()) {
+      const binding = await resolveDailyReportsWorkerBinding();
+      if (!binding) {
+        return NextResponse.json(
+          ApiResponseBuilder.error('SERVICE_UNAVAILABLE', 'Daily report storage is unavailable', {
+            requestId: context.requestId,
+          }),
+          { status: 503 }
+        );
+      }
+      report = await readDailyReport(binding, date);
+    } else {
+      report = await reportService.getReportByDate(date);
+    }
 
     if (!report) {
       return NextResponse.json(

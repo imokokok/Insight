@@ -796,7 +796,7 @@ export async function assessPolymarketGuard(
     marketSlug: market.slug,
     // The guard has already verified this is a Polymarket market (reviewed
     // protocol id + a successful Gamma slug lookup), so with no stronger
-    // signal the venue is the direct Polygon-settled one. A Jupiter / Kalshi
+    // signal the venue is the direct Polygon-settled one. A Jupiter
     // / Solana-native signal in the metadata overrides this baseline.
     fallbackVenueClass: 'polymarket-direct',
   });

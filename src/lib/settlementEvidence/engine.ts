@@ -36,9 +36,8 @@ import type {
 
 const logger = createLogger('SettlementEvidenceEngine');
 
-/** How far from the window end an oracle-consensus snapshot may sit and still
- *  anchor the deviation metric (15-minute snapshot cadence + slack). */
-export const ORACLE_ALIGNMENT_TOLERANCE_MS = 10 * 60 * 1000;
+/** Half a 30-minute sample interval plus five minutes of alignment slack. */
+export const ORACLE_ALIGNMENT_TOLERANCE_MS = 20 * 60 * 1000;
 
 export interface BuildEvidenceInput {
   row: SettlementMarketWatchRow;

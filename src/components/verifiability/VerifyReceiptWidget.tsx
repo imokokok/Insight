@@ -91,7 +91,8 @@ export function VerifyReceiptWidget() {
           <div>
             <div className="text-sm font-semibold text-slate-900">Verify a receipt</div>
             <div className="text-xs text-slate-500 mt-0.5">
-              Runs against the public endpoint, no API key. Try it with a real sample.
+              Load a signed sample or check a receipt with Insight’s public verifier. No API key is
+              needed.
             </div>
           </div>
           <button
@@ -113,6 +114,14 @@ export function VerifyReceiptWidget() {
           spellCheck={false}
           className="h-40 w-full resize-y border border-slate-900/15 bg-slate-50 p-3 font-mono text-xs text-slate-700 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
         />
+        <p className="text-xs leading-relaxed text-slate-500">
+          A pasted receipt is sent to Insight’s public verification endpoint. For local-only
+          verification in your browser, use the{' '}
+          <Link className="font-semibold text-blue-700 underline underline-offset-2" href="/verify">
+            independent verifier
+          </Link>
+          .
+        </p>
 
         <div className="flex flex-wrap items-center gap-3">
           <button

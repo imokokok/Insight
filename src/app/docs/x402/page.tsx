@@ -274,15 +274,6 @@ const GUARD_QUICKSTARTS = [
     decides: 'Aave V3, Morpho Blue, Compound V3, Moonwell on Base',
   },
   {
-    family: 'Base Perp Guard',
-    path: '/api/v1/safety/base-perp-guard',
-    method: 'GET',
-    query:
-      'protocolId=synthetix-perps-v3-base&action=open_long&assetSymbol=ETH&marginAssetSymbol=USDC&sizeUsd=25000&marginValueUsd=5000',
-    mcp: 'base_perp_guard · base_perp_guard_exact_call',
-    decides: 'Synthetix Perps V3 open: oracle integrity + leverage caps',
-  },
-  {
     family: 'Hyperliquid Perp Guard',
     path: '/api/v1/safety/hyperliquid-perp-guard',
     method: 'GET',
@@ -453,7 +444,7 @@ export default function X402QuickstartPage() {
           action={
             <div className="flex flex-wrap items-center gap-2">
               <Link
-                href="/decision-integrity#pre-trade"
+                href="/solutions/lending"
                 className="inline-flex items-center gap-2 border border-slate-950 bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition-colors hover:border-blue-700 hover:bg-blue-700"
               >
                 <ShieldCheck className="h-4 w-4" />
@@ -701,8 +692,7 @@ export default function X402QuickstartPage() {
                 the unified catalog for free (initialize, tools/list, ping). It exposes the
                 canonical tools <code className="font-mono text-base">trade_guard</code>,{' '}
                 <code className="font-mono text-base">trade_proof</code>, and{' '}
-                <code className="font-mono text-base">position_lifecycle</code>, plus 13 deprecated
-                aliases that remain callable at their existing prices until 2027-01-06. These are
+                <code className="font-mono text-base">position_lifecycle</code>. These tools are
                 functions inside one product listing, not separate marketplace products. Each paid{' '}
                 <code className="font-mono text-base">tools/call</code> is quoted dynamically by
                 tool, operation, and billable inputs; the live{' '}
@@ -843,7 +833,7 @@ export default function X402QuickstartPage() {
                 icon: KeyRound,
                 label: 'MCP server card',
                 href: 'https://www.oracleinsight.xyz/.well-known/mcp/server-card.json',
-                detail: 'One product, three canonical tools plus 13 deprecated aliases',
+                detail: 'One product with three consolidated MCP tools',
               },
               {
                 icon: Coins,
@@ -868,7 +858,7 @@ export default function X402QuickstartPage() {
 
           <div className="mt-8 flex flex-wrap gap-3">
             <Link
-              href="/decision-integrity#pre-trade"
+              href="/solutions/lending"
               className="inline-flex items-center gap-2 border border-blue-600 bg-blue-600 px-6 py-3 font-medium text-white transition-colors hover:bg-blue-700"
             >
               Run a free pre-trade assessment in the browser

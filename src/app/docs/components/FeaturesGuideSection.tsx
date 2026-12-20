@@ -3,8 +3,6 @@ import Link from 'next/link';
 import {
   ArrowRight,
   Award,
-  BarChart3,
-  Clock,
   FileText,
   GitCompare,
   Gauge,
@@ -20,16 +18,16 @@ interface Feature {
   description: string;
   href: string;
   highlights: string[];
-  accent: 'blue' | 'emerald' | 'amber' | 'red' | 'cyan';
+  accent: 'blue' | 'emerald' | 'amber' | 'red';
 }
 
 const features: Feature[] = [
   {
     icon: <ShieldCheck className="w-6 h-6" />,
-    title: 'Decision Integrity',
+    title: 'Decision Input Assessment',
     description:
-      'Check the integrity of the oracle inputs a decision would trust: inspect source evidence, monitor changing conditions, and retain optional verifiable assessment records.',
-    href: '/decision-integrity',
+      'Assess supported action inputs through the API and retain optional verifiable assessment records.',
+    href: '/solutions/lending',
     highlights: [
       'Pre-trade assessment of decision inputs with machine-readable factors',
       'Clear boundary: your policy, signer, and execution remain yours',
@@ -40,8 +38,8 @@ const features: Feature[] = [
     icon: <ShieldCheck className="w-6 h-6" />,
     title: 'Position Stress Test',
     description:
-      'Calculate the exact oracle price deviation that would trigger liquidation for your DeFi lending positions across multiple protocols.',
-    href: '/safety-check',
+      'Evaluate supported lending positions with position and oracle context from the Insight API.',
+    href: '/solutions/lending',
     highlights: [
       'Multi-asset collateral and borrow support',
       'Health factor gauge and safety buffer analysis',
@@ -54,8 +52,8 @@ const features: Feature[] = [
     icon: <Gauge className="w-6 h-6" />,
     title: 'Peg Risk',
     description:
-      'Assess stablecoins, wrapped assets, and liquid-staking tokens in one shared risk view.',
-    href: '/peg-risk',
+      'Request supported stablecoin, wrapped-asset, and liquid-staking context through the API.',
+    href: '/api',
     highlights: [
       'All-assets, stablecoin, and wrapped/LST risk channels',
       'Multi-oracle and market-source deviation evidence',
@@ -69,47 +67,47 @@ const features: Feature[] = [
     icon: <Search className="w-6 h-6" />,
     title: 'Oracle Evidence',
     description:
-      'Query current prices from any oracle provider with on-chain data, confidence intervals, and auto-refresh.',
-    href: '/price-insight?stage=observe',
+      'Query current prices from supported providers with source metadata and freshness context.',
+    href: '/api',
     highlights: [
-      '13 oracle providers with cascade filtering',
-      'On-chain data and confidence intervals',
-      'Auto-refresh and keyboard shortcuts',
+      'Provider and network context in machine-readable responses',
+      'On-chain data and confidence intervals where supported',
+      'Use REST API, MCP-compatible clients, or Guard SDK',
     ],
     accent: 'blue',
   },
   {
     icon: <GitCompare className="w-6 h-6" />,
-    title: 'Compare & Assess',
+    title: 'Cross-Provider Comparisons',
     description:
-      'Compare oracle prices across providers and blockchains with consensus price, divergence signals, and risk analysis.',
-    href: '/price-insight?stage=compare',
+      'Build cross-provider views of prices and divergence signals from machine-readable API responses.',
+    href: '/docs/api-reference',
     highlights: [
-      'By Oracle / By Chain dimension switching',
-      '4 consensus algorithms and divergence signals',
-      'Risk analysis, feed health, and reliability ranking',
+      'Provider-aware price and consensus data',
+      'Supported chain and asset coverage',
+      'Risk context and source health where available',
     ],
     accent: 'blue',
   },
   {
     icon: <Award className="w-6 h-6" />,
-    title: 'Oracle Reputation',
+    title: 'Provider Reputation Data',
     description:
-      'Persistent 7-day rolling reputation scores with accuracy, uptime, reliability, latency, and freshness metrics.',
-    href: '/reputation',
+      'Use provider-performance data in monitoring and application workflows through public API endpoints.',
+    href: '/docs/api-reference',
     highlights: [
       '7-day rolling aggregated scores',
       '5-metric evaluation framework',
-      'Provider detail pages with trend charts',
+      'Provider-level history and performance context',
     ],
     accent: 'red',
   },
   {
     icon: <FileText className="w-6 h-6" />,
-    title: 'Daily Reports',
+    title: 'Historical Risk Reports',
     description:
-      'Daily aggregated oracle market snapshots with consensus prices, provider rankings, and unified Peg Risk highlights.',
-    href: '/reports',
+      'Access generated market snapshots and anomaly data through machine-readable endpoints.',
+    href: '/docs/api-reference',
     highlights: [
       'Daily consensus price and deviation summaries',
       'Unified Peg Risk summaries across stablecoins and wrapped/LST assets',
@@ -144,37 +142,31 @@ const accentStyles = {
     border: 'group-hover:border-red-200',
     dot: 'bg-red-500',
   },
-  cyan: {
-    bg: 'bg-blue-50',
-    text: 'text-blue-700',
-    border: 'group-hover:border-blue-200',
-    dot: 'bg-blue-500',
-  },
 };
 
 const quickCards = [
   {
-    icon: Clock,
-    title: 'Auto-Refresh',
-    description: 'Live on-demand price polling',
+    icon: Search,
+    title: 'REST API and MCP',
+    description: 'Request prices, risk context, and assessments',
     tone: 'blue',
   },
   {
     icon: Shield,
-    title: '10 Oracle Providers',
-    description: 'Chainlink, API3, RedStone, DIA, and more',
+    title: 'Guard SDK',
+    description: 'Add supported scenario checks to application workflows',
     tone: 'emerald',
   },
   {
-    icon: ShieldCheck,
-    title: 'Safety & Risk',
-    description: 'Position, stablecoin, and wrapped asset tracking',
+    icon: Gauge,
+    title: 'Scenario Coverage',
+    description: 'Lending, perpetuals, DEX swaps, and prediction markets',
     tone: 'amber',
   },
   {
-    icon: BarChart3,
-    title: 'Multi-format Export',
-    description: 'CSV, JSON, Excel, PDF, PNG',
+    icon: FileText,
+    title: 'Verifiable Receipts',
+    description: 'Check supported signed evidence in your browser',
     tone: 'blue',
   },
 ];
@@ -199,10 +191,10 @@ export default function FeaturesGuideSection() {
           <div className="border border-blue-200 bg-blue-50 p-2">
             <Layers className="w-5 h-5 text-blue-700" />
           </div>
-          <h2 className="text-2xl font-bold text-slate-900">Features Guide</h2>
+          <h2 className="text-2xl font-bold text-slate-900">Capabilities and Integration Paths</h2>
         </div>
         <p className="text-slate-600 leading-relaxed">
-          Explore the core capabilities of the Insight oracle data platform.
+          Access Insight through the REST API, MCP-compatible clients, and the Guard SDK.
         </p>
       </div>
 

@@ -13,8 +13,8 @@ import { CREDIT_PACKS, PLANS } from '@/lib/billing/plans';
  * allowed iff the balance covers its metering-class cost.
  *
  * This component therefore documents two access surfaces:
- *   - Public website (free, no key): browse prices, protocols, rankings, reports.
- *   - REST API / AI-MCP / Guard SDK (paid, credit-metered): everything,
+ *   - Public website browsing (free, no key): prices, protocols, rankings, and reports.
+ *   - Programmatic REST API / AI-MCP / Guard SDK access (paid, credit-metered): everything,
  *     priced per call (C1–C4) from the same wallet.
  *
  * The authoritative per-call pricing lives in src/lib/billing/metering.ts;
@@ -26,7 +26,7 @@ import { CREDIT_PACKS, PLANS } from '@/lib/billing/plans';
 interface AccessRow {
   label: string;
   web: boolean; // free public website (no key)
-  api: boolean; // API / MCP (paid, credit-metered)
+  api: boolean; // REST API / MCP / Guard SDK (paid, credit-metered)
   hint?: string;
 }
 
@@ -54,7 +54,7 @@ const accessRows: AccessRow[] = [
     api: true,
   },
   {
-    label: 'Historical snapshots (90-day archive, 15-min grain)',
+    label: 'Historical snapshots (90-day archive, 30-min grain)',
     web: false,
     api: true,
   },
@@ -118,12 +118,12 @@ export function DataAccessTierMatrix({ className = '' }: { className?: string })
           <p className="editorial-index">04 — Inspect access</p>
           <div>
             <h2 className="text-3xl sm:text-4xl font-bold text-slate-900 tracking-tight mb-4">
-              One platform, no feature gates
+              One wallet. No feature gates.
             </h2>
             <p className="max-w-2xl text-lg text-slate-600">
-              Browsing the website is free. REST API, AI/MCP, and Guard SDK calls share one credit
-              wallet — every endpoint and tool is open to any paying user, priced per call by data
-              class.
+              Public website browsing is free. REST API, AI/MCP, and Guard SDK calls share one
+              credit wallet — every endpoint and tool is open to any paying user, priced per call by
+              data class.
             </p>
           </div>
         </div>
@@ -139,7 +139,7 @@ export function DataAccessTierMatrix({ className = '' }: { className?: string })
                 <th className="text-center py-4 px-4 text-sm font-semibold text-slate-700">
                   <span className="inline-flex items-center gap-1.5">
                     <Globe className="w-4 h-4" />
-                    Public web
+                    Website browsing
                   </span>
                   <span className="block text-xs font-normal text-slate-400 mt-0.5">
                     free, no key
@@ -148,10 +148,10 @@ export function DataAccessTierMatrix({ className = '' }: { className?: string })
                 <th className="text-center py-4 px-4 text-sm font-semibold text-blue-700">
                   <span className="inline-flex items-center gap-1.5">
                     <Zap className="w-4 h-4" />
-                    API &amp; MCP
+                    Programmatic access
                   </span>
                   <span className="block text-xs font-normal text-slate-400 mt-0.5">
-                    paid, credit-metered
+                    REST API, MCP &amp; SDK · credit-metered
                   </span>
                 </th>
               </tr>
@@ -195,12 +195,12 @@ export function DataAccessTierMatrix({ className = '' }: { className?: string })
                 <div className="flex items-center gap-4 text-xs">
                   <span className="flex items-center gap-1">
                     <Globe className="w-3.5 h-3.5 text-slate-400" />
-                    <span className="text-slate-400">Web:</span>
+                    <span className="text-slate-400">Website:</span>
                     <AccessCell value={row.web} />
                   </span>
                   <span className="flex items-center gap-1">
                     <Zap className="w-3.5 h-3.5 text-blue-400" />
-                    <span className="text-slate-400">API:</span>
+                    <span className="text-slate-400">API / MCP / SDK:</span>
                     <AccessCell value={row.api} />
                   </span>
                 </div>
@@ -211,7 +211,7 @@ export function DataAccessTierMatrix({ className = '' }: { className?: string })
 
         {/* Footnote */}
         <p className="text-xs text-slate-400 text-center mt-8 max-w-2xl mx-auto">
-          {`New users get 400 free trial credits after email verification. API access starts at a $${PLANS.developer.priceMonthly} ${PLANS.developer.name} subscription (${PLANS.developer.monthlyQuota.toLocaleString()} credits/mo) or a $${CREDIT_PACKS.starter.priceUsd} prepaid Starter pack. The website remains free to browse.`}
+          {`New users get 400 free trial credits after email verification. API, MCP, and SDK access starts at a $${PLANS.developer.priceMonthly} ${PLANS.developer.name} subscription (${PLANS.developer.monthlyQuota.toLocaleString()} credits/mo) or a $${CREDIT_PACKS.starter.priceUsd} prepaid Starter pack. Public website browsing remains free.`}
         </p>
       </div>
     </section>

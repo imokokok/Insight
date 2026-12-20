@@ -2,24 +2,88 @@ import { NextResponse } from 'next/server';
 
 import { verifyCronSecret } from '@/lib/api/cronAuth';
 import {
+  publishProtocolRiskParams,
+  type RiskD1Database,
+} from '@/lib/d1/protocolRiskParamsRepository';
+import { PROTOCOL_RISK_D1_PROTOCOL_IDS } from '@/lib/protocols/protocolRiskScope';
+import {
   fetchAllProtocolRiskParams,
-  fetchAllProtocolTvls,
   type ProtocolRiskParamsResult,
-  type ProtocolTvlResult,
 } from '@/lib/protocols/services';
+import { fetchProtocolRiskParamsForId } from '@/lib/protocols/services/protocolRiskParamsService';
 import { createServiceRoleClient } from '@/lib/supabase/server';
 import { createLogger, normalizeError } from '@/lib/utils/logger';
 
 const logger = createLogger('CronProtocolMetrics');
 
+type RiskFailureCategory =
+  | 'missing-config'
+  | 'no-supported'
+  | 'empty-return'
+  | 'invalid-address'
+  | 'no-healthy-endpoint'
+  | 'rpc-method'
+  | 'rpc-range'
+  | 'rpc-revert'
+  | 'transport'
+  | 'timeout'
+  | 'rpc-application'
+  | 'decode'
+  | 'other';
+
+/** Classify locally without including error text or endpoint details in diagnostics. */
+function riskFailureCategory(error: unknown): RiskFailureCategory {
+  if (typeof error !== 'string') return 'other';
+  if (/^missing .*(?:address|comptroller)|no rpc config/i.test(error)) return 'missing-config';
+  if (/no supported .*?(?:config|market|reserve)/i.test(error)) return 'no-supported';
+  if (/returned no data|returned empty data|empty return data/i.test(error)) return 'empty-return';
+  if (
+    /invalid address|address .* (?:is invalid|is not a valid address)|checksum.*address/i.test(
+      error
+    )
+  )
+    return 'invalid-address';
+  if (/all rpc endpoints failed|no rpc endpoints|no healthy (?:rpc )?endpoint/i.test(error))
+    return 'no-healthy-endpoint';
+  if (/timed?\s*out|timeout|abort(?:ed|error)?/i.test(error)) return 'timeout';
+  if (/execution reverted|contract revert|rpc error:.*revert/i.test(error)) return 'rpc-revert';
+  if (
+    /rpc error:.*(?:method .*?(?:not found|not supported|unavailable|not exist)|method (?:not found|not supported|unavailable)|unsupported method)/i.test(
+      error
+    )
+  )
+    return 'rpc-method';
+  if (
+    /rpc error:.*(?:block range|range (?:too|limit|exceed)|too many (?:results|logs)|query returned more|response size|(?:limited to|maximum) .*blocks?)/i.test(
+      error
+    )
+  )
+    return 'rpc-range';
+  if (/fetch failed|network|econn|enotfound|socket|rpc call failed:\s*\d/i.test(error))
+    return 'transport';
+  if (/rpc error:/i.test(error)) return 'rpc-application';
+  if (/decod|\babi\b|invalid (?:return|hex|data)/i.test(error)) return 'decode';
+  return 'other';
+}
+
+function failedRiskSources(results: ProtocolRiskParamsResult[]) {
+  return results.flatMap((result) => {
+    const missingMorphoMarkets =
+      result.protocolId.startsWith('morpho-blue') &&
+      (result.source !== 'on-chain' || !result.morphoMarkets?.length);
+    if (!result.error && !missingMorphoMarkets) return [];
+    return [
+      {
+        protocolId: /^[a-z0-9][a-z0-9-]{0,63}$/.test(result.protocolId)
+          ? result.protocolId
+          : 'unknown',
+        category: riskFailureCategory(result.error),
+      },
+    ];
+  });
+}
+
 interface SyncSummary {
-  tvl: {
-    total: number;
-    updated: number;
-    fallback: number;
-    errors: number;
-    details: ProtocolTvlResult[];
-  };
   riskParams: {
     total: number;
     updated: number;
@@ -33,30 +97,6 @@ interface SyncSummary {
 export interface ProtocolMetricsResult {
   status: number;
   body: Record<string, unknown>;
-}
-
-async function upsertProtocolMetrics(results: ProtocolTvlResult[]): Promise<number> {
-  const rows = results
-    .filter((r) => r.tvlUsd != null)
-    .map((r) => ({
-      protocol_id: r.protocolId,
-      tvl_usd: r.tvlUsd!,
-      fetched_at: new Date().toISOString(),
-    }));
-
-  if (rows.length === 0) return 0;
-
-  const supabase = createServiceRoleClient();
-  const { error } = await supabase
-    .from('protocol_metrics')
-    .upsert(rows, { onConflict: 'protocol_id' });
-
-  if (error) {
-    logger.error(`Failed to batch upsert ${rows.length} protocol metrics`, normalizeError(error));
-    return 0;
-  }
-
-  return rows.length;
 }
 
 async function upsertProtocolRiskParams(results: ProtocolRiskParamsResult[]): Promise<number> {
@@ -107,50 +147,69 @@ async function upsertProtocolRiskParams(results: ProtocolRiskParamsResult[]): Pr
  * serverless timeout — risk-params mode scrapes per-asset parameters from
  * every lending protocol and can exceed the ceiling.
  *
- * @param mode `tvl` | `risk-params` | `all`
+ * @param mode `risk-params`
  * @returns `{ status, body }` — the HTTP route wraps this in NextResponse;
  *          the script reads `status` to decide its exit code.
  */
-export async function runProtocolMetrics(mode: string): Promise<ProtocolMetricsResult> {
+export async function runProtocolMetrics(
+  mode: string,
+  options: { riskD1?: RiskD1Database } = {}
+): Promise<ProtocolMetricsResult> {
+  if (mode !== 'risk-params') {
+    return { status: 410, body: { error: 'Only risk-params collection remains available' } };
+  }
+  const storage =
+    process.env.PROTOCOL_RISK_WRITE_MODE ?? process.env.PROTOCOL_RISK_STORAGE ?? 'legacy';
+  if (storage !== 'legacy' && storage !== 'd1')
+    return { status: 500, body: { success: false, error: 'Invalid risk storage mode' } };
+  const useD1 = storage === 'd1' || options.riskD1 !== undefined;
+  if (useD1 && !options.riskD1)
+    return { status: 500, body: { success: false, error: 'D1 risk writer unavailable' } };
   try {
     const summary: SyncSummary = {
-      tvl: { total: 0, updated: 0, fallback: 0, errors: 0, details: [] },
       riskParams: { total: 0, updated: 0, fallback: 0, errors: 0, details: [] },
     };
 
     const requestStart = Date.now();
 
-    if (mode === 'all' || mode === 'tvl') {
-      const tvlStart = Date.now();
-      const tvlResults = await fetchAllProtocolTvls();
-      logger.info(`TVL fetch completed in ${Date.now() - tvlStart}ms`, {
-        protocolCount: tvlResults.length,
-      });
-
-      summary.tvl.details = tvlResults;
-      summary.tvl.total = tvlResults.length;
-      summary.tvl.fallback = tvlResults.filter((r) => r.source === 'fallback').length;
-      summary.tvl.errors = tvlResults.filter((r) => r.error).length;
-
-      const upsertStart = Date.now();
-      summary.tvl.updated = await upsertProtocolMetrics(tvlResults);
-      logger.info(`TVL upsert completed in ${Date.now() - upsertStart}ms`, {
-        updated: summary.tvl.updated,
-      });
-    }
-
-    if (mode === 'all' || mode === 'risk-params') {
+    {
       const riskStart = Date.now();
-      const riskResults = await fetchAllProtocolRiskParams();
+      const observedAt = new Date().toISOString();
+      const riskResults = useD1
+        ? await Promise.all(
+            PROTOCOL_RISK_D1_PROTOCOL_IDS.map((id) =>
+              fetchProtocolRiskParamsForId(id, { includeCompoundBaseIdentity: true })
+            )
+          )
+        : await fetchAllProtocolRiskParams();
       logger.info(`Risk params fetch completed in ${Date.now() - riskStart}ms`, {
         protocolCount: riskResults.length,
       });
 
-      summary.riskParams.details = riskResults;
+      // Avoid serializing the potentially large market-level evidence in cron logs.
+      summary.riskParams.details = useD1
+        ? riskResults.map(({ protocolId, params, source, error }) => ({
+            protocolId,
+            params,
+            source,
+            ...(error ? { error } : {}),
+          }))
+        : riskResults;
       summary.riskParams.total = riskResults.length;
 
       const upsertStart = Date.now();
-      summary.riskParams.updated = await upsertProtocolRiskParams(riskResults);
+      if (useD1 && options.riskD1) {
+        const failures = failedRiskSources(riskResults);
+        if (failures.length) logger.warn('D1 risk collection failed', { protocols: failures });
+        const publication = await publishProtocolRiskParams(
+          options.riskD1,
+          riskResults,
+          observedAt
+        );
+        summary.riskParams.updated = publication.assets;
+      } else {
+        summary.riskParams.updated = await upsertProtocolRiskParams(riskResults);
+      }
       logger.info(`Risk params upsert completed in ${Date.now() - upsertStart}ms`, {
         updated: summary.riskParams.updated,
       });
@@ -162,12 +221,18 @@ export async function runProtocolMetrics(mode: string): Promise<ProtocolMetricsR
 
     logger.info('Protocol metrics sync completed', {
       mode,
-      tvlUpdated: summary.tvl.updated,
       riskParamsUpdated: summary.riskParams.updated,
     });
 
     return { status: 200, body: { success: true, mode, summary } };
   } catch (error) {
+    if (useD1) {
+      logger.error('D1 risk collection or publication failed');
+      return {
+        status: 500,
+        body: { success: false, error: 'D1 risk collection or publication failed' },
+      };
+    }
     const message = error instanceof Error ? error.message : String(error);
     logger.error(
       'Protocol metrics sync failed',
@@ -180,10 +245,7 @@ export async function runProtocolMetrics(mode: string): Promise<ProtocolMetricsR
 /**
  * GET /api/cron/protocol-metrics
  *
- * Syncs protocol TVL and/or risk params. `mode` query param controls scope:
- *   - `tvl`         → TVL only (every 4h via protocol-tvl-cron.yml)
- *   - `risk-params` → risk params only (every 6h via protocol-risk-params-cron.yml)
- *   - `all`         → both (default)
+ * Syncs protocol risk parameters. Other modes are retired.
  *
  * Auth: CRON_SECRET Bearer token (see verifyCronSecret).
  * This route does NOT use createApiHandler — it's a simple cron trigger,

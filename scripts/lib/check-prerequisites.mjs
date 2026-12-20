@@ -1,14 +1,7 @@
 // Build-artifact prerequisites for the parallel check runner.
 //
-// Some checks read an artifact that another script produces. `knip`, `lint`, or
-// `typecheck` never care, but `rwa:execution-profiles` imports `sdk/dist/index.js`
-// and fails with `ERR_MODULE_NOT_FOUND` if the SDK build has not finished. With
-// bounded parallelism that race is real, not a flake: a caller that omits the
-// pre-build fails intermittently depending on scheduling.
-//
-// Declaring the edge here (sourced from package.json's `checkPrerequisites`) lets
-// the scheduler run producers first for every caller, instead of relying on one
-// npm script string to remember the `&&` prefix.
+// Declare producer/consumer edges in package.json so the scheduler can run
+// artifact producers before checks that read their output.
 
 /**
  * Return the prerequisites that must finish before `requested` may start, in a

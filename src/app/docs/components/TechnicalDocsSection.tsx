@@ -7,7 +7,6 @@ import {
   Code,
   Database,
   ExternalLink,
-  Landmark,
   Layers,
   Server,
   ShieldCheck,
@@ -63,15 +62,6 @@ const docs: DocCard[] = [
     tags: ['12 Oracle Providers', 'DEX Evidence', '40+ Chains'],
     accent: 'amber',
     anchor: true,
-  },
-  {
-    icon: <Landmark className="w-6 h-6" />,
-    title: 'RWA issuer context',
-    description:
-      'Use Robinhood Stock Token status, corporate actions, and multiplier verification without treating the issuer as an independent oracle.',
-    href: '/docs/api',
-    tags: ['Robinhood', 'Issuer Context', 'Non-Quorum'],
-    accent: 'amber',
   },
   {
     icon: <Bot className="w-6 h-6" />,

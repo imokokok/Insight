@@ -43,7 +43,7 @@ beforeEach(() => {
 });
 
 it.each([
-  ['price', getPriceSnapshots, '15min', true],
+  ['price', getPriceSnapshots, '30min', true],
   ['hourly', getHourlySnapshots, undefined, false],
 ] as const)(
   '%s retains its historical response and query grain',

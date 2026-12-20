@@ -15,6 +15,16 @@ jest.mock('@/lib/settlementEvidence/repository', () => ({
 
 const mockedGet = getEvidencePack as jest.Mock;
 const mockedList = listEvidencePacks as jest.Mock;
+const originalMcpToolProfile = process.env.MCP_TOOL_PROFILE;
+
+beforeAll(() => {
+  process.env.MCP_TOOL_PROFILE = 'legacy';
+});
+
+afterAll(() => {
+  if (originalMcpToolProfile === undefined) delete process.env.MCP_TOOL_PROFILE;
+  else process.env.MCP_TOOL_PROFILE = originalMcpToolProfile;
+});
 
 function payload(overrides: Partial<SettlementEvidencePayload> = {}): SettlementEvidencePayload {
   return {

@@ -214,7 +214,7 @@ describe('urlParams', () => {
     });
 
     it('preserves route-level parameters while synchronizing query controls', () => {
-      window.history.replaceState({}, '', '/price-insight?stage=observe&campaign=search');
+      window.history.replaceState({}, '', '/solutions?stage=observe&campaign=search');
       const mockReplaceState = jest
         .spyOn(window.history, 'replaceState')
         .mockImplementation(() => {});

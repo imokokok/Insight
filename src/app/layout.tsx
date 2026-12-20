@@ -38,9 +38,9 @@ const manrope = localFont({
 
 export const metadata: Metadata = {
   metadataBase: new URL('https://www.oracleinsight.xyz'),
-  title: 'Insight — Decision-Input Integrity & Oracle Risk Intelligence for DeFi',
+  title: 'Insight — Oracle Transparency & Risk Intelligence for DeFi',
   description:
-    'Decision-input integrity and oracle risk intelligence for DeFi. Inspect source evidence, verify the oracle inputs a decision would trust, monitor changed conditions, and retain verifiable assessment evidence.',
+    'Understand oracle evidence and risk before decisions are made. Insight helps DeFi teams inspect data sources, assess decision inputs, monitor changing conditions, and verify assessment evidence.',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
@@ -59,7 +59,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               {children}
             </main>
             <PublicChrome>
-              <Footer />
+              <Suspense fallback={null}>
+                <Footer />
+              </Suspense>
               <ClientUtilities />
             </PublicChrome>
           </AppInitializer>

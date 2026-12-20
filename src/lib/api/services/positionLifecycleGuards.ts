@@ -30,7 +30,6 @@ import {
   assessSolanaLendingGuard,
   SolanaLendingGuardInputSchema,
 } from '@/lib/lending/solanaLendingGuard';
-import { assessBasePerpGuard, BasePerpGuardInputSchema } from '@/lib/perps/basePerpGuard';
 import { assessBnbPerpGuard, BnbPerpGuardInputSchema } from '@/lib/perps/bnbPerpGuard';
 import {
   assessHyperliquidPerpGuard,
@@ -64,7 +63,6 @@ export const POSITION_LIFECYCLE_GUARD_REGISTRY: Record<
   PositionLifecycleGuardFamily,
   PositionLifecycleGuardFamilyEntry
 > = {
-  base_perp: { paramsSchema: BasePerpGuardInputSchema, assess: assessBasePerpGuard },
   hyperliquid_perp: {
     paramsSchema: HyperliquidPerpGuardInputSchema,
     assess: assessHyperliquidPerpGuard,

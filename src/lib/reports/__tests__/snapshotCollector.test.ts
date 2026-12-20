@@ -126,9 +126,9 @@ describe('dedupeHourlySnapshotInputs', () => {
 });
 
 describe('resolveSnapshotSlot', () => {
-  it('uses the dispatcher slot as a stable 15-minute natural key', () => {
-    expect(resolveSnapshotSlot('2026-09-13T12:29:59.999Z')).toEqual(
-      new Date('2026-09-13T12:15:00.000Z')
+  it('uses the dispatcher slot as a stable 30-minute natural key by default', () => {
+    expect(resolveSnapshotSlot('2026-09-13T12:59:59.999Z')).toEqual(
+      new Date('2026-09-13T12:30:00.000Z')
     );
   });
 
@@ -137,13 +137,19 @@ describe('resolveSnapshotSlot', () => {
       new Date('2026-09-13T12:30:00.000Z')
     );
   });
+
+  it('retains the 15-minute slot contract for the legacy workflow during cutover', () => {
+    expect(resolveSnapshotSlot('2026-09-13T12:29:59.999Z', new Date(), 15 * 60 * 1000)).toEqual(
+      new Date('2026-09-13T12:15:00.000Z')
+    );
+  });
 });
 
 describe('resolveRequiredSnapshotSlot', () => {
   it('uses the scheduler-provided timestamp and never the runner clock', () => {
     expect(
-      resolveRequiredSnapshotSlot('2026-09-13T12:29:59.999Z', new Date('2026-09-13T12:44:00.000Z'))
-    ).toEqual(new Date('2026-09-13T12:15:00.000Z'));
+      resolveRequiredSnapshotSlot('2026-09-13T12:59:59.999Z', new Date('2026-09-13T13:14:00.000Z'))
+    ).toEqual(new Date('2026-09-13T12:30:00.000Z'));
   });
 
   it('fails closed when scheduled_for is missing', () => {

@@ -18,7 +18,6 @@ import {
   facilitatorUrlForNetwork,
   type X402Config,
   X402_BASE_LENDING_GUARD_ROUTE,
-  X402_BASE_PERP_GUARD_ROUTE,
   X402_HYPERLIQUID_PERP_GUARD_ROUTE,
   X402_HYPEREVM_LENDING_GUARD_ROUTE,
   X402_MULTICHAIN_EVM_LENDING_GUARD_ROUTE,
@@ -28,7 +27,6 @@ import {
   X402_SOLANA_SWAP_GUARD_ROUTE,
   X402_BNB_PERP_GUARD_ROUTE,
   X402_PREDICTION_GUARD_ROUTE,
-  X402_TOKENIZED_STOCK_GUARD_ROUTE,
   X402_SETTLEMENT_EVIDENCE_GRADE_ROUTE,
   X402_ORACLE_CONFIG_SNAPSHOT_ROUTE,
   X402_LOOPSCALE_VAULT_DEPOSIT_ROUTE,
@@ -434,60 +432,6 @@ export const BAZAAR_BASE_LENDING_GUARD_DISCOVERY_EXTENSION = declareDiscoveryExt
   },
 });
 
-/** Marketplace contract for the Base Synthetix Perps V3 pre-trade decision gate. */
-export const BAZAAR_BASE_PERP_GUARD_DISCOVERY_EXTENSION = declareDiscoveryExtension({
-  input: {
-    protocolId: 'synthetix-perps-v3-base',
-    action: 'open_long',
-    assetSymbol: 'ETH',
-    marginAssetSymbol: 'USDC',
-    sizeUsd: 25_000,
-    marginValueUsd: 5_000,
-  },
-  inputSchema: {
-    type: 'object',
-    properties: {
-      protocolId: { type: 'string', enum: ['synthetix-perps-v3-base'] },
-      action: { type: 'string', enum: ['open_long', 'open_short'] },
-      assetSymbol: { type: 'string', description: 'Perp market underlying asset symbol' },
-      marginAssetSymbol: { type: 'string', enum: ['USDC'], description: 'Margin asset symbol' },
-      sizeUsd: {
-        type: 'number',
-        description: 'Caller-declared post-action notional position value in USD',
-      },
-      marginValueUsd: {
-        type: 'number',
-        description: 'Caller-declared post-action margin value in USD',
-      },
-      transaction: {
-        type: 'object',
-        description:
-          'POST only: exact unsigned Base transaction {chainId,from,to,data,nonce,value} for one direct PerpsMarketProxy commitOrder; required for portable signed decision evidence.',
-      },
-    },
-    required: [
-      'protocolId',
-      'action',
-      'assetSymbol',
-      'marginAssetSymbol',
-      'sizeUsd',
-      'marginValueUsd',
-    ],
-  },
-  output: {
-    example: {
-      schema: 'insight.base-perp-guard.v1',
-      verdict: 'ALLOW',
-      projected: {
-        effectiveLeverage: 5,
-        liquidationBufferPct: 80,
-        conservativeMaxSizeUsd: 112_500,
-      },
-      next: { execution: 'not_performed' },
-    },
-  },
-});
-
 /**
  * The four chain-specific perp guards below are POST-capable (they can bind
  * one unsigned order in a signed decision attestation) but their GET route is
@@ -653,7 +597,7 @@ export const BAZAAR_BNB_PERP_GUARD_DISCOVERY_EXTENSION = declareDiscoveryExtensi
   },
 });
 
-/** Marketplace contract for the chain-neutral Polymarket/Kalshi prediction gate. */
+/** Marketplace contract for the chain-neutral Polymarket prediction gate. */
 export const BAZAAR_PREDICTION_GUARD_DISCOVERY_EXTENSION = declareDiscoveryExtension({
   input: {
     protocolId: 'polymarket-prediction-mainnet',
@@ -665,17 +609,13 @@ export const BAZAAR_PREDICTION_GUARD_DISCOVERY_EXTENSION = declareDiscoveryExten
     properties: {
       protocolId: {
         type: 'string',
-        enum: ['polymarket-prediction-mainnet', 'kalshi-prediction-mainnet'],
+        enum: ['polymarket-prediction-mainnet'],
         description: 'Reviewed prediction venue identifier',
       },
       action: { type: 'string', enum: ['buy_up', 'buy_down', 'buy_yes', 'buy_no'] },
       marketSlug: {
         type: 'string',
         description: 'Required for Polymarket; machine-parseable Gamma market slug',
-      },
-      marketTicker: {
-        type: 'string',
-        description: 'Required for Kalshi; official market ticker',
       },
     },
     required: ['protocolId', 'action'],
@@ -933,52 +873,6 @@ function routeConfigWithoutDiscovery(
     x402Version: 2,
   };
 }
-
-/** Marketplace contract for the Coinbase Tokenized Stocks decision-input guard. */
-export const BAZAAR_TOKENIZED_STOCK_GUARD_DISCOVERY_EXTENSION = declareDiscoveryExtension({
-  input: {
-    asset: 'TSLAc',
-    action: 'borrow',
-    tradeAmountUsd: 10000,
-    decisionPriceUsd: 412.5,
-  },
-  inputSchema: {
-    type: 'object',
-    properties: {
-      asset: {
-        type: 'string',
-        description:
-          'Tokenized stock symbol from the Coinbase issuer directory, e.g. TSLAc, GOOGLc',
-      },
-      action: {
-        type: 'string',
-        enum: ['swap', 'borrow', 'lend', 'liquidate', 'repay'],
-        description: 'Type of DeFi operation the caller intends to price with this asset',
-      },
-      tradeAmountUsd: { type: 'number', description: 'Trade size in USD' },
-      decisionPriceUsd: {
-        type: 'number',
-        description:
-          'Optional USD per unit price the caller intends to use; compared against the NAV x multiplier reference',
-      },
-      maxDeviationBps: {
-        type: 'number',
-        description:
-          'Maximum allowed decision-price deviation from the reference, in bps (default 1000)',
-      },
-    },
-    required: ['asset', 'action', 'tradeAmountUsd'],
-  },
-  output: {
-    example: {
-      schema: 'insight.tokenized-stock-guard.v1',
-      verdict: 'WAIT',
-      actionability: 'TRADE_ONLY',
-      reasons: ['NAV_FROZEN_OFF_HOURS_TRADE_ONLY'],
-      reference: { referenceTokenPriceUsd: 412.33, navAgeHours: 41.2, multiplier: 1 },
-    },
-  },
-});
 
 /**
  * The `tools/list` catalog is the single source of truth for the 16-tool
@@ -1399,10 +1293,6 @@ export async function buildX402HttpServer(
       cfg,
       'Base Lending Guard: a read-only, pre-signing decision for Aave V3, exact Morpho Blue markets, Compound V3 Base USDC Comet, or reviewed Moonwell Base markets. GET returns a preview; POST accepts one unsigned direct call and may return an Insight EIP-712 decision attestation. It never authorizes or broadcasts a transaction.'
     ),
-    [X402_BASE_PERP_GUARD_ROUTE]: routeConfigFor(
-      cfg,
-      'Base Perp Guard: a read-only, pre-trade decision-input integrity gate for opening a Synthetix Perps V3 position on Base (reviewed BTC, ETH, SOL, XRP, DOGE, and PEPE markets, USDC margin). It separately evaluates the underlying and USDC margin oracle integrity and checks caller-declared post-action leverage against reviewed market caps. GET returns a preview; POST accepts one unsigned direct PerpsMarketProxy commitOrder call and may return an Insight EIP-712 decision attestation. It never signs, broadcasts, or authorizes an order.'
-    ),
     [X402_HYPERLIQUID_PERP_GUARD_ROUTE]: routeConfigFor(
       cfg,
       'Hyperliquid Perp Guard: a read-only, pre-trade decision-input integrity gate for one declared Hyperliquid HyperCore order intent (asset index, size, leverage, price). GET evaluates underlying oracle integrity and the declared leverage against Hyperliquid margin requirements; POST binds the exact unsigned exchange envelope — including intent hash, asset index, size, price, and expiry — into an Insight EIP-712 decision attestation. It never signs, submits, or authorizes an order.'
@@ -1433,11 +1323,7 @@ export async function buildX402HttpServer(
     ),
     [X402_PREDICTION_GUARD_ROUTE]: routeConfigFor(
       cfg,
-      'Prediction Guard: a read-only screening gate for one reviewed Polymarket or Kalshi market entry. Polymarket assessments use a fresh CLOB top-of-book quote for the selected outcome and fail closed when the quote is unavailable or stale. Cross-oracle consensus is deliberately not applied to event markets; settlement evidence limits are disclosed. Kalshi settlement is official-API-declared and not independently recomputable. It never signs, submits, or authorizes an order.'
-    ),
-    [X402_TOKENIZED_STOCK_GUARD_ROUTE]: routeConfigFor(
-      cfg,
-      'Tokenized Stock Guard: a read-only, pre-signing decision-input check for one Coinbase-tokenized stock (B20) on Base. GET applies the issuer NAV policy — 24h heartbeat, off-hours freeze, paused features, total-return multiplier, and caller-price deviation — and may return an Insight EIP-712 decision attestation. Market session comes from Insight local UTC session windows and the published 2026-2027 NYSE holiday and early-close calendar; this guard does not consume a signed Headless Oracle /v5/status?mic=XNYS receipt, and its calendar may misclassify future calendar changes, unscheduled halts, or session boundaries. It never signs, submits, or authorizes an order.'
+      'Prediction Guard: a read-only screening gate for one reviewed Polymarket market entry. Assessments use a fresh CLOB top-of-book quote for the selected outcome and fail closed when the quote is unavailable or stale. Cross-oracle consensus is deliberately not applied to event markets; settlement evidence limits are disclosed. It never signs, submits, or authorizes an order.'
     ),
     [X402_LOOPSCALE_VAULT_DEPOSIT_ROUTE]: routeConfigWithoutDiscovery(
       cfg,

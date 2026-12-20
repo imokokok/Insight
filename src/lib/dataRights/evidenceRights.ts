@@ -30,18 +30,7 @@ export function evidenceRightsPermit(scope: EvidenceRightsScope, use: EvidenceUs
   }
 }
 
-export const MARKET_REFERENCE_VENUES = [
-  'coinbase',
-  'kraken',
-  'gemini',
-  'crypto.com',
-  'bitstamp',
-  'bitfinex',
-  'binance',
-  'dexscreener',
-  'geckoterminal',
-  'jupiter',
-] as const;
+export const MARKET_REFERENCE_VENUES = ['kraken', 'geckoterminal', 'jupiter'] as const;
 
 export type MarketReferenceVenue = (typeof MARKET_REFERENCE_VENUES)[number];
 
@@ -81,12 +70,6 @@ export type MarketReferenceDeliveryPolicy =
 export const MARKET_REFERENCE_SOURCE_RIGHTS: Readonly<
   Record<MarketReferenceVenue, MarketReferenceSourceRights>
 > = Object.freeze({
-  coinbase: {
-    sourceId: 'coinbase',
-    rightsScope: 'research-quarantined',
-    agreementReference: null,
-    deliveryPolicy: 'not-authorized',
-  },
   kraken: {
     sourceId: 'kraken',
     rightsScope: 'vendor-licensed',
@@ -100,55 +83,13 @@ export const MARKET_REFERENCE_SOURCE_RIGHTS: Readonly<
     agreementReference: 'kraken-support-email-2026-10-19-beijing-derived-analytics',
     deliveryPolicy: 'derived-analytics-only',
   },
-  gemini: {
-    sourceId: 'gemini',
-    rightsScope: 'research-quarantined',
-    agreementReference: null,
-    deliveryPolicy: 'not-authorized',
-  },
-  'crypto.com': {
-    sourceId: 'crypto.com',
-    rightsScope: 'research-quarantined',
-    agreementReference: null,
-    deliveryPolicy: 'not-authorized',
-  },
-  bitstamp: {
-    sourceId: 'bitstamp',
-    rightsScope: 'research-quarantined',
-    agreementReference: null,
-    deliveryPolicy: 'not-authorized',
-  },
-  bitfinex: {
-    sourceId: 'bitfinex',
-    rightsScope: 'research-quarantined',
-    agreementReference: null,
-    deliveryPolicy: 'not-authorized',
-  },
-  binance: {
-    sourceId: 'binance',
-    rightsScope: 'research-quarantined',
-    agreementReference: null,
-    deliveryPolicy: 'not-authorized',
-  },
-  dexscreener: {
-    sourceId: 'dexscreener',
-    rightsScope: 'vendor-licensed',
-    // DexScreener public token API (api.dexscreener.com), reviewed 2026-10:
-    // free, unauthenticated, documented rate limits. The underlying prices are
-    // derived from public on-chain DEX pools. Same derived-analytics boundary
-    // as kraken: Insight may collect, retain and analyze, but raw venue quotes
-    // must never be re-served as a market-data product. Reconfirm the public
-    // terms before any scope expansion.
-    agreementReference: 'dexscreener-public-api-terms-2026-10-derived-analytics',
-    deliveryPolicy: 'derived-analytics-only',
-  },
   geckoterminal: {
     sourceId: 'geckoterminal',
     rightsScope: 'vendor-licensed',
     // GeckoTerminal public API (api.geckoterminal.com), reviewed 2026-10: free
     // with documented rate limits and attribution expectations; prices are
-    // derived from public on-chain DEX pools. Treated identically to
-    // dexscreener: derived analytics only, raw delivery forbidden. The
+    // derived from public on-chain DEX pools. Derived analytics only, raw
+    // delivery forbidden. The
     // published terms emphasize non-commercial use — reconfirm with the vendor
     // before any commercial delivery scope expansion.
     agreementReference: 'geckoterminal-public-api-terms-2026-10-derived-analytics',
@@ -160,7 +101,7 @@ export const MARKET_REFERENCE_SOURCE_RIGHTS: Readonly<
     // Jupiter Lite public price API (lite-api.jup.ag), reviewed 2026-10:
     // documented free tier (1 req/s, unauthenticated); prices aggregate
     // Solana DEX liquidity. Serves as the Solana market-reference baseline
-    // alongside dexscreener and geckoterminal. The paid api.jup.ag host is
+    // alongside GeckoTerminal. The paid api.jup.ag host is
     // deliberately unused. Derived analytics only — raw venue quotes are
     // never re-served. Reconfirm the public terms before any scope expansion.
     agreementReference: 'jupiter-lite-api-terms-2026-10-derived-analytics',

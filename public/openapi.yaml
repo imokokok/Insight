@@ -9,7 +9,7 @@ info:
     signed verdict a third party can re-verify offline. The first assessment
     domain is oracle risk: prices with source metadata, cross-oracle consensus,
     deviation, freshness, source independence, feed health, protocol liquidation
-    analysis, and unified Peg Risk. Price snapshots are collected every 15
+    analysis, and unified Peg Risk. Price snapshots are collected every 30
     minutes. Pre-trade assessments and signed assessment/
     execution-price evidence expose these capabilities to applications and
     agents. Insight does not authorize or submit transactions; PriorSeal is an
@@ -247,360 +247,6 @@ tags:
 security: []
 
 paths:
-  /rwa/assessment:
-    post:
-      operationId: assessRwaEvidence
-      tags: [Safety]
-      summary: Unsigned RWA evidence diagnostic
-      description: Evaluates caller-supplied instrument, exact-call scope, quotes, market state and issuer evidence against an explicit policy. Does not authenticate inputs or authorize execution. Uses the separate insight.rwa-report.v1 family; existing pre-trade receipts are unchanged.
-      security:
-        - apiKey: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: './rwa-assessment.schema.json'
-      responses:
-        '200':
-          description: Diagnostic envelope; data.mode is diagnostic, data.mayAuthorizeExecution is false, data.evidenceProvenance is caller-supplied-unverified, and data.report contains recomputable evaluation.
-        '400':
-          description: Invalid input or unsupported policy semantics
-        '401':
-          description: API key required
-  /rwa/robinhood/context:
-    get:
-      operationId: getRobinhoodRwaContext
-      tags: [Safety]
-      summary: Robinhood Stock Token issuer context
-      description: >-
-        Returns first-party Robinhood Assets (Jersey) Limited metadata, trading
-        capabilities, halt state, corporate actions, multiplier-normalized
-        reference price, and an optional on-chain ERC-8056 cross-check. This is
-        issuer context, not an independent oracle observation: it never counts
-        toward oracle quorum and never authorizes execution.
-      security:
-        - apiKey: []
-      parameters:
-        - in: query
-          name: symbol
-          required: true
-          schema:
-            type: string
-            pattern: '^[A-Za-z][A-Za-z0-9.-]{0,15}$'
-          example: AAPL
-        - in: query
-          name: verifyOnchain
-          required: false
-          schema:
-            type: boolean
-            default: true
-          description: Cross-check uiMultiplier, pending multiplier, effective time, and oraclePaused on Robinhood Chain.
-      responses:
-        '200':
-          description: Non-authorizing first-party issuer context with explicit provenance and quorum exclusion.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [success, data]
-                properties:
-                  success:
-                    type: boolean
-                    const: true
-                  data:
-                    type: object
-                    required:
-                      [
-                        schema,
-                        source,
-                        asset,
-                        quote,
-                        multiplier,
-                        priceNormalization,
-                        verification,
-                        corporateActions,
-                        marketEvidence,
-                        integrity,
-                      ]
-                    properties:
-                      schema:
-                        type: string
-                        const: insight.robinhood-rwa-context.v1
-                      source:
-                        type: object
-                        description: First-party issuer provenance; independent and countsTowardOracleQuorum are always false.
-                        required: [id, type, independent, countsTowardOracleQuorum, issuer]
-                        properties:
-                          id:
-                            type: string
-                            const: robinhood-rhj
-                          type:
-                            type: string
-                            const: issuer-first-party
-                          independent:
-                            type: boolean
-                            const: false
-                          countsTowardOracleQuorum:
-                            type: boolean
-                            const: false
-                          issuer:
-                            type: string
-                            const: Robinhood Assets (Jersey) Limited
-                      asset:
-                        type: object
-                        required:
-                          [id, tokenSymbol, tokenName, status, currentMultiplier, deployment]
-                        properties:
-                          id:
-                            type: string
-                            pattern: '^0x[0-9a-fA-F]{64}$'
-                          tokenSymbol:
-                            type: string
-                          tokenName:
-                            type: string
-                          status:
-                            type: string
-                          currentMultiplier:
-                            type: string
-                          pendingMultiplier:
-                            type: [string, 'null']
-                          deployment:
-                            type: object
-                      quote:
-                        type: object
-                        required:
-                          [tokenSymbol, bid, ask, currency, generatedAt, midpointUsd, ageSeconds]
-                        properties:
-                          tokenSymbol:
-                            type: string
-                          bid:
-                            type: string
-                          ask:
-                            type: string
-                          currency:
-                            type: string
-                            const: USD
-                          generatedAt:
-                            type: string
-                            format: date-time
-                          midpointUsd:
-                            type: string
-                          ageSeconds:
-                            type: [integer, 'null']
-                      multiplier:
-                        type: object
-                        required:
-                          [decimals, apiCurrent, apiCurrentAtomic, onchain, currentMatchesOnchain]
-                        properties:
-                          decimals:
-                            type: integer
-                            const: 18
-                          apiCurrent:
-                            type: string
-                          apiCurrentAtomic:
-                            type: string
-                          currentMatchesOnchain:
-                            type: [boolean, 'null']
-                          onchain:
-                            type: object
-                            required: [attempted, available, complete, rpcMode, tokenUid]
-                            properties:
-                              attempted:
-                                type: boolean
-                              available:
-                                type: boolean
-                              complete:
-                                type: boolean
-                              rpcMode:
-                                type: string
-                                enum: [configured, public-rate-limited, not-requested]
-                              tokenUid:
-                                type: [string, 'null']
-                      priceNormalization:
-                        type: object
-                        required:
-                          [
-                            rawUnderlyingMidUsd,
-                            tokenReferencePriceUsd,
-                            formula,
-                            countsTowardOracleQuorum,
-                          ]
-                        properties:
-                          rawUnderlyingMidUsd:
-                            type: string
-                          tokenReferencePriceUsd:
-                            type: string
-                          formula:
-                            type: string
-                            const: underlying-midpoint * currentMultiplier
-                          countsTowardOracleQuorum:
-                            type: boolean
-                            const: false
-                      verification:
-                        type: object
-                        description: REST/on-chain asset UID and deployment consistency checks.
-                        required:
-                          [
-                            assetIdMatchesOnchain,
-                            assetDeploymentRegistered,
-                            quoteSymbolMatchesAsset,
-                            quoteDeploymentMatchesAsset,
-                            corporateActionSymbolsMatchAsset,
-                            corporateActionDeploymentsMatchAsset,
-                          ]
-                        properties:
-                          assetIdMatchesOnchain:
-                            type: [boolean, 'null']
-                          assetDeploymentRegistered:
-                            type: boolean
-                          quoteSymbolMatchesAsset:
-                            type: boolean
-                          quoteDeploymentMatchesAsset:
-                            type: boolean
-                          corporateActionSymbolsMatchAsset:
-                            type: boolean
-                          corporateActionDeploymentsMatchAsset:
-                            type: boolean
-                      corporateActions:
-                        type: array
-                        items:
-                          type: object
-                      marketEvidence:
-                        type: object
-                        required: [halt, corporateAction, quoteObservedAt, quoteValidUntil, session]
-                        properties:
-                          halt:
-                            type: string
-                            enum: [CLEAR, HALTED, UNKNOWN]
-                          corporateAction:
-                            type: string
-                            enum: [CLEAR, PENDING, UNKNOWN]
-                          quoteObservedAt:
-                            type: [integer, 'null']
-                          quoteValidUntil:
-                            type: [integer, 'null']
-                          session:
-                            type: string
-                            const: UNKNOWN
-                      integrity:
-                        type: object
-                        description: CLEAR, CAUTION, or BLOCK consistency status; mayAuthorizeExecution is always false.
-                        required: [status, reasonCodes, mayAuthorizeExecution]
-                        properties:
-                          status:
-                            type: string
-                            enum: [CLEAR, CAUTION, BLOCK]
-                          reasonCodes:
-                            type: array
-                            items:
-                              type: string
-                          mayAuthorizeExecution:
-                            type: boolean
-                            const: false
-        '400':
-          description: Invalid or unsupported Stock Token symbol
-        '401':
-          description: API key required
-        '502':
-          description: Robinhood issuer-context service unavailable or returned invalid data
-  /rwa/robinhood/instrument:
-    get:
-      operationId: getRobinhoodRwaInstrument
-      tags: [Safety]
-      summary: Resolve and cross-check an RWA instrument identity
-      description: >-
-        Resolves the committed FIGI/MIC instrument record for a Robinhood Stock
-        Token and cross-checks it against current issuer UID, ISIN, chain and
-        contract data. Registry entries remain in shadow mode until explicitly
-        promoted. This endpoint returns reference master data only: it never
-        counts toward oracle quorum and never authorizes execution.
-      security:
-        - apiKey: []
-      parameters:
-        - in: query
-          name: symbol
-          required: true
-          schema:
-            type: string
-            pattern: '^[A-Za-z][A-Za-z0-9.-]{0,15}$'
-          example: AAPL
-        - in: query
-          name: verifyOnchain
-          required: false
-          schema:
-            type: boolean
-            default: true
-          description: Also cross-check the issuer UID and deployment against Robinhood Chain.
-      responses:
-        '200':
-          description: Non-authorizing FIGI/MIC registry record and issuer identity cross-check.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [success, data]
-                properties:
-                  success:
-                    type: boolean
-                    const: true
-                  data:
-                    type: object
-                    required:
-                      [
-                        schema,
-                        registryVersion,
-                        evaluatedAt,
-                        entry,
-                        observedIssuerBinding,
-                        evaluation,
-                      ]
-                    properties:
-                      schema:
-                        type: string
-                        const: insight.rwa-instrument-admission.v1
-                      registryVersion:
-                        type: string
-                      evaluatedAt:
-                        type: integer
-                      entry:
-                        type: [object, 'null']
-                        description: Committed instrument, FIGI, MIC and issuer binding record.
-                      observedIssuerBinding:
-                        type: object
-                        description: Current issuer UID, ISIN, chain and token contract observation.
-                      evaluation:
-                        type: object
-                        required:
-                          [
-                            identityStatus,
-                            reasonCodes,
-                            productionIdentityAdmitted,
-                            countsTowardOracleQuorum,
-                            mayAuthorizeExecution,
-                          ]
-                        properties:
-                          identityStatus:
-                            type: string
-                            enum: [MATCH, MISMATCH, NOT_FOUND]
-                          reasonCodes:
-                            type: array
-                            items:
-                              type: string
-                          productionIdentityAdmitted:
-                            type: boolean
-                          countsTowardOracleQuorum:
-                            type: boolean
-                            const: false
-                          mayAuthorizeExecution:
-                            type: boolean
-                            const: false
-        '400':
-          description: Invalid or unsupported Stock Token symbol
-        '401':
-          description: API key required
-        '502':
-          description: Robinhood issuer-context service unavailable or returned invalid data
   /execution/attestation/issue:
     post:
       operationId: issueExecutionReceipt
@@ -1229,82 +875,11 @@ paths:
     get:
       operationId: getQuickSwapV2BaseMarket
       tags: [DEX Markets]
-      summary: Base QuickSwap V2 USDC/USDT market evidence
-      description: >-
-        Returns block-pinned, code-identity-verified evidence for one reviewed
-        Base QuickSwap V2 USDC/USDT pair: Factory, Router, Pair, token
-        bindings, reserves, spot, and a bounded exact-input quote ladder.
-        This is read-only venue context, not a generic QuickSwap route,
-        executable transaction, or oracle-consensus input. The response's
-        executionReadiness field is authoritative and remains fail-closed when
-        reserves are insufficient.
-      security:
-        - apiKey: []
+      deprecated: true
+      summary: Retired QuickSwap market feed
       responses:
-        '200':
-          description: Fresh block-pinned QuickSwap V2 market evidence.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [success, data]
-                properties:
-                  success: { type: boolean, const: true }
-                  data:
-                    type: object
-                    required:
-                      [
-                        source,
-                        venue,
-                        chainId,
-                        market,
-                        block,
-                        contracts,
-                        reserves,
-                        executionReadiness,
-                        spot,
-                        quotes,
-                        caveats,
-                      ]
-                    properties:
-                      source: { type: string, const: dex-market }
-                      venue: { type: string, const: quickswap-v2 }
-                      chainId: { type: integer, const: 8453 }
-                      market: { type: string, const: USDC/USDT }
-                      sourceFreshnessSeconds: { type: number, minimum: 0 }
-                      observedAt: { type: string, format: date-time }
-                      block: { type: object }
-                      contracts: { type: object }
-                      reserves:
-                        type: object
-                        required: [token0Raw, token0, token1Raw, token1]
-                      executionReadiness:
-                        type: object
-                        required: [status, reason]
-                        properties:
-                          status: { type: string, enum: [unavailable, review-required] }
-                          reason: { type: string }
-                      spot:
-                        type: object
-                        required: [token1PerToken0]
-                      quotes:
-                        type: array
-                        items:
-                          type: object
-                          required:
-                            [
-                              amountIn,
-                              amountInRaw,
-                              amountOut,
-                              amountOutRaw,
-                              effectiveToken1PerToken0,
-                              priceImpactBps,
-                            ]
-                      caveats:
-                        type: array
-                        items: { type: string }
-        '503':
-          description: Fresh QuickSwap V2 Base market evidence is unavailable.
+        '410':
+          description: This market feed is retired.
 
   /markets/dex/aerodrome:
     get:
@@ -2737,7 +2312,7 @@ paths:
       description: >-
         One bundled guard assessment, free within the lifecycle's guard budget
         (4 across the 24h window). The family is chosen per call
-        (base_perp, hyperliquid_perp, base_lending, multichain_evm_lending, solana_lending) and params are validated against
+        (hyperliquid_perp, bnb_perp, solana_perp, base_lending, hyperevm_lending, multichain_evm_lending, solana_lending) and params are validated against
         that family's native route schema. A BLOCK verdict is a complete
         assessment and consumes a budget slot; a schema or assessor technical
         failure does not. solana_lending additionally requires the exact
@@ -3208,116 +2783,6 @@ paths:
       operationId: verifyBaseLendingGuardDecision
       tags: [Safety]
       summary: Verify a Base lending guard decision
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [decision]
-              properties:
-                decision: { type: object, additionalProperties: true }
-      responses:
-        '200': { description: Cryptographic verification result and expiry state. }
-
-  /safety/base-perp-guard:
-    get:
-      operationId: assessBasePerpGuard
-      tags: [Safety]
-      summary: Base perp risk decision
-      description: >-
-        Read-only risk gate for a caller-declared Synthetix Perps V3 Base
-        position. It separately evaluates the underlying and USDC margin oracle
-        integrity and checks the declared post-action leverage against reviewed
-        market caps; it never signs, submits, or authorizes an order. API-key
-        access or x402 payment is accepted.
-      security:
-        - apiKey: []
-        - {}
-      parameters:
-        - {
-            name: protocolId,
-            in: query,
-            required: true,
-            schema: { type: string, enum: [synthetix-perps-v3-base] },
-          }
-        - {
-            name: action,
-            in: query,
-            required: true,
-            schema: { type: string, enum: [open_long, open_short] },
-          }
-        - { name: assetSymbol, in: query, required: true, schema: { type: string, example: ETH } }
-        - {
-            name: marginAssetSymbol,
-            in: query,
-            required: true,
-            schema: { type: string, enum: [USDC] },
-          }
-        - {
-            name: sizeUsd,
-            in: query,
-            required: true,
-            schema: { type: number, exclusiveMinimum: 0, example: 5000 },
-          }
-        - {
-            name: marginValueUsd,
-            in: query,
-            required: true,
-            schema: { type: number, exclusiveMinimum: 0, example: 2500 },
-          }
-      responses:
-        '200': { description: Complete ALLOW, CAUTION, or BLOCK perp decision. }
-        '400': { $ref: '#/components/responses/ValidationError' }
-        '402': { $ref: '#/components/responses/CreditExhausted' }
-    post:
-      operationId: createBasePerpGuardExactDecision
-      tags: [Safety]
-      summary: Bind a Base perp decision to one exact PerpsMarketProxy commitOrder
-      description: >-
-        Creates a portable EIP-712 decision that commits to the full
-        PerpsMarketProxy commitOrder calldata, sender, nonce, and zero
-        transaction value. The decision remains non-authorizing and must be
-        bound to user authorization before execution.
-      security:
-        - apiKey: []
-        - {}
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [guard, transaction]
-              properties:
-                guard: { type: object, description: The same perp fields accepted by GET. }
-                transaction:
-                  {
-                    type: object,
-                    description: Exact unsigned PerpsMarketProxy commitOrder call with zero value.,
-                  }
-      responses:
-        '200':
-          {
-            description: Complete decision,
-            optionally carrying an attestation when an eligible attester is configured.,
-          }
-        '400': { $ref: '#/components/responses/ValidationError' }
-        '402': { $ref: '#/components/responses/CreditExhausted' }
-
-  /safety/base-perp-guard/verify:
-    get:
-      operationId: getBasePerpGuardVerificationSchema
-      tags: [Safety]
-      summary: Get Base Perp Guard attestation schema
-      security: []
-      responses:
-        '200': { description: Attester status and supported EIP-712 schema. }
-    post:
-      operationId: verifyBasePerpGuardDecision
-      tags: [Safety]
-      summary: Verify a Base Perp Guard decision
       security: []
       requestBody:
         required: true
@@ -4627,7 +4092,7 @@ paths:
       operationId: getCoverageSlo
       tags: [Data]
       summary: Sampled data and signed-report readiness by asset, chain and policy
-      description: Complete 15-minute slots from enrollment onward. Missing and failed samples remain in the denominator. Current partial slots are excluded. Empty history is WARMING_UP, never 100 percent. Internal objective, not a continuous-uptime SLA or execution verdict. Uses coverage C2 metering.
+      description: Complete 30-minute slots from enrollment onward. Missing and failed samples remain in the denominator. Current partial slots are excluded. Empty history is WARMING_UP, never 100 percent. Internal objective, not a continuous-uptime SLA or execution verdict. Uses coverage C2 metering.
       security:
         - apiKey: []
       parameters:
@@ -4686,10 +4151,10 @@ paths:
     get:
       operationId: getPriceSnapshots
       tags: [Data]
-      summary: 15-minute price snapshots 🔒
+      summary: 30-minute price snapshots 🔒
       description: |
-        Fine-grained (15-minute) price snapshots for deep analysis, backtesting,
-        and anomaly research. 4x denser than the hourly snapshots, populated by
+        Fine-grained (30-minute) price snapshots for deep analysis, backtesting,
+        and anomaly research. 2x denser than the hourly snapshots, populated by
         the GitHub Actions snapshot-collect workflow. 6-month rolling archive.
 
         **Credit-metered** — any API key with sufficient credit balance.
@@ -4726,7 +4191,7 @@ paths:
             default: 0
       responses:
         '200':
-          description: 15-minute price snapshots
+          description: 30-minute price snapshots
           content:
             application/json:
               schema:
@@ -4839,7 +4304,7 @@ paths:
       operationId: getHealthReadiness
       tags: [System]
       summary: Dependency readiness
-      description: Checks database availability and freshness of the latest 15-minute price snapshot.
+      description: Checks database availability and freshness of the latest 30-minute price snapshot.
       security: []
       responses:
         '200':
@@ -4921,46 +4386,6 @@ paths:
             schema: { type: string, enum: [buy_up, buy_down] },
           }
         - { name: marketSlug, in: query, required: true, schema: { type: string, maxLength: 200 } }
-      responses:
-        '200':
-          { description: Signed complete screening decision and short-lived EIP-712 attestation. }
-        '400': { $ref: '#/components/responses/ValidationError' }
-        '503': { description: Published Insight attester is not available. }
-
-  /safety/prediction-guard/kalshi-attestation:
-    get:
-      operationId: attestKalshiGuardDecision
-      tags: [Safety]
-      summary: Get a signed, read-only Kalshi screening decision
-      description: >-
-        Assesses one Kalshi binary market using its public market quote,
-        lifecycle, fee, and settlement metadata, then returns the complete
-        result with an Insight EIP-712 signature valid for at most 60 seconds.
-        The signature binds the market ticker, selected side, verdict, and
-        assessment hash. It does not forecast an outcome, place or authorize
-        an order, or independently verify Kalshi settlement. A published
-        attester must be configured or the endpoint returns 503.
-      security:
-        - apiKey: []
-      parameters:
-        - {
-            name: protocolId,
-            in: query,
-            required: true,
-            schema: { type: string, enum: [kalshi-prediction-mainnet] },
-          }
-        - {
-            name: action,
-            in: query,
-            required: true,
-            schema: { type: string, enum: [buy_yes, buy_no] },
-          }
-        - {
-            name: marketTicker,
-            in: query,
-            required: true,
-            schema: { type: string, minLength: 1, maxLength: 256 },
-          }
       responses:
         '200':
           { description: Signed complete screening decision and short-lived EIP-712 attestation. }
@@ -5054,77 +4479,6 @@ paths:
         '400': { $ref: '#/components/responses/ValidationError' }
         '502': { description: Polymarket market discovery service is unavailable. }
 
-  /safety/tokenized-stock-guard:
-    get:
-      operationId: assessTokenizedStockGuard
-      tags: [Safety]
-      summary: Tokenized stock decision-input guard
-      description: >-
-        Read-only, pre-signing decision-input check for one Coinbase-tokenized
-        stock (B20) on Base, evaluated against the issuer's official NAV
-        reference. Applies a dedicated staleness lane for equity references —
-        24h heartbeat, off-hours freeze (a documented design, not a fault),
-        paused features, total-return multiplier, and caller-price deviation —
-        and may return an Insight EIP-712 decision attestation. It never
-        signs, submits, or authorizes an order. API-key access or x402
-        payment is accepted.
-      security:
-        - apiKey: []
-        - {}
-      parameters:
-        - { name: asset, in: query, required: true, schema: { type: string, example: TSLAc } }
-        - {
-            name: action,
-            in: query,
-            required: true,
-            schema: { type: string, enum: [swap, borrow, lend, liquidate, repay] },
-          }
-        - {
-            name: tradeAmountUsd,
-            in: query,
-            required: true,
-            schema: { type: number, exclusiveMinimum: 0 },
-          }
-        - {
-            name: decisionPriceUsd,
-            in: query,
-            required: false,
-            schema: { type: number, exclusiveMinimum: 0 },
-          }
-        - {
-            name: maxDeviationBps,
-            in: query,
-            required: false,
-            schema: { type: integer, minimum: 0, maximum: 10000 },
-          }
-      responses:
-        '200': { description: Complete ALLOW, WAIT, BLOCK, or NOT_PRICEABLE decision. }
-        '400': { $ref: '#/components/responses/ValidationError' }
-        '402': { $ref: '#/components/responses/CreditExhausted' }
-  /safety/tokenized-stock-guard/verify:
-    get:
-      operationId: getTokenizedStockGuardVerificationSchema
-      tags: [Safety]
-      summary: Get tokenized stock guard attestation schema
-      security: []
-      responses:
-        '200': { description: Attester status and supported EIP-712 schema. }
-    post:
-      operationId: verifyTokenizedStockGuardDecision
-      tags: [Safety]
-      summary: Verify a tokenized stock guard decision
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [decision]
-              properties:
-                decision: { type: object, additionalProperties: true }
-      responses:
-        '200': { description: Cryptographic verification result and expiry state. }
   /safety/preflight:
     get:
       operationId: executionPreflight
@@ -8388,13 +7742,13 @@ components:
         meta:
           $ref: '#/components/schemas/ApiMeta'
 
-    # ── 15-min Price Snapshots ───────────────────────
+    # ── 30-min Price Snapshots ───────────────────────
     PriceSnapshot:
       type: object
       properties:
         snapshot_ts:
           type: string
-          description: Precise 15-minute grain timestamp.
+          description: Precise 30-minute grain timestamp.
         snapshot_hour:
           type: string
           description: snapshot_ts truncated to the hour (aligns with hourly snapshots).
@@ -8429,7 +7783,7 @@ components:
           properties:
             grain:
               type: string
-              example: '15min'
+              example: '30min'
             from:
               type: string
             to:

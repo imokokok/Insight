@@ -121,7 +121,7 @@ export function MegaMenu({
               {GroupIcon && <GroupIcon className="w-4 h-4 text-primary-600" />}
               <span className="text-sm font-semibold text-gray-900">{group.label}</span>
               <span className="ml-auto font-mono text-[10px] uppercase tracking-wider text-gray-400">
-                {group.items.length} records
+                Insight / {group.label}
               </span>
             </div>
           </div>
@@ -177,11 +177,11 @@ export function MegaMenu({
 
           <div className="border-t border-slate-900/15 bg-white/55 px-5 py-3">
             <Link
-              href="/docs"
+              href={group.footerHref ?? group.href ?? '/docs'}
               onClick={() => setIsOpen(false)}
               className="flex items-center gap-1.5 text-xs font-medium text-primary-600 hover:text-primary-700 transition-colors"
             >
-              View all features in documentation
+              {group.footerLabel ?? 'View all features in documentation'}
               <ArrowRight className="w-3 h-3" />
             </Link>
           </div>

@@ -7,13 +7,36 @@ export interface RateLimitResult {
   resetTime: number;
 }
 
+export interface ApiKeyUsageInput {
+  apiKeyId: string;
+  endpoint: string;
+  statusCode: number;
+  responseTimeMs: number;
+}
+
+export interface ApiKeyUsageRecordResult {
+  recorded: boolean;
+  capacityWarning?: {
+    shardId: string;
+    hourStart: string;
+    droppedCount: number;
+  };
+}
+
 interface RateLimitStore {
   increment(key: string, windowMs: number): Promise<RateLimitResult>;
+  recordApiUsage(record: ApiKeyUsageInput): Promise<ApiKeyUsageRecordResult>;
   clear?(): void;
 }
 
 export interface RateLimitDurableObjectStub {
   increment(keyHash: string, windowMs: number): Promise<RateLimitResult>;
+  recordUsage?(
+    apiKeyHash: string,
+    endpoint: string,
+    statusCode: number,
+    responseTimeMs: number
+  ): Promise<ApiKeyUsageRecordResult>;
 }
 
 export interface RateLimitDurableObjectNamespace {
@@ -72,6 +95,12 @@ class MemoryRateLimitStore implements RateLimitStore {
     return { count: entry.count, resetTime: entry.resetTime };
   }
 
+  async recordApiUsage(_record: ApiKeyUsageInput): Promise<ApiKeyUsageRecordResult> {
+    // Local development without a Worker binding deliberately treats usage
+    // aggregates as best-effort telemetry; production never uses this store.
+    return { recorded: false };
+  }
+
   clear(): void {
     this.store.clear();
   }
@@ -119,6 +148,13 @@ async function hashRateLimitKey(key: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
+export function hashApiKeyUsageId(apiKeyId: string): Promise<string> {
+  if (typeof apiKeyId !== 'string' || apiKeyId.length < 1 || apiKeyId.length > 200) {
+    return Promise.reject(new Error('Invalid API key id for usage aggregation'));
+  }
+  return hashRateLimitKey(`api-usage:${apiKeyId}`);
+}
+
 export function createRateLimitStore(
   resolveNamespace: () => Promise<RateLimitDurableObjectNamespace | null> = readDurableObjectNamespace
 ): RateLimitStore {
@@ -145,6 +181,35 @@ export function createRateLimitStore(
         return await durableObject.increment(keyHash, windowMs);
       } catch (error) {
         throw unavailableError(error);
+      }
+    },
+    async recordApiUsage(record): Promise<ApiKeyUsageRecordResult> {
+      let shardId = 'unknown';
+      try {
+        const namespace = await resolveNamespace();
+        if (!namespace) {
+          if (process.env.NODE_ENV !== 'production') return { recorded: false };
+          throw new Error('Worker Durable Object binding RATE_LIMITER is missing');
+        }
+        const apiKeyHash = await hashApiKeyUsageId(record.apiKeyId);
+        shardId = apiKeyHash.slice(0, 2);
+        const durableObject = namespace.get(namespace.idFromName(`rate-limit-${shardId}`));
+        if (typeof durableObject.recordUsage !== 'function') {
+          throw new Error('Worker Durable Object RATE_LIMITER does not support API usage');
+        }
+        // One additional RPC per API-key request; no application retry is
+        // attempted because an acknowledgement can be lost after persistence.
+        return await durableObject.recordUsage(
+          apiKeyHash,
+          record.endpoint,
+          record.statusCode,
+          record.responseTimeMs
+        );
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        const usageError = new Error(`API_USAGE_STORE_UNAVAILABLE: ${message}`, { cause: error });
+        Object.assign(usageError, { shardId });
+        throw usageError;
       }
     },
     clear() {

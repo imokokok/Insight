@@ -180,3 +180,92 @@ it('keeps an empty successful registry distinct from an outage', async () => {
   expect(body.data.registryStatus).toBe('available');
   expect(body.data.summary.totalFeeds).toBe(0);
 });
+
+it('caps successful D1 HTTP caching at the remaining registry freshness window', async () => {
+  const freshnessDeadlineMs = Date.now() + 60_000;
+  jest.mocked(getAllActiveFeedsByProviderWithStatus).mockResolvedValue({
+    feeds: new Map(),
+    errored: false,
+    registryVersionHash: 'a'.repeat(64),
+    freshnessDeadlineMs,
+  });
+  const response = await (
+    GET as unknown as (request: NextRequest, context: unknown) => Promise<Response>
+  )(new NextRequest('https://test/api/v1/coverage'), {
+    requestId: 'test',
+    validated: { query: { probe: false } },
+  });
+
+  expect(response.status).toBe(200);
+  const cacheControl = response.headers.get('Cache-Control') ?? '';
+  const sharedMaxAge = Number(cacheControl.match(/s-maxage=(\d+)/)?.[1]);
+  expect(sharedMaxAge).toBeGreaterThan(0);
+  expect(sharedMaxAge).toBeLessThanOrEqual(59);
+  expect(cacheControl).toContain('stale-while-revalidate=0');
+});
+
+it('disables HTTP caching when the D1 registry is about to expire', async () => {
+  jest.mocked(getAllActiveFeedsByProviderWithStatus).mockResolvedValue({
+    feeds: new Map(),
+    errored: false,
+    registryVersionHash: 'a'.repeat(64),
+    freshnessDeadlineMs: Date.now() + 500,
+  });
+  const response = await (
+    GET as unknown as (request: NextRequest, context: unknown) => Promise<Response>
+  )(new NextRequest('https://test/api/v1/coverage'), {
+    requestId: 'test',
+    validated: { query: { probe: false } },
+  });
+
+  expect(response.status).toBe(200);
+  expect(response.headers.get('Cache-Control')).toBe('no-store, must-revalidate');
+});
+
+it('builds coverage from active rows returned by the authoritative registry', async () => {
+  jest.mocked(getAllActiveFeedsByProviderWithStatus).mockResolvedValue({
+    feeds: new Map([
+      [
+        'chainlink',
+        [
+          {
+            provider: 'chainlink',
+            symbol: 'BTC',
+            chain_id: 1,
+            address: 'btc-address',
+            name: 'Bitcoin',
+            decimals: 8,
+            category: 'crypto',
+            is_active: true,
+            source: 'registry-test',
+            metadata: null,
+          },
+        ],
+      ],
+    ]),
+    errored: false,
+    registryVersionHash: 'a'.repeat(64),
+  });
+
+  const response = await (
+    GET as unknown as (request: NextRequest, context: unknown) => Promise<Response>
+  )(new NextRequest('https://test/api/v1/coverage'), {
+    requestId: 'test',
+    validated: { query: { probe: false } },
+  });
+
+  expect(response.status).toBe(200);
+  const body = await response.json();
+  expect(body.data.registryStatus).toBe('available');
+  expect(body.data.summary).toMatchObject({
+    totalFeeds: 1,
+    totalProviders: 1,
+    totalSymbols: 1,
+    totalChains: 1,
+  });
+  expect(body.data.byProvider[0]).toMatchObject({
+    provider: 'chainlink',
+    feedCount: 1,
+    symbols: ['BTC'],
+  });
+});

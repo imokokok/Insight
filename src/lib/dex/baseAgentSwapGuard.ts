@@ -11,13 +11,11 @@ import {
   isAddress,
   keccak256,
   parseAbi,
-  toBytes,
   type Hex,
 } from 'viem';
 import { z } from 'zod';
 
 import { preTradeSafetyCheck, type PreTradeSafetyResult } from '@/lib/safety/preTrade';
-import { canonicalJsonString } from '@/lib/utils/canonicalJson';
 
 import {
   AERODROME_SLIPSTREAM_FACTORY,
@@ -35,6 +33,10 @@ import {
   prepareAerodromeSlipstreamExactInput,
   type PreparedAerodromeSlipstreamExactInput,
 } from './aerodromeSlipstreamSwap';
+import {
+  BASE_AGENT_SWAP_GUARD_SCHEMA,
+  baseAgentSwapGuardDecisionHash,
+} from './baseAgentSwapGuardContract';
 import {
   PANCAKE_SWAP_V3_BNB_CHAIN_ID,
   type PANCAKE_SWAP_V3_BASE_CHAIN_ID,
@@ -54,7 +56,10 @@ import {
   type PreparedPancakeSwapV3ExactInput,
 } from './pancakeSwapV3Swap';
 
-export const BASE_AGENT_SWAP_GUARD_SCHEMA = 'insight.base-agent-swap-guard.v1' as const;
+export {
+  BASE_AGENT_SWAP_GUARD_SCHEMA,
+  baseAgentSwapGuardDecisionHash,
+} from './baseAgentSwapGuardContract';
 
 export const BASE_AGENT_SWAP_GUARD_PROFILE_IDS = [
   'base-aerodrome-slipstream-weth-usdc-cl100',
@@ -494,13 +499,6 @@ function baseResult(
       'A pinned quote and oracle check do not guarantee a later fill, protect against MEV, or establish token-contract security.',
     ],
   };
-}
-
-/** Compute the portable integrity hash for a guard result without its hash field. */
-export function baseAgentSwapGuardDecisionHash(
-  value: Omit<BaseAgentSwapGuardResult, 'decisionHash'>
-): Hex {
-  return keccak256(toBytes(canonicalJsonString(value)));
 }
 
 function complete(value: Omit<BaseAgentSwapGuardResult, 'decisionHash'>): BaseAgentSwapGuardResult {

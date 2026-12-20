@@ -71,7 +71,7 @@ export interface ManipCostSummary {
   blockNumber: number | null;
 }
 
-export const COLLECTOR_VERSION = 'manip-cost-v0';
+export const COLLECTOR_VERSION = 'manip-cost-v1';
 
 /** Price-move factors: +0.5% … +10%. */
 const R_STEPS = [1.005, 1.01, 1.02, 1.05, 1.1];
@@ -109,19 +109,6 @@ export const MANIP_COST_POOLS: ManipCostPoolSpec[] = [
     dex: 'uniswap-v2',
     feeTierLabel: null, // v2 pools have no fee tier
   },
-  // WBTC 0x2260… < WETH 0xC02a… ⇒ token0 = WBTC
-  {
-    name: 'uniswap-v3-wbtc-weth-030',
-    version: 'v3',
-    addr: '0xCBCdF9626bC03E24F779434178A73a0B4bad62eD',
-    t0: 'WBTC',
-    t0d: 8,
-    t1: 'WETH',
-    t1d: 18,
-    fee: 0.003,
-    dex: 'uniswap-v3',
-    feeTierLabel: '0.003',
-  },
 ];
 
 /** ETH mainnet RPC endpoints: Alchemy first (workflow secret), public fallbacks. */
@@ -141,7 +128,6 @@ const SELECTORS = {
   getReserves: '0x0902f1ac', // v2 getReserves()
   slot0: '0x3850c7bd', // v3 slot0()
   liquidity: '0x1a686502', // v3 liquidity()
-  blockNumber: '0x4284c1e1', // eth_blockNumber via raw call is wrong; handled separately
 } as const;
 
 function words(result: string): string[] {
@@ -154,6 +140,32 @@ function words(result: string): string[] {
 interface RpcBatchResult {
   results: string[];
   rpcUrl: string;
+  blockNumber: number;
+}
+
+async function fetchBlockNumber(url: string, fetchImpl: typeof fetch): Promise<number> {
+  const response = await fetchImpl(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_blockNumber', params: [] }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const body: unknown = await response.json();
+  if (
+    !body ||
+    typeof body !== 'object' ||
+    !('result' in body) ||
+    typeof body.result !== 'string' ||
+    !/^0x[0-9a-f]+$/i.test(body.result)
+  ) {
+    throw new Error('Invalid RPC block number');
+  }
+  const blockNumber = Number(BigInt(body.result));
+  if (!Number.isSafeInteger(blockNumber) || blockNumber <= 0) {
+    throw new Error('Invalid RPC block number');
+  }
+  return blockNumber;
 }
 
 async function rpcBatch(
@@ -161,67 +173,61 @@ async function rpcBatch(
   calls: Array<{ to: string; data: string }>,
   fetchImpl: typeof fetch
 ): Promise<RpcBatchResult> {
-  const body = JSON.stringify(
-    calls.map((c, i) => ({
-      jsonrpc: '2.0',
-      id: i,
-      method: 'eth_call',
-      params: [{ to: c.to, data: c.data }, 'latest'],
-    }))
-  );
   let lastError = 'no endpoints configured';
   for (const url of urls) {
     try {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 15_000);
-      let res: Response;
-      try {
-        res = await fetchImpl(url, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body,
-          signal: ctrl.signal,
-        });
-      } finally {
-        clearTimeout(timer);
-      }
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const json = (await res.json()) as Array<{ result?: string; error?: unknown }>;
-      if (!Array.isArray(json) || json.length !== calls.length) {
+      // Read the block from this endpoint and use it for every pool call.
+      const blockNumber = await fetchBlockNumber(url, fetchImpl);
+      const blockTag = `0x${blockNumber.toString(16)}`;
+      const body = JSON.stringify(
+        calls.map((c, i) => ({
+          jsonrpc: '2.0',
+          id: i,
+          method: 'eth_call',
+          params: [{ to: c.to, data: c.data }, blockTag],
+        }))
+      );
+      const response = await fetchImpl(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body,
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const payload: unknown = await response.json();
+      if (!Array.isArray(payload) || payload.length !== calls.length) {
         throw new Error('unexpected rpc batch response shape');
       }
-      const bad = json.find((r) => r.error || typeof r.result !== 'string');
-      if (bad) throw new Error('rpc error in batch');
-      return { results: json.map((r) => r.result as string), rpcUrl: url };
-    } catch (e) {
-      lastError = e instanceof Error ? e.message : String(e);
+      const results = new Map<number, string>();
+      for (const entry of payload as unknown[]) {
+        if (
+          !entry ||
+          typeof entry !== 'object' ||
+          !('id' in entry) ||
+          !Number.isInteger(entry.id) ||
+          typeof entry.id !== 'number' ||
+          entry.id < 0 ||
+          entry.id >= calls.length ||
+          results.has(entry.id) ||
+          !('result' in entry) ||
+          typeof entry.result !== 'string' ||
+          !/^0x[0-9a-f]*$/i.test(entry.result)
+        ) {
+          throw new Error('invalid rpc batch result');
+        }
+        results.set(entry.id, entry.result);
+      }
+      return {
+        results: calls.map((_, index) => results.get(index)!),
+        rpcUrl: url,
+        blockNumber,
+      };
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : String(error);
       console.error(`[manip-cost] rpc ${url} failed: ${lastError}`);
     }
   }
   throw new Error(`all RPC endpoints failed (last: ${lastError})`);
-}
-
-async function fetchBlockNumber(urls: string[], fetchImpl: typeof fetch): Promise<number | null> {
-  try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 15_000);
-    let res: Response;
-    try {
-      res = await fetchImpl(urls[0], {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_blockNumber', params: [] }),
-        signal: ctrl.signal,
-      });
-    } finally {
-      clearTimeout(timer);
-    }
-    if (!res.ok) return null;
-    const json = (await res.json()) as { result?: string };
-    return json.result ? parseInt(json.result, 16) : null;
-  } catch {
-    return null;
-  }
 }
 
 interface PoolState {
@@ -285,8 +291,7 @@ export async function collectManipCost(
     }
   }
 
-  const { results, rpcUrl } = await rpcBatch(endpoints, calls, fetchImpl);
-  const blockNumber = await fetchBlockNumber(endpoints, fetchImpl);
+  const { results, rpcUrl, blockNumber } = await rpcBatch(endpoints, calls, fetchImpl);
 
   const states: Array<{ spec: ManipCostPoolSpec; state?: PoolState; error?: string }> = pools.map(
     (spec) => ({ spec })
@@ -307,17 +312,14 @@ export async function collectManipCost(
   }
 
   // Cross-pool USD valuation. ETH/USD from the v3 ETH/USDC pool
-  // (price = WETH per USDC ⇒ ETH/USD = 1/price). WBTC priced through WETH.
+  // (price = WETH per USDC ⇒ ETH/USD = 1/price).
   const ethState = states.find((s) => s.spec.name === 'uniswap-v3-eth-usdc-005');
   const ethUsdMid =
     ethState?.state && ethState.state.spec.t0 === 'USDC' ? 1 / ethState.state.price : null;
-  const wbtcState = states.find((s) => s.spec.name === 'uniswap-v3-wbtc-weth-030');
-  const wbtcUsd = wbtcState?.state && ethUsdMid ? wbtcState.state.price * ethUsdMid : null;
   const tokenUsd: Record<string, number | null> = {
     USDC: 1,
     WETH: ethUsdMid,
     ETH: ethUsdMid,
-    WBTC: wbtcUsd,
   };
 
   const snapshotIso = snapshotTs.toISOString();

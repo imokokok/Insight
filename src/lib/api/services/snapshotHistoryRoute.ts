@@ -71,7 +71,7 @@ export function createSnapshotHistoryRoute(kind: 'price' | 'hourly') {
       }
 
       const payload = {
-        ...(kind === 'price' ? { grain: '15min' } : {}),
+        ...(kind === 'price' ? { grain: '30min' } : {}),
         from: fromOrDefault,
         to: toOrDefault,
         count: data?.length ?? 0,

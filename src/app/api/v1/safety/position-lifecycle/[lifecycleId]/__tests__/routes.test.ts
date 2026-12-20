@@ -95,7 +95,7 @@ beforeEach(() => {
   mockSuccess.mockImplementation((data, metadata) => ({ ok: true, data, ...metadata }));
   mockError.mockImplementation((code, message, details) => ({ code, message, details }));
   mockRunGuard.mockResolvedValue({
-    family: 'base_perp',
+    family: 'hyperliquid_perp',
     result: { verdict: 'ALLOW' },
     guard: { used: 1, budget: 4 },
   });
@@ -123,7 +123,10 @@ beforeEach(() => {
 
 describe('bundled guard route', () => {
   it('dispatches with the bearer token, family, params, and transaction', async () => {
-    const body = { family: 'base_perp', params: { protocolId: 'synthetix-perps-v3-base' } };
+    const body = {
+      family: 'hyperliquid_perp',
+      params: { protocolId: 'hyperliquid-perps-mainnet' },
+    };
     const response = await guardPost(
       makeRequest({ authorization: `Bearer ${TOKEN}` }, body),
       context()
@@ -132,7 +135,7 @@ describe('bundled guard route', () => {
     expect(mockRunGuard).toHaveBeenCalledWith(
       LIFECYCLE_ID,
       TOKEN,
-      'base_perp',
+      'hyperliquid_perp',
       body.params,
       undefined
     );
@@ -151,7 +154,7 @@ describe('bundled guard route', () => {
 
   it('rejects a missing token with 401 and never reaches the service', async () => {
     const response = await guardPost(
-      makeRequest({}, { family: 'base_perp', params: {} }),
+      makeRequest({}, { family: 'hyperliquid_perp', params: {} }),
       context()
     );
 
@@ -163,7 +166,7 @@ describe('bundled guard route', () => {
     mockRunGuard.mockRejectedValue(new PositionLifecycleError('GUARD_BUDGET_REACHED'));
 
     const response = await guardPost(
-      makeRequest({ authorization: `Bearer ${TOKEN}` }, { family: 'base_perp', params: {} }),
+      makeRequest({ authorization: `Bearer ${TOKEN}` }, { family: 'hyperliquid_perp', params: {} }),
       context()
     );
 
@@ -175,7 +178,7 @@ describe('bundled guard route', () => {
     mockRunGuard.mockRejectedValue(new PositionLifecycleError('LIFECYCLE_EXPIRED'));
 
     const response = await guardPost(
-      makeRequest({ authorization: `Bearer ${TOKEN}` }, { family: 'base_perp', params: {} }),
+      makeRequest({ authorization: `Bearer ${TOKEN}` }, { family: 'hyperliquid_perp', params: {} }),
       context()
     );
 

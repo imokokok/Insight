@@ -253,7 +253,7 @@ describe('runBundledGuard', () => {
     );
 
     await expect(
-      runBundledGuard(LIFECYCLE_ID, tokenOf(RAW_TOKEN), 'base_perp', {}, undefined, {
+      runBundledGuard(LIFECYCLE_ID, tokenOf(RAW_TOKEN), 'hyperliquid_perp', {}, undefined, {
         assessGuard: async () => ({ verdict: 'ALLOW' }),
       })
     ).rejects.toBeInstanceOf(PositionLifecycleError);
@@ -284,13 +284,13 @@ describe('runBundledGuard', () => {
   it('answers a wrong token identically to an unknown id', async () => {
     queueFrom([builder({ value: ROW })]);
     await expect(
-      runBundledGuard(LIFECYCLE_ID, tokenOf('c'.repeat(64)), 'base_perp', {}, undefined, {
+      runBundledGuard(LIFECYCLE_ID, tokenOf('c'.repeat(64)), 'hyperliquid_perp', {}, undefined, {
         assessGuard: async () => ({ verdict: 'ALLOW' }),
       })
     ).rejects.toMatchObject({ code: 'INVALID_TOKEN' });
     queueFrom([builder({ value: null })]);
     await expect(
-      runBundledGuard(LIFECYCLE_ID, tokenOf('c'.repeat(64)), 'base_perp', {}, undefined, {
+      runBundledGuard(LIFECYCLE_ID, tokenOf('c'.repeat(64)), 'hyperliquid_perp', {}, undefined, {
         assessGuard: async () => ({ verdict: 'ALLOW' }),
       })
     ).rejects.toMatchObject({ code: 'INVALID_TOKEN' });
@@ -299,7 +299,7 @@ describe('runBundledGuard', () => {
   it('refuses a closed lifecycle', async () => {
     queueFrom([builder({ value: { ...ROW, status: 'closed' } })]);
     await expect(
-      runBundledGuard(LIFECYCLE_ID, tokenOf(RAW_TOKEN), 'base_perp', {}, undefined, {
+      runBundledGuard(LIFECYCLE_ID, tokenOf(RAW_TOKEN), 'hyperliquid_perp', {}, undefined, {
         assessGuard: async () => ({ verdict: 'ALLOW' }),
       })
     ).rejects.toMatchObject({ code: 'LIFECYCLE_CLOSED' });
@@ -308,7 +308,7 @@ describe('runBundledGuard', () => {
   it('refuses an expired lifecycle', async () => {
     queueFrom([builder({ value: { ...ROW, expires_at: '2026-11-02T00:00:00.000Z' } })]);
     await expect(
-      runBundledGuard(LIFECYCLE_ID, tokenOf(RAW_TOKEN), 'base_perp', {}, undefined, {
+      runBundledGuard(LIFECYCLE_ID, tokenOf(RAW_TOKEN), 'hyperliquid_perp', {}, undefined, {
         assessGuard: async () => ({ verdict: 'ALLOW' }),
       })
     ).rejects.toMatchObject({ code: 'LIFECYCLE_EXPIRED' });
@@ -436,6 +436,5 @@ describe('bundle registry wiring', () => {
       expect(POSITION_LIFECYCLE_GUARD_REGISTRY[family].assess).toBeInstanceOf(Function);
     }
     expect(POSITION_LIFECYCLE_GUARD_REGISTRY.solana_lending.requiresTransaction).toBe(true);
-    expect(POSITION_LIFECYCLE_GUARD_REGISTRY.base_perp.requiresTransaction).toBeUndefined();
   });
 });

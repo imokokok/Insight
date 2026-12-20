@@ -377,9 +377,10 @@ describe('x402 paid MCP tools/call', () => {
   it('settles a structured rejected outcome with complete evidence even when isError', async () => {
     getX402ConfigMock.mockImplementation(() => ({
       ...CFG,
-      network: 'eip155:8453' as const,
-      evmNetworks: ['eip155:8453'] as const,
-      facilitatorUrls: { 'eip155:8453': 'https://base.example' },
+      network: 'eip155:56' as const,
+      evmNetworks: ['eip155:56'] as const,
+      facilitatorUrls: { 'eip155:56': 'https://bnb.example' },
+      networkMinAmountAtomic: { 'eip155:56': '1' },
       hypercore: null,
     }));
     processHTTPRequest.mockResolvedValue({
@@ -388,8 +389,8 @@ describe('x402 paid MCP tools/call', () => {
       paymentPayload: { x402Version: 2 },
       paymentRequirements: {
         scheme: 'exact',
-        network: 'eip155:8453',
-        asset: '0x036CbD53842c5426634e7929541eC2318f3dCF7e',
+        network: 'eip155:56',
+        asset: '0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d',
         amount: '20000',
       },
     });
@@ -398,7 +399,7 @@ describe('x402 paid MCP tools/call', () => {
       transaction: `0x${'e'.repeat(64)}`,
       payer: `0x${'f'.repeat(40)}`,
       amount: '20000',
-      network: 'eip155:8453',
+      network: 'eip155:56',
       headers: { 'PAYMENT-RESPONSE': 'rejected-receipt' },
       requirements: {},
     });
@@ -426,7 +427,7 @@ describe('x402 paid MCP tools/call', () => {
     };
 
     const { response, cleanup } = await handleMcpHttpRequest(
-      mcpPost(toolsCallBody('prepare_perp_order', { venue: 'synthetix-perps-v3-base' }), {
+      mcpPost(toolsCallBody('prepare_perp_order', { venue: 'aster-perps-bnb-mainnet' }), {
         'payment-signature': 'b64payload',
       })
     );
@@ -441,9 +442,10 @@ describe('x402 paid MCP tools/call', () => {
   it('downgrades a rejected outcome missing evidence to unavailable without settlement', async () => {
     getX402ConfigMock.mockImplementation(() => ({
       ...CFG,
-      network: 'eip155:8453' as const,
-      evmNetworks: ['eip155:8453'] as const,
-      facilitatorUrls: { 'eip155:8453': 'https://base.example' },
+      network: 'eip155:56' as const,
+      evmNetworks: ['eip155:56'] as const,
+      facilitatorUrls: { 'eip155:56': 'https://bnb.example' },
+      networkMinAmountAtomic: { 'eip155:56': '1' },
       hypercore: null,
     }));
     processHTTPRequest.mockResolvedValue({
@@ -452,8 +454,8 @@ describe('x402 paid MCP tools/call', () => {
       paymentPayload: { x402Version: 2 },
       paymentRequirements: {
         scheme: 'exact',
-        network: 'eip155:8453',
-        asset: '0x036CbD53842c5426634e7929541eC2318f3dCF7e',
+        network: 'eip155:56',
+        asset: '0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d',
         amount: '20000',
       },
     });
@@ -481,7 +483,7 @@ describe('x402 paid MCP tools/call', () => {
     };
 
     const { response, cleanup } = await handleMcpHttpRequest(
-      mcpPost(toolsCallBody('prepare_perp_order', { venue: 'synthetix-perps-v3-base' }), {
+      mcpPost(toolsCallBody('prepare_perp_order', { venue: 'aster-perps-bnb-mainnet' }), {
         'payment-signature': 'b64payload',
       })
     );
@@ -505,9 +507,10 @@ describe('x402 paid MCP tools/call', () => {
   it('keeps the waiver reason when the upstream server already downgraded the rejection', async () => {
     getX402ConfigMock.mockImplementation(() => ({
       ...CFG,
-      network: 'eip155:8453' as const,
-      evmNetworks: ['eip155:8453'] as const,
-      facilitatorUrls: { 'eip155:8453': 'https://base.example' },
+      network: 'eip155:56' as const,
+      evmNetworks: ['eip155:56'] as const,
+      facilitatorUrls: { 'eip155:56': 'https://bnb.example' },
+      networkMinAmountAtomic: { 'eip155:56': '1' },
       hypercore: null,
     }));
     processHTTPRequest.mockResolvedValue({
@@ -516,8 +519,8 @@ describe('x402 paid MCP tools/call', () => {
       paymentPayload: { x402Version: 2 },
       paymentRequirements: {
         scheme: 'exact',
-        network: 'eip155:8453',
-        asset: '0x036CbD53842c5426634e7929541eC2318f3dCF7e',
+        network: 'eip155:56',
+        asset: '0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d',
         amount: '20000',
       },
     });
@@ -548,7 +551,7 @@ describe('x402 paid MCP tools/call', () => {
     };
 
     const { response, cleanup } = await handleMcpHttpRequest(
-      mcpPost(toolsCallBody('prepare_perp_order', { venue: 'synthetix-perps-v3-base' }), {
+      mcpPost(toolsCallBody('prepare_perp_order', { venue: 'aster-perps-bnb-mainnet' }), {
         'payment-signature': 'b64payload',
       })
     );
@@ -564,9 +567,10 @@ describe('x402 paid MCP tools/call', () => {
   it('does not settle a structured unavailable outcome even when the result is not isError', async () => {
     getX402ConfigMock.mockImplementation(() => ({
       ...CFG,
-      network: 'eip155:8453' as const,
-      evmNetworks: ['eip155:8453'] as const,
-      facilitatorUrls: { 'eip155:8453': 'https://base.example' },
+      network: 'eip155:56' as const,
+      evmNetworks: ['eip155:56'] as const,
+      facilitatorUrls: { 'eip155:56': 'https://bnb.example' },
+      networkMinAmountAtomic: { 'eip155:56': '1' },
       hypercore: null,
     }));
     processHTTPRequest.mockResolvedValue({
@@ -575,8 +579,8 @@ describe('x402 paid MCP tools/call', () => {
       paymentPayload: { x402Version: 2 },
       paymentRequirements: {
         scheme: 'exact',
-        network: 'eip155:8453',
-        asset: '0x036CbD53842c5426634e7929541eC2318f3dCF7e',
+        network: 'eip155:56',
+        asset: '0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d',
         amount: '20000',
       },
     });
@@ -589,7 +593,7 @@ describe('x402 paid MCP tools/call', () => {
     };
 
     const { response, cleanup } = await handleMcpHttpRequest(
-      mcpPost(toolsCallBody('prepare_perp_order', { venue: 'synthetix-perps-v3-base' }), {
+      mcpPost(toolsCallBody('prepare_perp_order', { venue: 'aster-perps-bnb-mainnet' }), {
         'payment-signature': 'b64payload',
       })
     );

@@ -15,6 +15,8 @@ export interface NavGroup {
   icon?: LucideIcon;
   items: NavItem[];
   href?: string;
+  footerHref?: string;
+  footerLabel?: string;
   megaMenu?: boolean;
 }
 

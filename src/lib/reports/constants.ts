@@ -8,7 +8,6 @@ export const REPORT_ASSETS = [
   'SOL',
   'BNB',
   'XRP',
-  'ADA',
   'DOGE',
   'LINK',
   // Stablecoins (depeg risk)
@@ -24,11 +23,6 @@ export const REPORT_ASSETS = [
   'CBETH',
   // Major DeFi collateral/borrow assets (liquidation risk)
   'AAVE',
-  'UNI',
-  'CRV',
-  'COMP',
-  'MKR',
-  'SNX',
 ] as const;
 
 // The collector constructs each client before checking the feed registry.

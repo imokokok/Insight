@@ -136,6 +136,22 @@ export const getProtocolRiskParamsTool: McpToolDefinition<typeof ProtocolRiskPar
     ];
 
     for (const asset of result.assets.slice(0, 20)) {
+      if (asset.source === 'unavailable') {
+        lines.push(`- ${asset.symbol}: risk parameters unavailable`);
+        continue;
+      }
+      if (asset.role === 'borrow') {
+        lines.push(`- ${asset.symbol}: base borrow asset, no collateral parameters`);
+        continue;
+      }
+      if (
+        asset.maxLtv == null ||
+        asset.liquidationThreshold == null ||
+        asset.collateralFactor == null
+      ) {
+        lines.push(`- ${asset.symbol}: risk parameters unavailable`);
+        continue;
+      }
       lines.push(
         `- ${asset.symbol}: LTV ${(asset.maxLtv * 100).toFixed(0)}%, liquidation threshold ${(asset.liquidationThreshold * 100).toFixed(0)}%, collateral factor ${(asset.collateralFactor * 100).toFixed(0)}%`
       );

@@ -46,7 +46,6 @@ import { canonicalJsonString } from '@/lib/utils/canonicalJson';
 
 import { estimateVenueNativeFee, noVenueFeeCommercialTerms } from '../commerce';
 
-import { baseSynthetixPerpAdapter } from './baseSynthetixPerpAdapter';
 import { bnbAsterPerpAdapter } from './bnbAsterPerpAdapter';
 import {
   createPreparedExecution,
@@ -397,7 +396,6 @@ export function createDefaultExecutionAdapterRegistry(): ExecutionAdapterRegistr
     .register(solanaSwapAdapter)
     .register(solanaPerpAdapter)
     .register(hyperliquidPerpAdapter)
-    .register(baseSynthetixPerpAdapter)
     .register(bnbAsterPerpAdapter)
     .register(solanaDriftPerpAdapter)
     .register(solanaJupiterSwapAdapter);

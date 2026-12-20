@@ -4,7 +4,7 @@
  * Extracted from `src/app/api/cron/daily-report/route.ts` so the same pipeline
  * runs from BOTH the Vercel cron route AND the GitHub Actions
  * `scripts/collect-snapshot.ts` job. The GH Actions job escapes Vercel's 60s
- * serverless timeout and runs at 15-minute cadence, dual-writing to
+ * serverless timeout and runs at the 30-minute cadence, dual-writing to
  * `hourly_price_snapshots` (upsert, for the daily report) and a
  * policy-controlled `price_snapshots` history for ML/anomaly detection.
  *
@@ -27,6 +27,10 @@ import {
   type SnapshotBatchPriceClient,
   type SnapshotBatchPriceRequest,
 } from '@/lib/oracles/utils/snapshotBatch';
+import {
+  isFeedReservePlanAssetSymbol,
+  isUnboundP1AssetSymbol,
+} from '@/lib/reports/feedReserveSymbols';
 import {
   reportService,
   REPORT_ASSETS,
@@ -51,7 +55,10 @@ const REPORT_FETCH_CONCURRENCY = 8;
 // Rotate non-report feeds instead of issuing thousands of extra calls per tick.
 const ADDITIONAL_HEALTH_LIMIT = 100;
 const ADDITIONAL_HEALTH_TIMEOUT_MS = 10_000;
-const reportSymbols = new Set<string>(REPORT_ASSETS);
+// Report and health collection both defer P1 assets until a market-specific
+// identity and consumer binding is available.
+const reportAssets = REPORT_ASSETS.filter((symbol) => !isUnboundP1AssetSymbol(symbol));
+const reportSymbols = new Set<string>(reportAssets);
 
 function lastHealthCheck(feed: OracleFeed): number {
   return Math.max(
@@ -69,7 +76,7 @@ const MAX_DEVIATION_PCT = 9_999.9999;
  * Keep the selector for migration reporting while using the canonical
  * snapshot stream as the only retained price history.
  *
- * `price_snapshots` retains every 15-minute core-asset observation; adaptive
+ * `price_snapshots` retains every collected core-asset observation; adaptive
  * feeds retain an hourly baseline plus material changes. `price_records` is
  * intentionally not migrated; current source row counts are zero.
  */
@@ -174,7 +181,7 @@ async function fetchBatchPrices(
     reportFeedsByProvider.set(provider, feedsBySymbol);
   }
 
-  for (const symbol of REPORT_ASSETS) {
+  for (const symbol of reportAssets) {
     for (const provider of REPORT_PROVIDERS) {
       const upperSymbol = symbol.toUpperCase();
       const client = factory.getClient(provider);
@@ -246,7 +253,9 @@ async function fetchBatchPrices(
       (feed) =>
         REPORT_PROVIDERS.includes(feed.provider as OracleProvider) &&
         isUsdDenominatedFeedSymbol(feed.symbol) &&
-        !reportSymbols.has(extractBaseSymbol(feed.symbol).toUpperCase())
+        !reportSymbols.has(extractBaseSymbol(feed.symbol).toUpperCase()) &&
+        isFeedReservePlanAssetSymbol(extractBaseSymbol(feed.symbol)) &&
+        !isUnboundP1AssetSymbol(extractBaseSymbol(feed.symbol))
     )
     .sort(
       (a, b) =>
@@ -851,19 +860,35 @@ export interface SnapshotCollectionResult {
   deactivated: number;
 }
 
-const FINE_SNAPSHOT_INTERVAL_MS = 15 * 60 * 1000;
+export const DEFAULT_SNAPSHOT_SLOT_INTERVAL_MS = 30 * 60 * 1000;
+const LEGACY_SNAPSHOT_SLOT_INTERVAL_MS = 15 * 60 * 1000;
+
+function assertSnapshotSlotInterval(intervalMs: number): void {
+  if (
+    intervalMs !== DEFAULT_SNAPSHOT_SLOT_INTERVAL_MS &&
+    intervalMs !== LEGACY_SNAPSHOT_SLOT_INTERVAL_MS
+  ) {
+    throw new SnapshotCollectionError(
+      'invalid_slot_interval',
+      `snapshot slot interval must be 900000 or 1800000ms; received ${intervalMs}`
+    );
+  }
+}
 
 /**
- * Return the stable 15-minute collection slot used as the fine-grained
+ * Return the stable collection slot used as the fine-grained
  * snapshot natural key. Dispatcher-provided schedule times survive retries;
  * manual/fallback runs are deterministically bucketed by their start time.
  */
-export function resolveSnapshotSlot(scheduledFor?: string, now: Date = new Date()): Date {
+export function resolveSnapshotSlot(
+  scheduledFor?: string,
+  now: Date = new Date(),
+  intervalMs = DEFAULT_SNAPSHOT_SLOT_INTERVAL_MS
+): Date {
+  assertSnapshotSlotInterval(intervalMs);
   const scheduled = scheduledFor ? new Date(scheduledFor) : null;
   const base = scheduled && Number.isFinite(scheduled.getTime()) ? scheduled : now;
-  return new Date(
-    Math.floor(base.getTime() / FINE_SNAPSHOT_INTERVAL_MS) * FINE_SNAPSHOT_INTERVAL_MS
-  );
+  return new Date(Math.floor(base.getTime() / intervalMs) * intervalMs);
 }
 
 /**
@@ -873,12 +898,13 @@ export function resolveSnapshotSlot(scheduledFor?: string, now: Date = new Date(
  */
 export function resolveRequiredSnapshotSlot(
   scheduledFor: string | undefined,
-  now: Date = new Date()
+  now: Date = new Date(),
+  intervalMs = DEFAULT_SNAPSHOT_SLOT_INTERVAL_MS
 ): Date {
   if (!scheduledFor || scheduledFor.trim() === '') {
     throw new SnapshotCollectionError(
       'missing_scheduled_for',
-      'scheduled_for is required to resolve the 15-minute slot'
+      'scheduled_for is required to resolve the snapshot slot'
     );
   }
   if (!Number.isFinite(new Date(scheduledFor).getTime())) {
@@ -887,7 +913,7 @@ export function resolveRequiredSnapshotSlot(
       `scheduled_for is not a parseable timestamp: ${scheduledFor}`
     );
   }
-  return resolveSnapshotSlot(scheduledFor, now);
+  return resolveSnapshotSlot(scheduledFor, now, intervalMs);
 }
 
 /**

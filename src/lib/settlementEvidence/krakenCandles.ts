@@ -9,7 +9,7 @@
  *
  * Kraken's public OHLC endpoint returns up to 720 one-minute candles. A
  * collector cadence of ≤ 6 hours therefore guarantees full window coverage;
- * the scheduled job runs every 15 minutes alongside the snapshot pipeline.
+ * the scheduled job runs every 30 minutes alongside the snapshot pipeline.
  */
 
 import {

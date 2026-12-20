@@ -2,7 +2,7 @@
   "schema": "insight-priorseal.portfolio-discovery.v1",
   "name": "Insight + PriorSeal",
   "version": "1.0.0",
-  "updated": "2026-11-16",
+  "updated": "2026-12-17",
   "sourceOfTruth": true,
   "description": "Machine-readable capability directory for the independent Insight and PriorSeal products and their integrated decision-to-evidence workflow.",
   "products": [
@@ -52,13 +52,6 @@
           "chains": ["eip155:8453"],
           "protocols": ["Aerodrome Slipstream", "PancakeSwap V3"],
           "execution": "Checks a reviewed exact swap profile and returns unsigned calldata for human confirmation; it never submits the swap."
-        },
-        {
-          "id": "base-perp-guard",
-          "kind": "pre-signing-guard",
-          "chains": ["eip155:8453"],
-          "protocols": ["Synthetix Perps V3"],
-          "execution": "Evaluates oracle integrity, leverage, and the declared call before signing; it never opens a position."
         },
         {
           "id": "oracle-watch-and-position-lifecycle",

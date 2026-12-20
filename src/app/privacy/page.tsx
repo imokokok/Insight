@@ -259,6 +259,15 @@ export default function PrivacyPage() {
                 (TTL) and automatically cleaned up after expiration. You can request deletion of
                 your account and data at any time.
               </p>
+              <p className="text-slate-700 leading-relaxed mt-3">
+                If you use the Telegram bot, assessment history contains only the scenario, verdict,
+                and signed receipt link and is retained for up to 30 days. An opt-in reminder stores
+                its scenario and scheduled send time for up to 30 days, including after delivery or
+                cancellation. For referral measurement, the bot records your Telegram user ID and
+                the source category of your first private-chat start (direct or a scenario-specific
+                share link) in its operational state to avoid counting repeat starts as new
+                referrals. It does not record who shared a link or the original shared message.
+              </p>
             </section>
 
             <section id="clause-10" className="mb-8">

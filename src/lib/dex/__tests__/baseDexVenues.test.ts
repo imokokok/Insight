@@ -12,8 +12,6 @@ describe('reviewed Base DEX deployment catalog', () => {
       'pancakeswap-v3',
       'curve-stableswap',
       'maverick-v2',
-      'quickswap-v2',
-      'quickswap-algebra-v4',
       'uniswap-v4',
       'pancakeswap-infinity',
     ]);

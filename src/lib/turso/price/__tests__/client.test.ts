@@ -3,7 +3,7 @@ import { readTursoPriceProjectionMaxLagSeconds } from '../projectionConfig';
 
 describe('Turso price client configuration', () => {
   it('uses the documented projection-lag default', () => {
-    expect(readTursoPriceProjectionMaxLagSeconds({})).toBe(1_800);
+    expect(readTursoPriceProjectionMaxLagSeconds({})).toBe(3_600);
   });
 
   it('accepts a bounded explicit projection-lag SLO', () => {

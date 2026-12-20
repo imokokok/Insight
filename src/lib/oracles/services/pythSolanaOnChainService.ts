@@ -32,6 +32,8 @@ export interface PythSolanaPriceData {
   symbol: string;
   feedId: `0x${string}`;
   price: number;
+  /** Exact source mantissa for fixed-point persistence. */
+  rawPrice?: string;
   conf: number;
   exponent: number;
   publishTime: number;
@@ -171,6 +173,7 @@ function decodePriceUpdate(input: {
     symbol: input.expectedFeed.alias,
     feedId: `0x${input.expectedFeed.id}`,
     price,
+    rawPrice: rawPrice.toString(),
     conf,
     exponent,
     publishTime,

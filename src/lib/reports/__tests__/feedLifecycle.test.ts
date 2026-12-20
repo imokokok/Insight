@@ -240,9 +240,10 @@ it('records an expired API3 price as failed, consistently with discovery', async
   expect(admin.updateFeedHealth).not.toHaveBeenCalled();
 });
 
-it('rotates bounded health batches through all non-report feeds', async () => {
-  const feeds = Array.from({ length: 205 }, (_, i) => feed(`ASSET${i}`));
-  const { getPrice, admin } = setup(feeds);
+it('rotates bounded health batches through documented non-report candidates', async () => {
+  const feeds = Array.from({ length: 205 }, (_, i) => feed(`PT-kHYPE-${i}`));
+  const outsidePlan = feed('ADA');
+  const { getPrice, admin } = setup([...feeds, outsidePlan]);
   getPrice.mockRejectedValue(new Error('upstream unavailable'));
   admin.batchUpdateFeedHealth.mockImplementation(async (updates: Array<{ symbol: string }>) => {
     for (const update of updates) {
@@ -258,6 +259,7 @@ it('rotates bounded health batches through all non-report feeds', async () => {
     expect(result.inputs).toEqual([]);
   }
   expect(feeds.every((f) => f.last_failure_at)).toBe(true);
+  expect(outsidePlan.last_failure_at).toBeUndefined();
 });
 
 it('leaves forced snapshot outcomes to the batch updater without double-counting', async () => {

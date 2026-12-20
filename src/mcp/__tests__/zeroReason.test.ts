@@ -52,7 +52,6 @@ const executeToolMock = jest.fn();
 
 jest.mock('../tools', () => ({
   executeTool: (...args: unknown[]) => executeToolMock(...(args as [])),
-  canonicalizeToolCall: (name: unknown, args: unknown) => ({ name, args }),
   getToolDefinitions: () => [
     {
       name: 'get_oracle_prices_batch',
@@ -369,7 +368,7 @@ describe('MCP zero-charge reason', () => {
       executeToolMock.mockResolvedValue(result);
 
       const receipt = await callTool('prepare_perp_order', {
-        venue: index === 0 ? 'solana_drift' : 'synthetix-perps-v3-base',
+        venue: index === 0 ? 'solana_drift' : 'aster-perps-bnb-mainnet',
       });
 
       const headers = new Headers();

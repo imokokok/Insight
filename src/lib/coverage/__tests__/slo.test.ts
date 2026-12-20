@@ -1,5 +1,28 @@
 import { summarizeCoverageSlo } from '../slo';
 
+it.each([
+  { cadenceSeconds: 900, expectedSlots: 96 },
+  { cadenceSeconds: 1800, expectedSlots: 48 },
+])(
+  'uses the $expectedSlots-slot daily denominator at $cadenceSeconds seconds',
+  ({ cadenceSeconds, expectedSlots }) => {
+    expect(Math.floor((24 * 60 * 60) / cadenceSeconds)).toBe(expectedSlots);
+    const result = summarizeCoverageSlo({
+      expected: expectedSlots,
+      observed: expectedSlots,
+      data_ready: expectedSlots - 1,
+      signed_ready: expectedSlots - 1,
+      unavailable: 0,
+      missing: 0,
+      objective_bps: 9900,
+    });
+
+    expect(result.dataReadyPct).toBeCloseTo(((expectedSlots - 1) / expectedSlots) * 100);
+    expect(result.remainingErrorBudgetSlots).toBeCloseTo(expectedSlots * 0.01 - 1);
+    expect(result.burnRate).toBeCloseTo(1 / (expectedSlots * 0.01));
+  }
+);
+
 it('includes missing slots, errors and insufficient coverage in the denominator', () => {
   const result = summarizeCoverageSlo({
     expected: 100,

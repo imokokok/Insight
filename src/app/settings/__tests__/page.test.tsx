@@ -90,6 +90,7 @@ describe('SettingsPage', () => {
     await waitFor(() => {
       expect(screen.getByTestId('profile-panel')).toBeInTheDocument();
     });
+    expect(screen.queryByTestId('telegram-connection-card')).not.toBeInTheDocument();
   });
 
   it('should show active tab', async () => {

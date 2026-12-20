@@ -58,6 +58,9 @@ export interface SettlementMarketWatchRow {
   closed: boolean;
   declaredOutcome: SettlementOutcome | null;
   outcomePricesJson: string | null;
+  /** Evidence captured from the matched Gamma response; absent for legacy rows. */
+  ruleText?: string | null;
+  outcomesJson?: string | null;
   firstSeenMs: number;
   updatedAtMs: number;
 }

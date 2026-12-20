@@ -3,8 +3,6 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import { rwaInstrumentId, type RwaInstrument } from '../../sdk/src/rwa.ts';
-
 // Byte-exact copy of SAW72/rwa-transparency-score at the merged PR #52 commit.
 // This test has no RAT package, API, network, or runtime dependency.
 const RAT_COMMIT = '0e832c24a405e17cfc567ebe51cefd9046c5e10d';
@@ -45,8 +43,6 @@ test('pinned RAT NVDA fixture remains candidate context, never an Insight author
     assert.equal(record(verification[pillar]).source, 'heuristic_fallback');
   }
 
-  const candidate = { ticker: fixture.ticker, issuer: fixture.issuer };
-  assert.throws(() => rwaInstrumentId(candidate as unknown as RwaInstrument), /RWA_INVALID_SHAPE/);
   const tokens = record(fixture.price).tokens;
   assert.ok(Array.isArray(tokens));
   const wrappers = tokens.map(record);

@@ -1,8 +1,7 @@
 name: Protocol Risk Params Sync
 
-# Syncs per-asset risk parameters (liquidation threshold, max LTV, collateral
-# factor, exchange rate) from each lending protocol into the
-# protocol_asset_risk_params table.
+# Publishes protocol risk parameters and Morpho market identities to the
+# dedicated D1 database. The existing schedule is the sole risk writer.
 #
 # Runs the `scripts/protocol-metrics.ts` runner directly on GH Actions (no
 # Vercel curl) so the job escapes Vercel's 60s serverless timeout — risk-params
@@ -16,6 +15,11 @@ on:
     # :30 dispatch slot; see 2026-11-04T20:00Z hang postmortem).
     - cron: '33 */6 * * *'
   workflow_dispatch:
+    inputs:
+      scheduled_for:
+        description: 'Deterministic UTC ISO 8601 slot from the T2 router'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -23,12 +27,26 @@ permissions:
 jobs:
   sync-risk-params:
     runs-on: ubuntu-24.04
+    environment: Production
+    concurrency:
+      group: protocol-risk-d1-production
+      cancel-in-progress: false
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22.23.2
+
       - name: Run protocol risk params sync
         env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-        run: node .github/cron-dist/protocol-metrics.mjs --mode=risk-params
+          CRON_SCHEDULED_FOR: ${{ inputs.scheduled_for || '' }}
+          ALCHEMY_ETHEREUM_RPC: ${{ secrets.ALCHEMY_ETHEREUM_RPC }}
+          ALCHEMY_ARBITRUM_RPC: ${{ secrets.ALCHEMY_ARBITRUM_RPC }}
+          ALCHEMY_POLYGON_RPC: ${{ secrets.ALCHEMY_POLYGON_RPC }}
+          ALCHEMY_BASE_RPC: ${{ secrets.ALCHEMY_BASE_RPC }}
+          ALCHEMY_BNB_RPC: ${{ secrets.ALCHEMY_BNB_RPC }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_API_TOKEN }}
+        run: node .github/cron-dist/protocol-metrics.mjs --mode=risk-params --d1

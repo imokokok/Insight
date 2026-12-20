@@ -12,9 +12,9 @@ const logger = createLogger('DailyReportSnapshot');
  * The collection logic lives in `src/lib/reports/snapshotCollector.ts` so the
  * same pipeline runs from this Vercel route AND the GitHub Actions
  * `scripts/collect-snapshot.ts` job (which escapes Vercel's 60s timeout and
- * additionally writes the fine-grained `price_snapshots` table at 15-min
+ * additionally writes the fine-grained `price_snapshots` table at 30-min
  * cadence). This route is retained as an HTTP fallback (manual trigger via
- * `workflow_dispatch`); scheduled 15-min collection has moved to GH Actions
+ * `workflow_dispatch`); scheduled 30-min collection moves to `collect.yml`
  * (`snapshot-collect.yml`).
  */
 export async function GET(request: Request) {

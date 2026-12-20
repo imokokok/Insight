@@ -266,7 +266,7 @@ describe('readTursoPriceSlotContinuity', () => {
     const result = await readTursoPriceSlotContinuity(client, nowMs);
 
     expect(result.check).toBe('ok');
-    expect(result.details).toMatchObject({ coveredSlots: 8, expectedSlots: 8, missingSlotMs: [] });
+    expect(result.details).toMatchObject({ coveredSlots: 4, expectedSlots: 4, missingSlotMs: [] });
   });
 });
 

@@ -3,10 +3,10 @@
  *
  * Jupiter is Solana's dominant swap aggregator, so its price API reflects the
  * deepest aggregated Solana liquidity and serves as the BASELINE for the
- * Solana market-reference trio: Jupiter (baseline) × DexScreener ×
- * GeckoTerminal cross-check. The Lite host (lite-api.jup.ag) is Jupiter's
- * documented free tier (1 request/second, unauthenticated); the paid
- * api.jup.ag host is deliberately NOT used here.
+ * Solana DEX-derived reference pair: Jupiter (baseline) × GeckoTerminal
+ * cross-check. Kraken supplies the CEX reference layer. Jupiter Lite
+ * (lite-api.jup.ag) is the documented free tier (1 request/second,
+ * unauthenticated); the paid api.jup.ag host is deliberately NOT used here.
  *
  * Batch semantics: the `ids` parameter accepts comma-separated mints, so ONE
  * request prices the whole Solana registry per run. Mints Jupiter cannot price
@@ -22,7 +22,7 @@
  * re-served; only Insight-derived consensus and analytics are.
  */
 
-import { SOLANA_DEX_PRICE_MINTS } from './solanaDexSources';
+import { selectedSolanaMarketReferenceMints, SOLANA_DEX_PRICE_MINTS } from './solanaDexSources';
 
 import type { BoundSpotFetcher } from './collector';
 
@@ -58,9 +58,10 @@ function indexPricesByMint(body: unknown): Map<string, Record<string, unknown>> 
  */
 export function createJupiterLiteFetcher(
   fetchImpl: typeof fetch,
-  _now: () => number
+  _now: () => number,
+  symbols: readonly string[]
 ): BoundSpotFetcher {
-  const mints = Object.values(SOLANA_DEX_PRICE_MINTS);
+  const mints = selectedSolanaMarketReferenceMints(symbols);
   let batchPromise: Promise<Map<string, Record<string, unknown>>> | null = null;
 
   const loadBatch = (): Promise<Map<string, Record<string, unknown>>> => {

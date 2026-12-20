@@ -39,16 +39,16 @@ function makeClient(
 const NOW_MS = Date.UTC(2026, 10, 9, 10, 10, 0); // aligned to :10, grid slot 10:00
 
 describe('expectedRecentSlotMs', () => {
-  it('returns the 8 grid slots before the newest in-flight slot', () => {
+  it('returns the 4 grid slots before the newest in-flight slot', () => {
     const slots = expectedRecentSlotMs(NOW_MS);
     expect(slots).toHaveLength(CAPTURE_CONTINUITY_WINDOW_SLOTS);
-    expect(slots[0]).toBe(NOW_MS - 25 * 60 * 1000); // 09:45
+    expect(slots[0]).toBe(NOW_MS - 40 * 60 * 1000); // 09:30
     expect(slots[slots.length - 1]).toBe(
-      NOW_MS - 25 * 60 * 1000 - (CAPTURE_CONTINUITY_WINDOW_SLOTS - 1) * CAPTURE_SLOT_INTERVAL_MS
+      NOW_MS - 40 * 60 * 1000 - (CAPTURE_CONTINUITY_WINDOW_SLOTS - 1) * CAPTURE_SLOT_INTERVAL_MS
     ); // 08:00
   });
 
-  it('aligns to the 15-minute grid even for unaligned timestamps', () => {
+  it('aligns to the 30-minute grid even for unaligned timestamps', () => {
     const unaligned = NOW_MS + 7 * 1000;
     expect(expectedRecentSlotMs(unaligned)).toEqual(expectedRecentSlotMs(NOW_MS));
   });
@@ -67,13 +67,13 @@ describe('readCaptureContinuity', () => {
     expect(result.check).toBe('ok');
     expect(result.details).toMatchObject({
       windowMinutes: 120,
-      expectedSlots: 8,
-      coveredSlots: 8,
+      expectedSlots: 4,
+      coveredSlots: 4,
       missingSlotMs: [],
     });
   });
 
-  it('tolerates one missing slot while the fallback dispatcher recovers it', async () => {
+  it('tolerates one missing slot in the two-hour window', async () => {
     const slots = expectedRecentSlotMs(NOW_MS);
     const client = makeClient({
       error: null,
@@ -97,7 +97,7 @@ describe('readCaptureContinuity', () => {
     const result = await readCaptureContinuity(client as never, NOW_MS);
 
     expect(result.check).toBe('degraded');
-    expect(result.details?.coveredSlots).toBe(6);
+    expect(result.details?.coveredSlots).toBe(2);
     expect(result.details?.missingSlotMs).toEqual(slots.slice(0, 2));
   });
 
@@ -122,7 +122,7 @@ describe('readCaptureContinuity', () => {
     const result = await readCaptureContinuity(client as never, NOW_MS);
 
     expect(result.check).toBe('ok');
-    expect(result.details?.coveredSlots).toBe(8);
+    expect(result.details?.coveredSlots).toBe(4);
   });
 
   it('returns unknown on a query error so readiness is not blocked by a broken receipt read', async () => {

@@ -49,10 +49,14 @@ export const APPROVED_TIMESTAMP_MIGRATIONS = [
   '20261206112820_p3_restore_profile_timestamp_trigger_pause.sql',
   '20261206114941_p3_restore_profile_timestamp_trigger_resume.sql',
   '20261206174351_revoke_handle_new_user_execute.sql',
+  '20261208162458_0159_collect_cadence_30m.sql',
+  '20261209104501_credit_ledger_user_created_cursor_idx.sql',
+  '20261209104708_telegram_link_challenges_user_created_idx.sql',
   '20261209192651_0160_s6_attempt_ledger.sql',
   '20261211112732_0161_s6_ledger_snapshot_integrity.sql',
   '20261211162149_0162_credit_ledger_wallet_acl_hardening.sql',
   '20261213230517_0163_p3_validate_credit_purchase_positive_constraints.sql',
+  '20261213234811_0164_coverage_slo_30m_namespace.sql',
 ] as const;
 const APPROVED_TIMESTAMP_MIGRATION_SET = new Set<string>(APPROVED_TIMESTAMP_MIGRATIONS);
 

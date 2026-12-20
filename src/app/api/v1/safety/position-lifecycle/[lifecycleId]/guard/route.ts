@@ -32,7 +32,7 @@ const GuardBodySchema = z.object({
   family: z
     .string()
     .describe(
-      'Guard family to assess with: base_perp, hyperliquid_perp, base_lending, multichain_evm_lending, or solana_lending'
+      'Guard family to assess with: hyperliquid_perp, bnb_perp, solana_perp, base_lending, hyperevm_lending, multichain_evm_lending, or solana_lending'
     ),
   params: z
     .unknown()

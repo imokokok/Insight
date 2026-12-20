@@ -7,6 +7,35 @@ import {
   parseAbi,
 } from 'viem';
 
+import { CHAINLINK_RPC_CONFIG } from '@/lib/oracles/services/chainlinkDataSources/rpcConfig';
+
+/** Bounded JSON-RPC retry budget for transient public-endpoint failures. */
+const RPC_MAX_ATTEMPTS = 5;
+const RPC_RETRY_BASE_DELAY_MS = 200;
+/** Public endpoints (e.g. Robinhood Chain) rate-limit bursts with HTTP 429. */
+const RPC_RATE_LIMIT_BACKOFF_MS = 2_000;
+/** Pace serialized requests so a snapshot fan-out stays under the rate limit. */
+const RPC_MIN_REQUEST_SPACING_MS = 300;
+const RPC_SPACING_JITTER_MS = 200;
+
+function delayWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(timer);
+        resolve();
+      },
+      { once: true }
+    );
+  });
+}
+
 export type UniswapV3Hex = `0x${string}`;
 /**
  * Protocols whose reviewed pools expose the canonical Uniswap V3 pool and
@@ -82,6 +111,193 @@ export interface UniswapV3MarketProfile {
   maxSourceAgeSeconds: number;
   /** Short cache for equivalent live evidence requests. */
   cacheTtlMs: number;
+}
+
+/**
+ * Explicit, block-replayable profiles admitted for Telegram quote-only routes.
+ * Token order follows the pool's canonical sort order, never the marketing
+ * pair name; no profile here may be substituted or silently reversed.
+ */
+export const REVIEWED_UNISWAP_V3_PUBLIC_PROFILE_IDS = [
+  'ethereum-uniswap-v3-usdc-weth-3000',
+  'ethereum-uniswap-v3-usdc-usdt-100',
+  'arbitrum-uniswap-v3-weth-usdc-500',
+  'base-uniswap-v3-usdc-cbbtc-500',
+  'robinhood-uniswap-v3-weth-usdg-100',
+] as const;
+
+export type ReviewedUniswapV3PublicProfileId =
+  (typeof REVIEWED_UNISWAP_V3_PUBLIC_PROFILE_IDS)[number];
+
+const ETHEREUM_UNISWAP_V3_FACTORY = '0x1f98431c8ad98523631ae4a59f267346ea31f984' as const;
+const ETHEREUM_UNISWAP_V3_QUOTER_V2 = '0x61fFE014bA17989E743c5F6cB21fF9697530B21e' as const;
+const ARBITRUM_UNISWAP_V3_FACTORY = ETHEREUM_UNISWAP_V3_FACTORY;
+const ARBITRUM_UNISWAP_V3_QUOTER_V2 = ETHEREUM_UNISWAP_V3_QUOTER_V2;
+const BASE_UNISWAP_V3_FACTORY = '0x33128a8fC17869897dcE68Ed026d694621f6FDfD' as const;
+const BASE_UNISWAP_V3_QUOTER_V2 = '0x3d4e44Eb1374240CE5F1B871ab261CD16335B76a' as const;
+const ROBINHOOD_CHAIN_ID = 4663;
+const ROBINHOOD_UNISWAP_V3_FACTORY = '0x1f7d7550b1b028f7571e69a784071f0205fd2efa' as const;
+const ROBINHOOD_UNISWAP_V3_QUOTER_V2 = '0x33e885ed0ec9bf04ecfb19341582aadcb4c8a9e7' as const;
+
+const ETHEREUM_UNISWAP_V3_CODE_IDENTITY = {
+  factory: '0x4d7b8525cd5d14343fa67a732fba5b24cddba11620ca88392f4ec6c52f91fd69',
+  quoterV2: '0x06148f47d0f41a68d3bc970030a7150e5d608cfbc28d372440a2e41ce543d92b',
+} as const;
+const UNISWAP_V3_ARBITRUM_CODE_IDENTITY = {
+  factory: '0x4d7b8525cd5d14343fa67a732fba5b24cddba11620ca88392f4ec6c52f91fd69',
+  quoterV2: '0xd8162b13ba57ce21a146063b10658bda0a3fd15c99f768c86283fce6640858a5',
+} as const;
+const UNISWAP_V3_BASE_CODE_IDENTITY = {
+  factory: '0x95707a4ac71f20181a63ef7d180e3c625be5d20fc8f6f980befa966bad568132',
+  quoterV2: '0xceb5b8bc35e09fc64b1c48c6b920e0d2e37d5710e4f3ef214e1a81f75acee51e',
+} as const;
+const ROBINHOOD_UNISWAP_V3_CODE_IDENTITY = {
+  factory: '0xec72b1abd1f2faee020cfea9c646bd8994f9fb389054f6e574f103a895091739',
+  quoterV2: '0x3db0868d945e9304c9bc6a8b2181948109ea617647142f3c4083e14393496a28',
+} as const;
+
+const ETHEREUM_USDC = '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48' as const;
+const ETHEREUM_WETH = '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2' as const;
+const ETHEREUM_USDT = '0xdAC17F958D2ee523a2206206994597C13D831ec7' as const;
+const ARBITRUM_WETH = '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1' as const;
+const ARBITRUM_USDC = '0xaf88d065e77c8cC2239327C5EDb3A432268e5831' as const;
+const BASE_USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' as const;
+const BASE_CBBTC = '0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf' as const;
+const ROBINHOOD_WETH = '0x0bd7d308f8e1639fab988df18a8011f41eacad73' as const;
+const ROBINHOOD_USDG = '0x5fc5360d0400a0fd4f2af552add042d716f1d168' as const;
+
+function reviewedRpcEndpoints(chainId: number): string[] {
+  return [
+    ...new Set(
+      (CHAINLINK_RPC_CONFIG[chainId]?.endpoints ?? []).filter((endpoint) => {
+        try {
+          return new URL(endpoint).protocol === 'https:';
+        } catch {
+          return false;
+        }
+      })
+    ),
+  ];
+}
+
+const REVIEWED_UNISWAP_V3_PUBLIC_PROFILES: Record<
+  ReviewedUniswapV3PublicProfileId,
+  () => UniswapV3MarketProfile
+> = {
+  'ethereum-uniswap-v3-usdc-weth-3000': () => ({
+    id: 'ethereum-uniswap-v3-usdc-weth-3000',
+    chainId: 1,
+    venue: 'uniswap-v3',
+    market: 'USDC/WETH',
+    factory: ETHEREUM_UNISWAP_V3_FACTORY,
+    quoterV2: ETHEREUM_UNISWAP_V3_QUOTER_V2,
+    pool: '0x8ad599c3A0ff1De082011EFDDc58f1908eb6e6D8',
+    codeIdentity: {
+      ...ETHEREUM_UNISWAP_V3_CODE_IDENTITY,
+      pool: '0xf2b8b58f95b1471751302e520a0e7c410ce9846ed46020be253dbd25fbb6da11',
+    },
+    token0: { address: ETHEREUM_USDC, symbol: 'USDC', decimals: 6 },
+    token1: { address: ETHEREUM_WETH, symbol: 'WETH', decimals: 18 },
+    feeTier: 3_000,
+    twapWindowSeconds: 1_800,
+    quoteAmountsToken0: [1_000, 10_000, 100_000],
+    rpcEndpoints: reviewedRpcEndpoints(1),
+    maxSourceAgeSeconds: 120,
+    cacheTtlMs: 10_000,
+  }),
+  'ethereum-uniswap-v3-usdc-usdt-100': () => ({
+    id: 'ethereum-uniswap-v3-usdc-usdt-100',
+    chainId: 1,
+    venue: 'uniswap-v3',
+    market: 'USDC/USDT',
+    factory: ETHEREUM_UNISWAP_V3_FACTORY,
+    quoterV2: ETHEREUM_UNISWAP_V3_QUOTER_V2,
+    pool: '0x3416cF6C708Da44DB2624D63ea0AAef7113527C6',
+    codeIdentity: {
+      ...ETHEREUM_UNISWAP_V3_CODE_IDENTITY,
+      pool: '0x2ff673bacc60a73fc85c678888296c6bce3de2a9d7475c032fe7aa6e0eacba86',
+    },
+    token0: { address: ETHEREUM_USDC, symbol: 'USDC', decimals: 6 },
+    token1: { address: ETHEREUM_USDT, symbol: 'USDT', decimals: 6 },
+    feeTier: 100,
+    twapWindowSeconds: 1_800,
+    quoteAmountsToken0: [1_000, 10_000, 100_000],
+    rpcEndpoints: reviewedRpcEndpoints(1),
+    maxSourceAgeSeconds: 120,
+    cacheTtlMs: 10_000,
+  }),
+  'arbitrum-uniswap-v3-weth-usdc-500': () => ({
+    id: 'arbitrum-uniswap-v3-weth-usdc-500',
+    chainId: 42161,
+    venue: 'uniswap-v3',
+    market: 'WETH/USDC',
+    factory: ARBITRUM_UNISWAP_V3_FACTORY,
+    quoterV2: ARBITRUM_UNISWAP_V3_QUOTER_V2,
+    pool: '0xC6962004f452bE9203591991D15f6b388e09E8D0',
+    codeIdentity: {
+      ...UNISWAP_V3_ARBITRUM_CODE_IDENTITY,
+      pool: '0xb9d899dac136c1f5179e1987328abb4c9f1ac0abf027ca0ad81750300996af6c',
+    },
+    token0: { address: ARBITRUM_WETH, symbol: 'WETH', decimals: 18 },
+    token1: { address: ARBITRUM_USDC, symbol: 'USDC', decimals: 6 },
+    feeTier: 500,
+    twapWindowSeconds: 1_800,
+    quoteAmountsToken0: [1, 10, 100],
+    rpcEndpoints: reviewedRpcEndpoints(42161),
+    maxSourceAgeSeconds: 120,
+    cacheTtlMs: 10_000,
+  }),
+  'base-uniswap-v3-usdc-cbbtc-500': () => ({
+    id: 'base-uniswap-v3-usdc-cbbtc-500',
+    chainId: 8453,
+    venue: 'uniswap-v3',
+    market: 'USDC/CBBTC',
+    factory: BASE_UNISWAP_V3_FACTORY,
+    quoterV2: BASE_UNISWAP_V3_QUOTER_V2,
+    pool: '0xfBB6Eed8e7aa03B138556eeDaF5D271A5E1e43ef',
+    codeIdentity: {
+      ...UNISWAP_V3_BASE_CODE_IDENTITY,
+      pool: '0xee6005c7a98b2bd04deb07f8283a90f61e225b3f005d3014e07f30ba5d14cd78',
+    },
+    token0: { address: BASE_USDC, symbol: 'USDC', decimals: 6 },
+    token1: { address: BASE_CBBTC, symbol: 'CBBTC', decimals: 8 },
+    feeTier: 500,
+    twapWindowSeconds: 1_800,
+    quoteAmountsToken0: [1_000, 10_000, 100_000],
+    rpcEndpoints: reviewedRpcEndpoints(8453),
+    maxSourceAgeSeconds: 120,
+    cacheTtlMs: 10_000,
+  }),
+  'robinhood-uniswap-v3-weth-usdg-100': () => ({
+    id: 'robinhood-uniswap-v3-weth-usdg-100',
+    chainId: ROBINHOOD_CHAIN_ID,
+    venue: 'uniswap-v3',
+    market: 'WETH/USDG',
+    factory: ROBINHOOD_UNISWAP_V3_FACTORY,
+    quoterV2: ROBINHOOD_UNISWAP_V3_QUOTER_V2,
+    pool: '0x52e65b17fb6e5ba00ed806f37afcd2daa50271ca',
+    codeIdentity: {
+      ...ROBINHOOD_UNISWAP_V3_CODE_IDENTITY,
+      pool: '0x3298b5dd4e6f115074c526a55ad05a36fd73a0034ac22ec6cbaab32cc9c1e8d2',
+    },
+    token0: { address: ROBINHOOD_WETH, symbol: 'WETH', decimals: 18 },
+    token1: { address: ROBINHOOD_USDG, symbol: 'USDG', decimals: 6 },
+    feeTier: 100,
+    twapWindowSeconds: 1_800,
+    quoteAmountsToken0: [1, 10, 100],
+    rpcEndpoints: reviewedRpcEndpoints(ROBINHOOD_CHAIN_ID),
+    maxSourceAgeSeconds: 120,
+    cacheTtlMs: 10_000,
+  }),
+};
+
+export function reviewedUniswapV3PublicProfile(
+  id: ReviewedUniswapV3PublicProfileId
+): UniswapV3MarketProfile {
+  const profile = REVIEWED_UNISWAP_V3_PUBLIC_PROFILES[id];
+  if (!profile)
+    throw new UniswapV3MarketError('Uniswap V3 profile is outside the reviewed allowlist.');
+  return profile();
 }
 
 export interface UniswapV3MarketBlock {
@@ -299,9 +515,26 @@ export function assertUniswapV3MarketProfile(profile: UniswapV3MarketProfile): v
   }
 }
 
+interface PendingRpcCall {
+  id: number;
+  method: string;
+  params: unknown[];
+  signal?: AbortSignal;
+  resolve: (value: unknown) => void;
+  reject: (reason?: unknown) => void;
+}
+
 /** Minimal validated JSON-RPC reader reusable by reviewed EVM market profiles. */
 export class UniswapV3MarketRpcClient {
   private readonly endpoints: readonly string[];
+  /** Calls issued in the same tick, coalesced into one JSON-RPC batch POST. */
+  private pending: PendingRpcCall[] = [];
+  private nextId = 1;
+  private flushScheduled = false;
+  /** Serializes the single-request path (batch fallback and lone calls). */
+  private singleQueue: Promise<void> = Promise.resolve();
+  /** Earliest time a single request may hit the endpoint after a 429. */
+  private cooldownUntil = 0;
 
   constructor(
     private readonly chainId: number,
@@ -310,33 +543,203 @@ export class UniswapV3MarketRpcClient {
     this.endpoints = endpoints;
   }
 
-  private async request(method: string, params: unknown[], signal?: AbortSignal): Promise<unknown> {
+  private request(method: string, params: unknown[], signal?: AbortSignal): Promise<unknown> {
     if (this.endpoints.length === 0) {
-      throw new UniswapV3MarketError('No Uniswap V3 RPC endpoint is configured.');
+      return Promise.reject(new UniswapV3MarketError('No Uniswap V3 RPC endpoint is configured.'));
+    }
+    return new Promise<unknown>((resolve, reject) => {
+      this.pending.push({ id: this.nextId++, method, params, signal, resolve, reject });
+      if (!this.flushScheduled) {
+        this.flushScheduled = true;
+        // All calls started synchronously in a snapshot's Promise.all land in
+        // the same microtask, so one HTTP request carries the whole fan-out.
+        queueMicrotask(() => void this.flushPending());
+      }
+    });
+  }
+
+  private async flushPending(): Promise<void> {
+    this.flushScheduled = false;
+    const batch = this.pending;
+    this.pending = [];
+    if (batch.length === 0) return;
+
+    if (batch.length === 1) {
+      const only = batch[0]!;
+      try {
+        only.resolve(await this.serializedOnce(only.method, only.params, only.signal));
+      } catch (error) {
+        only.reject(error);
+      }
+      return;
     }
 
+    const payload = batch.map((call) => ({
+      jsonrpc: '2.0',
+      id: call.id,
+      method: call.method,
+      params: call.params,
+    }));
+    const results = await this.requestBatch(payload, batch[0]!.signal);
+    if (results) {
+      for (const call of batch) {
+        const result = results.get(call.id);
+        if (result !== undefined) call.resolve(result);
+        else call.reject(new UniswapV3MarketError(`Uniswap V3 RPC ${call.method} is unavailable.`));
+      }
+      return;
+    }
+
+    // Batch not supported (e.g. rejected body or partial results): fall back
+    // to the paced single-request path so behavior stays fail-closed.
+    await Promise.all(
+      batch.map(async (call) => {
+        try {
+          call.resolve(await this.serializedOnce(call.method, call.params, call.signal));
+        } catch (error) {
+          call.reject(error);
+        }
+      })
+    );
+  }
+
+  private async serializedOnce(
+    method: string,
+    params: unknown[],
+    signal?: AbortSignal
+  ): Promise<unknown> {
+    const run = this.singleQueue.then(() => this.requestOnce(method, params, signal));
+    this.singleQueue = run.then(
+      () => undefined,
+      () => undefined
+    );
+    return run;
+  }
+
+  private async requestOnce(
+    method: string,
+    params: unknown[],
+    signal?: AbortSignal
+  ): Promise<unknown> {
+    // Pace serialized requests and honor any cooldown set by a prior 429 so a
+    // snapshot fan-out stays below the public endpoint's rate limit. An
+    // already-aborted signal makes delayWithSignal resolve at once, so the
+    // bridged fetch below still sees it.
+    const gap = RPC_MIN_REQUEST_SPACING_MS + Math.floor(Math.random() * RPC_SPACING_JITTER_MS);
+    await delayWithSignal(gap, signal);
+    const cooldownMs = this.cooldownUntil - Date.now();
+    if (cooldownMs > 0) await delayWithSignal(cooldownMs, signal);
+
+    let sawRateLimit = false;
+    for (let attempt = 0; attempt < RPC_MAX_ATTEMPTS; attempt += 1) {
+      for (const endpoint of this.endpoints) {
+        const timeout = new AbortController();
+        const timeoutId = setTimeout(() => timeout.abort(), 8_000);
+        // Bridge an optional caller signal manually instead of AbortSignal.any:
+        // the deployed runtime does not consistently expose AbortSignal.any, and
+        // swallowing its construction error would misreport every RPC as down.
+        let releaseCallerSignal: (() => void) | undefined;
+        if (signal) {
+          if (signal.aborted) timeout.abort();
+          else {
+            const onAbort = () => timeout.abort();
+            signal.addEventListener('abort', onAbort, { once: true });
+            releaseCallerSignal = () => signal.removeEventListener('abort', onAbort);
+          }
+        }
+        try {
+          const response = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+            signal: timeout.signal,
+          });
+          if (response.status === 429) {
+            sawRateLimit = true;
+            // A 429 means the endpoint is actively throttling this client.
+            // Hold every queued request off until the bucket has had time to
+            // refill, then let this call retry after the same pause.
+            const pause = RPC_RATE_LIMIT_BACKOFF_MS * (attempt + 1);
+            this.cooldownUntil = Math.max(this.cooldownUntil, Date.now() + pause);
+            continue;
+          }
+          if (!response.ok) continue;
+          const body: unknown = await response.json();
+          if (!isRecord(body) || !('result' in body) || body.error !== undefined) continue;
+          return body.result;
+        } catch {
+          // Try the next independently configured endpoint. Provider-specific
+          // errors and URLs may include credentials and never reach callers.
+        } finally {
+          clearTimeout(timeoutId);
+          releaseCallerSignal?.();
+        }
+      }
+      if (signal?.aborted || attempt === RPC_MAX_ATTEMPTS - 1) break;
+      // HTTP 429 is an explicit "slow down": use a longer, jittered backoff so
+      // retries from separate queued calls do not re-collide in lockstep.
+      const base = sawRateLimit ? RPC_RATE_LIMIT_BACKOFF_MS : RPC_RETRY_BASE_DELAY_MS;
+      const jitter = Math.floor(Math.random() * base);
+      await delayWithSignal(base * (attempt + 1) + jitter, signal);
+    }
+    throw new UniswapV3MarketError(`Uniswap V3 RPC ${method} is unavailable.`);
+  }
+
+  /**
+   * Send a JSON-RPC batch and return results keyed by request id, or null when
+   * the endpoint does not support batching (non-array body, HTTP error, or a
+   * partial response). Partial results are rejected as a whole so the caller
+   * can fall back to the single-request path rather than mixing provenance.
+   */
+  private async requestBatch(
+    payload: Array<Record<string, unknown>>,
+    signal?: AbortSignal
+  ): Promise<Map<number, unknown> | null> {
     for (const endpoint of this.endpoints) {
       const timeout = new AbortController();
-      const timeoutId = setTimeout(() => timeout.abort(), 8_000);
+      const timeoutId = setTimeout(() => timeout.abort(), 15_000);
+      let releaseCallerSignal: (() => void) | undefined;
+      if (signal) {
+        if (signal.aborted) timeout.abort();
+        else {
+          const onAbort = () => timeout.abort();
+          signal.addEventListener('abort', onAbort, { once: true });
+          releaseCallerSignal = () => signal.removeEventListener('abort', onAbort);
+        }
+      }
       try {
         const response = await fetch(endpoint, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-          signal: signal ? AbortSignal.any([signal, timeout.signal]) : timeout.signal,
+          body: JSON.stringify(payload),
+          signal: timeout.signal,
         });
         if (!response.ok) continue;
         const body: unknown = await response.json();
-        if (!isRecord(body) || !('result' in body) || body.error !== undefined) continue;
-        return body.result;
+        if (!Array.isArray(body) || body.length !== payload.length) continue;
+        const results = new Map<number, unknown>();
+        let complete = true;
+        for (const item of body) {
+          if (
+            !isRecord(item) ||
+            typeof item.id !== 'number' ||
+            !('result' in item) ||
+            item.error !== undefined
+          ) {
+            complete = false;
+            break;
+          }
+          results.set(item.id, item.result);
+        }
+        if (complete && results.size === payload.length) return results;
       } catch {
-        // Try the next independently configured endpoint. Provider-specific
-        // errors and URLs may include credentials and never reach callers.
+        // Try the next independently configured endpoint.
       } finally {
         clearTimeout(timeoutId);
+        releaseCallerSignal?.();
       }
     }
-    throw new UniswapV3MarketError(`Uniswap V3 RPC ${method} is unavailable.`);
+    return null;
   }
 
   async getChainId(signal?: AbortSignal): Promise<number> {

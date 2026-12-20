@@ -1,9 +1,16 @@
 /** Bounded read-only directory for Hyperliquid HIP-3 DEXes and markets. */
 
+import {
+  HYPERLIQUID_HIP3_ORACLE_CHAIN_ID,
+  hyperliquidHip3MarketProfile,
+  isHyperliquidHip3ReviewedDex,
+} from './hyperliquidHip3Profiles';
+
 export const HYPERLIQUID_HIP3_INFO_URL = 'https://api.hyperliquid.xyz/info' as const;
 const MAX_DEXES = 10_000;
 const MAX_MARKETS = 100_000;
 const MAX_PAGE_SIZE = 200;
+const MAX_RESPONSE_BYTES = 4_000_000;
 type JsonRecord = Record<string, unknown>;
 type Fetcher = typeof fetch;
 
@@ -47,11 +54,41 @@ async function info(body: JsonRecord, fetcher: Fetcher, signal?: AbortSignal): P
     });
     if (!response.ok)
       throw new HyperliquidHip3CatalogError('Hyperliquid HIP-3 catalog is unavailable.');
-    const text = await response.text();
-    if (text.length > 20_000_000)
-      throw new HyperliquidHip3CatalogError('Hyperliquid HIP-3 response is too large.');
+    if (!response.body)
+      throw new HyperliquidHip3CatalogError('Hyperliquid returned an empty HIP-3 response.');
+    if (typeof response.body.getReader !== 'function') {
+      // Compatibility for test/runtime Response implementations without a
+      // streaming body; production Workers take the bounded stream path below.
+      const text = await response.text();
+      if (text.length > MAX_RESPONSE_BYTES)
+        throw new HyperliquidHip3CatalogError('Hyperliquid HIP-3 response is too large.');
+      try {
+        return JSON.parse(text) as unknown;
+      } catch {
+        throw new HyperliquidHip3CatalogError('Hyperliquid returned invalid HIP-3 JSON.');
+      }
+    }
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let byteLength = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      byteLength += value.byteLength;
+      if (byteLength > MAX_RESPONSE_BYTES) {
+        await reader.cancel();
+        throw new HyperliquidHip3CatalogError('Hyperliquid HIP-3 response is too large.');
+      }
+      chunks.push(value);
+    }
+    const bytes = new Uint8Array(byteLength);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
     try {
-      return JSON.parse(text) as unknown;
+      return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as unknown;
     } catch {
       throw new HyperliquidHip3CatalogError('Hyperliquid returned invalid HIP-3 JSON.');
     }
@@ -95,6 +132,7 @@ function dexList(value: unknown) {
         deployer: address(entry.deployer),
         oracleUpdater: address(entry.oracleUpdater),
         dexIndex,
+        assessmentAvailable: isHyperliquidHip3ReviewedDex(name),
         status: 'REVIEW_REQUIRED' as const,
       },
     ];
@@ -201,6 +239,11 @@ export async function getHyperliquidHip3MarketCatalog(input: {
       status:
         entry.isDelisted === true ? ('MARKET_DELISTED' as const) : ('REVIEW_REQUIRED' as const),
       sizeDecimals: Number(szDecimals),
+      assessmentAvailable: hyperliquidHip3MarketProfile(dexName, coin) !== null,
+      assessmentOracleChainId:
+        hyperliquidHip3MarketProfile(dexName, coin) !== null
+          ? HYPERLIQUID_HIP3_ORACLE_CHAIN_ID
+          : null,
       maxLeverage: optionalNumber(entry.maxLeverage, false),
       marginMode:
         entry.marginMode === 'strictIsolated' || entry.marginMode === 'noCross'

@@ -25,6 +25,22 @@ test('fails closed for a runtime path or an empty comparison', () => {
   assert.equal(requiresRuntimeBuild([]), true);
 });
 
+test('classifies maintenance CLI changes as non-runtime and keeps heavy validation enabled', () => {
+  const maintenancePaths = [
+    'scripts/maintenance/postgres-export.mts',
+    'scripts/maintenance/postgres-fingerprint.mts',
+    'scripts/maintenance/r2-object-backup.mts',
+    'scripts/tests/maintenance-postgres-export.test.mts',
+    'scripts/tests/maintenance-postgres-fingerprint.test.mts',
+    'scripts/tests/maintenance-r2-object-backup.test.mts',
+  ];
+
+  assert.equal(requiresRuntimeBuild(maintenancePaths), false);
+  assert.equal(requiresRuntimeBuild(['src/app/page.tsx']), true);
+  assert.equal(requiresHeavyValidation(maintenancePaths), true);
+  assert.equal(requiresHeavyValidation([]), true);
+});
+
 test('does not deploy the app for database migrations and release-classifier changes', () => {
   assert.equal(
     requiresRuntimeBuild([

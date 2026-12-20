@@ -1,9 +1,7 @@
 import { reputationService } from '@/lib/oracles/services/reputationService';
 import { getAllActiveFeedsByProvider } from '@/lib/oracles/utils/dynamicFeedResolver';
-import {
-  getProtocolByIdWithDynamicData,
-  getAllProtocolsWithDynamicData,
-} from '@/lib/protocols/dynamicData';
+import { getAllProtocolsWithDynamicData } from '@/lib/protocols/dynamicData';
+import { PROTOCOL_REGISTRY } from '@/lib/protocols/protocolRegistry';
 import { roundTo } from '@/lib/utils/format';
 import { type OracleProvider } from '@/types/oracle';
 
@@ -66,7 +64,7 @@ export const getProtocolOracleExposureTool: McpToolDefinition<
     'Analyze oracle provider concentration risk for a specific lending protocol. Shows which providers cover which assets and concentration metrics.',
   parameters: ProtocolOracleExposureInputSchema,
   handler: async (args) => {
-    const protocol = await getProtocolByIdWithDynamicData(args.protocol);
+    const protocol = PROTOCOL_REGISTRY.find((p) => p.id === args.protocol);
 
     if (!protocol) {
       return `Protocol "${args.protocol}" not found.`;

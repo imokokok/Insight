@@ -233,3 +233,186 @@ describe('shared Uniswap V3 market evidence primitives', () => {
     ).toThrow('invalid numeric configuration');
   });
 });
+
+describe('Uniswap V3 RPC abort bridging', () => {
+  type FetchHost = { fetch?: typeof fetch };
+  const fetchHost = globalThis as FetchHost;
+  const originalFetch = fetchHost.fetch;
+
+  afterEach(() => {
+    fetchHost.fetch = originalFetch;
+    jest.restoreAllMocks();
+  });
+
+  it('bridges an already-aborted caller signal without AbortSignal.any', async () => {
+    const seen: AbortSignal[] = [];
+    fetchHost.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      expect(init?.signal).toBeDefined();
+      seen.push(init!.signal as AbortSignal);
+      return {
+        ok: false,
+        status: 499,
+      } as unknown as Response;
+    }) as typeof fetch;
+    const client = new UniswapV3MarketRpcClient(8453, ['https://example.invalid']);
+    const aborted = AbortSignal.abort();
+
+    await expect(client.getChainId(aborted)).rejects.toThrow('unavailable');
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.aborted).toBe(true);
+  });
+
+  it('aborts in-flight reads when the caller signal fires', async () => {
+    let boundSignal: AbortSignal | undefined;
+    fetchHost.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      boundSignal = init?.signal as AbortSignal;
+      // A real fetch rejects immediately when handed an already-aborted signal.
+      if (boundSignal!.aborted) throw new Error('aborted');
+      return new Promise<Response>((_resolve, reject) => {
+        boundSignal!.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+      });
+    }) as typeof fetch;
+    const client = new UniswapV3MarketRpcClient(8453, ['https://example.invalid']);
+    const controller = new AbortController();
+    const pending = client.getChainId(controller.signal);
+    controller.abort();
+
+    await expect(pending).rejects.toThrow('unavailable');
+    expect(boundSignal?.aborted).toBe(true);
+  });
+});
+
+describe('Uniswap V3 RPC bounded retry', () => {
+  type FetchHost = { fetch?: typeof fetch };
+  const fetchHost = globalThis as FetchHost;
+  const originalFetch = fetchHost.fetch;
+
+  afterEach(() => {
+    fetchHost.fetch = originalFetch;
+    jest.restoreAllMocks();
+  });
+
+  const rpcResult = (result: string) =>
+    ({ ok: true, json: async () => ({ jsonrpc: '2.0', id: 1, result }) }) as unknown as Response;
+
+  it('recovers from a transient HTTP failure on a later attempt', async () => {
+    let calls = 0;
+    fetchHost.fetch = (async () => {
+      calls += 1;
+      return calls < 3 ? ({ ok: false, status: 503 } as unknown as Response) : rpcResult('0x2105');
+    }) as typeof fetch;
+    const client = new UniswapV3MarketRpcClient(8453, ['https://example.invalid']);
+
+    await expect(client.getChainId()).resolves.toBe(8453);
+    expect(calls).toBe(3);
+  });
+
+  it('recovers from a transient JSON-RPC error response', async () => {
+    let calls = 0;
+    fetchHost.fetch = (async () => {
+      calls += 1;
+      if (calls === 1) {
+        return {
+          ok: true,
+          json: async () => ({ jsonrpc: '2.0', id: 1, error: { code: -32000, message: 'busy' } }),
+        } as unknown as Response;
+      }
+      return rpcResult('0x2105');
+    }) as typeof fetch;
+    const client = new UniswapV3MarketRpcClient(8453, ['https://example.invalid']);
+
+    await expect(client.getChainId()).resolves.toBe(8453);
+    expect(calls).toBe(2);
+  });
+
+  it('recovers from HTTP 429 rate limiting with a longer backoff', async () => {
+    let calls = 0;
+    fetchHost.fetch = (async () => {
+      calls += 1;
+      return calls === 1
+        ? ({ ok: false, status: 429 } as unknown as Response)
+        : rpcResult('0x2105');
+    }) as typeof fetch;
+    const client = new UniswapV3MarketRpcClient(8453, ['https://example.invalid']);
+
+    await expect(client.getChainId()).resolves.toBe(8453);
+    expect(calls).toBe(2);
+  });
+
+  it('stays fail-closed after the bounded retry budget is exhausted', async () => {
+    let calls = 0;
+    fetchHost.fetch = (async () => {
+      calls += 1;
+      return { ok: false, status: 503 } as unknown as Response;
+    }) as typeof fetch;
+    const client = new UniswapV3MarketRpcClient(8453, ['https://example.invalid']);
+
+    await expect(client.getChainId()).rejects.toThrow('unavailable');
+    expect(calls).toBe(5);
+  });
+
+  it('does not retry once the caller signal aborts', async () => {
+    let calls = 0;
+    const controller = new AbortController();
+    fetchHost.fetch = (async () => {
+      calls += 1;
+      controller.abort();
+      return { ok: false, status: 503 } as unknown as Response;
+    }) as typeof fetch;
+    const client = new UniswapV3MarketRpcClient(8453, ['https://example.invalid']);
+
+    await expect(client.getChainId(controller.signal)).rejects.toThrow('unavailable');
+    expect(calls).toBe(1);
+  });
+
+  it('serializes concurrent calls so a snapshot fan-out cannot burst the endpoint', async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    fetchHost.fetch = (async () => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      inFlight -= 1;
+      return rpcResult('0x2105');
+    }) as typeof fetch;
+    const client = new UniswapV3MarketRpcClient(8453, ['https://example.invalid']);
+
+    await Promise.all(Array.from({ length: 12 }, () => client.getChainId()));
+    expect(maxInFlight).toBe(1);
+  });
+
+  it('coalesces a snapshot fan-out into one JSON-RPC batch request', async () => {
+    let fetchCalls = 0;
+    let batchBody: Array<{ id: number; method: string }> = [];
+    fetchHost.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      fetchCalls += 1;
+      const body = JSON.parse(String(init?.body)) as Array<{ id: number; method: string }>;
+      batchBody = body;
+      return {
+        ok: true,
+        json: async () => body.map((call) => ({ jsonrpc: '2.0', id: call.id, result: '0x2105' })),
+      } as unknown as Response;
+    }) as typeof fetch;
+    const client = new UniswapV3MarketRpcClient(8453, ['https://example.invalid']);
+
+    const results = await Promise.all(Array.from({ length: 12 }, () => client.getChainId()));
+    expect(fetchCalls).toBe(1);
+    expect(batchBody).toHaveLength(12);
+    expect(results.every((chainId) => chainId === 8453)).toBe(true);
+  });
+
+  it('falls back to single requests when the endpoint rejects a batch', async () => {
+    let fetchCalls = 0;
+    fetchHost.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      fetchCalls += 1;
+      const body = JSON.parse(String(init?.body)) as unknown;
+      if (Array.isArray(body)) return { ok: false, status: 405 } as unknown as Response;
+      return rpcResult('0x2105');
+    }) as typeof fetch;
+    const client = new UniswapV3MarketRpcClient(8453, ['https://example.invalid']);
+
+    const results = await Promise.all(Array.from({ length: 3 }, () => client.getChainId()));
+    expect(results.every((chainId) => chainId === 8453)).toBe(true);
+    expect(fetchCalls).toBeGreaterThan(1);
+  });
+});

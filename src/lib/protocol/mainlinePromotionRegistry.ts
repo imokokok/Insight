@@ -43,6 +43,7 @@ import promotionCoveragePythV4Json from '../../../protocol/mainline/promotions/2
 import promotionPulseTrailSignerRegistrationJson from '../../../protocol/mainline/promotions/2026-11-22-pulse-trail-signer-registration.json';
 import promotionCoverageSignerV5Json from '../../../protocol/mainline/promotions/2026-11-29-coverage-signer-v5.json';
 import promotionOracleWatchRetirementJson from '../../../protocol/mainline/promotions/2026-11-30-oracle-watch-retirement.json';
+import promotionInsightSurfaceRetirementJson from '../../../protocol/mainline/promotions/2026-12-11-insight-surface-retirement.json';
 
 import { bodyWithoutId, keccakContentId } from './contentAddress';
 
@@ -117,6 +118,7 @@ const rawPromotions = [
   promotionAdvisoryBoundaryAndTrailSignerJson,
   promotionCoverageSignerV5Json,
   promotionOracleWatchRetirementJson,
+  promotionInsightSurfaceRetirementJson,
 ] as unknown as MainlineProtocolPromotion[];
 
 for (const promotion of rawPromotions) {

@@ -63,38 +63,6 @@ export function ShortcutHelpPanel() {
     }[] = [];
 
     result.push({
-      title: 'Navigation',
-      shortcuts: [
-        {
-          shortcut: { key: 'k', metaKey: true, handler: () => {} },
-          label: 'Search',
-        },
-        {
-          shortcut: { key: 'k', ctrlKey: true, handler: () => {} },
-          label: 'Search',
-        },
-      ],
-    });
-
-    result.push({
-      title: 'Actions',
-      shortcuts: [
-        {
-          shortcut: { key: 'r', handler: () => {} },
-          label: 'Refresh',
-        },
-        {
-          shortcut: { key: 'f', handler: () => {} },
-          label: 'Fullscreen',
-        },
-        {
-          shortcut: { key: 'e', handler: () => {} },
-          label: 'Export',
-        },
-      ],
-    });
-
-    result.push({
       title: 'General',
       shortcuts: [
         {

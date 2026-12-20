@@ -22,6 +22,9 @@
 - Keep the primary checkout untouched for task work. Never run shared-state commands there (`git checkout`, `git stash`, `git reset --hard`, `git clean`, `git add`, `git gc`, or `git repack`); do not move or discard another session's branch or changes.
 - Exactly one agent/session is the write owner of a worktree at a time. Other agents on that task may review or research read-only. If multiple agents need to write, give each a separate task branch and worktree with declared, non-overlapping paths; never share a writable checkout or Git index.
 - Parallelize only tasks with independently mergeable scopes. Give one owner any shared files, especially dependency manifests and lockfiles, migrations, cron bundles, and release/deployment configuration. Keep concurrency within integration and review capacity; do not add agents only to increase the count.
+- Keep independently mergeable, non-overlapping work moving in parallel whenever it is actionable; do not hold a complete change for unrelated work.
+- While work remains incomplete, the main coordinator must hand off after more than 35 turns, and each child must hand off after more than 30 turns. Every handoff must preserve the full mission, current status, owners, blockers, authorization, and evidence, and identify exactly one writer for each worktree. Carry these thresholds and handoff requirements into successor instructions.
+- Ship and merge each independently complete change promptly through the existing required gates so its worktree can be released. Do not bypass checks, path ownership, database or migration safeguards, or production safety gates. This rule does not authorize database writes, migration application, cutover, or destructive operations.
 - Before changing a dependency manifest or lockfile, run `npm run wt -- deps <slug> --isolate`. Never install through shared or symlinked dependencies. Dependency manifests, cron bundles, and migrations are serial claim categories.
 - Use the allocated ports and `npm run wt:dev` / `npm run wt:e2e` wrappers. Use `handoff` before a long pause and `resume` when taking over.
 - After confirming the change is merged on the target remote, check whether `ship` already removed this worktree. If it remains, confirm there are no uncommitted changes or handoff material to retain, then run `npm run wt -- remove <slug> --delete-branch` to release the task claim and remove its worktree and local branch. Never clean another task's worktree.
@@ -36,6 +39,18 @@
 - Use `queue` as a status view, not as a manually enforced merge order. GitHub auto-merge and branch protection decide when each PR is ready to land.
 - Keep required checks and strict branch protection enabled. If a PR becomes `BEHIND`, rerun `ship` for that task from its own worktree; the tool syncs the latest base into only that branch, checks for collisions again, and refreshes CI without rewriting the remote branch.
 - Resolve a real conflict or overlapping hunk in the worktree that owns the change. Shared serial resources such as dependency manifests, migrations, and generated cron bundles remain serialized; unrelated tasks continue in parallel.
+
+## Efficient, resource-conscious implementation
+
+- Follow the current request, product requirements, supported architecture, and repository conventions. Deliver the required capabilities while preserving correctness, security, reliability, and data freshness.
+- Before coding, inspect the relevant code paths, existing components, and available usage evidence. Understand the workload and constraints, and distinguish measured facts from estimates.
+- Prefer the simplest clear design that meets the requirements. Reuse suitable services, integrations, data models, and dependencies. Add infrastructure, dependencies, abstractions, or parallel data paths only when the requirements justify their ongoing resource and maintenance costs.
+- Assess resource use across the full path: database work, external API calls and rate limits, CPU and memory, network and egress, storage, logs and telemetry, caches, background jobs, scheduled tasks, and build or deployment work. Include peak load and fallback behavior.
+- Bound recurring and per-run work where appropriate, including queries, rows and pages processed, API requests, payload sizes, batch sizes, concurrency and fanout, timeouts, retries and backoff, job duration, and schedule frequency. Avoid unnecessary polling, N+1 access, repeated full-payload transfers, redundant writes, and unbounded retries.
+- Choose databases, providers, and data-access patterns supported by the project architecture and suited to the task’s workload, consistency, durability, and reliability requirements. Assess the resource cost of fallback, replication, and dual-write paths.
+- Use batching, pagination, caching, and other optimizations where they fit the workload. Define cache freshness and invalidation behavior. Prefer measured or clearly justified improvements over speculative complexity.
+- Keep code readable and cohesive. Follow established patterns and types, validate untrusted inputs at system boundaries, and make errors, retries, and resource limits explicit.
+- When describing performance or resource impact, identify available evidence and its measurement window. Label estimates and assumptions; treat unmeasured values as unknown and do not claim savings without comparable usage data.
 
 ## Database migrations
 

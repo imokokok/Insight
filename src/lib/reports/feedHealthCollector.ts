@@ -2,6 +2,7 @@ import {
   getOracleWatchSignal,
   type OracleWatchResult,
 } from '@/lib/api/services/oracleWatchService';
+import { extractBaseSymbol } from '@/lib/oracles/utils/oracleDataUtils';
 import { createServiceRoleClient } from '@/lib/supabase/server';
 import {
   appendFeedHealthSnapshotsOnTurso,
@@ -15,6 +16,7 @@ import {
   FEED_HEALTH_CHAIN_TARGETS,
   type FeedHealthTarget,
 } from './feedHealthUniverse';
+import { isUnboundP1AssetSymbol } from './feedReserveSymbols';
 
 const logger = createLogger('feed-health-collector');
 
@@ -110,7 +112,12 @@ export function buildFeedHealthSnapshotRow(
 export async function collectFeedHealthSnapshots(
   targets: FeedHealthTarget[] = FEED_HEALTH_TARGETS
 ): Promise<FeedHealthCollectionSummary> {
-  const signals = await mapWithConcurrency(targets, COLLECT_CONCURRENCY, async (target) => {
+  // P1 targets need a market-specific identity and consumer binding before
+  // collection. The shared ML universe remains unchanged.
+  const eligibleTargets = targets.filter(
+    (target) => !isUnboundP1AssetSymbol(extractBaseSymbol(target.symbol))
+  );
+  const signals = await mapWithConcurrency(eligibleTargets, COLLECT_CONCURRENCY, async (target) => {
     try {
       return await getOracleWatchSignal(target.symbol, target.chain);
     } catch (error) {
@@ -147,9 +154,9 @@ export async function collectFeedHealthSnapshots(
     }
   }
   const summary = (collected: number): FeedHealthCollectionSummary => ({
-    attempted: targets.length,
+    attempted: eligibleTargets.length,
     evaluated: evaluations.length,
-    failed: targets.length - evaluations.length,
+    failed: eligibleTargets.length - evaluations.length,
     quorumSatisfied: evaluations.filter((signal) => signal.quorumSatisfied).length,
     quorumMissing: evaluations.filter((signal) => !signal.quorumSatisfied).length,
     collected,

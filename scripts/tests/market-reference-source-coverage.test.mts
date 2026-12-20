@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+
 import { PGlite } from '@electric-sql/pglite';
+
+// These SQL rollup tests use synthetic venue IDs; active-source policy is
+// covered by the market-reference collector tests.
 
 test('market-reference hourly rollups count independent exchanges, not ticker rows', async () => {
   const db = new PGlite();
@@ -51,13 +55,13 @@ test('market-reference hourly rollups count independent exchanges, not ticker ro
       INSERT INTO public.market_reference_snapshots
         (snapshot_ts,symbol,exchange,ref_price,volume,bid_ask_spread_pct,data_age_seconds,is_success)
       SELECT date_trunc('hour', now()) + (sample.n * interval '15 minutes'),
-        'WBTC','crypto.com',200 + sample.n * 10,10 + sample.n * 10,
+        'WBTC','venue-b',200 + sample.n * 10,10 + sample.n * 10,
         2 + sample.n * 2,3,true
       FROM generate_series(0,3) AS sample(n);
 
       INSERT INTO public.market_reference_snapshots
         (snapshot_ts,symbol,exchange,ref_price,volume,bid_ask_spread_pct,data_age_seconds,is_success)
-      VALUES (date_trunc('hour', now()),'WBTC','coinbase',84000,1000,0.01,1,false);
+      VALUES (date_trunc('hour', now()),'WBTC','venue-c',84000,1000,0.01,1,false);
     `);
 
     const hourly = (
@@ -95,8 +99,8 @@ test('market-reference hourly rollups count independent exchanges, not ticker ro
         (snapshot_ts,symbol,exchange,ref_price,volume,bid_ask_spread_pct,
          data_age_seconds,is_success,source_observed_at)
       VALUES
-        (date_trunc('hour', now()),'BTC','bitstamp',84000,100,0.1,1,true,now()),
-        (date_trunc('hour', now()),'BTC','bitfinex',84100,120,0.2,1,true,now());
+        (date_trunc('hour', now()),'BTC','timestamp-venue-a',84000,100,0.1,1,true,now()),
+        (date_trunc('hour', now()),'BTC','timestamp-venue-b',84100,120,0.2,1,true,now());
     `);
 
     const sourceRows = (
@@ -108,7 +112,7 @@ test('market-reference hourly rollups count independent exchanges, not ticker ro
     assert.equal(sourceRows.length, 2);
     assert.deepEqual(
       sourceRows.map((row) => row.exchange),
-      ['bitfinex', 'bitstamp']
+      ['timestamp-venue-a', 'timestamp-venue-b']
     );
     assert.ok(sourceRows.every((row) => row.source_observed_at instanceof Date));
 
@@ -130,7 +134,7 @@ test('market-reference hourly rollups count independent exchanges, not ticker ro
         (snapshot_ts,symbol,exchange,ref_price,volume,bid_ask_spread_pct,
          data_age_seconds,is_success,source_observed_at)
       VALUES
-        (date_trunc('hour', now()),'WBTC','binance',84050,25,0.15,1,true,now());
+        (date_trunc('hour', now()),'WBTC','timestamp-venue-c',84050,25,0.15,1,true,now());
     `);
 
     const wbtcThreeVenueRollup = (
@@ -146,13 +150,13 @@ test('market-reference hourly rollups count independent exchanges, not ticker ro
     ).rows[0];
     assert.equal(Number(wbtcThreeVenueLatest.exchange_count), 3);
 
-    const binanceSourceTimestamp = (
+    const venueSourceTimestamp = (
       await db.query(
         `SELECT source_observed_at FROM public.market_reference_snapshots
-         WHERE symbol='WBTC' AND exchange='binance'`
+         WHERE symbol='WBTC' AND exchange='timestamp-venue-c'`
       )
     ).rows[0];
-    assert.ok(binanceSourceTimestamp.source_observed_at instanceof Date);
+    assert.ok(venueSourceTimestamp.source_observed_at instanceof Date);
   } finally {
     await db.close();
   }

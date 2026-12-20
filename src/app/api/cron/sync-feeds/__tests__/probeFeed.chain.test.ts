@@ -7,7 +7,7 @@ import { feedDiscoveryService } from '@/lib/oracles/services/feedDiscovery';
 import { getAdminQueries, createServiceRoleClient } from '@/lib/supabase/server';
 import { Blockchain, OracleProvider } from '@/types/oracle';
 
-import { GET } from '../route';
+import { GET } from '../runner';
 
 jest.mock('@/lib/api/cronAuth');
 jest.mock('@/lib/oracles/base/databaseOperations');

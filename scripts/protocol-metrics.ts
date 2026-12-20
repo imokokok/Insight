@@ -2,32 +2,18 @@
 /**
  * Protocol metrics sync runner.
  *
- * Runs on GitHub Actions:
- *   - `.github/workflows/protocol-tvl-cron.yml`        every 4h  (mode=tvl)
- *   - `.github/workflows/protocol-risk-params-cron.yml` every 6h (mode=risk-params)
+ * Runs the risk-parameter job on GitHub Actions.
+ * Other collection modes have been retired.
  *
- * NOT via a curl to a Vercel function — so it escapes Vercel's 60s serverless
- * timeout. Risk-params mode scrapes per-asset parameters from every lending
- * protocol and can exceed the ceiling.
- *
- * Delegates to `runProtocolMetrics()` (shared with the
- * `/api/cron/protocol-metrics` route), so behaviour is identical to the HTTP
- * path — only the executor changes.
- *
- * Run locally:
- *   npx tsx --env-file=.env.local scripts/protocol-metrics.ts --mode=tvl
- *   npx tsx --env-file=.env.local scripts/protocol-metrics.ts --mode=risk-params
- *   npx tsx --env-file=.env.local scripts/protocol-metrics.ts --mode=all
- *
- * Modes: tvl | risk-params | all (default: all)
- *
- * Requires: SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY.
+ * Legacy mode requires the existing database configuration. Explicit --d1
+ * requires CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN.
  */
+import { ProtocolRiskD1Http } from './lib/protocolRiskD1Http.mjs';
 import { runProtocolMetrics } from '@/app/api/cron/protocol-metrics/runner';
 
 function parseArgs(): { mode: string } {
   const args = process.argv.slice(2);
-  let mode = 'all';
+  let mode = 'risk-params';
   for (const arg of args) {
     if (arg.startsWith('--mode=')) mode = arg.slice('--mode='.length);
   }
@@ -39,7 +25,13 @@ async function main(): Promise<void> {
   const { mode } = parseArgs();
   console.log(`[protocol-metrics] mode=${mode}`);
 
-  const { status, body } = await runProtocolMetrics(mode);
+  const d1 = process.argv.slice(2).includes('--d1')
+    ? new ProtocolRiskD1Http(
+        process.env.CLOUDFLARE_ACCOUNT_ID ?? '',
+        process.env.CLOUDFLARE_API_TOKEN ?? ''
+      )
+    : undefined;
+  const { status, body } = await runProtocolMetrics(mode, d1 ? { riskD1: d1 } : {});
   const elapsed = ((Date.now() - startedAt) / 1000).toFixed(1);
 
   if (status >= 400) {

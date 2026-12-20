@@ -55,12 +55,10 @@ export const GET = createApiHandler(
         });
       }
 
-      // Read through the shared Data Cache so this endpoint and the
-      // `/peg-risk` page render reuse one fan-out per three-minute window. The
-      // route keeps an optional-auth middleware, and the handler forces
-      // `private, no-store` whenever one is present, so a CDN preset here would
-      // be silently overwritten — the Data Cache is the layer that actually
-      // carries the reads.
+      // Read through the shared Data Cache so repeated API requests reuse one
+      // fan-out per three-minute window. The route keeps optional auth, and the
+      // handler forces `private, no-store` whenever auth is present, so the
+      // Data Cache is the layer that carries those reads.
       const cached = await getWrappedAssetSnapshotsCached();
 
       return createCachedJsonResponse(

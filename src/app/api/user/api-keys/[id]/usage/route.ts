@@ -1,7 +1,7 @@
 /**
  * GET /api/user/api-keys/[id]/usage
  *
- * Returns usage analytics for a single API key (last 7 days):
+ * Returns usage analytics for a single API key (last 7 completed UTC days):
  *   - Total calls
  *   - Calls grouped by date (YYYY-MM-DD)
  *   - Calls grouped by endpoint
@@ -15,7 +15,13 @@
 import { NextResponse } from 'next/server';
 
 import { createApiHandler, ApiResponseBuilder } from '@/lib/api/handler';
+import { hashApiKeyUsageId } from '@/lib/api/middleware/rateLimitStore';
 import { createServiceRoleClient } from '@/lib/supabase/server';
+import {
+  readApiKeyUsageForKey,
+  summarizeApiKeyUsageRows,
+} from '@/lib/turso/ops/apiKeyUsageRepository';
+import { getTursoOpsClient } from '@/lib/turso/ops/client';
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -53,33 +59,29 @@ export const GET = createApiHandler(
       );
     }
 
-    // 2. Fetch raw usage rows from the last 7 days
-    const sevenDaysAgo = new Date(Date.now() - SEVEN_DAYS_MS).toISOString();
-    const { data: usageRows, error: usageError } = await client
-      .from('api_key_usage')
-      .select('created_at, endpoint')
-      .eq('api_key_id', keyId)
-      .gte('created_at', sevenDaysAgo);
-
-    if (usageError) {
+    // 2. Read the last seven finalized UTC days. The open hour is still held
+    //    in the Durable Object and is intentionally not shown yet.
+    const finalizedThroughMs = Math.floor(Date.now() / 3_600_000) * 3_600_000;
+    const finalizedThrough = new Date(finalizedThroughMs).toISOString();
+    const sinceHour = new Date(finalizedThroughMs - SEVEN_DAYS_MS).toISOString();
+    let usageRows;
+    try {
+      const apiKeyHash = await hashApiKeyUsageId(keyId);
+      usageRows = await readApiKeyUsageForKey(
+        getTursoOpsClient(),
+        apiKeyHash,
+        sinceHour,
+        finalizedThrough
+      );
+    } catch {
       return NextResponse.json(
         ApiResponseBuilder.error('INTERNAL_ERROR', 'Failed to fetch usage data'),
         { status: 500 }
       );
     }
 
-    // 3. Aggregate by date and by endpoint (in-memory reduce — the row count
-    //    for 7 days is bounded by the key's rate limit, so this is cheap)
-    const dateMap = new Map<string, number>();
-    const endpointMap = new Map<string, number>();
-    let total = 0;
-
-    for (const row of usageRows ?? []) {
-      const day = (row.created_at as string).slice(0, 10); // YYYY-MM-DD
-      dateMap.set(day, (dateMap.get(day) ?? 0) + 1);
-      endpointMap.set(row.endpoint, (endpointMap.get(row.endpoint) ?? 0) + 1);
-      total++;
-    }
+    // 3. Aggregate bounded per-key/hour endpoint totals for the chart.
+    const usageSummary = summarizeApiKeyUsageRows(usageRows);
 
     return NextResponse.json(
       ApiResponseBuilder.success({
@@ -88,13 +90,9 @@ export const GET = createApiHandler(
           name: key.name,
           plan: key.plan,
         },
-        total,
-        byDate: Array.from(dateMap.entries())
-          .map(([date, count]) => ({ date, count }))
-          .sort((a, b) => a.date.localeCompare(b.date)),
-        byEndpoint: Array.from(endpointMap.entries())
-          .map(([endpoint, count]) => ({ endpoint, count }))
-          .sort((a, b) => b.count - a.count),
+        windowStart: sinceHour,
+        finalizedThrough,
+        ...usageSummary,
       })
     );
   },

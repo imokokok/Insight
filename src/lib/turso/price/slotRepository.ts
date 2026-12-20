@@ -841,7 +841,7 @@ export interface TursoPriceProjectionFailure {
 }
 
 const PROJECTION_RETRY_BASE_MS = 60_000;
-const PROJECTION_RETRY_MAX_MS = 15 * 60_000;
+const PROJECTION_RETRY_MAX_MS = 30 * 60_000;
 const PROJECTION_ERROR_MAX_LENGTH = 2_000;
 
 export interface TursoPriceMaintenanceSummary {

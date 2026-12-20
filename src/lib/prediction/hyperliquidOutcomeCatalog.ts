@@ -377,3 +377,155 @@ export async function listHyperliquidOutcomeCatalog(input: {
     ],
   };
 }
+
+export type HyperliquidOutcomeChoice = {
+  outcomeId: number;
+  name: string;
+  description: string;
+  sideNames: [string, string];
+  fallback: boolean;
+};
+
+/** Return one validated outcome or a bounded page of a question's named outcomes. */
+export async function getHyperliquidOutcomeChoices(input: {
+  protocolId: ProtocolId;
+  kind: 'outcome' | 'question';
+  id: number;
+  offset?: number;
+  limit?: number;
+  fetcher?: Fetcher;
+  signal?: AbortSignal;
+}): Promise<{
+  title: string;
+  choices: HyperliquidOutcomeChoice[];
+  total: number;
+  unavailableCount: number;
+}> {
+  const offset = input.offset ?? 0;
+  const limit = input.limit ?? 8;
+  if (
+    !Number.isSafeInteger(input.id) ||
+    input.id < (input.kind === 'question' ? 0 : 1) ||
+    input.id > 1_000_000_000 ||
+    !Number.isSafeInteger(offset) ||
+    offset < 0 ||
+    offset > 100 ||
+    !Number.isSafeInteger(limit) ||
+    limit < 1 ||
+    limit > 8
+  ) {
+    throw new HyperliquidOutcomeCatalogError(
+      'HIP-4 outcome selection is outside the supported bounds.'
+    );
+  }
+  const fetcher = input.fetcher ?? fetch;
+  const metadataValue = await info(
+    { type: 'outcomeMeta' },
+    input.protocolId,
+    fetcher,
+    input.signal
+  );
+  if (
+    !isRecord(metadataValue) ||
+    !Array.isArray(metadataValue.outcomes) ||
+    metadataValue.outcomes.length > MAX_OUTCOMES ||
+    (input.kind === 'question' && !Array.isArray(metadataValue.questions))
+  ) {
+    throw new HyperliquidOutcomeCatalogError(
+      'Hyperliquid returned invalid HIP-4 outcome metadata.'
+    );
+  }
+  const outcomes = metadataValue.outcomes as unknown[];
+  const questions = input.kind === 'question' ? (metadataValue.questions as unknown[]) : [];
+
+  const makeChoice = (entry: unknown, fallback: boolean): HyperliquidOutcomeChoice | null => {
+    if (
+      !isRecord(entry) ||
+      !Number.isSafeInteger(entry.outcome) ||
+      Number(entry.outcome) < 1 ||
+      Number(entry.outcome) > 1_000_000_000 ||
+      typeof entry.name !== 'string' ||
+      entry.name.length > 200 ||
+      typeof entry.description !== 'string' ||
+      entry.description.length > 2_000 ||
+      !Array.isArray(entry.sideSpecs) ||
+      entry.sideSpecs.length !== 2
+    )
+      return null;
+    const sideNames = entry.sideSpecs.map((side) =>
+      isRecord(side) &&
+      typeof side.name === 'string' &&
+      side.name.trim().length > 0 &&
+      side.name.length <= 100
+        ? side.name
+        : null
+    );
+    if (
+      sideNames.some((name) => name === null) ||
+      new Set(sideNames.map((name) => name?.replace(/^template:/i, '').toLowerCase())).size !== 2
+    )
+      return null;
+    const description = entry.description;
+    const fields = descriptionFields(description);
+    const descriptiveValues = [...fields.values()].filter((value) => value.length > 0);
+    const name = fallback
+      ? 'Other / fallback'
+      : descriptiveValues.length > 0
+        ? descriptiveValues.join(' · ').slice(0, 200)
+        : entry.name;
+    return {
+      outcomeId: Number(entry.outcome),
+      name,
+      description,
+      sideNames: [sideNames[0]!, sideNames[1]!],
+      fallback,
+    };
+  };
+
+  if (input.kind === 'outcome') {
+    const matches = outcomes.filter(
+      (entry) => isRecord(entry) && Number(entry.outcome) === input.id
+    );
+    const choice = matches.length === 1 ? makeChoice(matches[0], false) : null;
+    if (!choice)
+      throw new HyperliquidOutcomeCatalogError(
+        'Requested HIP-4 outcome is missing valid two-sided metadata.'
+      );
+    return { title: choice.name, choices: [choice], total: 1, unavailableCount: 0 };
+  }
+
+  const matchingQuestions = questions.filter(
+    (entry) => isRecord(entry) && Number(entry.question) === input.id
+  );
+  const rawQuestion = matchingQuestions.length === 1 ? matchingQuestions[0] : null;
+  if (
+    !isRecord(rawQuestion) ||
+    typeof rawQuestion.name !== 'string' ||
+    rawQuestion.name.length > 200 ||
+    !Array.isArray(rawQuestion.namedOutcomes) ||
+    rawQuestion.namedOutcomes.length < 1 ||
+    rawQuestion.namedOutcomes.length > 100 ||
+    !Number.isSafeInteger(rawQuestion.fallbackOutcome) ||
+    Number(rawQuestion.fallbackOutcome) < 1 ||
+    !rawQuestion.namedOutcomes.every(
+      (id) => Number.isSafeInteger(id) && Number(id) > 0 && Number(id) <= 1_000_000_000
+    )
+  ) {
+    throw new HyperliquidOutcomeCatalogError('Requested HIP-4 question metadata is invalid.');
+  }
+  const ids = [...rawQuestion.namedOutcomes.map(Number), Number(rawQuestion.fallbackOutcome)];
+  if (new Set(ids).size !== ids.length)
+    throw new HyperliquidOutcomeCatalogError('HIP-4 question contains duplicate outcome ids.');
+  const choices = ids
+    .map((id, index) => {
+      const matches = outcomes.filter((entry) => isRecord(entry) && Number(entry.outcome) === id);
+      return matches.length === 1 ? makeChoice(matches[0], index === ids.length - 1) : null;
+    })
+    .filter((choice): choice is HyperliquidOutcomeChoice => choice !== null);
+  return {
+    title: rawQuestion.name,
+    choices: choices.slice(offset, offset + limit),
+    total: choices.length,
+    unavailableCount: ids.length - choices.length,
+  };
+}

@@ -1,6 +1,6 @@
 /** Read-only HIP-4 outcome-market guard for Hyperliquid mainnet and testnet.
- * It supports machine-readable binary price profiles and never calls
- * a venue quote a true probability or grants transaction authority.
+ * It inspects bounded books for any validated two-sided outcome; only reviewed
+ * price templates can pass the structured settlement-profile check.
  */
 
 import { z } from 'zod';
@@ -19,7 +19,16 @@ type HyperliquidNetwork = 'hyperliquid:testnet' | 'hyperliquid:mainnet';
 export const HyperliquidOutcomeGuardInputSchema = z.object({
   protocolId: z.enum([HYPERLIQUID_HIP4_PROTOCOL_ID, HYPERLIQUID_HIP4_MAINNET_PROTOCOL_ID]),
   outcomeId: z.coerce.number().int().positive().max(1_000_000_000),
-  action: z.enum(['buy_yes', 'buy_no', 'sell_yes', 'sell_no']),
+  action: z.enum([
+    'buy_yes',
+    'buy_no',
+    'sell_yes',
+    'sell_no',
+    'buy_side_0',
+    'buy_side_1',
+    'sell_side_0',
+    'sell_side_1',
+  ]),
 });
 export type HyperliquidOutcomeGuardInput = z.infer<typeof HyperliquidOutcomeGuardInputSchema>;
 export const HyperliquidOutcomeExactOrderInputSchema = z
@@ -82,10 +91,21 @@ export interface HyperliquidOutcomeGuardResult {
     settlementSeconds: number | null;
     priceDescription: string | null;
     sideNames: string[];
+    supportedSettlementProfile: boolean;
     yesAssetId: number | null;
     noAssetId: number | null;
   };
   quotes: {
+    side0Bid: number | null;
+    side0Ask: number | null;
+    side0Mid: number | null;
+    side1Bid: number | null;
+    side1Ask: number | null;
+    side1Mid: number | null;
+    side0ObservedAt: string | null;
+    side1ObservedAt: string | null;
+    selectedSideIndex: 0 | 1 | null;
+    selectedSideName: string | null;
     yesBid: number | null;
     yesAsk: number | null;
     yesMid: number | null;
@@ -393,88 +413,67 @@ function parseSideBook(
   };
 }
 
-function unsupportedOutcomeResult(
-  input: HyperliquidOutcomeGuardInput,
-  evaluatedAtMs: number,
-  market: HyperliquidOutcomeGuardResult['market']
-): HyperliquidOutcomeGuardResult {
-  const network = networkFor(input.protocolId);
-  return {
-    schema: 'insight.hyperliquid-hip4-outcome-guard.v1',
-    verdict: 'BLOCK',
-    protocolId: input.protocolId,
-    action: input.action,
-    evaluatedAt: new Date(evaluatedAtMs).toISOString(),
-    scope: {
-      venue: 'hyperliquid',
-      network,
-      transactionAuthority: 'none',
-      valuation: 'venue_implied_quote_not_true_probability',
-    },
-    market,
-    quotes: {
-      yesBid: null,
-      yesAsk: null,
-      yesMid: null,
-      noBid: null,
-      noAsk: null,
-      noMid: null,
-      selectedSideAsk: null,
-      selectedSideBid: null,
-      selectedSideMid: null,
-      selectedSideAssetId: null,
-      yesObservedAt: null,
-      noObservedAt: null,
-      observedAt: null,
-      source: null,
-      selectedSideDepth: null,
-    },
-    checks: [
-      {
-        id: 'template-review',
-        status: 'block',
-        detail:
-          'Only class:priceBinary, class:priceBucket, and template:binaryPrice outcomes with validated machine-readable settlement fields are supported.',
-      },
-    ],
-    reasons: ['HIP-4 outcome template is not in the reviewed binary price profile.'],
-    next: {
-      execution: 'not_performed',
-      priorSeal: 'Do not create an execution authorization for an unsupported template.',
-    },
-  };
+function actionSideIndex(
+  action: HyperliquidOutcomeGuardInput['action'],
+  sideNames: string[]
+): 0 | 1 {
+  const side = action.slice(action.indexOf('_') + 1);
+  if (side === 'side_0') return 0;
+  if (side === 'side_1') return 1;
+  const expected = side === 'yes' ? 'yes' : 'no';
+  const index = sideNames.findIndex(
+    (name) => name.replace(/^template:/i, '').toLowerCase() === expected
+  );
+  if (index < 0)
+    throw new HyperliquidOutcomeGuardError(
+      `This outcome uses custom sides; select side_0 or side_1 instead of ${expected}.`
+    );
+  return index as 0 | 1;
 }
 
-async function assessSupportedOutcomeBooks(
+async function assessOutcomeBooks(
   input: HyperliquidOutcomeGuardInput,
   evaluatedAtMs: number,
   market: HyperliquidOutcomeGuardResult['market'],
-  yesEncoding: number,
-  noEncoding: number,
-  yesAssetId: number,
-  noAssetId: number,
+  side0Encoding: number,
+  side1Encoding: number,
   protocolId: HyperliquidHip4ProtocolId,
   fetcher: Fetcher,
   signal?: AbortSignal
 ): Promise<HyperliquidOutcomeGuardResult> {
-  const [yesBookValue, noBookValue] = await Promise.all([
-    info(protocolId, { type: 'l2Book', coin: `#${yesEncoding}` }, fetcher, signal),
-    info(protocolId, { type: 'l2Book', coin: `#${noEncoding}` }, fetcher, signal),
+  const [side0BookValue, side1BookValue] = await Promise.all([
+    info(protocolId, { type: 'l2Book', coin: `#${side0Encoding}` }, fetcher, signal),
+    info(protocolId, { type: 'l2Book', coin: `#${side1Encoding}` }, fetcher, signal),
   ]);
-  const yesBook = parseSideBook(yesBookValue, `#${yesEncoding}`, 'Yes');
-  const noBook = parseSideBook(noBookValue, `#${noEncoding}`, 'No');
-  const selectedSideName = input.action.endsWith('_yes') ? 'yes' : 'no';
-  const selectedBook = selectedSideName === 'yes' ? yesBook : noBook;
-  const selectedSideAssetId = selectedSideName === 'yes' ? yesAssetId : noAssetId;
+  const side0Book = parseSideBook(side0BookValue, `#${side0Encoding}`, market.sideNames[0]!);
+  const side1Book = parseSideBook(side1BookValue, `#${side1Encoding}`, market.sideNames[1]!);
+  const sideIndex = actionSideIndex(input.action, market.sideNames);
+  const selectedBook = sideIndex === 0 ? side0Book : side1Book;
+  const selectedSideName = market.sideNames[sideIndex]!;
+  const selectedSideAssetId = 100_000_000 + (sideIndex === 0 ? side0Encoding : side1Encoding);
+  const yesIndex = market.sideNames.findIndex(
+    (name) => name.replace(/^template:/i, '').toLowerCase() === 'yes'
+  );
+  const noIndex = market.sideNames.findIndex(
+    (name) => name.replace(/^template:/i, '').toLowerCase() === 'no'
+  );
+  const books = [side0Book, side1Book] as const;
+  const sideMid = (book: (typeof books)[number]) =>
+    book.bid && book.ask ? (book.bid.price + book.ask.price) / 2 : null;
   const checks: HyperliquidOutcomeGuardResult['checks'] = [
     {
       id: 'template-review',
-      status: 'pass',
-      detail:
-        'The metadata matches a supported binary price profile with a machine-readable underlying, expiry, and target price.',
+      status: market.supportedSettlementProfile ? 'pass' : 'caution',
+      detail: market.supportedSettlementProfile
+        ? 'This outcome matches a reviewed structured price template; its venue settlement is still not independently verified.'
+        : 'The outcome has two validated venue sides, but its template or settlement rule needs review.',
     },
   ];
   const reasons: string[] = [];
+  if (!market.supportedSettlementProfile)
+    reasons.push(
+      'Outcome quote is available, but its template settlement rule is not in the reviewed profile.'
+    );
   const bookAgeMs = evaluatedAtMs - selectedBook.time;
   if (bookAgeMs < -60_000 || bookAgeMs > 15_000) {
     checks.push({
@@ -504,8 +503,8 @@ async function assessSupportedOutcomeBooks(
       detail: 'The selected outcome-side quote is in range and the book is uncrossed.',
     });
   }
-  const yesMid = yesBook.bid && yesBook.ask ? (yesBook.bid.price + yesBook.ask.price) / 2 : null;
-  const noMid = noBook.bid && noBook.ask ? (noBook.bid.price + noBook.ask.price) / 2 : null;
+  const side0Mid = sideMid(side0Book);
+  const side1Mid = sideMid(side1Book);
   const selectedSideBid = selectedBook.bid?.price ?? null;
   const selectedSideAsk = selectedBook.ask?.price ?? null;
   const selectedSideMid =
@@ -515,11 +514,17 @@ async function assessSupportedOutcomeBooks(
   if (market.expiryAt !== null && Date.parse(market.expiryAt) <= evaluatedAtMs) {
     checks.push({ id: 'lifecycle', status: 'block', detail: 'The outcome expiry has passed.' });
     reasons.push('Outcome is expired.');
-  } else {
+  } else if (market.expiryAt !== null) {
     checks.push({
       id: 'lifecycle',
       status: 'pass',
       detail: 'The outcome expiry is in the future.',
+    });
+  } else {
+    checks.push({
+      id: 'lifecycle',
+      status: 'caution',
+      detail: 'This template does not expose a validated expiry in the machine-readable profile.',
     });
   }
   checks.push({
@@ -530,7 +535,9 @@ async function assessSupportedOutcomeBooks(
         ? `This binaryPrice template uses the venue-defined ${market.settlementSeconds}-second TWAP of ${market.priceDescription} price ending at its specified time; this service does not independently verify that feed or settlement.`
         : market.settlementRule === 'perp_mark_at_expiry_bucket'
           ? `This priceBucket outcome uses bucket ${market.bucketIndex} and its metadata thresholds against the underlying perp mark at expiry; this service does not independently verify the venue settlement.`
-          : 'This priceBinary outcome resolves from the underlying perp mark at expiry; this service does not independently verify the venue settlement.',
+          : market.settlementRule === 'perp_mark_at_expiry'
+            ? 'This priceBinary outcome resolves from the underlying perp mark at expiry; this service does not independently verify the venue settlement.'
+            : 'This outcome template and its settlement rule have not been reviewed by Insight; verify the venue rules before relying on the displayed quote.',
   });
   checks.push({
     id: 'network',
@@ -557,18 +564,28 @@ async function assessSupportedOutcomeBooks(
     },
     market,
     quotes: {
-      yesBid: yesBook.bid?.price ?? null,
-      yesAsk: yesBook.ask?.price ?? null,
-      yesMid,
-      noBid: noBook.bid?.price ?? null,
-      noAsk: noBook.ask?.price ?? null,
-      noMid,
+      side0Bid: side0Book.bid?.price ?? null,
+      side0Ask: side0Book.ask?.price ?? null,
+      side0Mid,
+      side1Bid: side1Book.bid?.price ?? null,
+      side1Ask: side1Book.ask?.price ?? null,
+      side1Mid,
+      side0ObservedAt: new Date(side0Book.time).toISOString(),
+      side1ObservedAt: new Date(side1Book.time).toISOString(),
+      selectedSideIndex: sideIndex,
+      selectedSideName,
+      yesBid: yesIndex < 0 ? null : (books[yesIndex].bid?.price ?? null),
+      yesAsk: yesIndex < 0 ? null : (books[yesIndex].ask?.price ?? null),
+      yesMid: yesIndex < 0 ? null : sideMid(books[yesIndex]),
+      noBid: noIndex < 0 ? null : (books[noIndex].bid?.price ?? null),
+      noAsk: noIndex < 0 ? null : (books[noIndex].ask?.price ?? null),
+      noMid: noIndex < 0 ? null : sideMid(books[noIndex]),
       selectedSideAsk,
       selectedSideBid,
       selectedSideMid,
       selectedSideAssetId,
-      yesObservedAt: new Date(yesBook.time).toISOString(),
-      noObservedAt: new Date(noBook.time).toISOString(),
+      yesObservedAt: yesIndex < 0 ? null : new Date(books[yesIndex].time).toISOString(),
+      noObservedAt: noIndex < 0 ? null : new Date(books[noIndex].time).toISOString(),
       observedAt: new Date(selectedBook.time).toISOString(),
       source: 'hyperliquid-info-l2Book',
       selectedSideDepth: {
@@ -639,14 +656,15 @@ function parseOutcomeMarket(metadata: unknown, outcomeId: number) {
   ) {
     throw new HyperliquidOutcomeGuardError('Hyperliquid returned invalid HIP-4 outcome metadata.');
   }
-  const rawMarket = metadata.outcomes.find(
+  const matchingMarkets = metadata.outcomes.filter(
     (entry) => isRecord(entry) && Number(entry.outcome) === outcomeId
   );
-  if (!isRecord(rawMarket)) {
+  if (matchingMarkets.length !== 1 || !isRecord(matchingMarkets[0])) {
     throw new HyperliquidOutcomeGuardError(
       'Requested HIP-4 outcome was not found on the selected network.'
     );
   }
+  const rawMarket = matchingMarkets[0];
   if (
     typeof rawMarket.description !== 'string' ||
     rawMarket.description.length > 2_000 ||
@@ -685,7 +703,9 @@ function parseOutcomeMarket(metadata: unknown, outcomeId: number) {
       : null;
   const settlementSecondsRaw = description.get('seconds');
   const settlementSeconds =
-    settlementSecondsRaw !== undefined && /^(?:0|[1-9][0-9]*)$/.test(settlementSecondsRaw)
+    settlementSecondsRaw !== undefined &&
+    /^(?:0|[1-9][0-9]*)$/.test(settlementSecondsRaw) &&
+    Number.isSafeInteger(Number(settlementSecondsRaw))
       ? Number(settlementSecondsRaw)
       : null;
   const priceDescription = description.get('priceDescription') ?? null;
@@ -696,12 +716,27 @@ function parseOutcomeMarket(metadata: unknown, outcomeId: number) {
       : isTemplateBinaryPrice
         ? 'perp_seconds_twap_ending_at_time'
         : null;
-  const sideNames = rawMarket.sideSpecs
-    .slice(0, 4)
-    .map((entry) => (isRecord(entry) && typeof entry.name === 'string' ? entry.name : ''));
+  if (
+    rawMarket.sideSpecs.length !== 2 ||
+    rawMarket.sideSpecs.some(
+      (entry) =>
+        !isRecord(entry) ||
+        typeof entry.name !== 'string' ||
+        entry.name.trim().length === 0 ||
+        entry.name.length > 100
+    )
+  ) {
+    throw new HyperliquidOutcomeGuardError(
+      'HIP-4 outcome must expose exactly two named sides before it can be assessed.'
+    );
+  }
+  const sideNames = rawMarket.sideSpecs.map((entry) => (entry as RecordValue).name as string);
   const normalizedSideNames = sideNames.map((name) =>
     name.replace(/^template:/i, '').toLowerCase()
   );
+  if (new Set(normalizedSideNames).size !== 2) {
+    throw new HyperliquidOutcomeGuardError('HIP-4 outcome side names must be distinct.');
+  }
   const yesIndex = normalizedSideNames.findIndex((name) => name === 'yes');
   const noIndex = normalizedSideNames.findIndex((name) => name === 'no');
   const validRuleFields = hasValidSettlementFields(
@@ -712,7 +747,7 @@ function parseOutcomeMarket(metadata: unknown, outcomeId: number) {
     settlementSeconds,
     priceDescription
   );
-  const supported =
+  const supportedSettlementProfile =
     (isRecurringPriceBinary || isRecurringPriceBucket || isTemplateBinaryPrice) &&
     underlying !== null &&
     expiryAtMs !== null &&
@@ -720,10 +755,10 @@ function parseOutcomeMarket(metadata: unknown, outcomeId: number) {
     sideNames.length === 2 &&
     yesIndex >= 0 &&
     noIndex >= 0;
-  const yesEncoding = 10 * outcomeId + yesIndex;
-  const noEncoding = 10 * outcomeId + noIndex;
-  const yesAssetId = yesIndex >= 0 ? 100_000_000 + yesEncoding : null;
-  const noAssetId = noIndex >= 0 ? 100_000_000 + noEncoding : null;
+  const side0Encoding = 10 * outcomeId;
+  const side1Encoding = side0Encoding + 1;
+  const yesAssetId = yesIndex >= 0 ? 100_000_000 + 10 * outcomeId + yesIndex : null;
+  const noAssetId = noIndex >= 0 ? 100_000_000 + 10 * outcomeId + noIndex : null;
   const market: HyperliquidOutcomeGuardResult['market'] = {
     outcomeId,
     name: typeof rawMarket.name === 'string' ? rawMarket.name.slice(0, 160) : 'Unnamed outcome',
@@ -739,10 +774,11 @@ function parseOutcomeMarket(metadata: unknown, outcomeId: number) {
     settlementSeconds,
     priceDescription,
     sideNames,
+    supportedSettlementProfile,
     yesAssetId,
     noAssetId,
   };
-  return { market, supported, yesEncoding, noEncoding, yesAssetId, noAssetId };
+  return { market, side0Encoding, side1Encoding };
 }
 
 export async function assessHyperliquidOutcomeGuard(
@@ -759,15 +795,12 @@ export async function assessHyperliquidOutcomeGuard(
     dependencies.signal
   );
   const parsed = parseOutcomeMarket(metadata, input.outcomeId);
-  if (!parsed.supported) return unsupportedOutcomeResult(input, evaluatedAtMs, parsed.market);
-  return assessSupportedOutcomeBooks(
+  return assessOutcomeBooks(
     input,
     evaluatedAtMs,
     parsed.market,
-    parsed.yesEncoding,
-    parsed.noEncoding,
-    parsed.yesAssetId!,
-    parsed.noAssetId!,
+    parsed.side0Encoding,
+    parsed.side1Encoding,
     input.protocolId,
     fetcher,
     dependencies.signal
@@ -808,6 +841,8 @@ export async function prepareHyperliquidOutcomeIoc(
     blockingReasons.push('IOC limit notional exceeds maxNotionalUsd.');
   if (guard.verdict === 'BLOCK')
     blockingReasons.push('The HIP-4 guard blocked this outcome market.');
+  if (!guard.market.supportedSettlementProfile)
+    blockingReasons.push('The settlement template is not in the reviewed profile.');
   if (marketableQuote === null || (isBuy ? marketableQuote > price : marketableQuote < price))
     blockingReasons.push(
       `The selected side has no marketable ${isBuy ? 'ask' : 'bid'} within the requested IOC limit.`

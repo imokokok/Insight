@@ -156,7 +156,7 @@ async function getSnapshotFallback(
 }
 
 /**
- * Complete 15-minute collector statistics, aggregated inside Postgres across
+ * Complete 30-minute collector statistics, aggregated inside Postgres across
  * hot and archived observations. Before migration 0074 is installed, retain
  * the former hourly result and identify its distinct sampling source.
  */

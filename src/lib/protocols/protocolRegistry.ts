@@ -2,7 +2,6 @@ import {
   AaveV3Arbitrum,
   AaveV3Base,
   AaveV3Ethereum,
-  AaveV3Optimism,
   AaveV3Polygon,
 } from '@aave-dao/aave-address-book';
 
@@ -126,7 +125,7 @@ export interface ProtocolConfig {
     rewardsController?: `0x${string}`;
     // Compound V3 Comet (USDC market) for risk parameter reads.
     comet?: `0x${string}`;
-    // Compound V2 style comptroller (Venus, BENQI).
+    // Compound V2 style comptroller (Venus).
     comptroller?: `0x${string}`;
     // Morpho Blue main contract.
     morpho?: `0x${string}`;
@@ -196,28 +195,6 @@ export const PROTOCOL_REGISTRY: ProtocolConfig[] = [
       poolAddressesProvider: AaveV3Ethereum.POOL_ADDRESSES_PROVIDER as `0x${string}`,
       poolDataProvider: AaveV3Ethereum.UI_POOL_DATA_PROVIDER as `0x${string}`,
       rewardsController: AaveV3Ethereum.DEFAULT_INCENTIVES_CONTROLLER as `0x${string}`,
-    },
-  },
-  {
-    id: 'compound-v3-ethereum',
-    name: 'Compound V3',
-    chain: 'ethereum' as Blockchain,
-    description: 'Algorithmic money market protocol on Ethereum',
-    protocolType: 'lending',
-    tvlUsd: 2_500_000_000,
-    assets: [
-      // Compound V3: collateralFactor = collateralFactorMantissa
-      makeAsset('ETH', 'major', OracleProvider.CHAINLINK, 1.15, 0.83, 0.83),
-      makeAsset('WBTC', 'major', OracleProvider.CHAINLINK, 1.2, 0.78, 0.78),
-      makeAsset('USDC', 'stablecoin', OracleProvider.CHAINLINK, 1.2, 0.82, 0.82),
-      makeAsset('USDT', 'stablecoin', OracleProvider.CHAINLINK, 1.2, 0.8, 0.8),
-    ],
-    defaultPosition: {
-      collaterals: [{ symbol: 'ETH', amount: 2.5 }],
-      borrows: [{ symbol: 'USDC', amount: 1000 }],
-    },
-    contracts: {
-      comet: '0xc3d688B66703497DAA19211EEdff47f25384cdc3',
     },
   },
   {
@@ -352,40 +329,6 @@ export const PROTOCOL_REGISTRY: ProtocolConfig[] = [
     },
   },
   {
-    id: 'aave-v3-optimism',
-    name: 'Aave V3',
-    chain: 'optimism' as Blockchain,
-    description: 'Aave lending protocol on Optimism',
-    protocolType: 'lending',
-    tvlUsd: 1_800_000_000,
-    assets: [
-      // Aave V3 Optimism: ETH LT=83%, LTV=80%, CF=80%
-      makeAsset('ETH', 'major', OracleProvider.CHAINLINK, 1.2048, 0.8, 0.8),
-      // WBTC LT=78%, LTV=73%, CF=73%
-      makeAsset('WBTC', 'major', OracleProvider.CHAINLINK, 1.2821, 0.73, 0.73),
-      // USDC LT=80%, LTV=77%, CF=77%
-      makeAsset('USDC', 'stablecoin', OracleProvider.CHAINLINK, 1.25, 0.77, 0.77),
-      // USDT LT=80%, LTV=75%, CF=75%
-      makeAsset('USDT', 'stablecoin', OracleProvider.CHAINLINK, 1.25, 0.75, 0.75),
-      // DAI LT=80%, LTV=77%, CF=77%
-      makeAsset('DAI', 'stablecoin', OracleProvider.CHAINLINK, 1.25, 0.77, 0.77),
-      // wstETH LT=81%, LTV=78%, CF=78%
-      makeAsset('wstETH', 'major', OracleProvider.CHAINLINK, 1.2346, 0.78, 0.78),
-      // OP LT=65%, LTV=50%, CF=50%
-      makeAsset('OP', 'alt', OracleProvider.CHAINLINK, 1.5385, 0.5, 0.5),
-    ],
-    defaultPosition: {
-      collaterals: [{ symbol: 'ETH', amount: 2.5 }],
-      borrows: [{ symbol: 'USDC', amount: 1000 }],
-    },
-    contracts: {
-      pool: AaveV3Optimism.POOL as `0x${string}`,
-      poolAddressesProvider: AaveV3Optimism.POOL_ADDRESSES_PROVIDER as `0x${string}`,
-      poolDataProvider: AaveV3Optimism.UI_POOL_DATA_PROVIDER as `0x${string}`,
-      rewardsController: AaveV3Optimism.DEFAULT_INCENTIVES_CONTROLLER as `0x${string}`,
-    },
-  },
-  {
     id: 'aave-v3-polygon',
     name: 'Aave V3',
     chain: 'polygon' as Blockchain,
@@ -511,41 +454,7 @@ export const PROTOCOL_REGISTRY: ProtocolConfig[] = [
       borrows: [{ symbol: 'USDC', amount: 1000 }],
     },
     contracts: {
-      comptroller: '0xfD36E2c2a6789Df231b53C25fF7a1858cE130693',
-    },
-  },
-  {
-    id: 'benqi-avalanche',
-    name: 'BENQI',
-    chain: 'avalanche' as Blockchain,
-    description: 'Leading lending protocol on Avalanche',
-    protocolType: 'lending',
-    tvlUsd: 500_000_000,
-    assets: [
-      // BENQI: CF=LT (Compound V2 fork model, per docs.benqi.fi)
-      // AVAX CF=74%, LT=74%
-      makeAsset('AVAX', 'major', OracleProvider.CHAINLINK, 1.3514, 0.74, 0.74),
-      // WETH CF=75%, LT=75%
-      makeAsset('WETH', 'major', OracleProvider.CHAINLINK, 1.3333, 0.75, 0.75),
-      // BTC.b CF=69%, LT=69%
-      makeAsset('BTC.b', 'major', OracleProvider.CHAINLINK, 1.4493, 0.69, 0.69),
-      // WBTC CF=72.5%, LT=72.5%
-      makeAsset('WBTC', 'major', OracleProvider.CHAINLINK, 1.3793, 0.725, 0.725),
-      // USDC CF=80%, LT=80%
-      makeAsset('USDC', 'stablecoin', OracleProvider.CHAINLINK, 1.25, 0.8, 0.8),
-      // USDt CF=72.5%, LT=72.5%
-      makeAsset('USDt', 'stablecoin', OracleProvider.CHAINLINK, 1.3793, 0.725, 0.725),
-      // DAI CF=85%, LT=85%
-      makeAsset('DAI', 'stablecoin', OracleProvider.CHAINLINK, 1.1765, 0.85, 0.85),
-      // LINK CF=67.5%, LT=67.5%
-      makeAsset('LINK', 'alt', OracleProvider.CHAINLINK, 1.4815, 0.675, 0.675),
-    ],
-    defaultPosition: {
-      collaterals: [{ symbol: 'AVAX', amount: 700 }],
-      borrows: [{ symbol: 'USDC', amount: 1000 }],
-    },
-    contracts: {
-      comptroller: '0x486Af39519B4Dc9a7fCcd318217352830E8AD9b4',
+      comptroller: '0xfd36e2c2a6789db23113685031d7f16329158384',
     },
   },
 ];

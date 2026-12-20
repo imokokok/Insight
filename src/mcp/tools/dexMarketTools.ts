@@ -6,14 +6,12 @@ import {
   hyperliquidPerpMarketProfile,
 } from '@/lib/dex/hyperliquidPerpMarket';
 import { getReviewedPancakeSwapV3MarketSnapshot } from '@/lib/dex/pancakeSwapV3';
-import { getQuickSwapV2BaseMarketSnapshot } from '@/lib/dex/quickSwapV2';
 import { getSolanaJupiterRouteSnapshot } from '@/lib/dex/solanaJupiterRoute';
 
 import { formatAsText } from './formatters';
 import {
   AerodromeSlipstreamMarketInputSchema,
   PancakeSwapV3MarketInputSchema,
-  QuickSwapV2MarketInputSchema,
   BaseDexMarketInputSchema,
   BaseDexVenueIntegrationInputSchema,
   HyperliquidPerpMarketInputSchema,
@@ -50,7 +48,7 @@ export const getBaseDexVenueIntegrationsTool: McpToolDefinition<
 > = {
   name: 'get_base_dex_venue_integrations',
   description:
-    'Get block-pinned code-identity evidence for reviewed Base DEX deployments: Aerodrome Slipstream, PancakeSwap V3, Curve StableSwap, Maverick V2, QuickSwap V2 and Algebra V4, Uniswap V4, and PancakeSwap Infinity. The response distinguishes currently enabled unsigned-calldata lanes from venues that remain read-only until their pool-specific model, hook/plugin, and tests are reviewed.',
+    'Get block-pinned code-identity evidence for reviewed Base DEX deployments: Aerodrome Slipstream, PancakeSwap V3, Curve StableSwap, Maverick V2, Uniswap V4, and PancakeSwap Infinity. The response distinguishes currently enabled unsigned-calldata lanes from venues that remain read-only until their pool-specific model, hook/plugin, and tests are reviewed.',
   parameters: BaseDexVenueIntegrationInputSchema,
   handler: async ({ venues }) => {
     const snapshot = await getBaseDexVenueSnapshot(venues);
@@ -110,26 +108,6 @@ export const getPancakeSwapV3MarketTool: McpToolDefinition<typeof PancakeSwapV3M
       });
     },
   };
-
-/** Returns same-block reserve and quote evidence for one allowlisted V2 pair. */
-export const getQuickSwapV2MarketTool: McpToolDefinition<typeof QuickSwapV2MarketInputSchema> = {
-  name: 'get_quickswap_v2_market',
-  description:
-    'Get fresh, block-pinned Base QuickSwap V2 USDC/USDT market evidence: factory/router/pair identities, reserves, spot, and a bounded exact-input quote ladder. This is one reviewed pair, not an oracle-consensus price or a generic QuickSwap route.',
-  parameters: QuickSwapV2MarketInputSchema,
-  handler: async () => {
-    const snapshot = await getQuickSwapV2BaseMarketSnapshot();
-    return formatAsText({
-      ...snapshot,
-      caveats: [
-        'DEX market evidence is not an oracle-consensus vote or a venue-independent fair price.',
-        'V2 reserves and quotes describe one pinned block; they do not simulate a later signed transaction or protect against MEV.',
-        'Current executionReadiness is authoritative: an insufficient-reserve result keeps transaction preparation fail-closed.',
-        'Only the code-reviewed Base USDC/USDT pair is admitted; arbitrary pools, routes, and reverse direction are rejected.',
-      ],
-    });
-  },
-};
 
 /** Returns authenticated Jupiter route context for the reviewed SOL/USDC market. */
 export const getSolanaDexRouteTool: McpToolDefinition<typeof SolanaDexRouteInputSchema> = {

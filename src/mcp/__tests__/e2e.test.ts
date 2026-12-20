@@ -29,14 +29,14 @@ describe('MCP Server end-to-end', () => {
     await client.close();
   });
 
-  it('lists exactly the 3 product tools with aliases unadvertised', async () => {
+  it('lists exactly the 3 consolidated product tools', async () => {
     const tools = await client.listTools();
     expect(tools.tools.length).toBe(3);
 
     const names = tools.tools.map((t) => t.name);
     expect(names).toEqual(UNIFIED_TOOL_NAMES);
 
-    // Deprecated aliases stay resolvable but must not be advertised.
+    // Removed legacy names are absent from the default product catalog.
     expect(names).not.toContain('check_trade_safety');
     expect(names).not.toContain('get_symbols');
     expect(names).not.toContain('pre_trade_safety_check');
@@ -59,8 +59,8 @@ describe('MCP Server end-to-end', () => {
 
   it('calls get_oracle_price for BTC/chainlink', async () => {
     const result = await client.callTool({
-      name: 'get_oracle_price',
-      arguments: { provider: 'chainlink', asset: 'BTC' },
+      name: 'trade_guard',
+      arguments: { op: 'oracle_price', provider: 'chainlink', asset: 'BTC' },
     });
     const text = extractText(result.content);
     expect(text).toContain('CHAINLINK price for BTC');
@@ -69,8 +69,8 @@ describe('MCP Server end-to-end', () => {
 
   it('calls get_price_analytics consensus for BTC', async () => {
     const result = await client.callTool({
-      name: 'get_price_analytics',
-      arguments: { assets: ['BTC'], mode: 'consensus' },
+      name: 'trade_guard',
+      arguments: { op: 'price_analytics', assets: ['BTC'], mode: 'consensus' },
     });
     const text = extractText(result.content);
     expect(text).toContain('Consensus price for BTC');
@@ -79,8 +79,9 @@ describe('MCP Server end-to-end', () => {
 
   it('calls get_price_analytics risk for BTC', async () => {
     const result = await client.callTool({
-      name: 'get_price_analytics',
+      name: 'trade_guard',
       arguments: {
+        op: 'price_analytics',
         assets: ['BTC'],
         metric: 'risk',
         providers: ['chainlink', 'redstone', 'api3'],
@@ -93,15 +94,18 @@ describe('MCP Server end-to-end', () => {
   });
 
   it('calls get_oracle_health', async () => {
-    const result = await client.callTool({ name: 'get_oracle_health', arguments: {} });
+    const result = await client.callTool({
+      name: 'trade_guard',
+      arguments: { op: 'oracle_health' },
+    });
     const text = extractText(result.content);
     expect(text.length).toBeGreaterThan(0);
   });
 
   it('calls search_oracle_registry for symbols', async () => {
     const result = await client.callTool({
-      name: 'search_oracle_registry',
-      arguments: { kind: 'symbols' },
+      name: 'trade_guard',
+      arguments: { op: 'search_registry', kind: 'symbols' },
     });
     const text = extractText(result.content);
     expect(text).toContain('Supported symbols');
@@ -109,8 +113,8 @@ describe('MCP Server end-to-end', () => {
 
   it('calls search_oracle_registry for stablecoins', async () => {
     const result = await client.callTool({
-      name: 'search_oracle_registry',
-      arguments: { kind: 'stablecoins' },
+      name: 'trade_guard',
+      arguments: { op: 'search_registry', kind: 'stablecoins' },
     });
     const text = extractText(result.content);
     expect(text).toContain('Tracked stablecoins');
@@ -119,8 +123,8 @@ describe('MCP Server end-to-end', () => {
 
   it('calls get_oracle_health for the USDC peg', async () => {
     const result = await client.callTool({
-      name: 'get_oracle_health',
-      arguments: { scope: 'asset', metric: 'peg', subject: 'USDC' },
+      name: 'trade_guard',
+      arguments: { op: 'oracle_health', scope: 'asset', metric: 'peg', subject: 'USDC' },
     });
     const text = extractText(result.content);
     expect(text).toContain('Stablecoin peg: USDC');

@@ -96,8 +96,7 @@ describe('anonymous MCP discovery', () => {
     expect(tools).toEqual(MCP_TOOL_CATALOG);
     expect(tools.length).toBe(3);
     expect(tools.map((t) => t.name)).toContain('trade_guard');
-    // Deprecated aliases stay resolvable via canonicalization but are no
-    // longer advertised in tools/list.
+    // The default product profile lists only the consolidated tool names.
     expect(tools.map((t) => t.name)).not.toContain('check_trade_safety');
     expect(tools.map((t) => t.name)).not.toContain('get_symbols');
     await cleanup();

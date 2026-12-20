@@ -1,7 +1,14 @@
+import { decodeFunctionData, encodeFunctionResult, type Abi, type Hex } from 'viem';
+
+import { readContract } from '@/lib/protocols/importer/rpcClient';
+
 import {
   MultichainEvmLendingGuardInputSchema,
   assessMultichainEvmLendingGuard,
 } from '../multichainEvmLendingGuard';
+import { SPARKLEND_ETHEREUM_MARKET } from '../multichainEvmLendingProtocols';
+
+jest.mock('@/lib/protocols/importer/rpcClient', () => ({ readContract: jest.fn() }));
 
 const vault = '0x6666666666666666666666666666666666666666' as const;
 const oracle = {
@@ -11,7 +18,108 @@ const oracle = {
   participantCount: 4,
 } as never;
 
+const SPARK_PROVIDER_ABI = [
+  {
+    type: 'function',
+    name: 'getPool',
+    stateMutability: 'view',
+    inputs: [],
+    outputs: [{ name: '', type: 'address' }],
+  },
+  {
+    type: 'function',
+    name: 'getPriceOracle',
+    stateMutability: 'view',
+    inputs: [],
+    outputs: [{ name: '', type: 'address' }],
+  },
+] as const satisfies Abi;
+
+const SPARK_POOL_ABI = [
+  {
+    type: 'function',
+    name: 'getReservesList',
+    stateMutability: 'view',
+    inputs: [],
+    outputs: [{ name: '', type: 'address[]' }],
+  },
+  {
+    type: 'function',
+    name: 'getConfiguration',
+    stateMutability: 'view',
+    inputs: [{ name: 'asset', type: 'address' }],
+    outputs: [
+      {
+        name: 'configuration',
+        type: 'tuple',
+        components: [{ name: 'data', type: 'uint256' }],
+      },
+    ],
+  },
+] as const satisfies Abi;
+
+function encodeSparkResult(abi: Abi, functionName: string, result: unknown): Hex {
+  return encodeFunctionResult({ abi, functionName, result } as never);
+}
+
 describe('Multichain EVM Lending Guard', () => {
+  it('reads and validates the pinned SparkLend deployment before accepting WETH/USDC risk', async () => {
+    const readContractMock = jest.mocked(readContract);
+    readContractMock.mockImplementation(async (chainId, to, data) => {
+      expect(chainId).toBe(1);
+      if (to === SPARKLEND_ETHEREUM_MARKET.poolAddressesProvider) {
+        const decoded = decodeFunctionData({ abi: SPARK_PROVIDER_ABI, data });
+        return decoded.functionName === 'getPool'
+          ? encodeSparkResult(SPARK_PROVIDER_ABI, 'getPool', SPARKLEND_ETHEREUM_MARKET.pool)
+          : encodeSparkResult(
+              SPARK_PROVIDER_ABI,
+              'getPriceOracle',
+              SPARKLEND_ETHEREUM_MARKET.oracle
+            );
+      }
+      expect(to).toBe(SPARKLEND_ETHEREUM_MARKET.pool);
+      const decoded = decodeFunctionData({ abi: SPARK_POOL_ABI, data });
+      if (decoded.functionName === 'getReservesList') {
+        return encodeSparkResult(SPARK_POOL_ABI, 'getReservesList', [
+          SPARKLEND_ETHEREUM_MARKET.weth,
+          SPARKLEND_ETHEREUM_MARKET.usdc,
+        ]);
+      }
+      const asset = String(decoded.args[0]).toLowerCase();
+      const configuration =
+        asset === SPARKLEND_ETHEREUM_MARKET.weth
+          ? 8_500n | (8_600n << 16n) | (1n << 56n)
+          : (1n << 56n) | (1n << 58n);
+      return encodeSparkResult(SPARK_POOL_ABI, 'getConfiguration', { data: configuration });
+    });
+
+    const result = await assessMultichainEvmLendingGuard(
+      {
+        chainId: 1,
+        protocolId: 'spark-lend-ethereum',
+        action: 'borrow',
+        collateralSymbol: 'WETH',
+        loanSymbol: 'USDC',
+        collateralValueUsd: 5_000,
+        debtValueUsd: 2_000,
+      },
+      { checkOracle: jest.fn().mockResolvedValue(oracle) }
+    );
+
+    expect(readContractMock).toHaveBeenCalledTimes(5);
+    expect(result).toMatchObject({
+      verdict: 'ALLOW',
+      chainId: 1,
+      protocolId: 'spark-lend-ethereum',
+      market: {
+        parameterSource: 'sparklend-live',
+        oracleAddress: SPARKLEND_ETHEREUM_MARKET.oracle,
+        maxLtv: 0.85,
+        liquidationLtv: 0.86,
+      },
+    });
+  });
+
   it('accepts HyperEVM Morpho Blue with the isolated market scope', async () => {
     const result = await assessMultichainEvmLendingGuard(
       {

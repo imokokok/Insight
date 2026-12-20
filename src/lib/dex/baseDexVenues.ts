@@ -11,8 +11,6 @@ export const BASE_DEX_VENUE_IDS = [
   'pancakeswap-v3',
   'curve-stableswap',
   'maverick-v2',
-  'quickswap-v2',
-  'quickswap-algebra-v4',
   'uniswap-v4',
   'pancakeswap-infinity',
 ] as const;
@@ -147,56 +145,6 @@ const VENUES: Record<BaseDexVenueId, BaseDexVenueDefinition> = {
     capabilities: { deploymentEvidence: true, exactInputPreparation: 'review-required' },
     executionBoundary:
       'Maverick bin movement and per-pool swap parameters are not V3 semantics; a reviewed pool adapter is required before transaction preparation.',
-  },
-  'quickswap-v2': {
-    id: 'quickswap-v2',
-    displayName: 'QuickSwap V2',
-    model: 'constant-product',
-    contracts: [
-      {
-        role: 'factory',
-        address: '0xEC6540261aaaE13F236A032d454dc9287E52e56A',
-        codeHash: '0xbab145d02e7005f0d84c6c1639d39b799b0ea16df99ebbdaf5a14d9da820b4e0',
-      },
-      {
-        role: 'router',
-        address: '0x4a012af2b05616Fb390ED32452641C3F04633bb5',
-        codeHash: '0xb5e20c5b15af401f9eb25bf99e713c71d2fa9c3ef0f003cd602358e3c9f7b6a1',
-      },
-      {
-        role: 'pool',
-        address: '0x7fb81993af9c46a5b487be991f44feed77e82074',
-        codeHash: '0x5b83bdbcc56b2e630f2807bbadd2b0c21619108066b92a58de081261089e9ce5',
-      },
-    ],
-    capabilities: { deploymentEvidence: true, exactInputPreparation: 'review-required' },
-    executionBoundary:
-      'The currently reviewed Base USDC/USDT pair has insufficient live reserves for transaction preparation. A separately reviewed, capacity-tested pool must pass reserve, code, binding, and router-quote checks before this lane is enabled.',
-  },
-  'quickswap-algebra-v4': {
-    id: 'quickswap-algebra-v4',
-    displayName: 'QuickSwap Algebra V4',
-    model: 'concentrated-liquidity',
-    contracts: [
-      {
-        role: 'factory',
-        address: '0xC5396866754799B9720125B104AE01d935Ab9C7b',
-        codeHash: '0x7822b724506fdf3f88058e04b74d0c754a8e09f5db1964fdc2ceb9977967b153',
-      },
-      {
-        role: 'quoter',
-        address: '0x23E0583a3a000d567bB3848115065c1890D87fb5',
-        codeHash: '0xe12adc61e8bfa0dde56957ff5bb8c7113ec3e5b19c7ce45b2a8c0c46cffdc860',
-      },
-      {
-        role: 'router',
-        address: '0xe6c9bb24ddB4aE5c6632dbE0DE14e3E474c6Cb04',
-        codeHash: '0x62cdf7bae0ae1144d6c21f2412bcfa28d8fd6025f0cd3c9d0ceb961e883b8737',
-      },
-    ],
-    capabilities: { deploymentEvidence: true, exactInputPreparation: 'review-required' },
-    executionBoundary:
-      'Algebra’s dynamic fee/plugin state must be bound to an allowlisted pool before a quote or transaction path is enabled.',
   },
   'uniswap-v4': {
     id: 'uniswap-v4',

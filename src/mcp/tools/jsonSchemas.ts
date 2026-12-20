@@ -4,7 +4,6 @@ import { DecisionInputQuoteTimestampSchema } from '@/lib/decisionInputTrust/vali
 import { REVIEWED_AERODROME_SLIPSTREAM_PROFILE_IDS } from '@/lib/dex/aerodromeSlipstream';
 import { BASE_DEX_VENUE_IDS } from '@/lib/dex/baseDexVenues';
 import { REVIEWED_PANCAKE_SWAP_V3_PROFILE_IDS } from '@/lib/dex/pancakeSwapV3';
-import { REVIEWED_QUICKSWAP_V2_PROFILE_IDS } from '@/lib/dex/quickSwapV2';
 import { STABLECOINS } from '@/lib/stablecoins/config';
 import { WRAPPED_ASSETS } from '@/lib/wrapped-assets/config';
 import { BLOCKCHAIN_VALUES, ORACLE_PROVIDER_VALUES } from '@/types/oracle/enums';
@@ -286,14 +285,6 @@ export const PancakeSwapV3MarketJsonSchema = z.object({
     ),
 });
 
-/** Wire schema for a named allowlisted QuickSwap V2 Base pair. */
-export const QuickSwapV2MarketJsonSchema = z.object({
-  profileId: z
-    .enum(REVIEWED_QUICKSWAP_V2_PROFILE_IDS)
-    .optional()
-    .describe('Reviewed QuickSwap V2 pair id; defaults to Base USDC/USDT'),
-});
-
 /** Wire schema for the Base-only pre-signing lending gate. */
 export const BaseLendingGuardJsonSchema = z
   .object({
@@ -322,35 +313,6 @@ export const BaseLendingGuardJsonSchema = z
 export const BaseLendingGuardExactJsonSchema = z
   .object({
     guard: BaseLendingGuardJsonSchema,
-    transaction: z
-      .object({
-        chainId: z.literal(8453),
-        from: z.string().regex(/^0x[a-fA-F0-9]{40}$/),
-        to: z.string().regex(/^0x[a-fA-F0-9]{40}$/),
-        data: z.string().regex(/^0x(?:[a-fA-F0-9]{2})+$/),
-        nonce: z.union([z.string().regex(/^0$|^[1-9][0-9]*$/), z.number().int().nonnegative()]),
-        value: z
-          .union([z.string().regex(/^0$|^[1-9][0-9]*$/), z.number().int().nonnegative()])
-          .optional(),
-      })
-      .strict(),
-  })
-  .strict();
-
-/** Wire schema for the Base Synthetix Perps V3 pre-trade gate. */
-export const BasePerpGuardJsonSchema = z.object({
-  protocolId: z.enum(['synthetix-perps-v3-base']),
-  action: z.enum(['open_long', 'open_short']),
-  assetSymbol: z.string().regex(/^[A-Za-z][A-Za-z0-9.-]{0,15}$/),
-  marginAssetSymbol: z.literal('USDC'),
-  sizeUsd: z.number().positive().max(1_000_000_000_000),
-  marginValueUsd: z.number().positive().max(1_000_000_000_000),
-});
-
-/** Wire schema for exact-call Base Perp Guard decision evidence. */
-export const BasePerpGuardExactJsonSchema = z
-  .object({
-    guard: BasePerpGuardJsonSchema,
     transaction: z
       .object({
         chainId: z.literal(8453),
@@ -955,7 +917,6 @@ export const PositionLifecycleGuardJsonSchema = z.object({
   lifecycleToken: z.string().describe('The one-time lifecycle token (plc_<hex>)'),
   family: z
     .enum([
-      'base_perp',
       'bnb_perp',
       'hyperliquid_perp',
       'solana_perp',

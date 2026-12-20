@@ -38,7 +38,7 @@ export function resolveOracleAgeSeconds(
   // `data_age_seconds` is a Postgres INTEGER (max 2_147_483_647). A client that
   // reports `dataAge` in the wrong unit (e.g. ms instead of seconds) or a
   // pathologically stale feed can otherwise exceed that and the hourly-snapshot
-  // upsert throws, aborting the whole 15-min cron run. Clamp so a single bad
+  // upsert throws, aborting the whole 30-min cron run. Clamp so a single bad
   // feed can never fail the run; the staleness gate still treats the (large)
   // value as stale. This is a safety net — the real fix is each client reporting
   // `dataAge` in seconds (see api3NetworkService.ts).

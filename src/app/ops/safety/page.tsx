@@ -2,6 +2,7 @@ import Link from 'next/link';
 
 import { getMlOutcomeMetrics } from '@/lib/api/services/mlOutcomeMetrics';
 import { getModelStatus } from '@/lib/ml/inference';
+import { assessMlModelFreshness } from '@/lib/ml/modelFreshness';
 import { getSigningIntegrity } from '@/lib/ops/opsQueries';
 
 import TrendChart from '../components/TrendChart';
@@ -39,6 +40,7 @@ export default async function OpsSafetyPage({
     Promise.resolve(getModelStatus()),
     getMlOutcomeMetrics(Math.max(hours, 24 * 7)),
   ]);
+  const modelFreshness = assessMlModelFreshness(mlStatus.trainedAt);
   return (
     <div className="ops-view ops-safety-view mx-auto max-w-[1280px] px-5 pb-14 pt-2 sm:px-8">
       <PageHeader
@@ -190,11 +192,19 @@ export default async function OpsSafetyPage({
       <div className="ops-signal-grid grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat
           label="Model"
-          value={mlStatus.active ? 'active' : 'inactive'}
-          tone={mlStatus.active ? 'good' : 'warn'}
+          value={
+            !mlStatus.active
+              ? 'inactive'
+              : modelFreshness.freshness === 'stale'
+                ? 'review needed'
+                : modelFreshness.freshness === 'unknown'
+                  ? 'active · age unknown'
+                  : 'active'
+          }
+          tone={mlStatus.active && modelFreshness.freshness === 'current' ? 'good' : 'warn'}
           hint={
             mlStatus.trainedAt
-              ? `trained ${mlStatus.trainedAt.slice(0, 10)}`
+              ? `trained ${mlStatus.trainedAt.slice(0, 10)} · ${modelFreshness.ageDays ?? 'unknown'}d / review ${modelFreshness.reviewAfterDays}d`
               : 'no model trained yet'
           }
           index="01"

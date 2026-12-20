@@ -64,10 +64,20 @@ async function main(): Promise<void> {
   try {
     const { collectCoverageSlo, getCoverageAlertChanges, getCoverageSlo } =
       await import('@/lib/coverage/collector');
-    const targets = await collectCoverageSlo({ signal: deadline.signal });
-    const summary = await getCoverageSlo(24, { signal: deadline.signal });
+    const cadenceRaw = process.env.COVERAGE_SLOT_CADENCE_SECONDS ?? '1800';
+    if (cadenceRaw !== '900' && cadenceRaw !== '1800') {
+      throw new Error('COVERAGE_SLOT_CADENCE_INVALID');
+    }
+    const targets = await collectCoverageSlo({
+      signal: deadline.signal,
+      scheduledFor: process.env.CRON_SCHEDULED_FOR || undefined,
+      cadenceSeconds: Number(cadenceRaw) as 900 | 1800,
+    });
+    const cadenceSeconds = Number(cadenceRaw) as 900 | 1800;
+    const summary = await getCoverageSlo(24, { signal: deadline.signal, cadenceSeconds });
     const { newFailures, recoveries } = await getCoverageAlertChanges(targets, summary, {
       signal: deadline.signal,
+      cadenceSeconds,
     });
     const alerts = summary.targets
       .filter(

@@ -16,6 +16,8 @@
 
 import { createLogger } from '@/lib/utils/logger';
 
+import { matchesGammaSettlementBinding, SETTLEMENT_MARKET_BINDINGS } from './marketBindings';
+
 import type { SettlementMarketWatchRow, SettlementVenue, SettlementOutcome } from './types';
 
 const logger = createLogger('SettlementPolymarket');
@@ -63,6 +65,21 @@ const SLUG_ASSET_PREFIXES: Record<string, string> = {
   hb: 'HYPE',
 };
 
+// Collection scope is narrower than the general slug parser. This is an
+// asset filter only; individual market IDs and resolution rules still need
+// their own reviewed binding.
+const SETTLEMENT_FEED_PREFIXES = new Set([
+  'btc',
+  'eth',
+  'sol',
+  'xrp',
+  'doge',
+  'link',
+  'bnb',
+  'ltc',
+  'hb',
+]);
+
 /** e.g. `btc-updown-5m-1766162100` */
 const UPDOWN_SLUG_PATTERN = /^([a-z0-9]+)-updown-(\d+)m-(\d{10,})$/;
 
@@ -84,6 +101,15 @@ export function parseUpdownSlug(slug: string): ParsedPriceContract | null {
     windowSeconds,
     windowStartMs: windowStartSec * 1000,
   };
+}
+
+/** Check a stored market against the same scope used for new watch rows. */
+export function isDocumentedSettlementMarket(slug: string, asset: string): boolean {
+  const parsed = parseUpdownSlug(slug);
+  const prefix = slug.trim().toLowerCase().split('-', 1)[0];
+  if (!parsed || !prefix || !SETTLEMENT_FEED_PREFIXES.has(prefix)) return false;
+  const expectedAsset = SLUG_ASSET_PREFIXES[prefix] ?? prefix.toUpperCase();
+  return asset.trim().toUpperCase() === expectedAsset;
 }
 
 /** Classify the DECLARED settlement venue from the market's own metadata. */
@@ -149,19 +175,21 @@ export function buildWatchRow({
     // fetch filter already narrows to the updown series, so this is expected.
     return null;
   }
-  const endDateMs = market.endDate ? Date.parse(market.endDate) : NaN;
-  // The slug's start epoch plus the window length must agree with the endDate
-  // within tolerance; a large disagreement is a data error we refuse to paper
-  // over because the whole evidence pack anchors on this window.
-  const expectedEndMs = parsed.windowStartMs + parsed.windowSeconds * 1000;
-  const endDateAgrees = Number.isFinite(endDateMs) && Math.abs(endDateMs - expectedEndMs) < 120_000;
-  const windowEndMs = endDateAgrees ? expectedEndMs : expectedEndMs;
-  if (!endDateAgrees && Number.isFinite(endDateMs)) {
-    logger.warn('Gamma endDate disagrees with slug window; trusting slug epoch', {
-      slug: market.slug,
-      endDateMs,
-      expectedEndMs,
-    });
+  if (!isDocumentedSettlementMarket(market.slug, parsed.asset)) return null;
+  if (!matchesGammaSettlementBinding(market, parsed.asset)) return null;
+  // When Gamma supplies an end date, it must agree with the slug window.
+  // An absent date leaves the machine-readable slug as the window source.
+  const windowEndMs = parsed.windowStartMs + parsed.windowSeconds * 1000;
+  if (market.endDate !== null && market.endDate !== undefined) {
+    const endDateMs = typeof market.endDate === 'string' ? Date.parse(market.endDate) : NaN;
+    if (!Number.isFinite(endDateMs) || Math.abs(endDateMs - windowEndMs) >= 120_000) {
+      logger.warn('Gamma endDate disagrees with slug window; skipping market', {
+        slug: market.slug,
+        endDateMs,
+        expectedEndMs: windowEndMs,
+      });
+      return null;
+    }
   }
   return {
     marketSlug: market.slug,
@@ -176,20 +204,48 @@ export function buildWatchRow({
     closed: market.closed === true,
     declaredOutcome: parseDeclaredOutcome(market.outcomes, market.outcomePrices),
     outcomePricesJson: market.outcomePrices ?? null,
+    ruleText: market.description ?? null,
+    outcomesJson: JSON.stringify(
+      (JSON.parse(market.outcomes!) as string[]).map((name, index) => ({
+        name,
+        id: (JSON.parse(market.clobTokenIds!) as string[])[index],
+      }))
+    ),
     firstSeenMs: nowMs,
     updatedAtMs: nowMs,
   };
 }
 
-interface GammaListResponse {
-  markets: GammaMarket[];
+function isGammaMarket(value: unknown): value is GammaMarket {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const market = value as Record<string, unknown>;
+  if (
+    typeof market.id !== 'string' ||
+    typeof market.slug !== 'string' ||
+    typeof market.question !== 'string'
+  ) {
+    return false;
+  }
+  const strings = [
+    'description',
+    'resolutionSource',
+    'endDate',
+    'outcomes',
+    'outcomePrices',
+    'clobTokenIds',
+  ];
+  const booleans = ['closed', 'active'];
+  return (
+    strings.every((key) => market[key] == null || typeof market[key] === 'string') &&
+    booleans.every((key) => market[key] == null || typeof market[key] === 'boolean')
+  );
 }
 
 async function fetchGammaPage(
   baseUrl: string,
   params: URLSearchParams,
   timeoutMs: number
-): Promise<GammaMarket[]> {
+): Promise<{ markets: GammaMarket[]; count: number }> {
   const response = await fetch(`${baseUrl}/markets?${params.toString()}`, {
     headers: { accept: 'application/json' },
     signal: AbortSignal.timeout(timeoutMs),
@@ -197,9 +253,15 @@ async function fetchGammaPage(
   if (!response.ok) {
     throw new Error(`Gamma API ${response.status} for ${params.get('closed') ?? 'open'} markets`);
   }
-  const body = (await response.json()) as GammaListResponse;
-  if (!Array.isArray(body)) return [];
-  return body;
+  const body: unknown = await response.json();
+  if (!Array.isArray(body)) {
+    throw new Error('Gamma API returned an invalid market page');
+  }
+  const markets = body.filter(isGammaMarket);
+  if (markets.length !== body.length) {
+    logger.warn('Skipped incomplete Gamma market rows', { skipped: body.length - markets.length });
+  }
+  return { markets, count: body.length };
 }
 
 export interface GammaFetchSummary {
@@ -207,9 +269,7 @@ export interface GammaFetchSummary {
   closedSeen: number;
 }
 
-/** Refresh source: active price contracts plus the most recently closed ones
- *  (to pick up declared outcomes). Bounded pages keep the run inside the
- *  Actions job budget and respect the public API. */
+/** Refresh recent price contracts within the existing settlement lookback. */
 export async function fetchPriceContractMarkets(options?: {
   baseUrl?: string;
   openPages?: number;
@@ -217,50 +277,79 @@ export async function fetchPriceContractMarkets(options?: {
   pageSize?: number;
   timeoutMs?: number;
 }): Promise<{ markets: GammaMarket[]; summary: GammaFetchSummary }> {
+  if (SETTLEMENT_MARKET_BINDINGS.length === 0) {
+    return { markets: [], summary: { openSeen: 0, closedSeen: 0 } };
+  }
   const baseUrl = options?.baseUrl?.trim() || DEFAULT_GAMMA_BASE_URL;
-  const pageSize = options?.pageSize ?? 200;
+  const pageSize = options?.pageSize ?? 100;
   const timeoutMs = options?.timeoutMs ?? 15_000;
   const openPages = options?.openPages ?? 2;
-  const closedPages = options?.closedPages ?? 1;
+  const closedPages = options?.closedPages ?? 2;
+  if (
+    !Number.isInteger(pageSize) ||
+    pageSize < 1 ||
+    pageSize > 100 ||
+    !Number.isInteger(openPages) ||
+    openPages < 0 ||
+    openPages > 2 ||
+    !Number.isInteger(closedPages) ||
+    closedPages < 0 ||
+    closedPages > 2
+  ) {
+    throw new Error('Invalid Gamma pagination limits');
+  }
 
+  const nowMs = Date.now();
+  const hourMs = 60 * 60 * 1000;
+  const iso = (ms: number) => new Date(ms).toISOString();
   const markets = new Map<string, GammaMarket>();
   let openSeen = 0;
   let closedSeen = 0;
 
-  // Open (active, unresolved) price contracts, soonest-ending first.
+  // Open markets may end soon or remain unresolved within the stale-watch horizon.
   for (let page = 0; page < openPages; page += 1) {
     const params = new URLSearchParams({
       closed: 'false',
       active: 'true',
       archived: 'false',
-      order: 'endDate',
-      ascending: 'true',
-      limit: String(pageSize),
-      offset: String(page * pageSize),
-    });
-    const pageMarkets = await fetchGammaPage(baseUrl, params, timeoutMs);
-    openSeen += pageMarkets.length;
-    for (const market of pageMarkets) {
-      if (isPriceContract(market)) markets.set(market.slug, market);
-    }
-    if (pageMarkets.length < pageSize) break;
-  }
-
-  // Recently closed markets carry the declared outcome once UMA resolves.
-  for (let page = 0; page < closedPages; page += 1) {
-    const params = new URLSearchParams({
-      closed: 'true',
+      end_date_min: iso(nowMs - 12 * hourMs),
+      end_date_max: iso(nowMs + hourMs),
       order: 'endDate',
       ascending: 'false',
       limit: String(pageSize),
       offset: String(page * pageSize),
     });
-    const pageMarkets = await fetchGammaPage(baseUrl, params, timeoutMs);
-    closedSeen += pageMarkets.length;
+    const { markets: pageMarkets, count } = await fetchGammaPage(baseUrl, params, timeoutMs);
+    openSeen += count;
     for (const market of pageMarkets) {
-      if (isPriceContract(market)) markets.set(market.slug, market);
+      const parsed = parseUpdownSlug(market.slug);
+      if (parsed && matchesGammaSettlementBinding(market, parsed.asset))
+        markets.set(market.slug, market);
     }
-    if (pageMarkets.length < pageSize) break;
+    if (count < pageSize) break;
+    if (page === openPages - 1) logger.warn('Gamma open market page cap reached');
+  }
+
+  // Closed markets must still be within the candle collection horizon.
+  for (let page = 0; page < closedPages; page += 1) {
+    const params = new URLSearchParams({
+      closed: 'true',
+      end_date_min: iso(nowMs - 11 * hourMs),
+      end_date_max: iso(nowMs),
+      order: 'endDate',
+      ascending: 'false',
+      limit: String(pageSize),
+      offset: String(page * pageSize),
+    });
+    const { markets: pageMarkets, count } = await fetchGammaPage(baseUrl, params, timeoutMs);
+    closedSeen += count;
+    for (const market of pageMarkets) {
+      const parsed = parseUpdownSlug(market.slug);
+      if (parsed && matchesGammaSettlementBinding(market, parsed.asset))
+        markets.set(market.slug, market);
+    }
+    if (count < pageSize) break;
+    if (page === closedPages - 1) logger.warn('Gamma closed market page cap reached');
   }
 
   logger.info('Gamma price-contract fetch complete', {

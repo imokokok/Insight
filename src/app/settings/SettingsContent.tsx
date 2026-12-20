@@ -164,7 +164,11 @@ export default function SettingsContent() {
         <SectionErrorBoundary componentName="SettingsPanel">
           <AnimatePresence mode="wait" initial={false}>
             <motion.div key={activeTab} {...pageTransition}>
-              {activeTab === 'profile' && <ProfilePanel />}
+              {activeTab === 'profile' && (
+                <div className="space-y-6">
+                  <ProfilePanel />
+                </div>
+              )}
               {activeTab === 'preferences' && <PreferencesPanel />}
               {activeTab === 'data' && <DataManagementPanel />}
               {activeTab === 'api-keys' && <ApiKeysPanel />}

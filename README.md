@@ -6,19 +6,19 @@ Oracle transparency and risk intelligence are the shared product core. Four revi
 
 Insight works independently of [PriorSeal](https://github.com/imokokok/PriorSeal). Buyers can use Insight for assessment and evidence, PriorSeal for explicit authorization and execution accountability, or combine them while keeping their trust roots and verification scopes separate.
 
-[Explore Oracle Evidence](https://www.oracleinsight.xyz/price-insight?stage=observe) · [Verify signed evidence](https://www.oracleinsight.xyz/verify) · [Build with Insight](https://www.oracleinsight.xyz/build)
+[Explore coverage and evidence](https://www.oracleinsight.xyz/coverage) · [Verify signed evidence](https://www.oracleinsight.xyz/verify) · [Develop with Insight](https://www.oracleinsight.xyz/developers)
 
 ## Start here
 
-| Goal                                                   | Where to go                                                                  |
-| ------------------------------------------------------ | ---------------------------------------------------------------------------- |
-| Inspect oracle sources, freshness, and observed prices | [Oracle Evidence](https://www.oracleinsight.xyz/price-insight?stage=observe) |
-| Assess the inputs behind a supported decision          | [Decision Integrity](https://www.oracleinsight.xyz/decision-integrity)       |
-| Compare sources or investigate a risk question         | [Risk Intelligence](https://www.oracleinsight.xyz/risk-intelligence)         |
-| Choose REST, AI / MCP, or SDK                          | [Build](https://www.oracleinsight.xyz/build)                                 |
-| Install a focused Agent Skill                          | [Agent Skills](https://www.oracleinsight.xyz/ai)                             |
-| Verify a signed assessment or evidence pack            | [Independent verifier](https://www.oracleinsight.xyz/verify)                 |
-| Run the website and API locally                        | [Local development](#local-development)                                      |
+| Goal                                                   | Where to go                                                     |
+| ------------------------------------------------------ | --------------------------------------------------------------- |
+| Inspect oracle sources, freshness, and observed prices | [Coverage and Evidence](https://www.oracleinsight.xyz/coverage) |
+| Assess the inputs behind a supported decision          | [Solutions](https://www.oracleinsight.xyz/solutions)            |
+| Compare supported scenarios and their risk checks      | [Solutions](https://www.oracleinsight.xyz/solutions)            |
+| Choose REST, AI / MCP, or SDK                          | [Developers](https://www.oracleinsight.xyz/developers)          |
+| Install a focused Agent Skill                          | [Agent Skills](https://www.oracleinsight.xyz/ai)                |
+| Verify a signed assessment or evidence pack            | [Independent verifier](https://www.oracleinsight.xyz/verify)    |
+| Run the website and API locally                        | [Local development](#local-development)                         |
 
 ## How Insight assesses a decision
 
@@ -35,7 +35,7 @@ Evidence and freshness → Scenario checks → Explainable assessment → Option
 | Lending            | Oracle-dependent collateral and debt inputs, protocol parameters, and projected position after an action | Supported markets and direct-call profiles vary by chain. Position inputs such as post-action LTV are caller-declared. |
 | Perpetuals         | Underlying and margin inputs, declared leverage, and supported order bindings                            | Insight does not model a venue's mark-price or liquidation engine. Order evidence is profile-specific.                 |
 | DEX swaps          | Source and destination prices, venue quote quality, execution thresholds, and supported call details     | Guarded swaps admit reviewed exact-call profiles; they do not cover arbitrary routes or transaction shapes.            |
-| Prediction markets | Market rules and lifecycle, quotes, resolution timing, and available source evidence                     | This is not oracle consensus or an assessment of event truth or probability. Kalshi support is read-only.              |
+| Prediction markets | Polymarket and Hyperliquid HIP-4 market rules, lifecycle, quotes, and available source evidence          | This is not oracle consensus or an assessment of event truth or probability.                                           |
 
 These are four scenario modules on one evidence and assessment foundation, not four separate products. **Pre-Trade Decision Intelligence** applies this evidence and assessment method to a proposed action across supported scenarios; it does not give Insight authority over the transaction.
 
@@ -45,7 +45,7 @@ Insight currently integrates 13 oracle providers and oracle data across 40+ netw
 
 Payment availability is a separate dimension. Do not infer payment support from oracle or Guard coverage. For a particular route, the live `PAYMENT-REQUIRED` response and its `accepts[]` options are authoritative; see the [x402 guide](https://www.oracleinsight.xyz/docs/x402) and [current pricing](https://www.oracleinsight.xyz/pricing).
 
-> Feed-health snapshots are collected every 15 minutes, reputation scores are recalculated hourly, and data is aggregated into daily reports. Insight is not a continuously updating oracle feed. Check the assessment's own timestamps, coverage, and validity before relying on it.
+> Feed-health snapshots are collected every 30 minutes, reputation scores are recalculated hourly, and data is aggregated into daily reports. Insight is not a continuously updating oracle feed. Check the assessment's own timestamps, coverage, and validity before relying on it.
 
 <details>
 <summary>Reviewed Guard coverage snapshot</summary>
@@ -59,7 +59,7 @@ This compact snapshot distinguishes reviewed Guard profiles from broader oracle-
 | Perpetuals         | Synthetix Perps V3  | Aster is a half-tier profile without exact-order attestation | Drift v2 is frozen and marked `STALE`         | Hyperliquid has a separate reviewed profile.                                       |
 | Prediction markets | —                   | —                                                            | —                                             | Chain-neutral market metadata and entry-to-settlement mapping; no per-chain Guard. |
 
-**Lending** checks supported collateral and debt oracle inputs and caller-declared post-action LTV. **Swap** checks quote and call identity, thresholds, and price inputs; it never routes, signs, or broadcasts a transaction. **Perpetuals** checks oracle inputs and supported order evidence, not venue liquidation logic. **Prediction markets** checks market metadata and selected quotes; it does not assess event outcomes. See [Risk Intelligence](https://www.oracleinsight.xyz/risk-intelligence) for current scenario coverage.
+**Lending** checks supported collateral and debt oracle inputs and caller-declared post-action LTV. **Swap** checks quote and call identity, thresholds, and price inputs; it never routes, signs, or broadcasts a transaction. **Perpetuals** checks oracle inputs and supported order evidence, not venue liquidation logic. **Prediction markets** checks market metadata and selected quotes; it does not assess event outcomes. See [Solutions](https://www.oracleinsight.xyz/solutions) for current scenario coverage.
 
 For reviewed Polymarket crypto Up/Down contracts, the Prediction Guard can require a fresh top-of-book quote for the selected outcome. Settlement-evidence packs compare a declared result with an independent Kraken one-minute candle direction; they are cross-source consistency checks, not exact replays of Polymarket's Chainlink TWAP calculation. A signed assessment is available only when its production attester is configured.
 
@@ -103,6 +103,14 @@ npm run mcp:http
 
 The app uses Next.js, React, TypeScript, Tailwind CSS, and Supabase. App routes and API handlers live under `src/app/`; core oracle, risk, attestation, and billing logic lives under `src/lib/`; MCP code lives under `src/mcp/`.
 
+### Regenerate scheduled cron bundles
+
+`.github/cron-dist/` is generated output and should not be edited by hand. The same source, lockfile, and Node 22.23.2 produced different bundles on `darwin/arm64` and the required `ubuntu-24.04` x64 CI runner. Therefore `npm run build:cron` and `npm run build:cron:check` require Ubuntu 24.04 x64 and the pinned Node version; other hosts fail early with the supported path.
+
+To refresh bundles from a managed worktree, dispatch **Rebuild cron bundles** from `main` with its `ref` input set to the task branch. It runs `npm ci`, the standard generator, and the bundle check, then uploads `cron-bundles-<run-id>` without committing or pushing. Download that artifact into the task worktree and replace its `.github/cron-dist/` contents with the artifact files; use `npm run wt -- ship <task> --message "chore(cron): rebuild bundles"` to commit and update the PR.
+
+On other hosts, the local pre-commit planner prints a skip notice for this platform-specific bundle check while continuing its other fast checks. The direct `build:cron:check` command fails early, and the required PR `validate:generated` job performs the canonical generation check on Ubuntu.
+
 ## Project identity
 
 Insight is an API and Agent service and issues no token. Its active ERC-8004 agent registration is on BNB Mainnet. The Monad registration is a historical deployment record, not an active product or collection target.
@@ -118,8 +126,8 @@ Insight's protocol promotion chain makes registry changes reconstructible, but a
 ## Documentation
 
 - [Product positioning](docs/product-positioning.md)
-- [Build and API documentation](https://www.oracleinsight.xyz/build) · [AI / MCP](https://www.oracleinsight.xyz/ai) · [API reference](https://www.oracleinsight.xyz/docs/api)
-- [Risk Intelligence](https://www.oracleinsight.xyz/risk-intelligence) · [Decision Integrity](https://www.oracleinsight.xyz/decision-integrity) · [Verify](https://www.oracleinsight.xyz/verify)
+- [Developer integrations](https://www.oracleinsight.xyz/developers) · [AI / MCP](https://www.oracleinsight.xyz/ai) · [API reference](https://www.oracleinsight.xyz/docs/api)
+- [Solutions](https://www.oracleinsight.xyz/solutions) · [Coverage and Evidence](https://www.oracleinsight.xyz/coverage) · [Verify](https://www.oracleinsight.xyz/verify)
 - [x402 guide](https://www.oracleinsight.xyz/docs/x402) · [Current pricing](https://www.oracleinsight.xyz/pricing)
 
 ## License

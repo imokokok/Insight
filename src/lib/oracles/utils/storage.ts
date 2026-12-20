@@ -88,7 +88,7 @@ async function readLatestTursoPrice(
   });
 }
 
-/** Read the newest canonical 15-minute observation after a live request fails. */
+/** Read the newest canonical 30-minute observation after a live request fails. */
 export async function getLatestPriceSnapshotFromDatabase(
   provider: OracleProvider,
   symbol: string,

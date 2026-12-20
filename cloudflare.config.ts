@@ -9,6 +9,25 @@ import { createWorkersCacheConfig } from '@vinext/cloudflare/cache/config';
 
 const cache = await createWorkersCacheConfig();
 
+const INSIGHT_TIMESERIES_DATABASE_ID = '393f8622-5292-4709-98f8-300e19502fb2';
+const insightTimeseriesDatabaseId = process.env.CLOUDFLARE_D1_INSIGHT_TIMESERIES_ID;
+if (insightTimeseriesDatabaseId && insightTimeseriesDatabaseId !== INSIGHT_TIMESERIES_DATABASE_ID) {
+  throw new Error(
+    'CLOUDFLARE_D1_INSIGHT_TIMESERIES_ID must match the pinned Insight production database'
+  );
+}
+
+// Never let Wrangler auto-provision a database from a name-only binding.
+// The binding appears only when an operator supplies a verified database ID.
+const insightTimeseriesBinding = insightTimeseriesDatabaseId
+  ? {
+      INSIGHT_TIMESERIES: bindings.d1({
+        id: INSIGHT_TIMESERIES_DATABASE_ID,
+        name: 'insight-timeseries',
+      }),
+    }
+  : {};
+
 export default defineConfig({
   worker: defineWorker({
     ...cache,
@@ -42,6 +61,8 @@ export default defineConfig({
         exportName: 'RateLimitDurableObject',
       }),
       INSIGHT_RUNTIME: bindings.text('cloudflare'),
+      PROTOCOL_RISK_WRITE_MODE: bindings.text('d1'),
+      PROTOCOL_RISK_STORAGE: bindings.text('d1'),
       NEON_SETTLEMENT_READ_ENABLED: bindings.text(
         process.env.NEON_SETTLEMENT_READ_ENABLED === 'true' ? 'true' : 'false'
       ),
@@ -49,6 +70,7 @@ export default defineConfig({
         process.env.SUPABASE_ARCHIVE_URL ?? 'https://oikujlppvmbpaucxgelv.supabase.co'
       ),
       INSIGHT_RELEASE_SHA: bindings.text(process.env.GITHUB_SHA ?? 'local'),
+      ...insightTimeseriesBinding,
       ASSETS: bindings.assets(),
     },
   }),

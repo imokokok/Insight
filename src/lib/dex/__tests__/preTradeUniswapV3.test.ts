@@ -2,7 +2,7 @@ import {
   getReviewedUniswapV3PreTradeEvidence,
   type ReviewedUniswapV3PreTradeRequest,
 } from '../preTradeUniswapV3';
-import { getUniswapV3MarketSnapshot } from '../uniswapV3Market';
+import { getUniswapV3MarketSnapshot, reviewedUniswapV3PublicProfile } from '../uniswapV3Market';
 
 jest.mock('../uniswapV3Market', () => ({
   ...jest.requireActual('../uniswapV3Market'),
@@ -71,10 +71,11 @@ const snapshot = {
 
 type SnapshotDirection = 'token0-to-token1' | 'token1-to-token0';
 
-function snapshotWithDirection(direction: SnapshotDirection) {
+function snapshotWithDirection(direction: SnapshotDirection, market = 'WETH/USDC') {
   if (direction === 'token1-to-token0') {
     return {
       ...snapshot,
+      market,
       quotes: [
         {
           amountIn: 1250.5,
@@ -89,7 +90,7 @@ function snapshotWithDirection(direction: SnapshotDirection) {
       ],
     };
   }
-  return { ...snapshot, quotes: [{ ...snapshot.quotes[0], direction }] };
+  return { ...snapshot, market, quotes: [{ ...snapshot.quotes[0], direction }] };
 }
 
 describe('reviewed Uniswap V3 pre-trade evidence', () => {
@@ -238,5 +239,156 @@ describe('reviewed Uniswap V3 pre-trade evidence', () => {
       getReviewedUniswapV3PreTradeEvidence({ ...BASE_REQUEST, amountIn: '0.0' })
     ).rejects.toThrow('amountIn');
     expect(mockedSnapshot).not.toHaveBeenCalled();
+  });
+
+  it('pins exact reviewed public pool definitions with canonical token order', () => {
+    expect(reviewedUniswapV3PublicProfile('ethereum-uniswap-v3-usdc-weth-3000')).toMatchObject({
+      chainId: 1,
+      market: 'USDC/WETH',
+      pool: '0x8ad599c3A0ff1De082011EFDDc58f1908eb6e6D8',
+      feeTier: 3_000,
+      token0: { address: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48', decimals: 6 },
+      token1: { address: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2', decimals: 18 },
+      codeIdentity: {
+        pool: '0xf2b8b58f95b1471751302e520a0e7c410ce9846ed46020be253dbd25fbb6da11',
+      },
+    });
+    expect(reviewedUniswapV3PublicProfile('arbitrum-uniswap-v3-weth-usdc-500')).toMatchObject({
+      chainId: 42161,
+      market: 'WETH/USDC',
+      pool: '0xC6962004f452bE9203591991D15f6b388e09E8D0',
+      feeTier: 500,
+      token0: { address: '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1', decimals: 18 },
+      token1: { address: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831', decimals: 6 },
+    });
+    expect(reviewedUniswapV3PublicProfile('base-uniswap-v3-usdc-cbbtc-500')).toMatchObject({
+      chainId: 8453,
+      market: 'USDC/CBBTC',
+      pool: '0xfBB6Eed8e7aa03B138556eeDaF5D271A5E1e43ef',
+      feeTier: 500,
+      token0: { address: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', decimals: 6 },
+      token1: { address: '0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf', decimals: 8 },
+    });
+    expect(reviewedUniswapV3PublicProfile('robinhood-uniswap-v3-weth-usdg-100')).toMatchObject({
+      chainId: 4663,
+      market: 'WETH/USDG',
+      pool: '0x52e65b17fb6e5ba00ed806f37afcd2daa50271ca',
+      feeTier: 100,
+      token0: { address: '0x0bd7d308f8e1639fab988df18a8011f41eacad73', decimals: 18 },
+      token1: { address: '0x5fc5360d0400a0fd4f2af552add042d716f1d168', decimals: 6 },
+      codeIdentity: {
+        factory: '0xec72b1abd1f2faee020cfea9c646bd8994f9fb389054f6e574f103a895091739',
+        quoterV2: '0x3db0868d945e9304c9bc6a8b2181948109ea617647142f3c4083e14393496a28',
+        pool: '0x3298b5dd4e6f115074c526a55ad05a36fd73a0034ac22ec6cbaab32cc9c1e8d2',
+      },
+      rpcEndpoints: ['https://rpc.mainnet.chain.robinhood.com'],
+    });
+  });
+
+  it('binds the Ethereum USDC/WETH 0.3% pool and rejects an unnamed substitution', async () => {
+    const result = await getReviewedUniswapV3PreTradeEvidence({
+      chainId: 1,
+      asset: 'USDC',
+      destinationAsset: 'WETH',
+      amountIn: '1250.5',
+      profileId: 'ethereum-uniswap-v3-usdc-weth-3000',
+    });
+    expect(result).toMatchObject({
+      profile: 'ethereum-uniswap-v3-usdc-weth-3000',
+      direction: 'token0-to-token1',
+    });
+    expect(mockedSnapshot.mock.calls[0]?.[0]).toMatchObject({
+      id: expect.stringContaining('ethereum-uniswap-v3-usdc-weth-3000-pretrade-'),
+      market: 'USDC/WETH',
+      chainId: 1,
+      venue: 'uniswap-v3',
+      feeTier: 3_000,
+      pool: '0x8ad599c3A0ff1De082011EFDDc58f1908eb6e6D8',
+      quoteAmountsToken0Raw: [1250500000n],
+    });
+    mockedSnapshot.mockClear();
+    await expect(
+      getReviewedUniswapV3PreTradeEvidence({
+        chainId: 1,
+        asset: 'USDC',
+        destinationAsset: 'WETH',
+        amountIn: '1250.5',
+      })
+    ).rejects.toThrow('No reviewed Uniswap V3 pre-trade profile');
+    expect(mockedSnapshot).not.toHaveBeenCalled();
+  });
+
+  it('quotes cbBTC and BTCB routes only through their exact reviewed pools', async () => {
+    const cbbtc = await getReviewedUniswapV3PreTradeEvidence({
+      chainId: 8453,
+      asset: 'USDC',
+      destinationAsset: 'cbBTC',
+      amountIn: '1250.5',
+      profileId: 'base-uniswap-v3-usdc-cbbtc-500',
+    });
+    expect(cbbtc).toMatchObject({
+      profile: 'base-uniswap-v3-usdc-cbbtc-500',
+    });
+    expect(mockedSnapshot.mock.calls[0]?.[0]).toMatchObject({
+      market: 'USDC/CBBTC',
+      pool: '0xfBB6Eed8e7aa03B138556eeDaF5D271A5E1e43ef',
+      feeTier: 500,
+      quoteAmountsToken0Raw: [1250500000n],
+    });
+
+    mockedSnapshot.mockClear();
+    const btcb = await getReviewedUniswapV3PreTradeEvidence({
+      chainId: 56,
+      asset: 'USDT',
+      destinationAsset: 'BTCB',
+      amountIn: '1250.5',
+      profileId: 'bnb-pancakeswap-v3-usdt-btcb-500',
+    });
+    expect(btcb).toMatchObject({
+      profile: 'bnb-pancakeswap-v3-usdt-btcb-500',
+    });
+    expect(mockedSnapshot.mock.calls[0]?.[0]).toMatchObject({
+      venue: 'pancakeswap-v3',
+      market: 'USDT/BTCB',
+      pool: '0x46Cf1cF8c69595804ba91dFdd8d6b960c9B0a7C4',
+      feeTier: 500,
+      token0: { address: '0x55d398326f99059fF775485246999027B3197955', symbol: 'USDT' },
+      token1: { address: '0x7130d2A12B9BCbFAe4f2634d864A1Ee1Ce3Ead9c', symbol: 'BTCB' },
+    });
+  });
+
+  it('binds the reviewed Robinhood WETH/USDG pool in both admitted directions', async () => {
+    const forward = await getReviewedUniswapV3PreTradeEvidence({
+      chainId: 4663,
+      asset: 'WETH',
+      destinationAsset: 'USDG',
+      amountIn: '1.5',
+      profileId: 'robinhood-uniswap-v3-weth-usdg-100',
+    });
+    expect(forward).toMatchObject({ profile: 'robinhood-uniswap-v3-weth-usdg-100' });
+    expect(mockedSnapshot.mock.calls[0]?.[0]).toMatchObject({
+      venue: 'uniswap-v3',
+      market: 'WETH/USDG',
+      pool: '0x52e65b17fb6e5ba00ed806f37afcd2daa50271ca',
+      feeTier: 100,
+      token0: { address: '0x0bd7d308f8e1639fab988df18a8011f41eacad73', symbol: 'WETH' },
+      token1: { address: '0x5fc5360d0400a0fd4f2af552add042d716f1d168', symbol: 'USDG' },
+      quoteAmountsToken0Raw: [1_500_000_000_000_000_000n],
+    });
+
+    mockedSnapshot.mockClear();
+    // The native gas asset is admitted under ETH alongside WETH; the reverse
+    // direction quotes USDG base units into the token1 ladder.
+    const reverse = await getReviewedUniswapV3PreTradeEvidence({
+      chainId: 4663,
+      asset: 'USDG',
+      destinationAsset: 'ETH',
+      amountIn: '2500.5',
+      profileId: 'robinhood-uniswap-v3-weth-usdg-100',
+    });
+    expect(reverse).toMatchObject({ profile: 'robinhood-uniswap-v3-weth-usdg-100' });
+    expect(mockedSnapshot.mock.calls[0]?.[0]).toMatchObject({
+      quoteAmountsToken1Raw: [2_500_500_000n],
+    });
   });
 });

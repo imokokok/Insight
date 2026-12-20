@@ -193,10 +193,10 @@ describe('classifyVenueChain - venue classification', () => {
     }
   });
 
-  it('classifies Kalshi / Coinbase distribution as off-chain regulated', () => {
-    expect(
-      classifyVenueChain({ description: 'Kalshi market distributed by Coinbase' }).venueClass
-    ).toBe('offchain-regulated');
+  it('classifies an off-chain regulated market', () => {
+    expect(classifyVenueChain({ description: 'off-chain regulated market' }).venueClass).toBe(
+      'offchain-regulated'
+    );
   });
 
   it('honours an explicit class-name venueHint', () => {
@@ -314,7 +314,7 @@ describe('assessVenueChainEvidence - fail-closed when unclassifiable or evidence
   });
 
   it('fails closed on off-chain regulated settlement', () => {
-    const a = assessVenueChainEvidence({ description: 'Kalshi via Coinbase, 50 states' });
+    const a = assessVenueChainEvidence({ description: 'off-chain regulated market' });
     expect(a.settlementChain).toBe('offchain');
     expect(a.evidenceKind).toBe('official_api');
     expect(a.verdict).toBe('CAUTION');
@@ -381,7 +381,7 @@ describe('prediction guard integration - structured assessment + zero regression
 
   it('fails closed in the assessment for an off-chain regulated venue', async () => {
     const market = gammaMarket({
-      description: 'Kalshi market distributed by Coinbase across all 50 states.',
+      description: 'off-chain regulated market',
     });
     const result = await assessPolymarketGuard(BASE_INPUT, deps(market));
     expect(result.settlementChain?.venueClass).toBe('offchain-regulated');

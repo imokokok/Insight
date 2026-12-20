@@ -2,8 +2,8 @@ import { z } from 'zod';
 
 import { positionLifecycleMonitorTool } from '../positionLifecycleTools';
 
-import { POSITION_LIFECYCLE_OPS, TRADE_GUARD_OPS, TRADE_PROOF_OPS } from './aliases';
 import { CORE_MCP_TOOLS } from './coreTools';
+import { POSITION_LIFECYCLE_OPS, TRADE_GUARD_OPS, TRADE_PROOF_OPS } from './productOps';
 import { callLegacy } from './runtime';
 import { PositionLifecycleBeginInputSchema, PositionLifecycleStepInputSchema } from './schemas';
 import { defineTool, jsonSchema } from './tool';
@@ -11,9 +11,8 @@ import { defineTool, jsonSchema } from './tool';
 import type { McpToolCallContext, McpToolDefinition } from '../types';
 
 /**
- * The five pre-consolidation product state-machine tools. They remain the
- * implementation behind the deprecated alias names and the new product tools;
- * they are no longer advertised as canonical names.
+ * The lifecycle implementation tools used by the consolidated position product and
+ * by the explicit legacy compatibility profile.
  */
 export const LEGACY_PRODUCT_MCP_TOOLS: McpToolDefinition[] = [
   defineTool({
@@ -202,7 +201,7 @@ export const PRODUCT_MCP_TOOLS: McpToolDefinition[] = [
     name: 'trade_guard',
     pricing: { credits: 40, usd: '0.040', minCredits: 2, minUsd: '0.002' },
     description:
-      'Use it for every pre-execution trust decision: one oracle price, price analytics, oracle health, oracle registry search, a venue market quote, or the pre-trade safety gate including prepare_swap and prepare_perp_order. Each call selects the branch with "op". Do not use it to prove execution after the fact (use trade_proof) or to manage a position bundle (use position_lifecycle). Returns the op payload: price and analytics rows for read ops, a venue quote for market_quote, a PASS/CAUTION/DANGER/BLOCK verdict with reasons for check_safety, and an unsigned prepared transaction, Solana message, venue order or instruction for prepare_* ops. Absorbs the deprecated names get_oracle_price, get_price_analytics, get_oracle_health, search_oracle_registry, get_market_quote, check_trade_safety, prepare_swap and prepare_perp_order. Metering: oracle_price, market_quote and search_registry are 2 credits ($0.002); price_analytics and oracle_health are 4 credits ($0.004); check_safety, prepare_swap and prepare_perp_order are 40 credits ($0.040), which is both the per-call price and the product ceiling. Deprecated alias spellings are callable at the same price until 2027-01-06.',
+      'Use it for every pre-execution trust decision: one oracle price, price analytics, oracle health, oracle registry search, a venue market quote, or the pre-trade safety gate including prepare_swap and prepare_perp_order. Each call selects the branch with "op". Do not use it to prove execution after the fact (use trade_proof) or to manage a position bundle (use position_lifecycle). Returns the op payload: price and analytics rows for read ops, a venue quote for market_quote, a PASS/CAUTION/DANGER/BLOCK verdict with reasons for check_safety, and an unsigned prepared transaction, Solana message, venue order or instruction for prepare_* ops. Metering: oracle_price, market_quote and search_registry are 2 credits ($0.002); price_analytics and oracle_health are 4 credits ($0.004); check_safety, prepare_swap and prepare_perp_order are 40 credits ($0.040), which is both the per-call price and the product ceiling.',
     parameters: productParameters(TRADE_GUARD_OPS),
     inputSchema: productInputSchema(TRADE_GUARD_OPS, Object.values(TRADE_GUARD_IMPLEMENTATION)),
     handler: async (args, context) =>
@@ -212,7 +211,7 @@ export const PRODUCT_MCP_TOOLS: McpToolDefinition[] = [
     name: 'trade_proof',
     pricing: { credits: 40, usd: '0.040' },
     description:
-      'Use it to open a trade-evidence session, issue an execution receipt, or verify an evidence artifact after a trade. Each call selects the branch with "op": begin_evidence, issue_receipt or verify_evidence. Do not use it to decide whether a trade is safe before signing (use trade_guard) and do not use it to settle a swap guard (use the venue guard tools). Returns the evidence session handle, the signed receipt, or the verification verdict, digest and matched evidence. Absorbs the deprecated names begin_trade_evidence, issue_execution_receipt and verify_evidence. Metering: begin_evidence and issue_receipt are C4 (40 credits / $0.040); verify_evidence is free for the three offline kinds (execution_pair, base_agent_swap, solana_swap) and C4 for live reads.',
+      'Use it to open a trade-evidence session, issue an execution receipt, or verify an evidence artifact after a trade. Each call selects the branch with "op": begin_evidence, issue_receipt or verify_evidence. Do not use it to decide whether a trade is safe before signing (use trade_guard) and do not use it to settle a swap guard (use the venue guard tools). Returns the evidence session handle, the signed receipt, or the verification verdict, digest and matched evidence. Metering: begin_evidence and issue_receipt are C4 (40 credits / $0.040); verify_evidence is free for the three offline kinds (execution_pair, base_agent_swap, solana_swap) and C4 for live reads.',
     parameters: productParameters(TRADE_PROOF_OPS),
     inputSchema: productInputSchema(TRADE_PROOF_OPS, Object.values(TRADE_PROOF_IMPLEMENTATION)),
     handler: async (args, context) =>
@@ -222,7 +221,7 @@ export const PRODUCT_MCP_TOOLS: McpToolDefinition[] = [
     name: 'position_lifecycle',
     pricing: { credits: 100, usd: '0.100' },
     description:
-      'Use it to buy a 24h Position Lifecycle bundle, monitor the position, run guard and receipt steps, or close the lifecycle. Each call selects the branch with "op": begin, monitor, guard, receipt or close. Monitoring is included in the bundle and uses the same one-time lifecycle token. Returns the lifecycle token and selected operation result. It absorbs the deprecated position_lifecycle_begin and position_lifecycle_step tools. Do not use it for a single pre-trade guard, for unrelated positions, or with a token after close.',
+      'Use it to buy a 24h Position Lifecycle bundle, monitor the position, run guard and receipt steps, or close the lifecycle. Each call selects the branch with "op": begin, monitor, guard, receipt or close. Monitoring is included in the bundle and uses the same one-time lifecycle token. Returns the lifecycle token and selected operation result. Do not use it for a single pre-trade guard, for unrelated positions, or with a token after close.',
     parameters: productParameters(POSITION_LIFECYCLE_OPS),
     inputSchema: productInputSchema(
       POSITION_LIFECYCLE_OPS,

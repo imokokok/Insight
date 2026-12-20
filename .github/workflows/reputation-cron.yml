@@ -18,7 +18,7 @@ on:
         required: false
         type: string
       scheduled_for:
-        description: 'Timezone-qualified slot from the Supabase dispatcher; used as the reputation snapshot time'
+        description: 'Timezone-qualified ISO 8601 slot for dispatched runs'
         required: true
         type: string
 

@@ -1,0 +1,13 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "insight-timeseries-feed-registry-migrations",
+  "compatibility_date": "2026-11-20",
+  "d1_databases": [
+    {
+      "binding": "INSIGHT_TIMESERIES",
+      "database_name": "insight-timeseries",
+      "database_id": "393f8622-5292-4709-98f8-300e19502fb2",
+      "migrations_dir": "migrations",
+    },
+  ],
+}

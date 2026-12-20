@@ -1,0 +1,60 @@
+{
+  "kind": "MainlineProtocolPromotion",
+  "promotionVersion": 45,
+  "effectiveFrom": "2026-12-11",
+  "classification": "Retires standalone RWA diagnostics and issuer-specific tokenized-stock checks, removes deprecated MCP aliases from both MCP profiles, and drops the obsolete RWA workflow, public schema surface, Robinhood runtime secret and unsupported discovery seeds while preserving shared oracle workloads and immutable history",
+  "registryReleaseId": "0xc90709876d4210c521d36a27171d4f45bca4a7b48e67658fac9c76c04ef50831",
+  "predecessorReleaseId": "0x6e3bd18c541cc80e326754a7743f05050df348257102b93f9a13bc82c7e69f6b",
+  "predecessorPromotionId": "0x564ea5ae9006974b1fee88822a76f18ae766e23227bb2a514b8e1c88114f75b1",
+  "activationSetId": "0x32335b66b91bd4ab1742b86ffcaefa94bbfc063de5f9a1d51e0080df67896157",
+  "receiptImpact": "Partner policies, activations, signing-key registry and receipt layouts are unchanged. Caller-supplied RWA diagnostics, Robinhood issuer-context checks and the Coinbase tokenized-stock guard are removed from the current REST, SDK and MCP surfaces; no retired MCP alias spelling is externally resolvable in either profile. The obsolete RWA shadow workflow, public assessment schema surface, Robinhood runtime-secret injection and unsupported DGX/PMGT manual discovery seeds are removed; the schema artifact is retained under protocol outside the public static tree. Repository audit found no active RWA-specific scheduled collector; the retired shadow workflow already had only manual dispatch because its pilot schedule dates had expired. Shared oracle and feed-health collection, including PAXG/XAUT support, remain. No database rows or immutable protocol history are deleted, RAT safety fixtures remain, and no provider-usage reduction is claimed without comparable metrics.",
+  "activationRule": "Consumers must not expect the removed RWA assessment, Robinhood issuer-context, Coinbase tokenized-stock, public schema or MCP alias entry points. Use the three consolidated MCP product tools or Telegram-supported scenario flows. Shared oracle price and feed-health capabilities remain. The legacy MCP rollback profile remains an explicit, time-bounded compatibility option for other legacy names. Historical protocol, schema and RAT safety fixtures remain available; partner activation, signing authority, receipt layout and execution permissions are unchanged.",
+  "compatibilityMatrix": [
+    {
+      "partnerId": "agent-passport",
+      "outcome": "unchanged",
+      "evidence": "Partner policies, activations, signing-key registry and receipt layouts are unchanged. This product-surface retirement does not alter the Telegram-supported flows or any partner receipt or verification contract."
+    },
+    {
+      "partnerId": "andydgrea",
+      "outcome": "unchanged",
+      "evidence": "Partner policies, activations, signing-key registry and receipt layouts are unchanged. This product-surface retirement does not alter the Telegram-supported flows or any partner receipt or verification contract."
+    },
+    {
+      "partnerId": "emilia",
+      "outcome": "unchanged",
+      "evidence": "Partner policies, activations, signing-key registry and receipt layouts are unchanged. This product-surface retirement does not alter the Telegram-supported flows or any partner receipt or verification contract."
+    },
+    {
+      "partnerId": "frontier-compute",
+      "outcome": "unchanged",
+      "evidence": "Partner policies, activations, signing-key registry and receipt layouts are unchanged. This product-surface retirement does not alter the Telegram-supported flows or any partner receipt or verification contract."
+    },
+    {
+      "partnerId": "headless",
+      "outcome": "unchanged",
+      "evidence": "Partner policies, activations, signing-key registry and receipt layouts are unchanged. This product-surface retirement does not alter the Telegram-supported flows or any partner receipt or verification contract."
+    },
+    {
+      "partnerId": "interai",
+      "outcome": "unchanged",
+      "evidence": "Partner policies, activations, signing-key registry and receipt layouts are unchanged. This product-surface retirement does not alter the Telegram-supported flows or any partner receipt or verification contract."
+    },
+    {
+      "partnerId": "raul",
+      "outcome": "unchanged",
+      "evidence": "Partner policies, activations, signing-key registry and receipt layouts are unchanged. This product-surface retirement does not alter the Telegram-supported flows or any partner receipt or verification contract."
+    },
+    {
+      "partnerId": "vaara",
+      "outcome": "unchanged",
+      "evidence": "Partner policies, activations, signing-key registry and receipt layouts are unchanged. This product-surface retirement does not alter the Telegram-supported flows or any partner receipt or verification contract."
+    },
+    {
+      "partnerId": "veritas",
+      "outcome": "unchanged",
+      "evidence": "Partner policies, activations, signing-key registry and receipt layouts are unchanged. This product-surface retirement does not alter the Telegram-supported flows or any partner receipt or verification contract."
+    }
+  ],
+  "promotionId": "0x275d18fba2c4b6c3a515080ae5c5f0abe455b06b55176e30185d5279648565ed"
+}
