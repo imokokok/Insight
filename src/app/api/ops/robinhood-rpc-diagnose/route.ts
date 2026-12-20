@@ -1,66 +1,46 @@
 import { NextResponse } from 'next/server';
 
 import { verifyCronSecret } from '@/lib/api/cronAuth';
+import {
+  getUniswapV3MarketSnapshot,
+  reviewedUniswapV3PublicProfile,
+  UniswapV3MarketRpcClient,
+} from '@/lib/dex/uniswapV3Market';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
-const RPC_URL = 'https://rpc.mainnet.chain.robinhood.com';
-
-async function one(id: number): Promise<number | string> {
-  try {
-    const r = await fetch(RPC_URL, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', id, method: 'eth_blockNumber', params: [] }),
-      signal: AbortSignal.timeout(10_000),
-    });
-    return r.status;
-  } catch (e) {
-    return `ERR:${(e as Error).name}`;
-  }
-}
-
-async function serial(count: number): Promise<Array<number | string>> {
-  const statuses: Array<number | string> = [];
-  for (let i = 0; i < count; i += 1) statuses.push(await one(1000 + i));
-  return statuses;
-}
-
-async function oneBatch(size: number): Promise<{ status: number | string; results: number }> {
-  const payload = Array.from({ length: size }, (_, i) => ({
-    jsonrpc: '2.0',
-    id: 2000 + i,
-    method: 'eth_blockNumber',
-    params: [],
-  }));
-  try {
-    const r = await fetch(RPC_URL, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!r.ok) return { status: r.status, results: 0 };
-    const body = (await r.json()) as unknown;
-    const results = Array.isArray(body)
-      ? body.filter((item) => item && typeof item === 'object' && 'result' in item).length
-      : 0;
-    return { status: r.status, results };
-  } catch (e) {
-    return { status: `ERR:${(e as Error).name}`, results: 0 };
-  }
-}
+const PROFILE_ID = 'robinhood-uniswap-v3-weth-usdg-100' as const;
 
 export async function GET(request: Request) {
   const auth = verifyCronSecret(request);
   if (auth) return auth;
-  const single = await one(1);
-  const burst = await Promise.all(Array.from({ length: 18 }, (_, i) => one(i + 2)));
-  const serialResults = await serial(18);
-  const batch18 = await oneBatch(18);
-  return NextResponse.json(
-    { single, burst, serial: serialResults, batch18 },
-    { headers: { 'Cache-Control': 'no-store' } }
-  );
+
+  const profile = reviewedUniswapV3PublicProfile(PROFILE_ID);
+  const rpc = new UniswapV3MarketRpcClient(profile.chainId, profile.rpcEndpoints);
+  const started = Date.now();
+  try {
+    const snapshot = await getUniswapV3MarketSnapshot(profile, {
+      rpc,
+      signal: AbortSignal.timeout(60_000),
+    });
+    return NextResponse.json(
+      {
+        status: 'ok',
+        elapsedMs: Date.now() - started,
+        quotes: snapshot.quotes.length,
+        block: snapshot.block,
+      },
+      { headers: { 'Cache-Control': 'no-store' } }
+    );
+  } catch (error) {
+    return NextResponse.json(
+      {
+        status: 'unavailable',
+        elapsedMs: Date.now() - started,
+        reason: error instanceof Error ? error.message : String(error),
+      },
+      { headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
 }
