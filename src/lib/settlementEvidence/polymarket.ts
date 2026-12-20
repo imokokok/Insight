@@ -101,6 +101,15 @@ export function parseUpdownSlug(slug: string): ParsedPriceContract | null {
   };
 }
 
+/** Check a stored market against the same scope used for new watch rows. */
+export function isDocumentedSettlementMarket(slug: string, asset: string): boolean {
+  const parsed = parseUpdownSlug(slug);
+  const prefix = slug.trim().toLowerCase().split('-', 1)[0];
+  if (!parsed || !prefix || !SETTLEMENT_FEED_PREFIXES.has(prefix)) return false;
+  const expectedAsset = SLUG_ASSET_PREFIXES[prefix] ?? prefix.toUpperCase();
+  return asset.trim().toUpperCase() === expectedAsset;
+}
+
 /** Classify the DECLARED settlement venue from the market's own metadata. */
 export function classifySettlementVenue(
   description: string | null | undefined,
@@ -164,21 +173,20 @@ export function buildWatchRow({
     // fetch filter already narrows to the updown series, so this is expected.
     return null;
   }
-  const prefix = market.slug.trim().toLowerCase().split('-', 1)[0];
-  if (!prefix || !SETTLEMENT_FEED_PREFIXES.has(prefix)) return null;
-  const endDateMs = market.endDate ? Date.parse(market.endDate) : NaN;
-  // The slug's start epoch plus the window length must agree with the endDate
-  // within tolerance; a large disagreement is a data error we refuse to paper
-  // over because the whole evidence pack anchors on this window.
-  const expectedEndMs = parsed.windowStartMs + parsed.windowSeconds * 1000;
-  const endDateAgrees = Number.isFinite(endDateMs) && Math.abs(endDateMs - expectedEndMs) < 120_000;
-  const windowEndMs = endDateAgrees ? expectedEndMs : expectedEndMs;
-  if (!endDateAgrees && Number.isFinite(endDateMs)) {
-    logger.warn('Gamma endDate disagrees with slug window; trusting slug epoch', {
-      slug: market.slug,
-      endDateMs,
-      expectedEndMs,
-    });
+  if (!isDocumentedSettlementMarket(market.slug, parsed.asset)) return null;
+  // When Gamma supplies an end date, it must agree with the slug window.
+  // An absent date leaves the machine-readable slug as the window source.
+  const windowEndMs = parsed.windowStartMs + parsed.windowSeconds * 1000;
+  if (market.endDate !== null && market.endDate !== undefined) {
+    const endDateMs = typeof market.endDate === 'string' ? Date.parse(market.endDate) : NaN;
+    if (!Number.isFinite(endDateMs) || Math.abs(endDateMs - windowEndMs) >= 120_000) {
+      logger.warn('Gamma endDate disagrees with slug window; skipping market', {
+        slug: market.slug,
+        endDateMs,
+        expectedEndMs: windowEndMs,
+      });
+      return null;
+    }
   }
   return {
     marketSlug: market.slug,
