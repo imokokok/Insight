@@ -1,4 +1,6 @@
 import {
+  getProtocolRiskD1BaseAsset,
+  isProtocolRiskD1BaseAsset,
   isProtocolRiskD1Scoped,
   PROTOCOL_RISK_D1_PROTOCOL_IDS,
 } from '@/lib/protocols/protocolRiskScope';
@@ -67,6 +69,26 @@ export const READ_RISK_ASSETS = `SELECT a.publication_id, a.observed_at_ms, r.pr
 const BATCH = 32;
 const MAX_ASSETS = 4096;
 const MAX_MARKETS = 1024;
+// The existing schema stores opaque publication IDs as TEXT. Older IDs cannot
+// attest to the base-token verification performed by this writer.
+const PUBLICATION_PREFIX = 'compound-base-v1:';
+function isVerifiedPublicationId(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.startsWith(PUBLICATION_PREFIX) &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(
+      value.slice(PUBLICATION_PREFIX.length)
+    )
+  );
+}
+function isBaseRiskValues(
+  liquidationThreshold: unknown,
+  maxLtv: unknown,
+  collateralFactor: unknown,
+  exchangeRate: unknown
+): boolean {
+  return liquidationThreshold === 0 && maxLtv === 0 && collateralFactor === 0 && exchangeRate === 1;
+}
 function label(value: unknown): value is string {
   return (
     typeof value === 'string' &&
@@ -103,7 +125,7 @@ export async function publishProtocolRiskParams(
   observedAt: string
 ): Promise<{ publicationId: string; assets: number; markets: number }> {
   const observed = timeMs(observedAt);
-  const publicationId = crypto.randomUUID();
+  const publicationId = PUBLICATION_PREFIX + crypto.randomUUID();
   const assets: (string | number)[][] = [];
   const markets: NonNullable<ProtocolRiskParamsResult['morphoMarkets']> = [];
   const protocols = new Set<string>();
@@ -122,7 +144,20 @@ export async function publishProtocolRiskParams(
       result.params.length === 0
     )
       throw new Error('Invalid protocol risk result');
+    const expectedBase = getProtocolRiskD1BaseAsset(result.protocolId);
+    const identity = result.compoundBaseIdentity;
+    if (
+      !expectedBase ||
+      !identity ||
+      identity.chainId !== expectedBase.chainId ||
+      identity.comet !== expectedBase.comet ||
+      identity.baseToken !== expectedBase.baseToken ||
+      identity.symbol !== expectedBase.symbol
+    )
+      throw new Error('Verified Compound base identity is unavailable');
     protocols.add(result.protocolId);
+    let baseCount = 0;
+    let collateralCount = 0;
     for (const p of result.params) {
       if (
         !p ||
@@ -132,6 +167,13 @@ export async function publishProtocolRiskParams(
         )
       )
         throw new Error('Invalid risk asset');
+      if (isProtocolRiskD1BaseAsset(result.protocolId, p.symbol)) {
+        baseCount++;
+        if (!isBaseRiskValues(p.liquidationThreshold, p.maxLtv, p.collateralFactor, p.exchangeRate))
+          throw new Error('Invalid Compound base risk values');
+      } else {
+        collateralCount++;
+      }
       const key = JSON.stringify([result.protocolId, p.symbol]);
       if (keys.has(key)) throw new Error('Duplicate risk asset');
       keys.add(key);
@@ -146,6 +188,8 @@ export async function publishProtocolRiskParams(
         result.source,
       ]);
     }
+    if (baseCount !== 1 || collateralCount === 0)
+      throw new Error('Incomplete Compound risk result');
     if (
       result.protocolId.startsWith('morpho-blue') &&
       (result.source !== 'on-chain' ||
@@ -223,16 +267,22 @@ export async function readProtocolRiskAssets(
   )
     throw new Error('Active protocol risk publication is unavailable or invalid');
   const rows: ProtocolRiskAssetRow[] = [];
+  const keys = new Set<string>();
+  const baseProtocols = new Set<string>();
+  const collateralProtocols = new Set<string>();
+  let publicationId: string | undefined;
   for (const row of result.results) {
     const t = row.observed_at_ms;
     if (
-      typeof row.publication_id !== 'string' ||
+      !isVerifiedPublicationId(row.publication_id) ||
+      (publicationId !== undefined && publicationId !== row.publication_id) ||
       typeof t !== 'number' ||
       !Number.isSafeInteger(t) ||
       t < 0 ||
       t > 8_640_000_000_000_000
     )
       throw new Error('Invalid active risk publication');
+    publicationId = row.publication_id;
     if (row.protocol_id === null && row.asset_symbol === null) continue;
     if (
       !label(row.protocol_id) ||
@@ -244,6 +294,23 @@ export async function readProtocolRiskAssets(
       )
     )
       throw new Error('Invalid stored protocol risk asset');
+    const key = JSON.stringify([row.protocol_id, row.asset_symbol]);
+    if (keys.has(key)) throw new Error('Duplicate stored protocol risk asset');
+    keys.add(key);
+    if (isProtocolRiskD1BaseAsset(row.protocol_id, row.asset_symbol)) {
+      if (
+        !isBaseRiskValues(
+          row.liquidation_threshold,
+          row.max_ltv,
+          row.collateral_factor,
+          row.exchange_rate
+        )
+      )
+        throw new Error('Invalid stored Compound base risk values');
+      baseProtocols.add(row.protocol_id);
+    } else {
+      collateralProtocols.add(row.protocol_id);
+    }
     rows.push({
       protocol_id: row.protocol_id,
       asset_symbol: row.asset_symbol,
@@ -255,7 +322,7 @@ export async function readProtocolRiskAssets(
     });
   }
   const found = new Set(rows.map((row) => row.protocol_id));
-  if (ids.some((id) => !found.has(id)))
-    throw new Error('Active risk publication lacks requested protocols');
+  if (ids.some((id) => !found.has(id) || !baseProtocols.has(id) || !collateralProtocols.has(id)))
+    throw new Error('Active risk publication lacks requested protocol assets');
   return rows;
 }

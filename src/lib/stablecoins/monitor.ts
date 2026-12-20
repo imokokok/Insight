@@ -422,7 +422,7 @@ async function loadStablecoinDepegSnapshot(
     buildRiskSummary: ({ protocolName, chainName, ltPercent, role }) =>
       role === 'collateral'
         ? `${protocolName} on ${chainName} accepts ${symbol} as collateral (LT ${ltPercent.toFixed(0)}%). A depreciation of ${symbol} reduces the Health Factor of positions using it as collateral.`
-        : `${protocolName} on ${chainName} supports borrowing ${symbol} (LT ${ltPercent.toFixed(0)}%). An appreciation of ${symbol} makes debt denominated in ${symbol} more likely to trigger liquidation.`,
+        : `${protocolName} on ${chainName} supports borrowing ${symbol} ${ltPercent > 0 ? `(LT ${ltPercent.toFixed(0)}%)` : 'as the base asset'}. An appreciation of ${symbol} makes debt denominated in ${symbol} more likely to trigger liquidation.`,
   });
 
   // === Build final snapshot ===

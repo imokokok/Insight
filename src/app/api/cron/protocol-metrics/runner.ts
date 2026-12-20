@@ -177,7 +177,9 @@ export async function runProtocolMetrics(
       const observedAt = new Date().toISOString();
       const riskResults = useD1
         ? await Promise.all(
-            PROTOCOL_RISK_D1_PROTOCOL_IDS.map((id) => fetchProtocolRiskParamsForId(id))
+            PROTOCOL_RISK_D1_PROTOCOL_IDS.map((id) =>
+              fetchProtocolRiskParamsForId(id, { includeCompoundBaseIdentity: true })
+            )
           )
         : await fetchAllProtocolRiskParams();
       logger.info(`Risk params fetch completed in ${Date.now() - riskStart}ms`, {

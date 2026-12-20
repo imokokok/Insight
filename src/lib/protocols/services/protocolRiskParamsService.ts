@@ -13,6 +13,7 @@ import { mapWithConcurrency } from '@/lib/utils/concurrency';
 import { createLogger } from '@/lib/utils/logger';
 
 import { PROTOCOL_REGISTRY, type ProtocolConfig } from '../protocolRegistry';
+import { getProtocolRiskD1BaseAsset, type CompoundRiskBaseIdentity } from '../protocolRiskScope';
 
 const logger = createLogger('protocol-risk-params-service');
 
@@ -76,6 +77,8 @@ export interface ProtocolRiskParamsResult {
   error?: string;
   /** Available for supported Morpho markets read from creation events. */
   morphoMarkets?: MorphoMarketRiskIdentity[];
+  /** Verified Comet base identity; base risk factors are not collateral factors. */
+  compoundBaseIdentity?: CompoundRiskBaseIdentity;
 }
 
 interface AaveReserveConfig {
@@ -394,6 +397,13 @@ function buildFallbackResult(protocol: ProtocolConfig, error?: string): Protocol
 const COMET_ABI = [
   {
     inputs: [],
+    name: 'baseToken',
+    outputs: [{ name: '', type: 'address' }],
+    stateMutability: 'view',
+    type: 'function',
+  },
+  {
+    inputs: [],
     name: 'numAssets',
     outputs: [{ name: '', type: 'uint8' }],
     stateMutability: 'view',
@@ -434,7 +444,8 @@ const ERC20_SYMBOL_ABI = [
 ] as const;
 
 async function fetchCompoundV3RiskParams(
-  protocol: ProtocolConfig
+  protocol: ProtocolConfig,
+  includeBaseIdentity = false
 ): Promise<ProtocolRiskParamsResult> {
   const comet = protocol.contracts?.comet;
   if (!comet) {
@@ -458,6 +469,42 @@ async function fetchCompoundV3RiskParams(
 
     const supportedSymbols = new Set(protocol.assets.map((a) => a.symbol));
     const params: AssetRiskParam[] = [];
+    const seenSymbols = new Set<string>();
+    const expectedBase = includeBaseIdentity ? getProtocolRiskD1BaseAsset(protocol.id) : undefined;
+    if (includeBaseIdentity && !expectedBase)
+      throw new Error('Compound base configuration is unavailable');
+    let compoundBaseIdentity: CompoundRiskBaseIdentity | undefined;
+    if (expectedBase) {
+      if (
+        chainId !== expectedBase.chainId ||
+        comet.toLowerCase() !== expectedBase.comet ||
+        !supportedSymbols.has(expectedBase.symbol)
+      )
+        throw new Error('Compound base configuration differs');
+      const baseCall = encodeFunctionData({ abi: COMET_ABI, functionName: 'baseToken' });
+      const baseResult = await readContract(chainId, comet, baseCall);
+      const baseToken = decodeFunctionResult({
+        abi: COMET_ABI,
+        functionName: 'baseToken',
+        data: baseResult as `0x${string}`,
+      });
+      if (baseToken.toLowerCase() !== expectedBase.baseToken)
+        throw new Error('Compound base token differs');
+      const symbolCall = encodeFunctionData({ abi: ERC20_SYMBOL_ABI, functionName: 'symbol' });
+      const symbolResult = await readContract(chainId, baseToken, symbolCall);
+      const baseSymbol = decodeFunctionResult({
+        abi: ERC20_SYMBOL_ABI,
+        functionName: 'symbol',
+        data: symbolResult as `0x${string}`,
+      });
+      if (baseSymbol !== expectedBase.symbol) throw new Error('Compound base symbol differs');
+      compoundBaseIdentity = {
+        chainId,
+        comet: comet.toLowerCase(),
+        baseToken: baseToken.toLowerCase(),
+        symbol: baseSymbol,
+      };
+    }
 
     for (let i = 0; i < count; i++) {
       const infoCall = encodeFunctionData({
@@ -482,8 +529,16 @@ async function fetchCompoundV3RiskParams(
         data: symbolResult as `0x${string}`,
       }) as string;
 
-      const symbol = normalizeSymbol(rawSymbol);
+      if (expectedBase && assetConfig.asset.toLowerCase() === expectedBase.baseToken)
+        throw new Error('Compound base token also appears as collateral');
+      const symbol =
+        includeBaseIdentity && supportedSymbols.has(rawSymbol)
+          ? rawSymbol
+          : normalizeSymbol(rawSymbol);
       if (!supportedSymbols.has(symbol)) continue;
+      if (includeBaseIdentity && (seenSymbols.has(symbol) || symbol === expectedBase?.symbol))
+        throw new Error('Duplicate Compound asset symbol');
+      seenSymbols.add(symbol);
 
       // Compound V3 factors are 18-decimal mantissas (1e18 = 100%).
       const maxLtv = Number(assetConfig.borrowCollateralFactor) / 1e18;
@@ -507,11 +562,22 @@ async function fetchCompoundV3RiskParams(
     if (params.length === 0) {
       return buildFallbackResult(protocol, 'No supported asset configs found on-chain');
     }
+    if (compoundBaseIdentity) {
+      // The base token is a borrow asset. Zero denotes no collateral parameters.
+      params.push({
+        symbol: compoundBaseIdentity.symbol,
+        liquidationThreshold: 0,
+        maxLtv: 0,
+        collateralFactor: 0,
+        exchangeRate: 1,
+      });
+    }
 
     return {
       protocolId: protocol.id,
       params,
       source: 'on-chain',
+      ...(compoundBaseIdentity ? { compoundBaseIdentity } : {}),
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -904,14 +970,17 @@ async function fetchMorphoBlueRiskParams(
 
 async function fetchProtocolRiskParams(
   protocol: ProtocolConfig,
-  options: { includeMorphoMarkets?: boolean } = {}
+  options: { includeMorphoMarkets?: boolean; includeCompoundBaseIdentity?: boolean } = {}
 ): Promise<ProtocolRiskParamsResult> {
   try {
     if (protocol.id.startsWith('aave-v3')) {
       return await fetchAaveV3RiskParams(protocol);
     }
     if (protocol.id.startsWith('compound-v3')) {
-      return await fetchCompoundV3RiskParams(protocol);
+      return await fetchCompoundV3RiskParams(
+        protocol,
+        options.includeCompoundBaseIdentity === true
+      );
     }
     if (protocol.id.startsWith('morpho-blue')) {
       return await fetchMorphoBlueRiskParams(protocol, options.includeMorphoMarkets === true);
@@ -939,7 +1008,11 @@ async function fetchProtocolRiskParams(
  */
 export async function fetchProtocolRiskParamsForId(
   protocolId: string,
-  options: { assetSymbols?: readonly string[]; includeMorphoMarkets?: boolean } = {}
+  options: {
+    assetSymbols?: readonly string[];
+    includeMorphoMarkets?: boolean;
+    includeCompoundBaseIdentity?: boolean;
+  } = {}
 ): Promise<ProtocolRiskParamsResult> {
   const protocol = PROTOCOL_REGISTRY.find((candidate) => candidate.id === protocolId);
   if (!protocol) {
@@ -964,7 +1037,7 @@ export async function fetchProtocolRiskParamsForId(
 const RISK_PARAMS_FETCH_CONCURRENCY = 3;
 
 export async function fetchAllProtocolRiskParams(
-  options: { includeMorphoMarkets?: boolean } = {}
+  options: { includeMorphoMarkets?: boolean; includeCompoundBaseIdentity?: boolean } = {}
 ): Promise<ProtocolRiskParamsResult[]> {
   const lendingProtocols = PROTOCOL_REGISTRY.filter((p) => p.protocolType === 'lending');
 
