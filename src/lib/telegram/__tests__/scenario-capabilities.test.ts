@@ -130,6 +130,9 @@ describe('Telegram scenario capability registry', () => {
     expect(getTelegramPerpVenue('synthetix-perps-mainnet')).toBeNull();
     expect(LIGHTER_PERP_MARKET_IDS).toEqual({ BTC: 1, ETH: 0 });
     expect(PERP_CLOSED_CANDIDATES.join(' ')).toContain('Variational');
+    expect(PERP_CLOSED_CANDIDATES.join(' ')).toContain('HyperCore Spot');
+    expect(PERP_CLOSED_CANDIDATES.join(' ')).not.toContain('THORChain');
+    expect(PERP_CLOSED_CANDIDATES.join(' ')).not.toContain('native lending');
     expect(PERP_CLOSED_CANDIDATES.join(' ')).not.toContain('xyz HIP-3');
     expect(getTelegramPerpVenue('hyperliquid-hip3-perps-mainnet')?.assets).toEqual(
       expect.arrayContaining(['AAPL', 'SP500', 'XYZ100', 'GOLD', 'SILVER', 'CL', 'BRENTOIL'])
