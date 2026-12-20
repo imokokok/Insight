@@ -32,10 +32,10 @@
 
 ## 保持关闭的市场
 
-- Variational：2026-12-20 复查公开文档，读 API（`/metadata/v2/stats`）仍为 Legacy，trading API 标注仍在开发、尚不可用；indicative quote 不是 CLOB 深度且缓存最长 600 秒，不满足 size-specific RFQ quote 与严格 freshness 门槛，保持关闭。
-- THORChain：产品未承诺评估跨链路线，不实现专用 adapter（quote、RUNE 中间池、最终性/退款），保持关闭。
-- Robinhood Chain Morpho：逐 market 的 oracle 构造（Chainlink feed、heartbeat/deviation、Midas NAV 与赎回约束）与 NAV 准确性证明未完成，保持关闭。
-- Robinhood Chain Uniswap：4 个候选池只有单区块读取器；Robinhood Chain 尚无已审 oracle-consensus 独立基准与代码身份 pin，且候选包含代币化股票/长尾资产，按“不接长尾 token”保持关闭。
+- Variational：2026-12-20 复查公开文档，读 API（`/metadata/v2/stats`）仍为 Legacy，indicative quote 不是 CLOB 深度且缓存最长 600 秒。同日复查新增的 Omni REST API（instruments/ticker/orders/fills，OpenAPI 3.1）：仍为 **early access**，官方声明预期 breaking changes 与暂时低速率限制，尚无 websocket，且所有端点（含 `/v1/status`、`/v1/openapi.json`）都要求 Ed25519 签名 key，无 keyless 公共读路径；mainnet base URL 标注 "rolling out soon"。迁移路径已明确（key 制备同 Jupiter、真订单/instrument 模型），但 GA + 稳定 schema + 速率放宽前不满足生产准入，保持关闭。
+- THORChain：产品未承诺评估跨链路线，不实现专用 adapter，保持关闭。2026-12-20 评估：开放需(1) Midgard quote 专用适配器（RUNE 中间池两跳合成价，本沙箱四个 Nine Realms 主机均不可达，接入前需基础设施核验）；(2) 跨链无单一区块报价锚点的证据模型改造（逐链确认数、显式 read window）；(3) 最终性/退款语义（失败模式是退款并损失网络费，现有 BLOCK/CAUTION 语义需扩充）；(4) 独立基准可用现有 oracle-consensus（ETH-USD/BTC-USD 生产可用，成本最低项）。adapter 与政策改造成本为四条候选最高，收益不明确，维持产品未决策状态。
+- Robinhood Chain Morpho：2026-12-20 链上调查完成（Morpho Blue `0x9d53d5e3`，4663 共 916 市场，stock token 抵押 50 个）。头部市场身份与 oracle 构造已逐项核验：SPY/USDG LLTV 77%（borrow $245K，MorphoChainlinkOracle，单 base feed、无任何 staleness 上限，`price()` 与 feed `latestAnswer` 完全一致）；NVDA/USDG 与 AAPL/USDG LLTV 62.5%（定制双 feed oracle：`MAX_QUOTE_AGE` 90 000 秒=25h、`MAX_BASE_AGE` 349 200 秒=97h、`StaleQuote` 事件、`oraclePaused`）。base feed 为 4663 原生 Chainlink 风格聚合器（RHSPY/RHNVDA/RH-AAPL/USDG，8 位小数）；周日 05:02 UTC 实测股票 feed 滞后 30–37h（美股休市不更新，属设计内）。两个 NVDA oracle 价格差 ~0.19%，与 feed 组合价的构成差异未完全解释，标记为关注点。保持关闭的剩余阻塞：(1) 股票独立 USD 基准未获生产准入（Alpaca 适配器明确标注商用授权待批、不接生产；CNBC 仅审过指数/商品基准，个股未审）；(2) 开放需引入“休市时段最后收盘价有效”的 session-aware 新鲜度政策（NYSE 日历已在仓库内，属产品政策决定而非管道工作）；(3) 发行方赎回约束（周末流动性）未形成可执行条款。Midas NAV 仅涉及 mGLO 等非 stock 市场，与 Robinhood Earn stock 市场无关。
+- Robinhood Chain Uniswap：2026-12-20 链上复核 4 个候选池：3 个活跃（WETH/USDG 100、NVDA/USDG 500、SPY/USDG 500，factory `getPool` 全部匹配），GOOGL/USDG 池 `liquidity = 0` 为死池。池内隐含价与 RH feed 对比：NVDA 偏低 ~1%、SPY 偏高 ~0.2%、WETH/USDG ≈ $1543.5（与主流 ETH 价一致量级）。代码身份 pin 与单区块报价模式与已开放的 5 条 quote-only 路线同构，管道可行；WETH/USDG 为唯一具备现实基准路径的主流资产路线。股票池按同上 Morpho 结论（个股基准未审 + 长尾政策）保持关闭，WETH/USDG 待排序进开放清单。
 - HyperCore Spot：仍缺完整的 Dex swap 证据与执行策略（专用路由、最终性）及独立 USD 基准路径，且仅有订单簿时间可用作时间戳，保持关闭；Earn 已按上述证据链开放，不改变 Spot 的关闭决定。
 
 ## 测试与验收边界
