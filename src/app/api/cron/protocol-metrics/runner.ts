@@ -5,10 +5,12 @@ import {
   publishProtocolRiskParams,
   type RiskD1Database,
 } from '@/lib/d1/protocolRiskParamsRepository';
+import { PROTOCOL_RISK_D1_PROTOCOL_IDS } from '@/lib/protocols/protocolRiskScope';
 import {
   fetchAllProtocolRiskParams,
   type ProtocolRiskParamsResult,
 } from '@/lib/protocols/services';
+import { fetchProtocolRiskParamsForId } from '@/lib/protocols/services/protocolRiskParamsService';
 import { createServiceRoleClient } from '@/lib/supabase/server';
 import { createLogger, normalizeError } from '@/lib/utils/logger';
 
@@ -173,7 +175,11 @@ export async function runProtocolMetrics(
     {
       const riskStart = Date.now();
       const observedAt = new Date().toISOString();
-      const riskResults = await fetchAllProtocolRiskParams({ includeMorphoMarkets: useD1 });
+      const riskResults = useD1
+        ? await Promise.all(
+            PROTOCOL_RISK_D1_PROTOCOL_IDS.map((id) => fetchProtocolRiskParamsForId(id))
+          )
+        : await fetchAllProtocolRiskParams();
       logger.info(`Risk params fetch completed in ${Date.now() - riskStart}ms`, {
         protocolCount: riskResults.length,
       });
