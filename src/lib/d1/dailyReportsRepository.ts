@@ -19,6 +19,32 @@ interface Database {
   prepare(sql: string): Statement;
 }
 
+let dailyReportsWorkerBindingResolver: (() => unknown | Promise<unknown>) | undefined;
+
+/** Install the Worker-only D1 binding lookup from the Worker entrypoint. */
+export function installDailyReportsWorkerBindingResolver(
+  resolver: () => unknown | Promise<unknown>
+): void {
+  if (typeof resolver !== 'function') throw new TypeError('Invalid D1 binding resolver');
+  dailyReportsWorkerBindingResolver = resolver;
+}
+
+/** Reading from D1 is opt-in. Other runtimes retain the existing read path by default. */
+export function isDailyReportsD1ReadEnabled(): boolean {
+  return process.env.DAILY_REPORTS_READ_MODE === 'd1';
+}
+
+export async function resolveDailyReportsWorkerBinding(): Promise<Database | null> {
+  const binding = dailyReportsWorkerBindingResolver
+    ? await dailyReportsWorkerBindingResolver()
+    : null;
+  return binding &&
+    typeof binding === 'object' &&
+    typeof (binding as Database).prepare === 'function'
+    ? (binding as Database)
+    : null;
+}
+
 const MAX_PAYLOAD_BYTES = 1_048_576;
 const MAX_SUMMARY_BYTES = 65_536;
 const MAX_REPORT_PAGE = 10;
