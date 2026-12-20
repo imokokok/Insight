@@ -15,6 +15,19 @@ export const runtime = 'nodejs';
 
 const PROFILE_ID = 'robinhood-uniswap-v3-weth-usdg-100' as const;
 
+const POOL_SELECTOR_CODES: Record<string, string> = {
+  '0x0dfe1681': 'ROBINHOOD_RPC_POOL_TOKEN0_FAILED',
+  '0xd21220a7': 'ROBINHOOD_RPC_POOL_TOKEN1_FAILED',
+  '0xddca3f43': 'ROBINHOOD_RPC_POOL_FEE_FAILED',
+  '0x1a686502': 'ROBINHOOD_RPC_POOL_LIQUIDITY_FAILED',
+  '0x3850c7bd': 'ROBINHOOD_RPC_POOL_SLOT0_FAILED',
+  '0x883bdbfd': 'ROBINHOOD_RPC_POOL_OBSERVE_FAILED',
+};
+
+function poolCallFailureCode(data: UniswapV3Hex): string {
+  return POOL_SELECTOR_CODES[data.slice(0, 10).toLowerCase()] ?? 'ROBINHOOD_RPC_POOL_CALL_FAILED';
+}
+
 function safeReason(error: unknown, fallback = 'ROBINHOOD_PROBE_FAILED'): string {
   if (error instanceof Error && /^[A-Z0-9_]+$/.test(error.message)) return error.message;
   return fallback;
@@ -71,7 +84,7 @@ class StagedRpcClient extends UniswapV3MarketRpcClient {
       target === this.targets.factory.toLowerCase()
         ? 'ROBINHOOD_RPC_GET_POOL_FAILED'
         : target === this.targets.pool.toLowerCase()
-          ? 'ROBINHOOD_RPC_POOL_READ_FAILED'
+          ? poolCallFailureCode(data)
           : target === this.targets.quoter.toLowerCase()
             ? 'ROBINHOOD_RPC_QUOTE_FAILED'
             : this.targets.tokens.some((token) => token.toLowerCase() === target)

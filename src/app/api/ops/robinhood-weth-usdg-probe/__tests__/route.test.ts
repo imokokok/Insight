@@ -2,6 +2,7 @@ const mockVerifyCronSecret = jest.fn();
 const mockSnapshot = jest.fn();
 const mockBenchmarkLeg = jest.fn();
 const mockProfile = jest.fn();
+const mockRpcCall = jest.fn();
 
 jest.mock('@/lib/api/cronAuth', () => ({
   verifyCronSecret: (...args: unknown[]) => mockVerifyCronSecret(...args),
@@ -23,8 +24,8 @@ jest.mock('@/lib/dex/uniswapV3Market', () => ({
     async getBlock() {
       return {};
     }
-    async call() {
-      return '0x';
+    async call(...args: unknown[]) {
+      return mockRpcCall(...args);
     }
     async getCode() {
       return '0x';
@@ -37,6 +38,12 @@ jest.mock('@/lib/dex/telegramDexAssessment', () => ({
 
 const request = () =>
   new Request('https://www.oracleinsight.xyz/api/ops/robinhood-weth-usdg-probe');
+
+interface ProbeSnapshotOptions {
+  rpc: {
+    call(to: string, data: string, blockNumber: bigint): Promise<string>;
+  };
+}
 
 function snapshotFixture() {
   return {
@@ -80,6 +87,7 @@ describe('GET /api/ops/robinhood-weth-usdg-probe', () => {
       priceUsd: 1.00009905,
       observedAt: new Date(Date.now() - 3_600_000).toISOString(),
     });
+    mockRpcCall.mockResolvedValue('0x');
   });
 
   it('rejects unauthenticated callers before touching the evidence path', async () => {
@@ -155,6 +163,36 @@ describe('GET /api/ops/robinhood-weth-usdg-probe', () => {
     expect((await mapped.json()) as Record<string, unknown>).toMatchObject({
       code: 'ROBINHOOD_CODE_IDENTITY_MISMATCH',
     });
+  });
+
+  it('maps each reviewed pool read to a distinct staged RPC code', async () => {
+    const cases = [
+      ['0x0dfe1681', 'ROBINHOOD_RPC_POOL_TOKEN0_FAILED'],
+      ['0xd21220a7', 'ROBINHOOD_RPC_POOL_TOKEN1_FAILED'],
+      ['0xddca3f43', 'ROBINHOOD_RPC_POOL_FEE_FAILED'],
+      ['0x1a686502', 'ROBINHOOD_RPC_POOL_LIQUIDITY_FAILED'],
+      ['0x3850c7bd', 'ROBINHOOD_RPC_POOL_SLOT0_FAILED'],
+      ['0x883bdbfd', 'ROBINHOOD_RPC_POOL_OBSERVE_FAILED'],
+      ['0xdeadbeef', 'ROBINHOOD_RPC_POOL_CALL_FAILED'],
+    ] as const;
+    const { GET } = await import('../route');
+
+    for (const [selector, expectedCode] of cases) {
+      mockRpcCall.mockRejectedValueOnce(new Error('upstream socket hung up unexpectedly'));
+      mockSnapshot.mockImplementationOnce(
+        async (_profile: unknown, options: ProbeSnapshotOptions) => {
+          await options.rpc.call('0x52e65b17fb6e5ba00ed806f37afcd2daa50271ca', selector, 1n);
+          return snapshotFixture();
+        }
+      );
+
+      const response = await GET(request());
+      expect(response.status).toBe(503);
+      expect((await response.json()) as Record<string, unknown>).toMatchObject({
+        status: 'unavailable',
+        code: expectedCode,
+      });
+    }
   });
 
   it('maps a benchmark-leg failure to a staged unavailable code', async () => {
