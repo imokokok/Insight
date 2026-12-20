@@ -124,3 +124,26 @@ export function usEquityCoreSession(at: Date) {
     closesAt: new Date(closes).toISOString(),
   };
 }
+
+/**
+ * Return the last scheduled core close at or before the instant.
+ * This calendar lookup does not establish that a price was published at that close.
+ * Unknown calendar years and the bounded search horizon return null.
+ */
+export function lastUsEquityCoreClose(at: Date): string | null {
+  const timestamp = at.getTime();
+  if (!Number.isFinite(timestamp)) throw new Error('INVALID_SESSION_TIMESTAMP');
+
+  const today = usEquityCoreSession(at);
+  if (today.status === 'unknown') return null;
+  if (today.closesAt && Date.parse(today.closesAt) <= timestamp) return today.closesAt;
+
+  // Noon UTC is on the same New York calendar date throughout the year.
+  const day = Date.parse(today.date + 'T12:00:00Z');
+  for (let offset = 1; offset <= 14; offset++) {
+    const previous = usEquityCoreSession(new Date(day - offset * 86_400_000));
+    if (previous.status === 'unknown') return null;
+    if (previous.closesAt) return previous.closesAt;
+  }
+  return null;
+}
