@@ -62,6 +62,7 @@ export default defineConfig({
       }),
       INSIGHT_RUNTIME: bindings.text('cloudflare'),
       PROTOCOL_RISK_WRITE_MODE: bindings.text('d1'),
+      PROTOCOL_RISK_STORAGE: bindings.text('d1'),
       NEON_SETTLEMENT_READ_ENABLED: bindings.text(
         process.env.NEON_SETTLEMENT_READ_ENABLED === 'true' ? 'true' : 'false'
       ),

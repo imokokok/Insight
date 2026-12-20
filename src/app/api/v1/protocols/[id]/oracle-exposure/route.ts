@@ -9,7 +9,7 @@ import {
 import { createCachedJsonResponse } from '@/lib/api/utils';
 import { reputationService } from '@/lib/oracles/services/reputationService';
 import { getAllActiveFeedsByProvider } from '@/lib/oracles/utils/dynamicFeedResolver';
-import { getProtocolByIdWithDynamicData } from '@/lib/protocols/dynamicData';
+import { PROTOCOL_REGISTRY } from '@/lib/protocols/protocolRegistry';
 import { roundTo } from '@/lib/utils/format';
 import { type OracleProvider } from '@/types/oracle';
 
@@ -27,7 +27,7 @@ export const GET = createApiHandler(
       );
     }
 
-    const protocol = await getProtocolByIdWithDynamicData(protocolId);
+    const protocol = PROTOCOL_REGISTRY.find((p) => p.id === protocolId);
     if (!protocol) {
       return NextResponse.json(
         ApiResponseBuilder.error('NOT_FOUND', `Protocol not found: ${protocolId}`, {
