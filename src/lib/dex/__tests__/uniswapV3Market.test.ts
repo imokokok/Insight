@@ -380,4 +380,39 @@ describe('Uniswap V3 RPC bounded retry', () => {
     await Promise.all(Array.from({ length: 12 }, () => client.getChainId()));
     expect(maxInFlight).toBe(1);
   });
+
+  it('coalesces a snapshot fan-out into one JSON-RPC batch request', async () => {
+    let fetchCalls = 0;
+    let batchBody: Array<{ id: number; method: string }> = [];
+    fetchHost.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      fetchCalls += 1;
+      const body = JSON.parse(String(init?.body)) as Array<{ id: number; method: string }>;
+      batchBody = body;
+      return {
+        ok: true,
+        json: async () => body.map((call) => ({ jsonrpc: '2.0', id: call.id, result: '0x2105' })),
+      } as unknown as Response;
+    }) as typeof fetch;
+    const client = new UniswapV3MarketRpcClient(8453, ['https://example.invalid']);
+
+    const results = await Promise.all(Array.from({ length: 12 }, () => client.getChainId()));
+    expect(fetchCalls).toBe(1);
+    expect(batchBody).toHaveLength(12);
+    expect(results.every((chainId) => chainId === 8453)).toBe(true);
+  });
+
+  it('falls back to single requests when the endpoint rejects a batch', async () => {
+    let fetchCalls = 0;
+    fetchHost.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      fetchCalls += 1;
+      const body = JSON.parse(String(init?.body)) as unknown;
+      if (Array.isArray(body)) return { ok: false, status: 405 } as unknown as Response;
+      return rpcResult('0x2105');
+    }) as typeof fetch;
+    const client = new UniswapV3MarketRpcClient(8453, ['https://example.invalid']);
+
+    const results = await Promise.all(Array.from({ length: 3 }, () => client.getChainId()));
+    expect(results.every((chainId) => chainId === 8453)).toBe(true);
+    expect(fetchCalls).toBeGreaterThan(1);
+  });
 });
