@@ -1,0 +1,436 @@
+import { z } from 'zod';
+
+import type { DailyReportData, ReportSummary } from '@/lib/reports/types';
+import { OracleProvider } from '@/types/oracle/enums';
+
+// Minimal D1 interface shared by a database and a session.
+interface Result<T> {
+  success?: boolean;
+  results?: T[];
+  meta?: { changes?: number };
+}
+interface Statement {
+  bind(...values: unknown[]): Statement;
+  first<T = Record<string, unknown>>(): Promise<T | null>;
+  all<T = Record<string, unknown>>(): Promise<Result<T>>;
+  run(): Promise<Result<never>>;
+}
+interface Database {
+  prepare(sql: string): Statement;
+}
+
+const MAX_PAYLOAD_BYTES = 1_048_576;
+const MAX_SUMMARY_BYTES = 65_536;
+const MAX_REPORT_PAGE = 10;
+const MAX_SUMMARY_PAGE = 100;
+const encoder = new TextEncoder();
+const number = z.number().finite();
+const severity = z.enum(['low', 'medium', 'high', 'critical']);
+const date = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/)
+  .refine((value) => {
+    const ms = Date.parse(value + 'T00:00:00.000Z');
+    return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === value;
+  });
+const event = z
+  .object({
+    provider: z.enum(OracleProvider),
+    symbol: z.string(),
+    hour: z.string(),
+    price: number,
+    consensusPrice: number,
+    deviationPct: number,
+    severity,
+  })
+  .passthrough();
+const optionalNumber = number.optional();
+const nullableNumber = number.nullable();
+const optionalNullableNumber = nullableNumber.optional();
+const strings = z.array(z.string());
+const riskLevel = z.enum(['normal', 'warning', 'critical', 'severe']);
+const pegSummary = z
+  .object({
+    symbol: z.string(),
+    maxDeviationPercent: number,
+    riskLevel,
+    affectedProtocols: strings,
+  })
+  .passthrough();
+const riskImpact = z
+  .object({
+    category: z.enum([
+      'liquidation',
+      'stablecoin_depeg',
+      'wrapped_asset',
+      'oracle_reliability',
+      'systemic',
+    ]),
+    severity,
+    title: z.string(),
+    affectedEntities: strings,
+    description: z.string(),
+    relatedAssets: strings,
+    relatedProviders: strings,
+  })
+  .passthrough();
+const position = z
+  .object({
+    symbol: z.string(),
+    amount: number,
+    price: number,
+    value: number,
+  })
+  .passthrough();
+const liquidationScenario = z
+  .object({
+    label: z.string(),
+    deviationPercent: number,
+    isJoint: z.boolean(),
+    healthFactor: number,
+    collateralRatio: number,
+    status: z.enum(['safe', 'warning', 'critical', 'liquidated']),
+    distanceToLiquidationPercent: number,
+  })
+  .passthrough();
+const liquidationRisk = z
+  .object({
+    protocolId: z.string(),
+    protocolName: z.string(),
+    chain: z.string(),
+    collaterals: z.array(position),
+    borrows: z.array(position),
+    totalCollateralValue: number,
+    totalBorrowValue: number,
+    currentHealthFactor: number,
+    currentCollateralRatio: number,
+    liquidationThreshold: number,
+    jointCriticalDeviationPercent: number,
+    worstSingleAssetDeviation: z
+      .object({
+        symbol: z.string(),
+        criticalDeviationPercent: number,
+        direction: z.enum(['down', 'up']),
+      })
+      .passthrough()
+      .nullable(),
+    scenarios: z.array(liquidationScenario),
+  })
+  .passthrough();
+const horizonAccuracy = z
+  .object({
+    labeled: number,
+    positives: number,
+    baseRate: nullableNumber,
+    auc: nullableNumber,
+  })
+  .passthrough();
+const mlModelHealth = z
+  .object({
+    active: z.boolean(),
+    trainedAt: z.string().nullable(),
+    ageDays: optionalNullableNumber,
+    reviewAfterDays: optionalNumber,
+    freshness: z.enum(['current', 'stale', 'unknown']).optional(),
+    horizons: z.array(
+      z
+        .object({
+          name: z.string(),
+          verified: z.boolean(),
+          auc: nullableNumber,
+          precision: nullableNumber,
+          recall: nullableNumber,
+          mediumThreshold: optionalNullableNumber,
+          highThreshold: optionalNullableNumber,
+          trainSamples: optionalNullableNumber,
+          validationSamples: optionalNullableNumber,
+          testSamples: optionalNullableNumber,
+          testPositives: optionalNullableNumber,
+          testPositiveEpisodes: optionalNullableNumber,
+          marketReferenceTestSamples: optionalNullableNumber,
+          marketDivergenceTestPositives: optionalNullableNumber,
+        })
+        .passthrough()
+    ),
+    realized: z
+      .object({
+        windowHours: optionalNumber,
+        labeled: number,
+        positives: number,
+        auc: nullableNumber,
+        byHorizon: z
+          .object({
+            '1h': horizonAccuracy.nullable(),
+            '6h': horizonAccuracy.nullable(),
+          })
+          .passthrough()
+          .optional(),
+      })
+      .passthrough()
+      .nullable(),
+  })
+  .passthrough();
+const settlementEvidence = z
+  .object({
+    packsCreated: number,
+    grades: z.record(z.string(), number),
+    inconsistent: z.array(
+      z
+        .object({
+          marketSlug: z.string(),
+          asset: z.string(),
+          declaredOutcome: z.string().nullable(),
+          independentOutcome: z.string().nullable(),
+          priceChangeBps: nullableNumber,
+          windowStartMs: number,
+          windowEndMs: number,
+        })
+        .passthrough()
+    ),
+  })
+  .passthrough();
+
+const metrics = z
+  .object({
+    totalSnapshots: number,
+    successfulSnapshots: number,
+    failedSnapshots: number,
+    overallSuccessRate: number,
+    avgDeviationPct: number,
+    maxDeviationPct: number,
+    totalAnomalies: number,
+    criticalEvents: number,
+    highEvents: number,
+    avgLatencyMs: number,
+    activeProviders: number,
+    activeAssets: number,
+    activeHours: number,
+    mlModelHealth: mlModelHealth.optional(),
+  })
+  .passthrough();
+const reportSchema = z
+  .object({
+    reportDate: date,
+    reportTitle: z.string(),
+    summary: z.string(),
+    recommendations: z.array(z.string()),
+    metrics,
+    topAssets: z.array(
+      z
+        .object({
+          symbol: z.string(),
+          minPrice: number,
+          maxPrice: number,
+          avgPrice: number,
+          avgConsensusPrice: number,
+          maxDeviationPct: number,
+          avgDeviationPct: number,
+          volatilityPct: number,
+          sampleCount: number,
+        })
+        .passthrough()
+    ),
+    providerRankings: z.array(
+      z
+        .object({
+          provider: z.enum(OracleProvider),
+          totalQueries: number,
+          successQueries: number,
+          successRate: number,
+          avgLatencyMs: number,
+          avgDeviationPct: number,
+          maxDeviationPct: number,
+          anomalyCount: number,
+          score: number,
+        })
+        .passthrough()
+    ),
+    deviationEvents: z.array(event),
+    anomalySummary: z
+      .object({
+        total: number,
+        bySeverity: z.object({ low: number, medium: number, high: number, critical: number }),
+        byProvider: z.record(z.string(), number),
+        byAsset: z.record(z.string(), number),
+      })
+      .passthrough(),
+    coverageMatrix: z.array(
+      z
+        .object({
+          provider: z.enum(OracleProvider),
+          symbol: z.string(),
+          total: number,
+          success: number,
+          failed: number,
+          avgDeviationPct: number,
+          maxDeviationPct: number,
+        })
+        .passthrough()
+    ),
+    failureBreakdown: z.array(
+      z
+        .object({
+          provider: z.enum(OracleProvider),
+          symbol: z.string(),
+          failureCount: number,
+          topError: z.string().optional(),
+        })
+        .passthrough()
+    ),
+    previousDayComparison: z
+      .object({
+        reportAvailable: z.boolean(),
+        successRateChangePct: number,
+        avgDeviationChangePct: number,
+        anomalyChangePct: number,
+        failedSnapshotsChangePct: number,
+      })
+      .passthrough(),
+    riskImpacts: z.array(riskImpact),
+    protocolLiquidationRisks: z.array(liquidationRisk),
+    stablecoinDepeg: z.array(pegSummary),
+    wrappedAssetPeg: z.array(pegSummary),
+    settlementEvidence: settlementEvidence.optional(),
+  })
+  .passthrough();
+const summarySchema = z.object({
+  reportDate: date,
+  summary: z.string(),
+  metrics: z.object({
+    criticalEvents: number,
+    highEvents: number,
+    overallSuccessRate: number,
+    avgDeviationPct: number,
+    activeProviders: number,
+    activeAssets: number,
+  }),
+  topDeviationEvent: event.nullable(),
+});
+
+function encode(value: unknown, maxBytes: number): string {
+  const json = JSON.stringify(value);
+  if (typeof json !== 'string' || encoder.encode(json).byteLength > maxBytes) {
+    throw new Error('Daily report exceeds storage bound');
+  }
+  return json;
+}
+
+function summarize(report: DailyReportData): ReportSummary {
+  const { metrics } = report;
+  return {
+    reportDate: report.reportDate,
+    summary: report.summary,
+    metrics: {
+      criticalEvents: metrics.criticalEvents,
+      highEvents: metrics.highEvents,
+      overallSuccessRate: metrics.overallSuccessRate,
+      avgDeviationPct: metrics.avgDeviationPct,
+      activeProviders: metrics.activeProviders,
+      activeAssets: metrics.activeAssets,
+    },
+    topDeviationEvent: report.deviationEvents[0] ?? null,
+  };
+}
+
+function decodeReport(row: Record<string, unknown>): DailyReportData {
+  if (
+    typeof row.payload_json !== 'string' ||
+    encoder.encode(row.payload_json).byteLength > MAX_PAYLOAD_BYTES
+  ) {
+    throw new Error('Invalid stored daily report');
+  }
+  const report = reportSchema.parse(JSON.parse(row.payload_json));
+  if (report.reportDate !== row.report_date) throw new Error('Daily report date mismatch');
+  return report;
+}
+
+export async function writeDailyReport(db: Database, report: DailyReportData): Promise<void> {
+  const payload = encode(report, MAX_PAYLOAD_BYTES);
+  const parsed = reportSchema.parse(JSON.parse(payload));
+  const summary = encode(summarize(parsed), MAX_SUMMARY_BYTES);
+  const result = await db
+    .prepare(
+      `INSERT INTO daily_report_artifacts (report_date, payload_json, summary_json, updated_at_ms)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(report_date) DO UPDATE SET payload_json = excluded.payload_json,
+       summary_json = excluded.summary_json, updated_at_ms = excluded.updated_at_ms
+     WHERE daily_report_artifacts.payload_json <> excluded.payload_json`
+    )
+    .bind(parsed.reportDate, payload, summary, Date.now())
+    .run();
+  if (result.success !== true) throw new Error('Daily report write failed');
+}
+
+export async function readDailyReport(
+  db: Database,
+  reportDate: string
+): Promise<DailyReportData | null> {
+  const key = date.parse(reportDate);
+  const row = await db
+    .prepare('SELECT report_date, payload_json FROM daily_report_artifacts WHERE report_date = ?')
+    .bind(key)
+    .first<Record<string, unknown>>();
+  return row ? decodeReport(row) : null;
+}
+
+function pageLimit(limit: number, maximum: number): number {
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > maximum) {
+    throw new Error('Invalid daily report page size');
+  }
+  return limit;
+}
+
+async function readPage(
+  db: Database,
+  columns: string,
+  limit: number,
+  beforeDate?: string
+): Promise<Record<string, unknown>[]> {
+  const before = beforeDate === undefined ? null : date.parse(beforeDate);
+  const statement =
+    before === null
+      ? db
+          .prepare(
+            `SELECT report_date, ${columns} FROM daily_report_artifacts ORDER BY report_date DESC LIMIT ?`
+          )
+          .bind(limit)
+      : db
+          .prepare(
+            `SELECT report_date, ${columns} FROM daily_report_artifacts WHERE report_date < ? ORDER BY report_date DESC LIMIT ?`
+          )
+          .bind(before, limit);
+  const result = await statement.all<Record<string, unknown>>();
+  if (result.success !== true || !Array.isArray(result.results) || result.results.length > limit) {
+    throw new Error('Daily report page read failed');
+  }
+  return result.results;
+}
+
+export async function listDailyReports(
+  db: Database,
+  limit: number,
+  beforeDate?: string
+): Promise<DailyReportData[]> {
+  const rows = await readPage(db, 'payload_json', pageLimit(limit, MAX_REPORT_PAGE), beforeDate);
+  return rows.map(decodeReport);
+}
+
+export async function listDailyReportSummaries(
+  db: Database,
+  limit: number,
+  beforeDate?: string
+): Promise<ReportSummary[]> {
+  const rows = await readPage(db, 'summary_json', pageLimit(limit, MAX_SUMMARY_PAGE), beforeDate);
+  return rows.map((row) => {
+    if (
+      typeof row.summary_json !== 'string' ||
+      encoder.encode(row.summary_json).byteLength > MAX_SUMMARY_BYTES
+    ) {
+      throw new Error('Invalid stored daily report summary');
+    }
+    const summary = summarySchema.parse(JSON.parse(row.summary_json));
+    if (summary.reportDate !== row.report_date)
+      throw new Error('Daily report summary date mismatch');
+    return summary;
+  });
+}
