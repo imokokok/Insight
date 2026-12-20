@@ -1,8 +1,8 @@
 /**
  * Reviewed prediction-market bindings. Add an entry only after the exact
  * Gamma identity and resolution rules have been verified against the Feed plan.
- * Stored rows do not yet retain rule text or outcome IDs. Persist and verify
- * that evidence before activating bindings for historical reads.
+ * Stored rows must retain matching rule text and outcome IDs. Legacy rows
+ * without that evidence remain unavailable for reads.
  */
 export interface SettlementMarketBinding {
   gammaId: string;
@@ -69,8 +69,26 @@ export function matchesStoredSettlementBinding(row: {
   asset: string;
   question: string;
   resolutionSourceUrl: string | null;
+  ruleText?: string | null;
+  outcomesJson?: string | null;
 }): boolean {
   const binding = getSettlementMarketBinding(row.marketSlug);
+  if (!binding || !row.outcomesJson || row.ruleText !== binding.ruleText) return false;
+  let outcomes: unknown;
+  try {
+    outcomes = JSON.parse(row.outcomesJson);
+  } catch {
+    return false;
+  }
+  if (
+    !Array.isArray(outcomes) ||
+    outcomes.length !== binding.outcomes.length ||
+    !binding.outcomes.every(
+      (expected, index) =>
+        outcomes[index]?.name === expected.name && outcomes[index]?.id === expected.id
+    )
+  )
+    return false;
   return (
     !!binding &&
     row.gammaId === binding.gammaId &&

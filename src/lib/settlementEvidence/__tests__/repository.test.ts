@@ -42,6 +42,11 @@ function watchRow() {
     closed: false,
     declaredOutcome: null,
     outcomePricesJson: null,
+    ruleText: 'Reviewed test fixture rule',
+    outcomesJson: JSON.stringify([
+      { name: 'Up', id: 'up-id' },
+      { name: 'Down', id: 'down-id' },
+    ]),
     firstSeenMs: 1_800_000_000_000,
     updatedAtMs: 1_800_000_000_000,
   };

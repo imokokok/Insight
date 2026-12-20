@@ -43,6 +43,8 @@ interface RawWatchRow {
   closed: number | string;
   declared_outcome: string | null;
   outcome_prices_json: string | null;
+  rule_text?: string | null;
+  outcomes_json?: string | null;
   first_seen_ms: number | string;
   updated_at_ms: number | string;
 }
@@ -67,6 +69,8 @@ function mapWatchRow(row: RawWatchRow): SettlementMarketWatchRow {
     closed: Number(row.closed) === 1,
     declaredOutcome: (row.declared_outcome as SettlementOutcome | null) ?? null,
     outcomePricesJson: row.outcome_prices_json,
+    ruleText: row.rule_text ?? null,
+    outcomesJson: row.outcomes_json ?? null,
     firstSeenMs: toNumber(row.first_seen_ms) ?? 0,
     updatedAtMs: toNumber(row.updated_at_ms) ?? 0,
   };
@@ -200,8 +204,8 @@ export async function upsertWatchMarkets(
     sql: `INSERT INTO settlement_market_watch (
             market_slug, gamma_id, question, asset, window_seconds,
             window_start_ms, window_end_ms, settlement_venue, resolution_source_url,
-            closed, declared_outcome, outcome_prices_json, first_seen_ms, updated_at_ms
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            closed, declared_outcome, outcome_prices_json, first_seen_ms, updated_at_ms, rule_text, outcomes_json
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT (market_slug) DO UPDATE SET
             gamma_id = excluded.gamma_id,
             question = excluded.question,
@@ -214,6 +218,8 @@ export async function upsertWatchMarkets(
             closed = excluded.closed,
             declared_outcome = COALESCE(excluded.declared_outcome, settlement_market_watch.declared_outcome),
             outcome_prices_json = excluded.outcome_prices_json,
+            rule_text = excluded.rule_text,
+            outcomes_json = excluded.outcomes_json,
             updated_at_ms = excluded.updated_at_ms`,
     args: [
       row.marketSlug,
@@ -230,6 +236,8 @@ export async function upsertWatchMarkets(
       row.outcomePricesJson,
       row.firstSeenMs,
       row.updatedAtMs,
+      row.ruleText ?? null,
+      row.outcomesJson ?? null,
     ],
   }));
   await writeSettlementStatements('market_watch', statements, onWriteMetrics);
@@ -520,7 +528,8 @@ export async function listEvidencePacks(
   if (slugs.length === 0) return [];
   const rows = await readSettlementRows(
     `SELECT p.*, w.gamma_id AS watch_gamma_id, w.question AS watch_question,
-            w.asset AS watch_asset, w.resolution_source_url AS watch_resolution_source_url
+            w.asset AS watch_asset, w.resolution_source_url AS watch_resolution_source_url,
+            w.rule_text AS watch_rule_text, w.outcomes_json AS watch_outcomes_json
        FROM settlement_evidence_packs p
        JOIN settlement_market_watch w ON w.market_slug = p.market_slug
       WHERE p.market_slug IN (${slugs.map(() => '?').join(', ')})
@@ -538,6 +547,8 @@ export async function listEvidencePacks(
         question: String(row.watch_question),
         asset: String(row.watch_asset),
         resolutionSourceUrl: row.watch_resolution_source_url as string | null,
+        ruleText: row.watch_rule_text as string | null,
+        outcomesJson: row.watch_outcomes_json as string | null,
       })
     )
       continue;
