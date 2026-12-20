@@ -12,11 +12,11 @@ const workflow = await readFile(
 const workflowBundleDir = new URL('../../.github/cron-dist/', import.meta.url);
 const workflowBundle = [
   await readFile(new URL('reputation.mjs', workflowBundleDir), 'utf8'),
-  ...await Promise.all(
+  ...(await Promise.all(
     (await readdir(new URL('chunks/', workflowBundleDir))).map((name) =>
       readFile(new URL(`chunks/${name}`, workflowBundleDir), 'utf8')
     )
-  ),
+  )),
 ].join('\n');
 const runner = await readFile(
   new URL('../../src/app/api/cron/reputation/runner.ts', import.meta.url),
