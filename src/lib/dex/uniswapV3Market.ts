@@ -96,6 +96,7 @@ export const REVIEWED_UNISWAP_V3_PUBLIC_PROFILE_IDS = [
   'ethereum-uniswap-v3-usdc-usdt-100',
   'arbitrum-uniswap-v3-weth-usdc-500',
   'base-uniswap-v3-usdc-cbbtc-500',
+  'robinhood-uniswap-v3-weth-usdg-100',
 ] as const;
 
 export type ReviewedUniswapV3PublicProfileId =
@@ -107,6 +108,9 @@ const ARBITRUM_UNISWAP_V3_FACTORY = ETHEREUM_UNISWAP_V3_FACTORY;
 const ARBITRUM_UNISWAP_V3_QUOTER_V2 = ETHEREUM_UNISWAP_V3_QUOTER_V2;
 const BASE_UNISWAP_V3_FACTORY = '0x33128a8fC17869897dcE68Ed026d694621f6FDfD' as const;
 const BASE_UNISWAP_V3_QUOTER_V2 = '0x3d4e44Eb1374240CE5F1B871ab261CD16335B76a' as const;
+const ROBINHOOD_CHAIN_ID = 4663;
+const ROBINHOOD_UNISWAP_V3_FACTORY = '0x1f7d7550b1b028f7571e69a784071f0205fd2efa' as const;
+const ROBINHOOD_UNISWAP_V3_QUOTER_V2 = '0x33e885ed0ec9bf04ecfb19341582aadcb4c8a9e7' as const;
 
 const ETHEREUM_UNISWAP_V3_CODE_IDENTITY = {
   factory: '0x4d7b8525cd5d14343fa67a732fba5b24cddba11620ca88392f4ec6c52f91fd69',
@@ -120,6 +124,10 @@ const UNISWAP_V3_BASE_CODE_IDENTITY = {
   factory: '0x95707a4ac71f20181a63ef7d180e3c625be5d20fc8f6f980befa966bad568132',
   quoterV2: '0xceb5b8bc35e09fc64b1c48c6b920e0d2e37d5710e4f3ef214e1a81f75acee51e',
 } as const;
+const ROBINHOOD_UNISWAP_V3_CODE_IDENTITY = {
+  factory: '0xec72b1abd1f2faee020cfea9c646bd8994f9fb389054f6e574f103a895091739',
+  quoterV2: '0x3db0868d945e9304c9bc6a8b2181948109ea617647142f3c4083e14393496a28',
+} as const;
 
 const ETHEREUM_USDC = '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48' as const;
 const ETHEREUM_WETH = '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2' as const;
@@ -128,6 +136,8 @@ const ARBITRUM_WETH = '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1' as const;
 const ARBITRUM_USDC = '0xaf88d065e77c8cC2239327C5EDb3A432268e5831' as const;
 const BASE_USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' as const;
 const BASE_CBBTC = '0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf' as const;
+const ROBINHOOD_WETH = '0x0bd7d308f8e1639fab988df18a8011f41eacad73' as const;
+const ROBINHOOD_USDG = '0x5fc5360d0400a0fd4f2af552add042d716f1d168' as const;
 
 function reviewedRpcEndpoints(chainId: number): string[] {
   return [
@@ -228,6 +238,27 @@ const REVIEWED_UNISWAP_V3_PUBLIC_PROFILES: Record<
     twapWindowSeconds: 1_800,
     quoteAmountsToken0: [1_000, 10_000, 100_000],
     rpcEndpoints: reviewedRpcEndpoints(8453),
+    maxSourceAgeSeconds: 120,
+    cacheTtlMs: 10_000,
+  }),
+  'robinhood-uniswap-v3-weth-usdg-100': () => ({
+    id: 'robinhood-uniswap-v3-weth-usdg-100',
+    chainId: ROBINHOOD_CHAIN_ID,
+    venue: 'uniswap-v3',
+    market: 'WETH/USDG',
+    factory: ROBINHOOD_UNISWAP_V3_FACTORY,
+    quoterV2: ROBINHOOD_UNISWAP_V3_QUOTER_V2,
+    pool: '0x52e65b17fb6e5ba00ed806f37afcd2daa50271ca',
+    codeIdentity: {
+      ...ROBINHOOD_UNISWAP_V3_CODE_IDENTITY,
+      pool: '0x3298b5dd4e6f115074c526a55ad05a36fd73a0034ac22ec6cbaab32cc9c1e8d2',
+    },
+    token0: { address: ROBINHOOD_WETH, symbol: 'WETH', decimals: 18 },
+    token1: { address: ROBINHOOD_USDG, symbol: 'USDG', decimals: 6 },
+    feeTier: 100,
+    twapWindowSeconds: 1_800,
+    quoteAmountsToken0: [1, 10, 100],
+    rpcEndpoints: reviewedRpcEndpoints(ROBINHOOD_CHAIN_ID),
     maxSourceAgeSeconds: 120,
     cacheTtlMs: 10_000,
   }),

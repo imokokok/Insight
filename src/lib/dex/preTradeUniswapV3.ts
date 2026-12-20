@@ -89,8 +89,35 @@ function selectProfile(request: ReviewedUniswapV3PreTradeRequest): SelectedProfi
     selectBaseProfile(request, asset, destination) ??
     selectBnbProfile(request, asset, destination) ??
     selectEthereumProfile(request, asset, destination) ??
-    selectArbitrumProfile(request, asset, destination)
+    selectArbitrumProfile(request, asset, destination) ??
+    selectRobinhoodProfile(request, asset, destination)
   );
+}
+
+function selectRobinhoodProfile(
+  request: ReviewedUniswapV3PreTradeRequest,
+  asset: string,
+  destination: string
+): SelectedProfile | null {
+  if (request.chainId !== 4663) return null;
+  if (request.profileId !== 'robinhood-uniswap-v3-weth-usdg-100') return null;
+  // The native gas asset is admitted under ETH alongside WETH, mirroring the
+  // Base lane; only the pinned 0.01% WETH/USDG pool is ever quoted.
+  if ((asset === 'ETH' || asset === 'WETH') && destination === 'USDG') {
+    return {
+      profile: 'robinhood-uniswap-v3-weth-usdg-100',
+      definition: reviewedUniswapV3PublicProfile('robinhood-uniswap-v3-weth-usdg-100'),
+      direction: 'token0-to-token1',
+    };
+  }
+  if (asset === 'USDG' && (destination === 'WETH' || destination === 'ETH')) {
+    return {
+      profile: 'robinhood-uniswap-v3-weth-usdg-100',
+      definition: reviewedUniswapV3PublicProfile('robinhood-uniswap-v3-weth-usdg-100'),
+      direction: 'token1-to-token0',
+    };
+  }
+  return null;
 }
 
 function selectHyperevmProfile(
