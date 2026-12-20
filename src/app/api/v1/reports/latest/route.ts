@@ -17,6 +17,12 @@ import { type NextRequest, NextResponse } from 'next/server';
 
 import { createApiHandler, createOptionsHandler, ApiResponseBuilder } from '@/lib/api/handler';
 import { createCachedJsonResponse } from '@/lib/api/utils';
+import {
+  isDailyReportsD1ReadEnabled,
+  listDailyReportSummaries,
+  readDailyReport,
+  resolveDailyReportsWorkerBinding,
+} from '@/lib/d1/dailyReportsRepository';
 import { reportService } from '@/lib/reports/reportService';
 import { getTodayUtc } from '@/lib/utils/date';
 
@@ -35,15 +41,36 @@ export const GET = createApiHandler(
   async (_request: NextRequest, context) => {
     const today = getTodayUtc();
 
-    let report = await reportService.getReportByDate(today);
+    let report: Awaited<ReturnType<typeof reportService.getReportByDate>> = null;
     let ageDays = 0;
-    if (!report) {
-      for (let back = 1; back <= MAX_LOOKBACK_DAYS; back++) {
-        const candidateDate = shiftDateUtc(today, -back);
-        report = await reportService.getReportByDate(candidateDate);
-        if (report) {
-          ageDays = back;
-          break;
+    if (isDailyReportsD1ReadEnabled()) {
+      const binding = await resolveDailyReportsWorkerBinding();
+      if (!binding) {
+        return NextResponse.json(
+          ApiResponseBuilder.error('SERVICE_UNAVAILABLE', 'Daily report storage is unavailable', {
+            requestId: context.requestId,
+          }),
+          { status: 503, headers: { 'Cache-Control': 'no-store' } }
+        );
+      }
+      const [latest] = await listDailyReportSummaries(binding, 1, shiftDateUtc(today, 1));
+      if (latest && latest.reportDate >= shiftDateUtc(today, -MAX_LOOKBACK_DAYS)) {
+        report = await readDailyReport(binding, latest.reportDate);
+        ageDays = Math.round(
+          (Date.parse(today + 'T00:00:00Z') - Date.parse(latest.reportDate + 'T00:00:00Z')) /
+            86_400_000
+        );
+      }
+    } else {
+      report = await reportService.getReportByDate(today);
+      if (!report) {
+        for (let back = 1; back <= MAX_LOOKBACK_DAYS; back++) {
+          const candidateDate = shiftDateUtc(today, -back);
+          report = await reportService.getReportByDate(candidateDate);
+          if (report) {
+            ageDays = back;
+            break;
+          }
         }
       }
     }
