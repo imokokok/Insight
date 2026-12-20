@@ -1,7 +1,16 @@
 import { calculateConsensusPrice } from '@/lib/analytics/consensusPrice';
+import {
+  isReputationD1Enabled,
+  persistReputationD1Batch,
+  readReputationScores,
+  readReputationWindow,
+  resolveReputationD1Binding,
+  trimReputationD1History,
+} from '@/lib/d1/reputationRepository';
 import type { BaseOracleClient } from '@/lib/oracles/base';
 import { getDefaultFactory } from '@/lib/oracles/factory';
 import { resolveOracleAgeSeconds } from '@/lib/oracles/oracleAge';
+import { selectUnstoredReputationHistoryRows } from '@/lib/oracles/services/reputationHistoryPersistence';
 import { getAllActiveFeedsByProvider } from '@/lib/oracles/utils/dynamicFeedResolver';
 import { extractBaseSymbol } from '@/lib/oracles/utils/oracleDataUtils';
 import { type OracleFeed } from '@/lib/supabase/queries';
@@ -10,8 +19,15 @@ import { getTursoOpsClient } from '@/lib/turso/ops/client';
 import {
   aggregateTursoOracleReputation,
   insertTursoReputationHistory,
+  readLatestReputationTrendRowsByKeyset,
+  readTursoOracleReputation,
+  readTursoOracleReputations,
+  readTursoReputationTrend,
   readTursoReputationMode,
+  roundPostgresNumericToScale,
+  seedTursoOracleReputations,
   trimTursoReputationHistory,
+  type ReputationTrendSourceRow,
   type TursoReputationHistoryRow,
 } from '@/lib/turso/ops/reputationRepository';
 import { ensureTursoOpsSchema } from '@/lib/turso/ops/schema';
@@ -48,6 +64,12 @@ const REPUTATIONS_CACHE_KEY = 'all';
 
 /** Row cap for the per-provider 30d trend pull in getReputationTrend. */
 const REPUTATION_TREND_MAX_ROWS = 5000;
+// Both checked-in Supabase projects use PostgREST's default max_rows = 1,000.
+const REPUTATION_TREND_PAGE_ROWS = 1_000;
+const REPUTATION_TREND_UUID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const REPUTATION_TREND_TIMESTAMP =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 
 // Fallback "test basket" used when the DB is unreachable or empty. These
 // 9 symbols cover major crypto + stablecoins so reputation scoring can
@@ -65,6 +87,8 @@ const FALLBACK_TOP_SYMBOLS = [
 ] as const;
 
 const TOP_SYMBOLS_TARGET_COUNT = 9;
+// Matches the Turso retention window (trimTursoReputationHistory(client, 7)).
+const REPUTATION_D1_RETENTION_DAYS = 7;
 
 interface ReputationHistoryEntry {
   provider: string;
@@ -96,6 +120,31 @@ export interface OracleReputation {
   supported_symbols_count: number;
   supported_chains_count: number;
   last_calculated_at: string | null;
+}
+
+function mapOracleReputationRow(row: Record<string, unknown>): OracleReputation {
+  const number = (value: unknown, fallback: number): number => {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : fallback;
+  };
+  if (typeof row.provider !== 'string' || row.provider.length === 0) {
+    throw new Error('Invalid reputation provider');
+  }
+  return {
+    provider: row.provider as OracleProvider,
+    overall_score: number(row.overall_score, 0),
+    accuracy_score: number(row.accuracy_score, 0),
+    uptime_percentage: number(row.uptime_percentage, 100),
+    avg_latency_ms: number(row.avg_latency_ms, 0),
+    avg_deviation_pct: number(row.avg_deviation_pct, 0),
+    reliability_score: number(row.reliability_score, 0),
+    freshness_score: number(row.freshness_score, 0),
+    total_queries: number(row.total_queries, 0),
+    failed_queries: number(row.failed_queries, 0),
+    supported_symbols_count: number(row.supported_symbols_count, 0),
+    supported_chains_count: number(row.supported_chains_count, 0),
+    last_calculated_at: typeof row.last_calculated_at === 'string' ? row.last_calculated_at : null,
+  };
 }
 
 export interface ReputationTrendPoint {
@@ -224,10 +273,16 @@ class ReputationService {
     return ranked.length > 0 ? ranked : [...FALLBACK_TOP_SYMBOLS];
   }
 
-  async calculateAndStore(): Promise<{ total: number; success: number; failed: number }> {
-    const supabase = createServiceRoleClient();
+  async calculateAndStore(
+    options: { snapshotTime?: string } = {}
+  ): Promise<{ total: number; success: number; failed: number }> {
+    const reputationMode = readTursoReputationMode();
+    const supabase = reputationMode === 'supabase' ? createServiceRoleClient() : null;
     const factory = getDefaultFactory();
-    const now = Date.now();
+    const snapshotTime =
+      options.snapshotTime === undefined
+        ? new Date().toISOString()
+        : new Date(options.snapshotTime).toISOString();
     let total = 0;
     let success = 0;
     let failed = 0;
@@ -248,16 +303,48 @@ class ReputationService {
 
     if (entries.length > 0) {
       try {
-        const snapshotTime = new Date(now).toISOString();
         const historyRows = entries.map((entry) => this.buildHistoryInsertRow(entry, snapshotTime));
         const uniqueProviders = [...new Set(entries.map((e) => e.provider))];
 
         // Data-plane mode (Supabase egress retirement, 2026-11): 'turso'
         // persists reputation_history + aggregates to the Turso ops plane
         // and skips Supabase entirely; 'supabase' keeps the legacy path.
-        if (readTursoReputationMode() === 'turso') {
+        // REPUTATION_STORAGE=d1 routes the same computed rows to the
+        // forward-only D1 tables (0171) with the identical seven-day score
+        // formula; the batch insert and score upsert are idempotent per slot.
+        if (isReputationD1Enabled()) {
+          const d1Rows = historyRows.map((row) => ({
+            ...row,
+            error_message:
+              row.error_message && row.error_message.length > 2048
+                ? row.error_message.slice(0, 2048)
+                : row.error_message,
+          }));
+          const policies = uniqueProviders.map((provider) => ({
+            provider,
+            latencyBaseline:
+              PROVIDER_TYPE_CONFIG[provider as OracleProvider]?.latencyBaseline ?? 1000,
+            supportedSymbolsCount:
+              oracleSupportedSymbols[provider as keyof typeof oracleSupportedSymbols]?.length ?? 0,
+            supportedChainsCount: this.getSupportedChainsCount(provider as OracleProvider),
+          }));
+          const db = await resolveReputationD1Binding();
+          const persisted = await persistReputationD1Batch(
+            db,
+            d1Rows,
+            policies,
+            new Date(snapshotTime)
+          );
+          const trimmed = await trimReputationD1History(db, REPUTATION_D1_RETENTION_DAYS);
+          logger.info('Reputation D1 batch persisted', {
+            inserted: persisted.inserted,
+            scored: persisted.scored,
+            trimmed,
+          });
+        } else if (reputationMode === 'turso') {
           await this.persistReputationTurso(historyRows, uniqueProviders);
         } else {
+          if (!supabase) throw new Error('Supabase reputation client is unavailable');
           await this.insertReputationHistory(supabase, historyRows);
 
           await Promise.all(
@@ -408,16 +495,24 @@ class ReputationService {
     supabase: ReturnType<typeof createServiceRoleClient>,
     rows: ReputationHistoryInsertRow[]
   ): Promise<void> {
-    const { error } = await supabase.from('reputation_history').insert(rows);
+    let pendingRows = await selectUnstoredReputationHistoryRows(supabase, rows);
+    if (pendingRows.length === 0) return;
+
+    const { error } = await supabase.from('reputation_history').insert(pendingRows);
 
     if (!error) return;
 
     logger.error('Failed to insert reputation history in batch', error);
 
+    // The batch may have committed even if its response was lost. Re-read the
+    // slot before row-wise recovery so a retry never appends the same sample.
+    pendingRows = await selectUnstoredReputationHistoryRows(supabase, pendingRows);
+    if (pendingRows.length === 0) return;
+
     let insertedCount = 0;
     let lastInsertError: Error | null = null;
 
-    for (const row of rows) {
+    for (const row of pendingRows) {
       const { error: rowError } = await supabase.from('reputation_history').insert(row);
       if (rowError) {
         lastInsertError = rowError;
@@ -430,11 +525,15 @@ class ReputationService {
       insertedCount++;
     }
 
-    if (insertedCount === 0) {
-      throw lastInsertError ?? new Error('Failed to insert any reputation history rows');
+    if (insertedCount !== pendingRows.length) {
+      throw new Error(
+        `Failed to insert all reputation history rows after fallback (${insertedCount}/${pendingRows.length} inserted): ${lastInsertError?.message ?? 'unknown insert error'}`
+      );
     }
 
-    logger.warn(`Inserted ${insertedCount}/${rows.length} reputation history rows after fallback`);
+    logger.warn(
+      `Inserted ${insertedCount}/${pendingRows.length} reputation history rows after fallback`
+    );
   }
 
   /**
@@ -636,7 +735,7 @@ class ReputationService {
   private toBoundedDecimal(value: number, scale: number, maxAbs: number): number | null {
     if (!Number.isFinite(value)) return null;
     const bounded = Math.max(-maxAbs, Math.min(maxAbs, value));
-    const rounded = Number(bounded.toFixed(scale));
+    const rounded = roundPostgresNumericToScale(bounded, scale);
     return Number.isFinite(rounded) ? rounded : null;
   }
 
@@ -655,6 +754,10 @@ class ReputationService {
   }
 
   async getReputations(): Promise<OracleReputation[]> {
+    if (isReputationD1Enabled()) {
+      const rows = await readReputationScores(await resolveReputationD1Binding());
+      return rows.map((row) => mapOracleReputationRow(row as unknown as Record<string, unknown>));
+    }
     const cached = this.reputationsCache.get<OracleReputation[]>(REPUTATIONS_CACHE_KEY);
     if (cached) return cached;
 
@@ -678,6 +781,21 @@ class ReputationService {
   }
 
   private async fetchReputationsFromDb(): Promise<OracleReputation[]> {
+    if (readTursoReputationMode() === 'turso') {
+      try {
+        const client = getTursoOpsClient();
+        await ensureTursoOpsSchema(client);
+        const rows = await readTursoOracleReputations(client);
+        return rows.map((row) => mapOracleReputationRow(row as unknown as Record<string, unknown>));
+      } catch (error) {
+        logger.error(
+          'Failed to get reputations from Turso',
+          error instanceof Error ? error : undefined
+        );
+        return [];
+      }
+    }
+
     const supabase = createServiceRoleClient();
 
     const { data, error } = await supabase
@@ -690,23 +808,7 @@ class ReputationService {
       return [];
     }
 
-    return (
-      data?.map((row: Record<string, unknown>) => ({
-        provider: row.provider as OracleProvider,
-        overall_score: Number(row.overall_score) || 0,
-        accuracy_score: Number(row.accuracy_score) || 0,
-        uptime_percentage: Number(row.uptime_percentage) || 100,
-        avg_latency_ms: Number(row.avg_latency_ms) || 0,
-        avg_deviation_pct: Number(row.avg_deviation_pct) || 0,
-        reliability_score: Number(row.reliability_score) || 0,
-        freshness_score: Number(row.freshness_score) || 0,
-        total_queries: Number(row.total_queries) || 0,
-        failed_queries: Number(row.failed_queries) || 0,
-        supported_symbols_count: Number(row.supported_symbols_count) || 0,
-        supported_chains_count: Number(row.supported_chains_count) || 0,
-        last_calculated_at: row.last_calculated_at as string | null,
-      })) ?? []
-    );
+    return data?.map((row: Record<string, unknown>) => mapOracleReputationRow(row)) ?? [];
   }
 
   async getReputation(provider: OracleProvider): Promise<OracleReputation | null> {
@@ -714,8 +816,24 @@ class ReputationService {
     const allReputations = await this.getReputations();
     const cached = allReputations.find((r) => r.provider === provider);
     if (cached) return cached;
+    if (isReputationD1Enabled()) return null;
 
     // 缓存未命中（极端情况），回退到单条查询
+    if (readTursoReputationMode() === 'turso') {
+      try {
+        const client = getTursoOpsClient();
+        await ensureTursoOpsSchema(client);
+        const row = await readTursoOracleReputation(client, provider);
+        return row ? mapOracleReputationRow(row as unknown as Record<string, unknown>) : null;
+      } catch (error) {
+        logger.error(
+          `Failed to get reputation for ${provider} from Turso`,
+          error instanceof Error ? error : undefined
+        );
+        return null;
+      }
+    }
+
     const supabase = createServiceRoleClient();
 
     const { data, error } = await supabase
@@ -731,45 +849,112 @@ class ReputationService {
       return null;
     }
 
-    return {
-      provider: data.provider as OracleProvider,
-      overall_score: Number(data.overall_score) || 0,
-      accuracy_score: Number(data.accuracy_score) || 0,
-      uptime_percentage: Number(data.uptime_percentage) || 100,
-      avg_latency_ms: Number(data.avg_latency_ms) || 0,
-      avg_deviation_pct: Number(data.avg_deviation_pct) || 0,
-      reliability_score: Number(data.reliability_score) || 0,
-      freshness_score: Number(data.freshness_score) || 0,
-      total_queries: Number(data.total_queries) || 0,
-      failed_queries: Number(data.failed_queries) || 0,
-      supported_symbols_count: Number(data.supported_symbols_count) || 0,
-      supported_chains_count: Number(data.supported_chains_count) || 0,
-      last_calculated_at: data.last_calculated_at as string | null,
-    };
+    return mapOracleReputationRow(data as unknown as Record<string, unknown>);
   }
 
   async getReputationTrend(
     provider: OracleProvider,
     days: number = 30
   ): Promise<ReputationTrendPoint[]> {
-    const supabase = createServiceRoleClient();
-    const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+    const d1Mode = isReputationD1Enabled();
+    if (d1Mode && (!Number.isSafeInteger(days) || days < 1 || days > 30))
+      throw new Error('REPUTATION_D1_TREND_WINDOW_INVALID');
+    // Base the window on Date.now() so clock-mocking in tests (and any
+    // replayable caller) controls the window, matching the legacy path.
+    const now = new Date(Date.now());
+    const since = new Date(now.getTime() - days * 24 * 60 * 60 * 1000).toISOString();
+    let data: Array<{
+      snapshot_time: string;
+      is_success: boolean;
+      deviation_pct: number | null;
+      latency_ms: number | null;
+    }>;
+    if (d1Mode) {
+      const rows = await readReputationWindow(
+        await resolveReputationD1Binding(),
+        provider,
+        since,
+        now.toISOString()
+      );
+      data = rows.map((row) => {
+        if (
+          typeof row.snapshot_time !== 'string' ||
+          (row.is_success !== 0 && row.is_success !== 1) ||
+          (row.deviation_pct !== null &&
+            (typeof row.deviation_pct !== 'number' || !Number.isFinite(row.deviation_pct))) ||
+          (row.latency_ms !== null &&
+            (typeof row.latency_ms !== 'number' || !Number.isFinite(row.latency_ms)))
+        )
+          throw new Error('REPUTATION_D1_TREND_ROW_INVALID');
+        return {
+          snapshot_time: row.snapshot_time,
+          is_success: row.is_success === 1,
+          deviation_pct: row.deviation_pct,
+          latency_ms: row.latency_ms,
+        };
+      });
+    } else if (readTursoReputationMode() === 'turso') {
+      try {
+        const client = getTursoOpsClient();
+        await ensureTursoOpsSchema(client);
+        data = await readTursoReputationTrend(client, provider, since, REPUTATION_TREND_MAX_ROWS);
+      } catch (error) {
+        logger.error(
+          `Failed to get reputation trend for ${provider} from Turso`,
+          error instanceof Error ? error : undefined
+        );
+        return [];
+      }
+    } else {
+      const supabase = createServiceRoleClient();
+      try {
+        const rows = await readLatestReputationTrendRowsByKeyset(async (cursor, pageLimit) => {
+          let query = supabase
+            .from('reputation_history')
+            .select('id, snapshot_time, is_success, deviation_pct, latency_ms')
+            .eq('provider', provider)
+            .gte('snapshot_time', since)
+            .order('snapshot_time', { ascending: false })
+            .order('id', { ascending: false });
 
-    const { data, error } = await supabase
-      .from('reputation_history')
-      .select('snapshot_time, is_success, deviation_pct, latency_ms')
-      .eq('provider', provider)
-      .gte('snapshot_time', since)
-      .order('snapshot_time', { ascending: true })
-      // Safety bound: the hourly writer emits one row per symbol per provider,
-      // and this feed is retention-bounded (7d), but a cap keeps a retention
-      // regression from pulling an unbounded history into JS day-bucketing.
-      // Ordered ascending, so the cap drops the OLDEST rows only.
-      .limit(REPUTATION_TREND_MAX_ROWS);
+          if (cursor) {
+            if (
+              typeof cursor.id !== 'string' ||
+              !REPUTATION_TREND_UUID.test(cursor.id) ||
+              !REPUTATION_TREND_TIMESTAMP.test(cursor.snapshot_time)
+            ) {
+              throw new Error('Invalid Supabase reputation trend cursor');
+            }
+            query = query.or(
+              `snapshot_time.lt.${cursor.snapshot_time},and(snapshot_time.eq.${cursor.snapshot_time},id.lt.${cursor.id})`
+            );
+          }
 
-    if (error) {
-      logger.error(`Failed to get reputation trend for ${provider}`, error);
-      return [];
+          const { data: page, error } = await query.limit(
+            Math.min(pageLimit, REPUTATION_TREND_PAGE_ROWS)
+          );
+          if (error) throw error;
+
+          const trendRows = (page ?? []) as unknown as ReputationTrendSourceRow[];
+          for (const row of trendRows) {
+            if (
+              typeof row.id !== 'string' ||
+              !REPUTATION_TREND_UUID.test(row.id) ||
+              !REPUTATION_TREND_TIMESTAMP.test(row.snapshot_time)
+            ) {
+              throw new Error('Invalid Supabase reputation trend row key');
+            }
+          }
+          return trendRows;
+        }, REPUTATION_TREND_MAX_ROWS);
+        data = rows.map(({ id: _id, ...row }) => row);
+      } catch (error) {
+        logger.error(
+          `Failed to read reputation trend for ${provider} from Supabase`,
+          error instanceof Error ? error : undefined
+        );
+        return [];
+      }
     }
 
     const grouped = new Map<
@@ -814,13 +999,14 @@ class ReputationService {
   }
 
   async seedInitialReputations(): Promise<void> {
-    const supabase = createServiceRoleClient();
+    if (isReputationD1Enabled()) throw new Error('REPUTATION_D1_SEED_DISABLED');
     const providers = Object.values(OracleProvider);
 
     // One batched upsert instead of one round-trip per provider: this runs on
     // the pre-trade/consensus path whenever the cache misses and a provider
     // row is missing, so 10 serial writes would block the first arriving
     // request for the full fan-out latency.
+    const seededAt = new Date().toISOString();
     const rows = providers.map((provider) => {
       const symbols = oracleSupportedSymbols[
         provider as keyof typeof oracleSupportedSymbols
@@ -840,16 +1026,30 @@ class ReputationService {
         failed_queries: 2,
         supported_symbols_count: symbols?.length ?? 0,
         supported_chains_count: chains,
-        last_calculated_at: new Date().toISOString(),
+        last_calculated_at: seededAt,
       };
     });
 
-    const { error } = await supabase
-      .from('oracle_reputation')
-      .upsert(rows, { onConflict: 'provider', ignoreDuplicates: true });
+    if (readTursoReputationMode() === 'turso') {
+      try {
+        const client = getTursoOpsClient();
+        await ensureTursoOpsSchema(client);
+        await seedTursoOracleReputations(client, rows);
+      } catch (error) {
+        logger.warn(
+          'Failed to seed initial reputations in Turso',
+          error instanceof Error ? error : undefined
+        );
+      }
+    } else {
+      const supabase = createServiceRoleClient();
+      const { error } = await supabase
+        .from('oracle_reputation')
+        .upsert(rows, { onConflict: 'provider', ignoreDuplicates: true });
 
-    if (error) {
-      logger.warn('Failed to seed initial reputations', error);
+      if (error) {
+        logger.warn('Failed to seed initial reputations', error);
+      }
     }
 
     this.reputationsCache.delete(REPUTATIONS_CACHE_KEY);

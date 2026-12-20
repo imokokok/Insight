@@ -18,8 +18,8 @@ on:
         required: false
         type: string
       scheduled_for:
-        description: 'Deterministic UTC ISO 8601 slot from the T2 router'
-        required: false
+        description: 'Timezone-qualified ISO 8601 slot for dispatched runs'
+        required: true
         type: string
 
 concurrency:
@@ -27,6 +27,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
+  actions: read
   contents: read
 
 env:
@@ -34,6 +35,8 @@ env:
   SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
   CRON_WORKFLOW: reputation-cron.yml
   CRON_DISPATCH_ID: ${{ inputs.dispatch_id || '' }}
+  # Dispatch supplies the exact PostgreSQL slot. Native schedules resolve the
+  # stable workflow-run created_at from the GitHub API using github.run_id.
   CRON_SCHEDULED_FOR: ${{ inputs.scheduled_for || '' }}
   # Egress retirement (2026-11): the reputation data plane defaults to Turso
   # so this pipeline recovers from the Supabase restricted window without a
@@ -68,6 +71,12 @@ jobs:
 
       - name: Calculate provider reputation
         if: steps.guard.outputs.should_run == 'true'
+        env:
+          GITHUB_API_URL: ${{ github.api_url }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: node .github/cron-dist/reputation.mjs
 
       - name: Finish run ledger

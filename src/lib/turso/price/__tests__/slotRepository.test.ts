@@ -5,6 +5,7 @@ import {
   completeTursoPriceIngestLease,
   publishTursoFeedRegistry,
   readTursoFeedRegistry,
+  reserveTursoFeedRegistryPublication,
 } from '../controlPlaneRepository';
 import {
   DEFAULT_TURSO_PRICE_POLICIES,
@@ -41,18 +42,18 @@ function input(overrides: Partial<TursoPriceInput> = {}): TursoPriceInput {
   };
 }
 
+let client: Client;
+
+beforeEach(async () => {
+  client = createClient({ url: 'file::memory:' });
+  await ensureTursoPriceSchema(client, 1);
+});
+
+afterEach(() => {
+  client.close();
+});
+
 describe('Turso price-slot repository', () => {
-  let client: Client;
-
-  beforeEach(async () => {
-    client = createClient({ url: 'file::memory:' });
-    await ensureTursoPriceSchema(client, 1);
-  });
-
-  afterEach(() => {
-    client.close();
-  });
-
   it('upgrades an existing v2 slot store with control-plane columns and tables', async () => {
     const legacy = createClient({ url: 'file::memory:' });
     try {
@@ -273,6 +274,7 @@ describe('Turso price-slot repository', () => {
   });
 
   it('stores a versioned, last-known-good active feed registry in Turso', async () => {
+    const publication = await reserveTursoFeedRegistryPublication(client);
     const published = await publishTursoFeedRegistry(
       client,
       [
@@ -290,6 +292,7 @@ describe('Turso price-slot repository', () => {
           metadata: { canonical: true },
         },
       ],
+      publication,
       10
     );
     const loaded = await readTursoFeedRegistry(client);
@@ -298,7 +301,8 @@ describe('Turso price-slot repository', () => {
   });
 
   it('persists an intentionally empty active-feed registry without reviving stale feeds', async () => {
-    const published = await publishTursoFeedRegistry(client, [], 10);
+    const publication = await reserveTursoFeedRegistryPublication(client);
+    const published = await publishTursoFeedRegistry(client, [], publication, 10);
     await expect(readTursoFeedRegistry(client)).resolves.toEqual(published);
     expect(published.feeds).toEqual([]);
   });
@@ -428,7 +432,9 @@ describe('Turso price-slot repository', () => {
     );
     expect(stable.summary).toMatchObject({ persisted: 0, stableSkipped: 1 });
   });
+});
 
+describe('Turso price-slot batching and cleanup', () => {
   it('batches large slots and keeps the current-price model for stable rows', async () => {
     const inputs = Array.from({ length: 301 }, (_, index) =>
       input({ symbol: `T${index}`, snapshotHourMs: 3_600_000 })

@@ -1,4 +1,7 @@
-import { refreshTursoFeedCadenceBaselines } from '@/lib/turso/price/cadenceRepository';
+import {
+  readTursoFeedCadenceLookbackHours,
+  refreshTursoFeedCadenceBaselines,
+} from '@/lib/turso/price/cadenceRepository';
 import { getTursoPriceClient } from '@/lib/turso/price/client';
 import { TTLCache } from '@/lib/utils/cache';
 import { createLogger } from '@/lib/utils/logger';
@@ -119,7 +122,12 @@ export function isCadenceStale(
  */
 export async function updateAllFeedStalenessBaselines(supabase: SupabaseClient): Promise<number> {
   if (readTursoFeedCadenceMode() === 'turso') {
-    const result = await refreshTursoFeedCadenceBaselines(getTursoPriceClient());
+    const result = await refreshTursoFeedCadenceBaselines(
+      getTursoPriceClient(),
+      { lookbackHours: readTursoFeedCadenceLookbackHours() },
+      undefined,
+      supabase
+    );
     logger.info('updateAllFeedStalenessBaselines complete (turso)', {
       updated: result.updated,
       scanned: result.scanned,
@@ -127,8 +135,9 @@ export async function updateAllFeedStalenessBaselines(supabase: SupabaseClient):
     return result.updated;
   }
 
+  const lookbackHours = readTursoFeedCadenceLookbackHours();
   const { data, error } = await supabase.rpc('refresh_oracle_feed_cadence_baselines', {
-    p_lookback_hours: 48,
+    p_lookback_hours: lookbackHours,
     p_min_samples: 12,
   });
 

@@ -14,6 +14,7 @@ import {
 } from '@/lib/d1/forwardOnlyFeedRegistryPublisher';
 import type { ForwardOnlyD1Database } from '@/lib/d1/forwardOnlyFeedRegistryPublisher';
 import { installProtocolRiskWorkerBindingResolver } from '@/lib/d1/protocolRiskParamsRepository';
+import { installReputationD1BindingResolver } from '@/lib/d1/reputationRepository';
 import { installManipCostBindingResolver } from '@/lib/manipCost/baseline';
 import { installMarketReferenceWorkerBindingResolver } from '@/lib/marketReference/client';
 import { collectPythForwardOnlyFeedRegistrySnapshot } from '@/lib/oracles/services/feedDiscovery/pythForwardOnlyFeedRegistrySource';
@@ -32,6 +33,7 @@ installProtocolRiskWorkerBindingResolver(() => env.INSIGHT_TIMESERIES);
 installFeedCadenceWorkerBindingResolver(() => env.INSIGHT_TIMESERIES);
 installManipCostBindingResolver(() => env.INSIGHT_TIMESERIES);
 installMarketReferenceWorkerBindingResolver(() => env.INSIGHT_TIMESERIES);
+installReputationD1BindingResolver(() => env.INSIGHT_TIMESERIES);
 
 export async function scheduled(
   controller: ScheduledController,
