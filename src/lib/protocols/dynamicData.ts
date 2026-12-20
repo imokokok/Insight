@@ -65,6 +65,20 @@ export interface EnrichedProtocolConfig extends ProtocolConfig {
   dynamicData?: DynamicProtocolData;
 }
 
+// The existing collector runs every six hours. Allow one missed interval
+// before treating the published risk snapshot as unavailable.
+const MAX_D1_RISK_AGE_MS = 12 * 60 * 60 * 1000;
+const MAX_D1_RISK_FUTURE_SKEW_MS = 60 * 1000;
+
+function isFreshD1RiskObservation(value: string, now: number): boolean {
+  const observed = Date.parse(value);
+  return (
+    Number.isFinite(observed) &&
+    observed <= now + MAX_D1_RISK_FUTURE_SKEW_MS &&
+    now - observed <= MAX_D1_RISK_AGE_MS
+  );
+}
+
 function riskStorageMode(): 'd1' | 'legacy' {
   const storage = process.env.PROTOCOL_RISK_STORAGE ?? 'legacy';
   if (storage !== 'd1' && storage !== 'legacy') throw new Error('Invalid risk storage mode');
@@ -135,12 +149,23 @@ async function fetchLatestRiskParams(
   if (storage === 'd1') {
     const riskIds = protocolIds.filter(isProtocolRiskD1Scoped);
     if (!riskIds.length) return {};
-    const db = await resolveProtocolRiskWorkerBinding();
-    if (!db) throw new Error('D1 risk binding unavailable');
-    const rows = await readProtocolRiskAssets(db, riskIds);
-    const result: Record<string, Record<string, ProtocolAssetRiskParamsRow>> = {};
-    for (const row of rows) (result[row.protocol_id] ??= {})[row.asset_symbol] = row;
-    return result;
+    try {
+      const db = await resolveProtocolRiskWorkerBinding();
+      if (!db) throw new Error('D1 risk binding unavailable');
+      const rows = await readProtocolRiskAssets(db, riskIds);
+      const now = Date.now();
+      if (rows.some((row) => !isFreshD1RiskObservation(row.fetched_at, now))) {
+        logger.warn('D1 protocol risk observation is stale or in the future');
+        return {};
+      }
+      const result: Record<string, Record<string, ProtocolAssetRiskParamsRow>> = {};
+      for (const row of rows) (result[row.protocol_id] ??= {})[row.asset_symbol] = row;
+      return result;
+    } catch {
+      // Keep catalog metadata available and leave risk calculations unavailable.
+      logger.warn('D1 protocol risk publication unavailable');
+      return {};
+    }
   }
   const supabase = createServiceRoleClient();
   const { data, error } = await supabase
@@ -175,7 +200,18 @@ async function getDynamicDataForProtocols(
   const storage = riskStorageMode();
   const cacheKey = `${storage}:${canonicalProtocolIds.join(',')}`;
   const cached = dynamicDataCache.get<Record<string, DynamicProtocolData>>(cacheKey);
-  if (cached) return cached;
+  if (cached) {
+    const now = Date.now();
+    if (
+      storage !== 'd1' ||
+      Object.values(cached).every(
+        (entry) =>
+          !entry.riskParamsFetchedAt || isFreshD1RiskObservation(entry.riskParamsFetchedAt, now)
+      )
+    )
+      return cached;
+    dynamicDataCache.delete(cacheKey);
+  }
 
   const pending = dynamicDataInFlight.get(cacheKey);
   if (pending) return pending;
