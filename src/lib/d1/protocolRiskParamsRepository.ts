@@ -1,3 +1,7 @@
+import {
+  isProtocolRiskD1Scoped,
+  PROTOCOL_RISK_D1_PROTOCOL_IDS,
+} from '@/lib/protocols/protocolRiskScope';
 import type { ProtocolRiskParamsResult } from '@/lib/protocols/services/protocolRiskParamsService';
 
 import {
@@ -104,17 +108,20 @@ export async function publishProtocolRiskParams(
   const markets: NonNullable<ProtocolRiskParamsResult['morphoMarkets']> = [];
   const protocols = new Set<string>();
   const keys = new Set<string>();
-  if (!Array.isArray(results) || results.length > 256) throw new Error('Invalid risk results');
+  if (!Array.isArray(results) || results.length !== PROTOCOL_RISK_D1_PROTOCOL_IDS.length)
+    throw new Error('Risk results do not match the publication scope');
   for (const result of results) {
     if (
       !result ||
       !label(result.protocolId) ||
+      !isProtocolRiskD1Scoped(result.protocolId) ||
       protocols.has(result.protocolId) ||
-      !['on-chain', 'fallback', 'unsupported'].includes(result.source) ||
-      !Array.isArray(result.params)
+      result.source !== 'on-chain' ||
+      result.error !== undefined ||
+      !Array.isArray(result.params) ||
+      result.params.length === 0
     )
       throw new Error('Invalid protocol risk result');
-    if (result.error) throw new Error('Risk collection reported an error: ' + result.protocolId);
     protocols.add(result.protocolId);
     for (const p of result.params) {
       if (
@@ -148,11 +155,17 @@ export async function publishProtocolRiskParams(
       throw new Error('Morpho market evidence is unavailable: ' + result.protocolId);
     }
     if (result.morphoMarkets !== undefined) {
-      if (result.source !== 'on-chain' || !Array.isArray(result.morphoMarkets))
+      if (
+        !result.protocolId.startsWith('morpho-blue') ||
+        result.source !== 'on-chain' ||
+        !Array.isArray(result.morphoMarkets)
+      )
         throw new Error('Invalid Morpho risk source');
       markets.push(...result.morphoMarkets);
     }
   }
+  if (PROTOCOL_RISK_D1_PROTOCOL_IDS.some((id) => !protocols.has(id)))
+    throw new Error('Risk results lack a scoped protocol');
   if (!assets.length || assets.length > MAX_ASSETS || markets.length > MAX_MARKETS)
     throw new Error('Risk publication exceeds bounds or is empty');
   // Validate all market identities before creating the publication.
@@ -191,7 +204,12 @@ export async function readProtocolRiskAssets(
   db: RiskD1Database,
   ids: readonly string[]
 ): Promise<ProtocolRiskAssetRow[]> {
-  if (ids.length > 256 || !ids.every(label)) throw new Error('Invalid protocol risk read scope');
+  if (
+    ids.length > 256 ||
+    new Set(ids).size !== ids.length ||
+    !ids.every((id) => label(id) && isProtocolRiskD1Scoped(id))
+  )
+    throw new Error('Invalid protocol risk read scope');
   if (!ids.length) return [];
   const result = await db
     .prepare(READ_RISK_ASSETS)
@@ -220,7 +238,7 @@ export async function readProtocolRiskAssets(
       !label(row.protocol_id) ||
       !ids.includes(row.protocol_id) ||
       !label(row.asset_symbol) ||
-      !['on-chain', 'fallback', 'unsupported'].includes(String(row.source)) ||
+      row.source !== 'on-chain' ||
       ![row.liquidation_threshold, row.max_ltv, row.collateral_factor, row.exchange_rate].every(
         (n) => typeof n === 'number' && Number.isFinite(n) && n >= 0
       )
