@@ -10,8 +10,13 @@ import {
 import { CHAINLINK_RPC_CONFIG } from '@/lib/oracles/services/chainlinkDataSources/rpcConfig';
 
 /** Bounded JSON-RPC retry budget for transient public-endpoint failures. */
-const RPC_MAX_ATTEMPTS = 3;
+const RPC_MAX_ATTEMPTS = 4;
 const RPC_RETRY_BASE_DELAY_MS = 120;
+/** Public endpoints (e.g. Robinhood Chain) rate-limit bursts with HTTP 429. */
+const RPC_RATE_LIMIT_BACKOFF_MS = 400;
+/** Pace serialized requests so a snapshot fan-out stays under the rate limit. */
+const RPC_MIN_REQUEST_SPACING_MS = 100;
+const RPC_SPACING_JITTER_MS = 80;
 
 function delayWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
@@ -513,6 +518,8 @@ export function assertUniswapV3MarketProfile(profile: UniswapV3MarketProfile): v
 /** Minimal validated JSON-RPC reader reusable by reviewed EVM market profiles. */
 export class UniswapV3MarketRpcClient {
   private readonly endpoints: readonly string[];
+  /** Serializes all requests on this client (see request() for rationale). */
+  private queue: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly chainId: number,
@@ -526,11 +533,33 @@ export class UniswapV3MarketRpcClient {
       throw new UniswapV3MarketError('No Uniswap V3 RPC endpoint is configured.');
     }
 
-    // Public RPC endpoints intermittently reject requests (rate limiting,
-    // edge WAF, transient 5xx). A snapshot fans out many calls at once, so a
-    // single unlucky response would otherwise fail the whole read. Retry each
-    // endpoint a bounded number of times with a short backoff. The caller
-    // signal still caps the total budget, and every failure stays fail-closed.
+    // A snapshot fans out many calls at once (Promise.all). Public endpoints
+    // such as Robinhood Chain reject bursts with HTTP 429, so concurrent
+    // requests are paced through a single queue: each request waits for the
+    // previous one to settle plus a small jittered gap. Retry state is local
+    // to each queued request, so a run of 429s gets a longer backoff without
+    // letting one call starve the others. The caller signal still caps the
+    // total budget, and every failure stays fail-closed.
+    const run = this.queue.then(() => this.requestOnce(method, params, signal));
+    this.queue = run.then(
+      () => undefined,
+      () => undefined
+    );
+    return run;
+  }
+
+  private async requestOnce(
+    method: string,
+    params: unknown[],
+    signal?: AbortSignal
+  ): Promise<unknown> {
+    // Light pacing between serialized requests keeps a snapshot fan-out below
+    // the public endpoint's burst threshold. An already-aborted signal makes
+    // delayWithSignal resolve at once, so the bridged fetch below still sees it.
+    const gap = RPC_MIN_REQUEST_SPACING_MS + Math.floor(Math.random() * RPC_SPACING_JITTER_MS);
+    await delayWithSignal(gap, signal);
+
+    let sawRateLimit = false;
     for (let attempt = 0; attempt < RPC_MAX_ATTEMPTS; attempt += 1) {
       for (const endpoint of this.endpoints) {
         const timeout = new AbortController();
@@ -554,6 +583,10 @@ export class UniswapV3MarketRpcClient {
             body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
             signal: timeout.signal,
           });
+          if (response.status === 429) {
+            sawRateLimit = true;
+            continue;
+          }
           if (!response.ok) continue;
           const body: unknown = await response.json();
           if (!isRecord(body) || !('result' in body) || body.error !== undefined) continue;
@@ -567,7 +600,11 @@ export class UniswapV3MarketRpcClient {
         }
       }
       if (signal?.aborted || attempt === RPC_MAX_ATTEMPTS - 1) break;
-      await delayWithSignal(RPC_RETRY_BASE_DELAY_MS * (attempt + 1), signal);
+      // HTTP 429 is an explicit "slow down": use a longer, jittered backoff so
+      // retries from separate queued calls do not re-collide in lockstep.
+      const base = sawRateLimit ? RPC_RATE_LIMIT_BACKOFF_MS : RPC_RETRY_BASE_DELAY_MS;
+      const jitter = Math.floor(Math.random() * base);
+      await delayWithSignal(base * (attempt + 1) + jitter, signal);
     }
     throw new UniswapV3MarketError(`Uniswap V3 RPC ${method} is unavailable.`);
   }
