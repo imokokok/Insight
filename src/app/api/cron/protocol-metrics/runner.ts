@@ -14,6 +14,36 @@ import { createLogger, normalizeError } from '@/lib/utils/logger';
 
 const logger = createLogger('CronProtocolMetrics');
 
+type RiskFailureCategory = 'transport' | 'timeout' | 'rpc-application' | 'decode' | 'other';
+
+/** Classify locally without including error text or endpoint details in diagnostics. */
+function riskFailureCategory(error: unknown): RiskFailureCategory {
+  if (typeof error !== 'string') return 'other';
+  if (/timed?\s*out|timeout|abort(?:ed|error)?/i.test(error)) return 'timeout';
+  if (/fetch failed|network|econn|enotfound|socket|rpc call failed:\s*\d/i.test(error))
+    return 'transport';
+  if (/rpc error:|execution reverted|contract revert/i.test(error)) return 'rpc-application';
+  if (/decod|\babi\b|invalid (?:return|hex|data)/i.test(error)) return 'decode';
+  return 'other';
+}
+
+function failedRiskSources(results: ProtocolRiskParamsResult[]) {
+  return results.flatMap((result) => {
+    const missingMorphoMarkets =
+      result.protocolId.startsWith('morpho-blue') &&
+      (result.source !== 'on-chain' || !result.morphoMarkets?.length);
+    if (!result.error && !missingMorphoMarkets) return [];
+    return [
+      {
+        protocolId: /^[a-z0-9][a-z0-9-]{0,63}$/.test(result.protocolId)
+          ? result.protocolId
+          : 'unknown',
+        category: riskFailureCategory(result.error),
+      },
+    ];
+  });
+}
+
 interface SyncSummary {
   riskParams: {
     total: number;
@@ -124,6 +154,8 @@ export async function runProtocolMetrics(
 
       const upsertStart = Date.now();
       if (useD1 && options.riskD1) {
+        const failures = failedRiskSources(riskResults);
+        if (failures.length) logger.warn('D1 risk collection failed', { protocols: failures });
         const publication = await publishProtocolRiskParams(
           options.riskD1,
           riskResults,
@@ -149,6 +181,13 @@ export async function runProtocolMetrics(
 
     return { status: 200, body: { success: true, mode, summary } };
   } catch (error) {
+    if (useD1) {
+      logger.error('D1 risk collection or publication failed');
+      return {
+        status: 500,
+        body: { success: false, error: 'D1 risk collection or publication failed' },
+      };
+    }
     const message = error instanceof Error ? error.message : String(error);
     logger.error(
       'Protocol metrics sync failed',
