@@ -8,6 +8,12 @@
 import { createLogger } from '@/lib/utils/logger';
 
 import { KRAKEN_CANDLE_INTERVAL_SECONDS, KRAKEN_CANDLE_VENUE } from './krakenCandles';
+import {
+  getSettlementMarketBinding,
+  matchesSettlementPayload,
+  matchesStoredSettlementBinding,
+  SETTLEMENT_MARKET_BINDINGS,
+} from './marketBindings';
 import { getNeonSettlementReadSql, getNeonSettlementSql, toPgPlaceholders } from './neonClient';
 import {
   SettlementEvidencePayloadSchema,
@@ -187,9 +193,10 @@ export async function upsertWatchMarkets(
   rows: SettlementMarketWatchRow[],
   onWriteMetrics?: SettlementWriteObserver
 ): Promise<number> {
-  if (rows.length === 0) return 0;
+  const approved = rows.filter(matchesStoredSettlementBinding);
+  if (approved.length === 0) return 0;
   // first_seen_ms is preserved across updates by referencing the existing row.
-  const statements: SettlementWriteStatement[] = rows.map((row) => ({
+  const statements: SettlementWriteStatement[] = approved.map((row) => ({
     sql: `INSERT INTO settlement_market_watch (
             market_slug, gamma_id, question, asset, window_seconds,
             window_start_ms, window_end_ms, settlement_venue, resolution_source_url,
@@ -226,7 +233,7 @@ export async function upsertWatchMarkets(
     ],
   }));
   await writeSettlementStatements('market_watch', statements, onWriteMetrics);
-  return rows.length;
+  return approved.length;
 }
 
 /** Watched markets whose window ended within the lookback horizon — the
@@ -235,21 +242,29 @@ export async function listRecentlySettledWatchMarkets(
   nowMs: number,
   lookbackMs: number
 ): Promise<SettlementMarketWatchRow[]> {
+  const slugs = SETTLEMENT_MARKET_BINDINGS.map((binding) => binding.slug);
+  if (slugs.length === 0) return [];
   const rows = await readSettlementRows(
     `SELECT * FROM settlement_market_watch
-          WHERE window_end_ms >= ? AND window_end_ms <= ?
+          WHERE market_slug IN (${slugs.map(() => '?').join(', ')})
+            AND window_end_ms >= ? AND window_end_ms <= ?
           ORDER BY window_end_ms ASC`,
-    [nowMs - lookbackMs, nowMs]
+    [...slugs, nowMs - lookbackMs, nowMs]
   );
-  return rows.map((row) => mapWatchRow(row as unknown as RawWatchRow));
+  return rows
+    .map((row) => mapWatchRow(row as unknown as RawWatchRow))
+    .filter(matchesStoredSettlementBinding);
 }
 
 export async function getWatchMarket(slug: string): Promise<SettlementMarketWatchRow | null> {
+  if (!getSettlementMarketBinding(slug)) return null;
   const rows = await readSettlementRows(
     'SELECT * FROM settlement_market_watch WHERE market_slug = ?',
     [slug]
   );
-  return rows.length > 0 ? mapWatchRow(rows[0] as unknown as RawWatchRow) : null;
+  if (rows.length === 0) return null;
+  const row = mapWatchRow(rows[0] as unknown as RawWatchRow);
+  return matchesStoredSettlementBinding(row) ? row : null;
 }
 
 export interface UpsertCandlesInput {
@@ -410,6 +425,9 @@ export async function upsertEvidencePack({
   nowMs,
   onWriteMetrics,
 }: PersistEvidencePackInput): Promise<void> {
+  if (!matchesSettlementPayload(pack.payload) || !(await getWatchMarket(pack.payload.marketSlug))) {
+    throw new Error('Settlement market is not bound');
+  }
   const statement: SettlementWriteStatement = {
     sql: `INSERT INTO settlement_evidence_packs (
             market_slug, schema_version, canonical_payload, payload_hash,
@@ -473,13 +491,17 @@ export async function getEvidencePack(
 ): Promise<
   (SettlementEvidencePack & { grade: SettlementEvidenceGrade; createdAtMs: number }) | null
 > {
+  if (!(await getWatchMarket(marketSlug))) return null;
   const rows = await readSettlementRows(
     'SELECT * FROM settlement_evidence_packs WHERE market_slug = ?',
     [marketSlug]
   );
   if (rows.length === 0) return null;
   try {
-    return mapStoredPack(rows[0]);
+    const pack = mapStoredPack(rows[0]);
+    return pack.payload.marketSlug === marketSlug && matchesSettlementPayload(pack.payload)
+      ? pack
+      : null;
   } catch (error) {
     logger.warn('Stored evidence pack failed schema validation', {
       marketSlug,
@@ -494,16 +516,36 @@ export async function listEvidencePacks(
 ): Promise<
   Array<SettlementEvidencePack & { grade: SettlementEvidenceGrade; createdAtMs: number }>
 > {
+  const slugs = SETTLEMENT_MARKET_BINDINGS.map((binding) => binding.slug);
+  if (slugs.length === 0) return [];
   const rows = await readSettlementRows(
-    'SELECT * FROM settlement_evidence_packs ORDER BY created_at_ms DESC LIMIT ?',
-    [Math.min(Math.max(limit, 1), 100)]
+    `SELECT p.*, w.gamma_id AS watch_gamma_id, w.question AS watch_question,
+            w.asset AS watch_asset, w.resolution_source_url AS watch_resolution_source_url
+       FROM settlement_evidence_packs p
+       JOIN settlement_market_watch w ON w.market_slug = p.market_slug
+      WHERE p.market_slug IN (${slugs.map(() => '?').join(', ')})
+      ORDER BY p.created_at_ms DESC LIMIT ?`,
+    [...slugs, Math.min(Math.max(limit, 1), 100)]
   );
   const packs: Array<
     SettlementEvidencePack & { grade: SettlementEvidenceGrade; createdAtMs: number }
   > = [];
   for (const row of rows) {
+    if (
+      !matchesStoredSettlementBinding({
+        marketSlug: String(row.market_slug),
+        gammaId: String(row.watch_gamma_id),
+        question: String(row.watch_question),
+        asset: String(row.watch_asset),
+        resolutionSourceUrl: row.watch_resolution_source_url as string | null,
+      })
+    )
+      continue;
     try {
-      packs.push(mapStoredPack(row));
+      const pack = mapStoredPack(row);
+      if (pack.payload.marketSlug === row.market_slug && matchesSettlementPayload(pack.payload)) {
+        packs.push(pack);
+      }
     } catch (error) {
       logger.warn('Stored evidence pack failed schema validation', {
         error: error instanceof Error ? error.message : String(error),
@@ -521,13 +563,10 @@ export interface EvidenceCandidate {
 export async function listRecentEvidenceGrades(
   limit: number
 ): Promise<Array<{ marketSlug: string; grade: SettlementEvidenceGrade; createdAtMs: number }>> {
-  const rows = await readSettlementRows(
-    'SELECT market_slug, grade, created_at_ms FROM settlement_evidence_packs ORDER BY created_at_ms DESC LIMIT ?',
-    [Math.min(Math.max(limit, 1), 100)]
-  );
-  return rows.map((row) => ({
-    marketSlug: String(row.market_slug),
-    grade: String(row.grade) as SettlementEvidenceGrade,
-    createdAtMs: toNumber(row.created_at_ms as number) ?? 0,
+  const packs = await listEvidencePacks(limit);
+  return packs.map((pack) => ({
+    marketSlug: pack.payload.marketSlug,
+    grade: pack.grade,
+    createdAtMs: pack.createdAtMs,
   }));
 }

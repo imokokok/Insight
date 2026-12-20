@@ -1,3 +1,4 @@
+import { SETTLEMENT_MARKET_BINDINGS, type SettlementMarketBinding } from '../marketBindings';
 import {
   buildWatchRow,
   classifySettlementVenue,
@@ -19,10 +20,31 @@ function gammaMarket(overrides: Partial<GammaMarket> = {}): GammaMarket {
     endDate: '2025-12-19T16:40:00Z',
     closed: false,
     outcomes: '["Up", "Down"]',
+    clobTokenIds: '["up-id", "down-id"]',
     outcomePrices: null,
     ...overrides,
   };
 }
+
+beforeAll(() => {
+  const market = gammaMarket();
+  (SETTLEMENT_MARKET_BINDINGS as SettlementMarketBinding[]).push({
+    gammaId: market.id,
+    slug: market.slug,
+    asset: 'BTC',
+    question: market.question,
+    resolutionSource: market.resolutionSource!,
+    ruleText: market.description!,
+    outcomes: [
+      { name: 'Up', id: 'up-id' },
+      { name: 'Down', id: 'down-id' },
+    ],
+  });
+});
+
+afterAll(() => {
+  (SETTLEMENT_MARKET_BINDINGS as SettlementMarketBinding[]).length = 0;
+});
 
 describe('parseUpdownSlug', () => {
   it('parses asset, window and start epoch from the updown series', () => {
