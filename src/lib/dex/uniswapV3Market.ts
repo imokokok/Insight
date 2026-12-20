@@ -9,6 +9,28 @@ import {
 
 import { CHAINLINK_RPC_CONFIG } from '@/lib/oracles/services/chainlinkDataSources/rpcConfig';
 
+/** Bounded JSON-RPC retry budget for transient public-endpoint failures. */
+const RPC_MAX_ATTEMPTS = 3;
+const RPC_RETRY_BASE_DELAY_MS = 120;
+
+function delayWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(timer);
+        resolve();
+      },
+      { once: true }
+    );
+  });
+}
+
 export type UniswapV3Hex = `0x${string}`;
 /**
  * Protocols whose reviewed pools expose the canonical Uniswap V3 pool and
@@ -504,39 +526,48 @@ export class UniswapV3MarketRpcClient {
       throw new UniswapV3MarketError('No Uniswap V3 RPC endpoint is configured.');
     }
 
-    for (const endpoint of this.endpoints) {
-      const timeout = new AbortController();
-      const timeoutId = setTimeout(() => timeout.abort(), 8_000);
-      // Bridge an optional caller signal manually instead of AbortSignal.any:
-      // the deployed runtime does not consistently expose AbortSignal.any, and
-      // swallowing its construction error would misreport every RPC as down.
-      let releaseCallerSignal: (() => void) | undefined;
-      if (signal) {
-        if (signal.aborted) timeout.abort();
-        else {
-          const onAbort = () => timeout.abort();
-          signal.addEventListener('abort', onAbort, { once: true });
-          releaseCallerSignal = () => signal.removeEventListener('abort', onAbort);
+    // Public RPC endpoints intermittently reject requests (rate limiting,
+    // edge WAF, transient 5xx). A snapshot fans out many calls at once, so a
+    // single unlucky response would otherwise fail the whole read. Retry each
+    // endpoint a bounded number of times with a short backoff. The caller
+    // signal still caps the total budget, and every failure stays fail-closed.
+    for (let attempt = 0; attempt < RPC_MAX_ATTEMPTS; attempt += 1) {
+      for (const endpoint of this.endpoints) {
+        const timeout = new AbortController();
+        const timeoutId = setTimeout(() => timeout.abort(), 8_000);
+        // Bridge an optional caller signal manually instead of AbortSignal.any:
+        // the deployed runtime does not consistently expose AbortSignal.any, and
+        // swallowing its construction error would misreport every RPC as down.
+        let releaseCallerSignal: (() => void) | undefined;
+        if (signal) {
+          if (signal.aborted) timeout.abort();
+          else {
+            const onAbort = () => timeout.abort();
+            signal.addEventListener('abort', onAbort, { once: true });
+            releaseCallerSignal = () => signal.removeEventListener('abort', onAbort);
+          }
+        }
+        try {
+          const response = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+            signal: timeout.signal,
+          });
+          if (!response.ok) continue;
+          const body: unknown = await response.json();
+          if (!isRecord(body) || !('result' in body) || body.error !== undefined) continue;
+          return body.result;
+        } catch {
+          // Try the next independently configured endpoint. Provider-specific
+          // errors and URLs may include credentials and never reach callers.
+        } finally {
+          clearTimeout(timeoutId);
+          releaseCallerSignal?.();
         }
       }
-      try {
-        const response = await fetch(endpoint, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-          signal: timeout.signal,
-        });
-        if (!response.ok) continue;
-        const body: unknown = await response.json();
-        if (!isRecord(body) || !('result' in body) || body.error !== undefined) continue;
-        return body.result;
-      } catch {
-        // Try the next independently configured endpoint. Provider-specific
-        // errors and URLs may include credentials and never reach callers.
-      } finally {
-        clearTimeout(timeoutId);
-        releaseCallerSignal?.();
-      }
+      if (signal?.aborted || attempt === RPC_MAX_ATTEMPTS - 1) break;
+      await delayWithSignal(RPC_RETRY_BASE_DELAY_MS * (attempt + 1), signal);
     }
     throw new UniswapV3MarketError(`Uniswap V3 RPC ${method} is unavailable.`);
   }
