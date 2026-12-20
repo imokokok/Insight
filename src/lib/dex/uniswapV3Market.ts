@@ -515,12 +515,25 @@ export function assertUniswapV3MarketProfile(profile: UniswapV3MarketProfile): v
   }
 }
 
+interface PendingRpcCall {
+  id: number;
+  method: string;
+  params: unknown[];
+  signal?: AbortSignal;
+  resolve: (value: unknown) => void;
+  reject: (reason?: unknown) => void;
+}
+
 /** Minimal validated JSON-RPC reader reusable by reviewed EVM market profiles. */
 export class UniswapV3MarketRpcClient {
   private readonly endpoints: readonly string[];
-  /** Serializes all requests on this client (see request() for rationale). */
-  private queue: Promise<void> = Promise.resolve();
-  /** Earliest time a queued request may hit the endpoint after a 429. */
+  /** Calls issued in the same tick, coalesced into one JSON-RPC batch POST. */
+  private pending: PendingRpcCall[] = [];
+  private nextId = 1;
+  private flushScheduled = false;
+  /** Serializes the single-request path (batch fallback and lone calls). */
+  private singleQueue: Promise<void> = Promise.resolve();
+  /** Earliest time a single request may hit the endpoint after a 429. */
   private cooldownUntil = 0;
 
   constructor(
@@ -530,20 +543,73 @@ export class UniswapV3MarketRpcClient {
     this.endpoints = endpoints;
   }
 
-  private async request(method: string, params: unknown[], signal?: AbortSignal): Promise<unknown> {
+  private request(method: string, params: unknown[], signal?: AbortSignal): Promise<unknown> {
     if (this.endpoints.length === 0) {
-      throw new UniswapV3MarketError('No Uniswap V3 RPC endpoint is configured.');
+      return Promise.reject(new UniswapV3MarketError('No Uniswap V3 RPC endpoint is configured.'));
+    }
+    return new Promise<unknown>((resolve, reject) => {
+      this.pending.push({ id: this.nextId++, method, params, signal, resolve, reject });
+      if (!this.flushScheduled) {
+        this.flushScheduled = true;
+        // All calls started synchronously in a snapshot's Promise.all land in
+        // the same microtask, so one HTTP request carries the whole fan-out.
+        queueMicrotask(() => void this.flushPending());
+      }
+    });
+  }
+
+  private async flushPending(): Promise<void> {
+    this.flushScheduled = false;
+    const batch = this.pending;
+    this.pending = [];
+    if (batch.length === 0) return;
+
+    if (batch.length === 1) {
+      const only = batch[0]!;
+      try {
+        only.resolve(await this.serializedOnce(only.method, only.params, only.signal));
+      } catch (error) {
+        only.reject(error);
+      }
+      return;
     }
 
-    // A snapshot fans out many calls at once (Promise.all). Public endpoints
-    // such as Robinhood Chain reject bursts with HTTP 429, so concurrent
-    // requests are paced through a single queue: each request waits for the
-    // previous one to settle plus a small jittered gap. Retry state is local
-    // to each queued request, so a run of 429s gets a longer backoff without
-    // letting one call starve the others. The caller signal still caps the
-    // total budget, and every failure stays fail-closed.
-    const run = this.queue.then(() => this.requestOnce(method, params, signal));
-    this.queue = run.then(
+    const payload = batch.map((call) => ({
+      jsonrpc: '2.0',
+      id: call.id,
+      method: call.method,
+      params: call.params,
+    }));
+    const results = await this.requestBatch(payload, batch[0]!.signal);
+    if (results) {
+      for (const call of batch) {
+        const result = results.get(call.id);
+        if (result !== undefined) call.resolve(result);
+        else call.reject(new UniswapV3MarketError(`Uniswap V3 RPC ${call.method} is unavailable.`));
+      }
+      return;
+    }
+
+    // Batch not supported (e.g. rejected body or partial results): fall back
+    // to the paced single-request path so behavior stays fail-closed.
+    await Promise.all(
+      batch.map(async (call) => {
+        try {
+          call.resolve(await this.serializedOnce(call.method, call.params, call.signal));
+        } catch (error) {
+          call.reject(error);
+        }
+      })
+    );
+  }
+
+  private async serializedOnce(
+    method: string,
+    params: unknown[],
+    signal?: AbortSignal
+  ): Promise<unknown> {
+    const run = this.singleQueue.then(() => this.requestOnce(method, params, signal));
+    this.singleQueue = run.then(
       () => undefined,
       () => undefined
     );
@@ -617,6 +683,63 @@ export class UniswapV3MarketRpcClient {
       await delayWithSignal(base * (attempt + 1) + jitter, signal);
     }
     throw new UniswapV3MarketError(`Uniswap V3 RPC ${method} is unavailable.`);
+  }
+
+  /**
+   * Send a JSON-RPC batch and return results keyed by request id, or null when
+   * the endpoint does not support batching (non-array body, HTTP error, or a
+   * partial response). Partial results are rejected as a whole so the caller
+   * can fall back to the single-request path rather than mixing provenance.
+   */
+  private async requestBatch(
+    payload: Array<Record<string, unknown>>,
+    signal?: AbortSignal
+  ): Promise<Map<number, unknown> | null> {
+    for (const endpoint of this.endpoints) {
+      const timeout = new AbortController();
+      const timeoutId = setTimeout(() => timeout.abort(), 15_000);
+      let releaseCallerSignal: (() => void) | undefined;
+      if (signal) {
+        if (signal.aborted) timeout.abort();
+        else {
+          const onAbort = () => timeout.abort();
+          signal.addEventListener('abort', onAbort, { once: true });
+          releaseCallerSignal = () => signal.removeEventListener('abort', onAbort);
+        }
+      }
+      try {
+        const response = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(payload),
+          signal: timeout.signal,
+        });
+        if (!response.ok) continue;
+        const body: unknown = await response.json();
+        if (!Array.isArray(body) || body.length !== payload.length) continue;
+        const results = new Map<number, unknown>();
+        let complete = true;
+        for (const item of body) {
+          if (
+            !isRecord(item) ||
+            typeof item.id !== 'number' ||
+            !('result' in item) ||
+            item.error !== undefined
+          ) {
+            complete = false;
+            break;
+          }
+          results.set(item.id, item.result);
+        }
+        if (complete && results.size === payload.length) return results;
+      } catch {
+        // Try the next independently configured endpoint.
+      } finally {
+        clearTimeout(timeoutId);
+        releaseCallerSignal?.();
+      }
+    }
+    return null;
   }
 
   async getChainId(signal?: AbortSignal): Promise<number> {
