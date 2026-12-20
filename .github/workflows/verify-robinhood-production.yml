@@ -12,15 +12,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - name: Diagnose the real snapshot under a longer budget
-        continue-on-error: true
-        env:
-          PROBE_BASE_URL: https://www.oracleinsight.xyz
-          CRON_SECRET: ${{ secrets.CRON_SECRET }}
-        run: |
-          curl -sS --max-time 90 -w '\nHTTP:%{http_code}\n' \
-            -H "Authorization: Bearer ${CRON_SECRET}" \
-            "${PROBE_BASE_URL}/api/ops/robinhood-rpc-diagnose"
       - name: Call the authenticated production probe
         env:
           PROBE_BASE_URL: https://www.oracleinsight.xyz
