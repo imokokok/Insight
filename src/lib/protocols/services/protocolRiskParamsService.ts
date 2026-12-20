@@ -873,10 +873,12 @@ export async function fetchProtocolRiskParamsForId(
 // cutting total wall-time vs. a fully sequential loop.
 const RISK_PARAMS_FETCH_CONCURRENCY = 3;
 
-export async function fetchAllProtocolRiskParams(): Promise<ProtocolRiskParamsResult[]> {
+export async function fetchAllProtocolRiskParams(
+  options: { includeMorphoMarkets?: boolean } = {}
+): Promise<ProtocolRiskParamsResult[]> {
   const lendingProtocols = PROTOCOL_REGISTRY.filter((p) => p.protocolType === 'lending');
 
   return mapWithConcurrency(lendingProtocols, RISK_PARAMS_FETCH_CONCURRENCY, (protocol) =>
-    fetchProtocolRiskParams(protocol)
+    fetchProtocolRiskParams(protocol, options)
   );
 }

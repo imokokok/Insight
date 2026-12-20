@@ -2,6 +2,10 @@ import { NextResponse } from 'next/server';
 
 import { verifyCronSecret } from '@/lib/api/cronAuth';
 import {
+  publishProtocolRiskParams,
+  type RiskD1Database,
+} from '@/lib/d1/protocolRiskParamsRepository';
+import {
   fetchAllProtocolRiskParams,
   type ProtocolRiskParamsResult,
 } from '@/lib/protocols/services';
@@ -78,10 +82,19 @@ async function upsertProtocolRiskParams(results: ProtocolRiskParamsResult[]): Pr
  * @returns `{ status, body }` — the HTTP route wraps this in NextResponse;
  *          the script reads `status` to decide its exit code.
  */
-export async function runProtocolMetrics(mode: string): Promise<ProtocolMetricsResult> {
+export async function runProtocolMetrics(
+  mode: string,
+  options: { riskD1?: RiskD1Database } = {}
+): Promise<ProtocolMetricsResult> {
   if (mode !== 'risk-params') {
     return { status: 410, body: { error: 'Only risk-params collection remains available' } };
   }
+  const storage = process.env.PROTOCOL_RISK_STORAGE ?? 'legacy';
+  if (storage !== 'legacy' && storage !== 'd1')
+    return { status: 500, body: { success: false, error: 'Invalid risk storage mode' } };
+  const useD1 = storage === 'd1' || options.riskD1 !== undefined;
+  if (useD1 && !options.riskD1)
+    return { status: 500, body: { success: false, error: 'D1 risk writer unavailable' } };
   try {
     const summary: SyncSummary = {
       riskParams: { total: 0, updated: 0, fallback: 0, errors: 0, details: [] },
@@ -91,16 +104,34 @@ export async function runProtocolMetrics(mode: string): Promise<ProtocolMetricsR
 
     {
       const riskStart = Date.now();
-      const riskResults = await fetchAllProtocolRiskParams();
+      const observedAt = new Date().toISOString();
+      const riskResults = await fetchAllProtocolRiskParams({ includeMorphoMarkets: useD1 });
       logger.info(`Risk params fetch completed in ${Date.now() - riskStart}ms`, {
         protocolCount: riskResults.length,
       });
 
-      summary.riskParams.details = riskResults;
+      // Avoid serializing the potentially large market-level evidence in cron logs.
+      summary.riskParams.details = useD1
+        ? riskResults.map(({ protocolId, params, source, error }) => ({
+            protocolId,
+            params,
+            source,
+            ...(error ? { error } : {}),
+          }))
+        : riskResults;
       summary.riskParams.total = riskResults.length;
 
       const upsertStart = Date.now();
-      summary.riskParams.updated = await upsertProtocolRiskParams(riskResults);
+      if (useD1 && options.riskD1) {
+        const publication = await publishProtocolRiskParams(
+          options.riskD1,
+          riskResults,
+          observedAt
+        );
+        summary.riskParams.updated = publication.assets;
+      } else {
+        summary.riskParams.updated = await upsertProtocolRiskParams(riskResults);
+      }
       logger.info(`Risk params upsert completed in ${Date.now() - upsertStart}ms`, {
         updated: summary.riskParams.updated,
       });

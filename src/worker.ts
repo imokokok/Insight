@@ -13,6 +13,7 @@ import {
   publishForwardOnlyFeedRegistrySnapshot,
 } from '@/lib/d1/forwardOnlyFeedRegistryPublisher';
 import type { ForwardOnlyD1Database } from '@/lib/d1/forwardOnlyFeedRegistryPublisher';
+import { installProtocolRiskWorkerBindingResolver } from '@/lib/d1/protocolRiskParamsRepository';
 import { installManipCostBindingResolver } from '@/lib/manipCost/baseline';
 import { installMarketReferenceWorkerBindingResolver } from '@/lib/marketReference/client';
 import { collectPythForwardOnlyFeedRegistrySnapshot } from '@/lib/oracles/services/feedDiscovery/pythForwardOnlyFeedRegistrySource';
@@ -27,6 +28,7 @@ const ACTIVE_MARKET_FEED_KEYS: readonly string[] = [];
 
 installFeedRegistryWorkerBindingResolver(() => env.INSIGHT_TIMESERIES);
 installDailyReportsWorkerBindingResolver(() => env.INSIGHT_TIMESERIES);
+installProtocolRiskWorkerBindingResolver(() => env.INSIGHT_TIMESERIES);
 installFeedCadenceWorkerBindingResolver(() => env.INSIGHT_TIMESERIES);
 installManipCostBindingResolver(() => env.INSIGHT_TIMESERIES);
 installMarketReferenceWorkerBindingResolver(() => env.INSIGHT_TIMESERIES);
