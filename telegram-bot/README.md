@@ -11,6 +11,19 @@ This Cloudflare Worker provides Insight's Telegram account, credit, prediction-m
 - Scenario reports are returned directly to Telegram after signature verification. The bot does not persist duplicate report copies for action handoff.
 - The old action-handoff and scenario-report tables remain only so their existing expiry housekeeping can finish for records already stored there. The Insight bot creates no new rows in those tables, and this migration does not delete or rewrite production records.
 
+## Read-only market previews
+
+See [the market preview reference](../docs/operations/telegram-market-previews.md) for release boundaries and command details.
+
+The existing `/market` command also accepts these informational requests.
+
+- `/market hypercore-spot HYPE buy 1` estimates visible book coverage and cost for a base-token size. Supported assets are HYPE, UBTC, USOL and UETH. Use `sell` for the bid side.
+- `/market xyz-catalog SP500` displays the xyz venue's reported catalog and market figures. Supported symbols are SP500, XYZ100, GOLD, SILVER, CL and BRENTOIL. Index previews include the scheduled NYSE core session and last scheduled close.
+- `/market robinhood-stock AAPL` displays issuer-reported bid and ask converted using the current token multiplier and includes the halt flag.
+- `/market variational BTC-PERP perpetual size_1k` displays a venue-reported indicative quote for an exact published size. Use `swap` for swap contracts and `base`, `size_1k`, `size_100k` or `size_1m` for the published size. Quotes older than 600 seconds are omitted.
+
+These previews do not submit orders or produce a risk rating. Book estimates exclude fees and cannot guarantee execution. Venue and issuer prices have no independent confirmation in these previews. A scheduled close does not establish that a quote was published at that time.
+
 ## Mini App
 
 The read-only scenario form is served by Insight at `https://www.oracleinsight.xyz/telegram/scenarios` and sends validated form data to the bot with `Telegram.WebApp.sendData`. Required amount, debt, margin, and applicable slippage fields start blank. Optional caller limits also start blank; leaving them blank runs Insight's configured scenario checks only, while a partially completed limit group is rejected. DEX limits depend on the selected route and mode; the form and parser omit metrics that the selected assessment cannot evaluate. Insight evaluates lending, perpetual, and DEX caller limits before signing; the signed assessment binds the original Insight verdict, caller-policy result, and combined verdict, and the bot independently recomputes that result before display. The Mini App validates the complete payload, then the bot shows current credit cost and a confirmation card before it requests live assessment data. Credits are retained only when the result passes trusted verification and the report is delivered; failed or undelivered results are reconciled and reversed when a charge was made.

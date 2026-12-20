@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { CLOSED_PERP_CANDIDATES } from './closedPerpCandidates';
+import { CLOSED_PERP_CANDIDATES } from './closedPerpCandidates.ts';
 
 const URL_STATS = 'https://omni-client-api.prod.ap-northeast-1.variational.io/metadata/v2/stats';
 const decimal = z
@@ -134,7 +134,13 @@ export async function readVariationalMarket(
   } finally {
     await reader.cancel().catch(() => undefined);
   }
-  const payload: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  const body = new Uint8Array(bytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  const payload: unknown = JSON.parse(new TextDecoder().decode(body));
   return {
     ...parseVariationalMarket(payload, ticker, contractType, size, maxQuoteAgeSeconds),
     retrievedAt: new Date().toISOString(),

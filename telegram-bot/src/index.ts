@@ -49,6 +49,7 @@ import {
   type PolymarketEventMarketChoice,
   type PolymarketMarketChoice,
 } from './market-data.js';
+import { isMarketPreview, marketPreviewMessage, parseMarketPreview } from './market-preview.ts';
 import {
   parseMultiOutcomeDiscoveryResponse,
   parsePredictionMarketDiscoveryResponse,
@@ -80,6 +81,11 @@ import {
   parseScenarioMiniAppData,
 } from './scenario-mini-app-api.js';
 import { collectMarketEvidence, readStoredMarketEvidence } from './source-evidence.js';
+import {
+  hypercoreSpotPreviewMessage,
+  isHypercoreSpotPreview,
+  parseHypercoreSpotPreview,
+} from './spot-preview.ts';
 import { privateBetaStartMessage } from './start-access.ts';
 import { assertTelegramDexGuardBinding } from './telegram-dex-binding.js';
 import { formatTelegramEvidenceSummary } from './telegram-evidence-summary.js';
@@ -4764,6 +4770,40 @@ export default {
         locale === 'zh'
           ? `已达到请求上限：每个聊天滚动 1 小时内最多 ${MAX_SCENARIO_REQUESTS_PER_HOUR} 次场景或来源证据评估请求，滚动 1 天内最多 ${MAX_SCENARIO_REQUESTS_PER_DAY} 次。请稍后再试。`
           : `Request limit reached: each chat can make up to ${MAX_SCENARIO_REQUESTS_PER_HOUR} scenario or source-evidence requests in any rolling hour and ${MAX_SCENARIO_REQUESTS_PER_DAY} in any rolling day. Please try again later.`;
+    } else if (command.command === 'market' && isMarketPreview(command.args)) {
+      const request = parseMarketPreview(command.args);
+      if (!request) {
+        reply =
+          locale === 'zh'
+            ? '用法：/market xyz-catalog SP500、/market robinhood-stock AAPL 或 /market variational BTC-PERP perpetual size_1k'
+            : 'Usage: /market xyz-catalog SP500, /market robinhood-stock AAPL or /market variational BTC-PERP perpetual size_1k';
+      } else {
+        try {
+          reply = await marketPreviewMessage(request, locale);
+        } catch {
+          reply =
+            locale === 'zh'
+              ? '暂时无法读取该市场信息，请稍后重试。'
+              : 'Market information is temporarily unavailable.';
+        }
+      }
+    } else if (command.command === 'market' && isHypercoreSpotPreview(command.args)) {
+      const request = parseHypercoreSpotPreview(command.args);
+      if (!request) {
+        reply =
+          locale === 'zh'
+            ? '用法：/market hypercore-spot HYPE buy 1（支持 HYPE、UBTC、USOL、UETH）'
+            : 'Usage: /market hypercore-spot HYPE buy 1 (HYPE, UBTC, USOL, UETH)';
+      } else {
+        try {
+          reply = await hypercoreSpotPreviewMessage(request, locale);
+        } catch {
+          reply =
+            locale === 'zh'
+              ? '暂时无法读取该现货盘口，请稍后重试。'
+              : 'The spot book is temporarily unavailable. Please try again later.';
+        }
+      }
     } else if (command.command === 'market') {
       if (marketSearchRequest || marketSearchPageToken) {
         try {
@@ -5694,6 +5734,10 @@ export default {
           locale === 'zh'
             ? '使用 /menu 选择场景评估或预测市场。可直接发送 Polymarket 市场链接；HIP-4 请用 /market hip4 <关键词> 搜索，或用 /hip4 <outcomeId> 选择单个 outcome。搜索会识别单个合约、互斥结果组、关联市场和关系待核验事件；只有平台明确声明互斥的组可整组评估。确认前会显示积分费用；只有确认后才运行评估。Bot 与 Insight API 共用账户积分；API Key 月度预算是额外限制。使用 /account 查看积分，/status 检查账户服务，/support 联系支持。Bot 不连接钱包、不签署交易，也不下单。'
             : 'Use /menu to choose a scenario assessment or prediction market. Send a supported Polymarket market link or search with /market polymarket <terms> or /market hip4 [--testnet] <terms>. HIP-4 also supports /hip4 <outcomeId> [--testnet]; choose a Question group or an individual outcome, then review the venue-defined side and quote before confirming. Only venue-declared exclusive groups can be assessed together. The bot and Insight API share account credits; API key monthly budgets are additional limits. Use /account for credits, /status for account-service status, and /support for help. The bot does not connect a wallet or place trades.';
+        reply +=
+          locale === 'zh'
+            ? '\n只读市场预览：/market hypercore-spot HYPE buy 1、/market xyz-catalog SP500、/market robinhood-stock AAPL、/market variational BTC-PERP perpetual size_1k。'
+            : '\nRead-only market previews: /market hypercore-spot HYPE buy 1, /market xyz-catalog SP500, /market robinhood-stock AAPL, /market variational BTC-PERP perpetual size_1k.';
         replyMarkup = homeKeyboard(locale);
       } else if (command.command === 'cancel') {
         await env.STATE.getByName(String(message.chat.id)).clearPendingAssessmentState(
