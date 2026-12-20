@@ -206,15 +206,36 @@ export function buildWatchRow({
   };
 }
 
-interface GammaListResponse {
-  markets: GammaMarket[];
+function isGammaMarket(value: unknown): value is GammaMarket {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const market = value as Record<string, unknown>;
+  if (
+    typeof market.id !== 'string' ||
+    typeof market.slug !== 'string' ||
+    typeof market.question !== 'string'
+  ) {
+    return false;
+  }
+  const strings = [
+    'description',
+    'resolutionSource',
+    'endDate',
+    'outcomes',
+    'outcomePrices',
+    'clobTokenIds',
+  ];
+  const booleans = ['closed', 'active'];
+  return (
+    strings.every((key) => market[key] == null || typeof market[key] === 'string') &&
+    booleans.every((key) => market[key] == null || typeof market[key] === 'boolean')
+  );
 }
 
 async function fetchGammaPage(
   baseUrl: string,
   params: URLSearchParams,
   timeoutMs: number
-): Promise<GammaMarket[]> {
+): Promise<{ markets: GammaMarket[]; count: number }> {
   const response = await fetch(`${baseUrl}/markets?${params.toString()}`, {
     headers: { accept: 'application/json' },
     signal: AbortSignal.timeout(timeoutMs),
@@ -222,9 +243,15 @@ async function fetchGammaPage(
   if (!response.ok) {
     throw new Error(`Gamma API ${response.status} for ${params.get('closed') ?? 'open'} markets`);
   }
-  const body = (await response.json()) as GammaListResponse;
-  if (!Array.isArray(body)) return [];
-  return body;
+  const body: unknown = await response.json();
+  if (!Array.isArray(body)) {
+    throw new Error('Gamma API returned an invalid market page');
+  }
+  const markets = body.filter(isGammaMarket);
+  if (markets.length !== body.length) {
+    logger.warn('Skipped incomplete Gamma market rows', { skipped: body.length - markets.length });
+  }
+  return { markets, count: body.length };
 }
 
 export interface GammaFetchSummary {
@@ -232,9 +259,7 @@ export interface GammaFetchSummary {
   closedSeen: number;
 }
 
-/** Refresh source: active price contracts plus the most recently closed ones
- *  (to pick up declared outcomes). Bounded pages keep the run inside the
- *  Actions job budget and respect the public API. */
+/** Refresh recent price contracts within the existing settlement lookback. */
 export async function fetchPriceContractMarkets(options?: {
   baseUrl?: string;
   openPages?: number;
@@ -243,49 +268,71 @@ export async function fetchPriceContractMarkets(options?: {
   timeoutMs?: number;
 }): Promise<{ markets: GammaMarket[]; summary: GammaFetchSummary }> {
   const baseUrl = options?.baseUrl?.trim() || DEFAULT_GAMMA_BASE_URL;
-  const pageSize = options?.pageSize ?? 200;
+  const pageSize = options?.pageSize ?? 100;
   const timeoutMs = options?.timeoutMs ?? 15_000;
   const openPages = options?.openPages ?? 2;
-  const closedPages = options?.closedPages ?? 1;
+  const closedPages = options?.closedPages ?? 2;
+  if (
+    !Number.isInteger(pageSize) ||
+    pageSize < 1 ||
+    pageSize > 100 ||
+    !Number.isInteger(openPages) ||
+    openPages < 0 ||
+    openPages > 2 ||
+    !Number.isInteger(closedPages) ||
+    closedPages < 0 ||
+    closedPages > 2
+  ) {
+    throw new Error('Invalid Gamma pagination limits');
+  }
 
+  const nowMs = Date.now();
+  const hourMs = 60 * 60 * 1000;
+  const iso = (ms: number) => new Date(ms).toISOString();
   const markets = new Map<string, GammaMarket>();
   let openSeen = 0;
   let closedSeen = 0;
 
-  // Open (active, unresolved) price contracts, soonest-ending first.
+  // Open markets may end soon or remain unresolved within the stale-watch horizon.
   for (let page = 0; page < openPages; page += 1) {
     const params = new URLSearchParams({
       closed: 'false',
       active: 'true',
       archived: 'false',
+      end_date_min: iso(nowMs - 12 * hourMs),
+      end_date_max: iso(nowMs + hourMs),
       order: 'endDate',
       ascending: 'true',
       limit: String(pageSize),
       offset: String(page * pageSize),
     });
-    const pageMarkets = await fetchGammaPage(baseUrl, params, timeoutMs);
-    openSeen += pageMarkets.length;
+    const { markets: pageMarkets, count } = await fetchGammaPage(baseUrl, params, timeoutMs);
+    openSeen += count;
     for (const market of pageMarkets) {
       if (isPriceContract(market)) markets.set(market.slug, market);
     }
-    if (pageMarkets.length < pageSize) break;
+    if (count < pageSize) break;
+    if (page === openPages - 1) logger.warn('Gamma open market page cap reached');
   }
 
-  // Recently closed markets carry the declared outcome once UMA resolves.
+  // Closed markets must still be within the candle collection horizon.
   for (let page = 0; page < closedPages; page += 1) {
     const params = new URLSearchParams({
       closed: 'true',
+      end_date_min: iso(nowMs - 11 * hourMs),
+      end_date_max: iso(nowMs),
       order: 'endDate',
       ascending: 'false',
       limit: String(pageSize),
       offset: String(page * pageSize),
     });
-    const pageMarkets = await fetchGammaPage(baseUrl, params, timeoutMs);
-    closedSeen += pageMarkets.length;
+    const { markets: pageMarkets, count } = await fetchGammaPage(baseUrl, params, timeoutMs);
+    closedSeen += count;
     for (const market of pageMarkets) {
       if (isPriceContract(market)) markets.set(market.slug, market);
     }
-    if (pageMarkets.length < pageSize) break;
+    if (count < pageSize) break;
+    if (page === closedPages - 1) logger.warn('Gamma closed market page cap reached');
   }
 
   logger.info('Gamma price-contract fetch complete', {
