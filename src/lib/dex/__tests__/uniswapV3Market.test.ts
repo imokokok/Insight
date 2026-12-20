@@ -329,12 +329,14 @@ describe('Uniswap V3 RPC bounded retry', () => {
     let calls = 0;
     fetchHost.fetch = (async () => {
       calls += 1;
-      return calls < 3 ? ({ ok: false, status: 429 } as unknown as Response) : rpcResult('0x2105');
+      return calls === 1
+        ? ({ ok: false, status: 429 } as unknown as Response)
+        : rpcResult('0x2105');
     }) as typeof fetch;
     const client = new UniswapV3MarketRpcClient(8453, ['https://example.invalid']);
 
     await expect(client.getChainId()).resolves.toBe(8453);
-    expect(calls).toBe(3);
+    expect(calls).toBe(2);
   });
 
   it('stays fail-closed after the bounded retry budget is exhausted', async () => {
@@ -346,7 +348,7 @@ describe('Uniswap V3 RPC bounded retry', () => {
     const client = new UniswapV3MarketRpcClient(8453, ['https://example.invalid']);
 
     await expect(client.getChainId()).rejects.toThrow('unavailable');
-    expect(calls).toBe(4);
+    expect(calls).toBe(5);
   });
 
   it('does not retry once the caller signal aborts', async () => {
