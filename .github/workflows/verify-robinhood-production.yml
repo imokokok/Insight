@@ -1,0 +1,41 @@
+name: Verify Robinhood WETH/USDG production calls
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Probe the deployed Robinhood WETH/USDG evidence path
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Call the authenticated production probe
+        env:
+          PROBE_BASE_URL: https://www.oracleinsight.xyz
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CRON_SECRET}" ]; then
+            echo "CRON_SECRET is required for the production Robinhood probe" >&2
+            exit 1
+          fi
+          response_path="${RUNNER_TEMP}/robinhood-weth-usdg-probe.json"
+          status=$(curl -sS -o "${response_path}" -w '%{http_code}' --retry 2 --retry-delay 5 \
+            -H "Authorization: Bearer ${CRON_SECRET}" \
+            "${PROBE_BASE_URL}/api/ops/robinhood-weth-usdg-probe")
+          if [ "${status}" != "200" ]; then
+            echo "Robinhood probe failed with HTTP ${status}" >&2
+            cat "${response_path}" >&2
+            exit 1
+          fi
+          node -e '
+            const fs = require("node:fs");
+            const result = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            if (result.status !== "ok") process.exit(1);
+            console.log(
+              `Robinhood production probe ok: pool ${result.pool}, fee ${result.feeTier}, block ${result.block.number}, feed age ${result.benchmarkLeg.ageSeconds}s`
+            );
+          ' "${response_path}"

@@ -112,4 +112,25 @@ export const CHAINLINK_RPC_CONFIG: Record<number, ChainlinkRPCConfig> = {
     chainId: 999,
     name: 'HyperEVM',
   },
+  4663: {
+    // Robinhood Chain mainnet (Arbitrum Orbit L2). The public endpoint is the
+    // only reviewed RPC for the reviewed WETH/USDG quote route; keep reviewed
+    // quote reads on the shared Uniswap V3 read path rather than adding
+    // uncached per-request probes.
+    //
+    // Escape hatch: EXECUTION_RPC_4663 (comma-separated, same convention as
+    // execution/rpcEndpoints.ts) prepends dedicated provider endpoints ahead
+    // of the reviewed public one. The reviewed endpoint stays last so a
+    // misconfigured override fails over instead of silently replacing the
+    // only known-good read path.
+    endpoints: [
+      ...(process.env.EXECUTION_RPC_4663 ?? '')
+        .split(',')
+        .map((endpoint) => endpoint.trim())
+        .filter((endpoint) => endpoint.length > 0),
+      'https://rpc.mainnet.chain.robinhood.com',
+    ],
+    chainId: 4663,
+    name: 'Robinhood Chain',
+  },
 };

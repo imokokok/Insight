@@ -59,12 +59,20 @@ describe('Telegram DEX profile registry', () => {
       token0: 'USDT',
       token1: 'BTCB',
     });
+    expect(TELEGRAM_DEX_PROFILES['robinhood-uniswap-v3-weth-usdg-100']).toMatchObject({
+      network: 'robinhood',
+      chainId: 4663,
+      venue: 'uniswap-v3',
+      token0: 'WETH',
+      token1: 'USDG',
+    });
     for (const profileId of [
       'ethereum-uniswap-v3-usdc-weth-3000',
       'ethereum-uniswap-v3-usdc-usdt-100',
       'arbitrum-uniswap-v3-weth-usdc-500',
       'base-uniswap-v3-usdc-cbbtc-500',
       'bnb-pancakeswap-v3-usdt-btcb-500',
+      'robinhood-uniswap-v3-weth-usdg-100',
     ] as const) {
       expect(TELEGRAM_DEX_PROFILES[profileId].guardProfileId).toBeUndefined();
     }
