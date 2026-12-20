@@ -10,13 +10,13 @@ import {
 import { CHAINLINK_RPC_CONFIG } from '@/lib/oracles/services/chainlinkDataSources/rpcConfig';
 
 /** Bounded JSON-RPC retry budget for transient public-endpoint failures. */
-const RPC_MAX_ATTEMPTS = 4;
-const RPC_RETRY_BASE_DELAY_MS = 120;
+const RPC_MAX_ATTEMPTS = 5;
+const RPC_RETRY_BASE_DELAY_MS = 200;
 /** Public endpoints (e.g. Robinhood Chain) rate-limit bursts with HTTP 429. */
-const RPC_RATE_LIMIT_BACKOFF_MS = 400;
+const RPC_RATE_LIMIT_BACKOFF_MS = 2_000;
 /** Pace serialized requests so a snapshot fan-out stays under the rate limit. */
-const RPC_MIN_REQUEST_SPACING_MS = 100;
-const RPC_SPACING_JITTER_MS = 80;
+const RPC_MIN_REQUEST_SPACING_MS = 300;
+const RPC_SPACING_JITTER_MS = 200;
 
 function delayWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
@@ -520,6 +520,8 @@ export class UniswapV3MarketRpcClient {
   private readonly endpoints: readonly string[];
   /** Serializes all requests on this client (see request() for rationale). */
   private queue: Promise<void> = Promise.resolve();
+  /** Earliest time a queued request may hit the endpoint after a 429. */
+  private cooldownUntil = 0;
 
   constructor(
     private readonly chainId: number,
@@ -553,11 +555,14 @@ export class UniswapV3MarketRpcClient {
     params: unknown[],
     signal?: AbortSignal
   ): Promise<unknown> {
-    // Light pacing between serialized requests keeps a snapshot fan-out below
-    // the public endpoint's burst threshold. An already-aborted signal makes
-    // delayWithSignal resolve at once, so the bridged fetch below still sees it.
+    // Pace serialized requests and honor any cooldown set by a prior 429 so a
+    // snapshot fan-out stays below the public endpoint's rate limit. An
+    // already-aborted signal makes delayWithSignal resolve at once, so the
+    // bridged fetch below still sees it.
     const gap = RPC_MIN_REQUEST_SPACING_MS + Math.floor(Math.random() * RPC_SPACING_JITTER_MS);
     await delayWithSignal(gap, signal);
+    const cooldownMs = this.cooldownUntil - Date.now();
+    if (cooldownMs > 0) await delayWithSignal(cooldownMs, signal);
 
     let sawRateLimit = false;
     for (let attempt = 0; attempt < RPC_MAX_ATTEMPTS; attempt += 1) {
@@ -585,6 +590,11 @@ export class UniswapV3MarketRpcClient {
           });
           if (response.status === 429) {
             sawRateLimit = true;
+            // A 429 means the endpoint is actively throttling this client.
+            // Hold every queued request off until the bucket has had time to
+            // refill, then let this call retry after the same pause.
+            const pause = RPC_RATE_LIMIT_BACKOFF_MS * (attempt + 1);
+            this.cooldownUntil = Math.max(this.cooldownUntil, Date.now() + pause);
             continue;
           }
           if (!response.ok) continue;
