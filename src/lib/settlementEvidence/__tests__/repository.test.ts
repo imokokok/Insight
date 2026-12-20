@@ -3,6 +3,7 @@ import { neon } from '@neondatabase/serverless';
 import { getTursoPriceClient } from '@/lib/turso/price/client';
 import { ensureTursoPriceSchema } from '@/lib/turso/price/schema';
 
+import { SETTLEMENT_MARKET_BINDINGS, type SettlementMarketBinding } from '../marketBindings';
 import { resetNeonSettlementClientForTests } from '../neonClient';
 import {
   ensureSettlementEvidenceSchema,
@@ -37,7 +38,7 @@ function watchRow() {
     windowStartMs: 1_800_000_000_000,
     windowEndMs: 1_800_000_300_000,
     settlementVenue: 'chainlink-stream' as const,
-    resolutionSourceUrl: null,
+    resolutionSourceUrl: 'https://data.chain.link/streams/btc-usd',
     closed: false,
     declaredOutcome: null,
     outcomePricesJson: null,
@@ -45,6 +46,29 @@ function watchRow() {
     updatedAtMs: 1_800_000_000_000,
   };
 }
+
+beforeAll(() => {
+  const row = watchRow();
+  const bindings = SETTLEMENT_MARKET_BINDINGS as SettlementMarketBinding[];
+  for (const slug of [row.marketSlug, 'market-1']) {
+    bindings.push({
+      gammaId: row.gammaId,
+      slug,
+      asset: row.asset,
+      question: row.question,
+      resolutionSource: row.resolutionSourceUrl!,
+      ruleText: 'Reviewed test fixture rule',
+      outcomes: [
+        { name: 'Up', id: 'up-id' },
+        { name: 'Down', id: 'down-id' },
+      ],
+    });
+  }
+});
+
+afterAll(() => {
+  (SETTLEMENT_MARKET_BINDINGS as SettlementMarketBinding[]).length = 0;
+});
 
 beforeEach(() => {
   delete process.env.NEON_SETTLEMENT_DATABASE_URL;
