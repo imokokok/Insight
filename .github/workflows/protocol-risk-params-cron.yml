@@ -42,6 +42,11 @@ jobs:
       - name: Run protocol risk params sync
         env:
           CRON_SCHEDULED_FOR: ${{ inputs.scheduled_for || '' }}
+          ALCHEMY_ETHEREUM_RPC: ${{ secrets.ALCHEMY_ETHEREUM_RPC }}
+          ALCHEMY_ARBITRUM_RPC: ${{ secrets.ALCHEMY_ARBITRUM_RPC }}
+          ALCHEMY_POLYGON_RPC: ${{ secrets.ALCHEMY_POLYGON_RPC }}
+          ALCHEMY_BASE_RPC: ${{ secrets.ALCHEMY_BASE_RPC }}
+          ALCHEMY_BNB_RPC: ${{ secrets.ALCHEMY_BNB_RPC }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_API_TOKEN }}
         run: node .github/cron-dist/protocol-metrics.mjs --mode=risk-params --d1
