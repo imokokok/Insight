@@ -1,4 +1,9 @@
-import { AaveV3Base } from '@aave-dao/aave-address-book';
+import {
+  AaveV3Arbitrum,
+  AaveV3Base,
+  AaveV3Ethereum,
+  AaveV3Polygon,
+} from '@aave-dao/aave-address-book';
 import { IUiPoolDataProvider_ABI } from '@aave-dao/aave-address-book/abis';
 import { decodeEventLog, decodeFunctionResult, encodeFunctionData, getEventSelector } from 'viem';
 
@@ -95,6 +100,110 @@ const AAVE_V3_RESERVE_CONFIGURATION_ABI = [
   },
 ] as const;
 
+const AAVE_V3_RESERVES_LIST_ABI = [
+  {
+    type: 'function',
+    name: 'getReservesList',
+    stateMutability: 'view',
+    inputs: [],
+    outputs: [{ name: '', type: 'address[]' }],
+  },
+] as const;
+
+const AAVE_POOL_ASSETS: Readonly<
+  Record<string, Readonly<Record<string, { UNDERLYING: string }>> | undefined>
+> = {
+  'aave-v3-ethereum': AaveV3Ethereum.ASSETS,
+  'aave-v3-arbitrum': {
+    ...AaveV3Arbitrum.ASSETS,
+    // Aave ARFC identifies the Arbitrum token; the live Pool list must still
+    // confirm it is a reserve before any configuration is accepted.
+    // https://governance.aave.com/t/arfc-onboard-cbbtc-to-arbitrum-instance/19938
+    cbBTC: { UNDERLYING: '0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf' },
+  },
+  'aave-v3-polygon': AaveV3Polygon.ASSETS,
+};
+
+/** Read the existing registry's assets from the Pool, checking reserve identity first. */
+async function fetchAaveV3PoolRiskParams(
+  protocol: ProtocolConfig,
+  assets: Readonly<Record<string, { UNDERLYING: string }>>
+): Promise<ProtocolRiskParamsResult> {
+  const pool = protocol.contracts?.pool;
+  if (!pool) return buildFallbackResult(protocol, 'Missing Aave V3 Pool address');
+  try {
+    const chainId = getChainId(protocol.chain);
+    const listCall = encodeFunctionData({
+      abi: AAVE_V3_RESERVES_LIST_ABI,
+      functionName: 'getReservesList',
+    });
+    const listResult = await readContract(chainId, pool, listCall);
+    const reserves = decodeFunctionResult({
+      abi: AAVE_V3_RESERVES_LIST_ABI,
+      functionName: 'getReservesList',
+      data: listResult as `0x${string}`,
+    });
+    if (!Array.isArray(reserves) || !reserves.length || reserves.length > 512)
+      throw new Error('Invalid Aave V3 reserve list');
+    const active = new Set(reserves.map((address) => address.toLowerCase()));
+    if (active.size !== reserves.length) throw new Error('Duplicate Aave V3 reserve');
+
+    // Prefer an exact registry symbol when the address book also contains
+    // aliases. Multiple non-exact aliases cannot establish a unique identity.
+    const entries = Object.entries(assets);
+    const seen = new Set<string>();
+    const selected = protocol.assets.map(({ symbol }) => {
+      const candidates = entries.filter(([raw]) => normalizeSymbol(raw) === symbol);
+      const exact = candidates.filter(([raw]) => raw === symbol);
+      const matches = exact.length ? exact : candidates;
+      if (matches.length !== 1) throw new Error('Missing or ambiguous Aave V3 reserve identity');
+      const address = matches[0]![1].UNDERLYING;
+      if (
+        !/^0x[0-9a-fA-F]{40}$/.test(address) ||
+        !active.has(address.toLowerCase()) ||
+        seen.has(address.toLowerCase())
+      )
+        throw new Error('Aave V3 reserve identity is unavailable or duplicated');
+      seen.add(address.toLowerCase());
+      return { symbol, address: address as `0x${string}` };
+    });
+    if (!selected.length) throw new Error('No supported Aave V3 reserve identities');
+
+    const params = await mapWithConcurrency(selected, 3, async ({ symbol, address }) => {
+      const callData = encodeFunctionData({
+        abi: AAVE_V3_RESERVE_CONFIGURATION_ABI,
+        functionName: 'getConfiguration',
+        args: [address],
+      });
+      const result = await readContract(chainId, pool, callData);
+      const decoded = decodeFunctionResult({
+        abi: AAVE_V3_RESERVE_CONFIGURATION_ABI,
+        functionName: 'getConfiguration',
+        data: result as `0x${string}`,
+      });
+      const packed = decoded.data;
+      const maxLtvBps = Number(packed & 0xffffn);
+      const liquidationThresholdBps = Number((packed >> 16n) & 0xffffn);
+      if ((packed & (1n << 56n)) === 0n || maxLtvBps > 10_000 || liquidationThresholdBps > 10_000)
+        throw new Error('Invalid or inactive Aave V3 reserve configuration');
+      const maxLtv = maxLtvBps / 10_000;
+      const liquidationThresholdRatio = liquidationThresholdBps / 10_000;
+      return {
+        symbol,
+        maxLtv,
+        liquidationThreshold: liquidationThresholdRatio > 0 ? 1 / liquidationThresholdRatio : 0,
+        collateralFactor: maxLtv,
+        exchangeRate: 1,
+      };
+    });
+    return { protocolId: protocol.id, params, source: 'on-chain' };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    logger.warn(`Failed to fetch Aave V3 Pool risk params for ${protocol.id}`, new Error(message));
+    return buildFallbackResult(protocol, message);
+  }
+}
+
 /**
  * Base's current UI pool data provider return layout is not compatible with
  * the bundled Aave V3 UI provider ABI. Read the canonical packed reserve
@@ -186,6 +295,8 @@ async function fetchAaveV3RiskParams(protocol: ProtocolConfig): Promise<Protocol
   if (protocol.id === 'aave-v3-base') {
     return fetchAaveV3BaseRiskParams(protocol);
   }
+  const poolAssets = AAVE_POOL_ASSETS[protocol.id];
+  if (poolAssets) return fetchAaveV3PoolRiskParams(protocol, poolAssets);
   if (!protocol.contracts?.poolDataProvider || !protocol.contracts.poolAddressesProvider) {
     return buildFallbackResult(protocol, 'Missing Aave V3 contract addresses');
   }
