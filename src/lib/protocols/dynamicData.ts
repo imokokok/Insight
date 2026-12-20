@@ -149,17 +149,23 @@ async function fetchLatestRiskParams(
   if (storage === 'd1') {
     const riskIds = protocolIds.filter(isProtocolRiskD1Scoped);
     if (!riskIds.length) return {};
-    const db = await resolveProtocolRiskWorkerBinding();
-    if (!db) throw new Error('D1 risk binding unavailable');
-    const rows = await readProtocolRiskAssets(db, riskIds);
-    const now = Date.now();
-    if (rows.some((row) => !isFreshD1RiskObservation(row.fetched_at, now))) {
-      logger.warn('D1 protocol risk observation is stale or in the future');
+    try {
+      const db = await resolveProtocolRiskWorkerBinding();
+      if (!db) throw new Error('D1 risk binding unavailable');
+      const rows = await readProtocolRiskAssets(db, riskIds);
+      const now = Date.now();
+      if (rows.some((row) => !isFreshD1RiskObservation(row.fetched_at, now))) {
+        logger.warn('D1 protocol risk observation is stale or in the future');
+        return {};
+      }
+      const result: Record<string, Record<string, ProtocolAssetRiskParamsRow>> = {};
+      for (const row of rows) (result[row.protocol_id] ??= {})[row.asset_symbol] = row;
+      return result;
+    } catch {
+      // Keep catalog metadata available and leave risk calculations unavailable.
+      logger.warn('D1 protocol risk publication unavailable');
       return {};
     }
-    const result: Record<string, Record<string, ProtocolAssetRiskParamsRow>> = {};
-    for (const row of rows) (result[row.protocol_id] ??= {})[row.asset_symbol] = row;
-    return result;
   }
   const supabase = createServiceRoleClient();
   const { data, error } = await supabase
