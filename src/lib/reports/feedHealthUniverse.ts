@@ -35,7 +35,6 @@ export const FEED_HEALTH_GLOBAL_SYMBOLS = [
   'USDC',
   'USDT',
   'DAI',
-  'XAUT',
 ] as const;
 
 /**
