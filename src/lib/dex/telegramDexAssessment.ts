@@ -1,4 +1,4 @@
-import { keccak256, toBytes } from 'viem';
+import { decodeFunctionResult, encodeFunctionData, keccak256, parseAbi, toBytes } from 'viem';
 import { z } from 'zod';
 
 import { getConsensusPrice } from '@/lib/api/services/consensusPriceService';
@@ -28,6 +28,10 @@ import { SOLANA_USDC, SOLANA_WRAPPED_SOL } from '@/lib/dex/solanaJupiterRoute';
 import { quoteSolanaJupiterSwap } from '@/lib/dex/solanaJupiterSwap';
 import { assessSolanaJupiterSwapGuard } from '@/lib/dex/solanaJupiterSwapGuard';
 import {
+  reviewedUniswapV3PublicProfile,
+  UniswapV3MarketRpcClient,
+} from '@/lib/dex/uniswapV3Market';
+import {
   TELEGRAM_DEX_PROFILES,
   TELEGRAM_DEX_PROFILE_IDS,
   type TelegramDexProfile,
@@ -46,12 +50,35 @@ const EVM_ADDRESS = /^0x[a-fA-F0-9]{40}$/;
  * addition to the pool's own TWAP. Symbols follow the pool's token0/token1
  * order; wrapped BTC uses the BTC reference while identity stays pinned to
  * the exact cbBTC/BTCB contract.
+ *
+ * A symbol without oracle-consensus quorum (no USDG feed is active in the
+ * production registry) may use a reviewed on-chain oracle leg instead: the
+ * Chainlink USDG/USD aggregator on Robinhood Chain, read at a pinned block
+ * with exact description/decimals pins, heartbeat-aware freshness and hard
+ * stablecoin price bounds. The HYPE perp benchmark set the precedent for a
+ * single independent reference; this leg follows the same fail-closed rules.
  */
+interface ReviewedOnChainOracleLeg {
+  /** The symbol leg served by the reviewed on-chain feed. */
+  symbol: string;
+  rpcChainId: number;
+  aggregator: `0x${string}`;
+  decimals: number;
+  description: string;
+  maxAgeSeconds: number;
+  minPriceUsd: number;
+  maxPriceUsd: number;
+}
+
+interface ReviewedBenchmarkProfileConfig {
+  chain: string;
+  symbols: readonly [string, string];
+  reference: string;
+  onChainOracle?: ReviewedOnChainOracleLeg;
+}
+
 const REVIEWED_BENCHMARK_PROFILES: Partial<
-  Record<
-    TelegramDexProfileId,
-    { chain: string; symbols: readonly [string, string]; reference: string }
-  >
+  Record<TelegramDexProfileId, ReviewedBenchmarkProfileConfig>
 > = {
   'ethereum-uniswap-v3-usdc-weth-3000': {
     chain: 'ethereum',
@@ -78,6 +105,21 @@ const REVIEWED_BENCHMARK_PROFILES: Partial<
     symbols: ['USDT', 'BTC'],
     reference: 'oracle-consensus:USDT/USD,BTC/USD',
   },
+  'robinhood-uniswap-v3-weth-usdg-100': {
+    chain: 'ethereum',
+    symbols: ['ETH', 'USDG'],
+    reference: 'oracle-consensus:ETH/USD;chainlink-4663:USDG/USD',
+    onChainOracle: {
+      symbol: 'USDG',
+      rpcChainId: 4663,
+      aggregator: '0x61B7e5650328764B076A108EFF5fa7282a1B9aD2',
+      decimals: 8,
+      description: 'USDG / USD',
+      maxAgeSeconds: 86_400,
+      minPriceUsd: 0.95,
+      maxPriceUsd: 1.05,
+    },
+  },
 };
 
 const EXPLICIT_PRETRADE_PROFILE_IDS = new Set<TelegramDexProfileId>([
@@ -88,6 +130,7 @@ const EXPLICIT_PRETRADE_PROFILE_IDS = new Set<TelegramDexProfileId>([
   'arbitrum-uniswap-v3-weth-usdc-500',
   'base-uniswap-v3-usdc-cbbtc-500',
   'bnb-pancakeswap-v3-usdt-btcb-500',
+  'robinhood-uniswap-v3-weth-usdg-100',
 ]);
 
 export const TelegramDexAssessmentInputSchema = z
@@ -337,6 +380,111 @@ interface ReviewedBenchmark {
   pricesUsd: readonly [number, number];
   observedAt: string;
   providerCount: number;
+  /** Identity of any reviewed on-chain oracle leg, for evidence binding. */
+  onChainOracleLeg?: {
+    provider: string;
+    marketId: string;
+    assetId: string;
+    contractAddress: `0x${string}`;
+    observedAt: string;
+  };
+}
+
+const ORACLE_FEED_ABI = parseAbi([
+  'function decimals() view returns (uint8)',
+  'function description() view returns (string)',
+  'function latestRoundData() view returns (uint80, int256, uint256, uint256, uint80)',
+]);
+
+/**
+ * Read one reviewed on-chain oracle leg. Identity (description/decimals),
+ * freshness and hard price bounds all fail closed; a stale or out-of-bounds
+ * answer never becomes benchmark evidence.
+ */
+async function loadOnChainOracleLeg(
+  config: ReviewedOnChainOracleLeg,
+  signal: AbortSignal
+): Promise<{ priceUsd: number; observedAt: string }> {
+  const profile = reviewedUniswapV3PublicProfile('robinhood-uniswap-v3-weth-usdg-100');
+  const rpc = new UniswapV3MarketRpcClient(config.rpcChainId, profile.rpcEndpoints);
+  const blockNumber = await rpc.getBlockNumber(signal);
+  const [decimalsData, descriptionData, roundData] = await Promise.all([
+    rpc.call(
+      config.aggregator,
+      encodeFunctionData({ abi: ORACLE_FEED_ABI, functionName: 'decimals' }),
+      blockNumber,
+      signal
+    ),
+    rpc.call(
+      config.aggregator,
+      encodeFunctionData({ abi: ORACLE_FEED_ABI, functionName: 'description' }),
+      blockNumber,
+      signal
+    ),
+    rpc.call(
+      config.aggregator,
+      encodeFunctionData({ abi: ORACLE_FEED_ABI, functionName: 'latestRoundData' }),
+      blockNumber,
+      signal
+    ),
+  ]);
+  const decimals = decodeFunctionResult({
+    abi: ORACLE_FEED_ABI,
+    functionName: 'decimals',
+    data: decimalsData,
+  });
+  const description = decodeFunctionResult({
+    abi: ORACLE_FEED_ABI,
+    functionName: 'description',
+    data: descriptionData,
+  });
+  const round = decodeFunctionResult({
+    abi: ORACLE_FEED_ABI,
+    functionName: 'latestRoundData',
+    data: roundData,
+  });
+  const answer = round[1];
+  const updatedAt = round[3];
+  if (
+    typeof decimals !== 'number' ||
+    decimals !== config.decimals ||
+    typeof description !== 'string' ||
+    description !== config.description ||
+    typeof answer !== 'bigint' ||
+    answer <= 0n ||
+    typeof updatedAt !== 'bigint'
+  ) {
+    throw new Error('SCENARIO_SOURCE_UNAVAILABLE');
+  }
+  const priceUsd = Number(answer) / 10 ** decimals;
+  const observedAtMs = Number(updatedAt) * 1_000;
+  const ageSeconds = (Date.now() - observedAtMs) / 1_000;
+  if (
+    !Number.isFinite(priceUsd) ||
+    priceUsd < config.minPriceUsd ||
+    priceUsd > config.maxPriceUsd ||
+    !Number.isFinite(observedAtMs) ||
+    ageSeconds < -60 ||
+    ageSeconds > config.maxAgeSeconds
+  ) {
+    throw new Error('SCENARIO_SOURCE_UNAVAILABLE');
+  }
+  return { priceUsd, observedAt: new Date(observedAtMs).toISOString() };
+}
+
+/**
+ * Probe entry point: read the reviewed Robinhood Chain USDG/USD benchmark leg
+ * exactly as the reviewed benchmark loader does. Identity, freshness, and
+ * price bounds all fail closed. Returns only identity/timing data.
+ */
+export async function readRobinhoodUsdgBenchmarkLegForProbe(
+  options: {
+    signal?: AbortSignal;
+  } = {}
+): Promise<{ priceUsd: number; observedAt: string }> {
+  const config = REVIEWED_BENCHMARK_PROFILES['robinhood-uniswap-v3-weth-usdg-100']?.onChainOracle;
+  if (!config) throw new Error('SCENARIO_SOURCE_UNAVAILABLE');
+  return loadOnChainOracleLeg(config, options.signal ?? AbortSignal.timeout(15_000));
 }
 
 async function loadReviewedBenchmark(
@@ -345,12 +493,17 @@ async function loadReviewedBenchmark(
 ): Promise<ReviewedBenchmark | null> {
   const config = REVIEWED_BENCHMARK_PROFILES[profileId];
   if (!config) return null;
-  const [source, destination] = await Promise.all(
-    config.symbols.map((symbol) =>
+  const onChainLeg = config.onChainOracle;
+  const consensusSymbols = onChainLeg
+    ? config.symbols.filter((symbol) => symbol !== onChainLeg.symbol)
+    : config.symbols;
+  const onChainOrder = onChainLeg ? config.symbols.indexOf(onChainLeg.symbol) : -1;
+  const consensusResults = await Promise.all(
+    consensusSymbols.map((symbol) =>
       getConsensusPrice(symbol, config.chain, undefined, undefined, { signal })
     )
   );
-  for (const response of [source, destination]) {
+  for (const response of consensusResults) {
     const freshProviders = response.providers.filter(
       (provider) =>
         provider.status === 'success' &&
@@ -368,17 +521,41 @@ async function loadReviewedBenchmark(
       throw new Error('SCENARIO_SOURCE_UNAVAILABLE');
     }
   }
-  const timestamps = [...source.providers, ...destination.providers]
+  const timestamps = consensusResults
+    .flatMap((response) => response.providers)
     .map((provider) => provider.timestamp)
     .filter((timestamp) => Number.isFinite(timestamp) && timestamp > 0);
+  let onChainResult: { priceUsd: number; observedAt: string } | null = null;
+  if (onChainLeg) {
+    onChainResult = await loadOnChainOracleLeg(onChainLeg, signal);
+    timestamps.push(Date.parse(onChainResult.observedAt));
+  }
   if (timestamps.length < 2) throw new Error('SCENARIO_SOURCE_UNAVAILABLE');
+  // Reassemble the prices in the profile's token0/token1 symbol order.
+  const pricesUsd: number[] = [];
+  let consensusIndex = 0;
+  for (let index = 0; index < config.symbols.length; index += 1) {
+    if (onChainOrder === index) pricesUsd.push(onChainResult!.priceUsd);
+    else pricesUsd.push(consensusResults[consensusIndex++]!.consensusPrice);
+  }
   return {
     chain: config.chain,
     symbols: config.symbols,
     reference: config.reference,
-    pricesUsd: [source.consensusPrice, destination.consensusPrice],
+    pricesUsd: [pricesUsd[0]!, pricesUsd[1]!],
     observedAt: new Date(Math.max(...timestamps)).toISOString(),
-    providerCount: Math.min(source.participantCount, destination.participantCount),
+    providerCount: Math.min(...consensusResults.map((response) => response.participantCount)),
+    ...(onChainLeg && onChainResult
+      ? {
+          onChainOracleLeg: {
+            provider: `chainlink-data-feeds:${onChainLeg.rpcChainId}:usdg-usd`,
+            marketId: `eip155:${onChainLeg.rpcChainId}/chainlink-feed:${onChainLeg.aggregator}`,
+            assetId: `eip155:${onChainLeg.rpcChainId}/chainlink-feed:${onChainLeg.aggregator}`,
+            contractAddress: onChainLeg.aggregator,
+            observedAt: onChainResult.observedAt,
+          },
+        }
+      : {}),
   };
 }
 
@@ -404,6 +581,16 @@ function buildReviewedQuoteSourceEvidence(args: {
       pricesUsd: benchmark.pricesUsd,
       observedAt: benchmark.observedAt,
       deviationBps,
+      ...(benchmark.onChainOracleLeg
+        ? {
+            onChainOracleLeg: {
+              provider: benchmark.onChainOracleLeg.provider,
+              marketId: benchmark.onChainOracleLeg.marketId,
+              contractAddress: benchmark.onChainOracleLeg.contractAddress,
+              observedAt: benchmark.onChainOracleLeg.observedAt,
+            },
+          }
+        : {}),
     },
   });
   return [

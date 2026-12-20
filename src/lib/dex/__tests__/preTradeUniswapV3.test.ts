@@ -269,6 +269,20 @@ describe('reviewed Uniswap V3 pre-trade evidence', () => {
       token0: { address: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', decimals: 6 },
       token1: { address: '0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf', decimals: 8 },
     });
+    expect(reviewedUniswapV3PublicProfile('robinhood-uniswap-v3-weth-usdg-100')).toMatchObject({
+      chainId: 4663,
+      market: 'WETH/USDG',
+      pool: '0x52e65b17fb6e5ba00ed806f37afcd2daa50271ca',
+      feeTier: 100,
+      token0: { address: '0x0bd7d308f8e1639fab988df18a8011f41eacad73', decimals: 18 },
+      token1: { address: '0x5fc5360d0400a0fd4f2af552add042d716f1d168', decimals: 6 },
+      codeIdentity: {
+        factory: '0xec72b1abd1f2faee020cfea9c646bd8994f9fb389054f6e574f103a895091739',
+        quoterV2: '0x3db0868d945e9304c9bc6a8b2181948109ea617647142f3c4083e14393496a28',
+        pool: '0x3298b5dd4e6f115074c526a55ad05a36fd73a0034ac22ec6cbaab32cc9c1e8d2',
+      },
+      rpcEndpoints: ['https://rpc.mainnet.chain.robinhood.com'],
+    });
   });
 
   it('binds the Ethereum USDC/WETH 0.3% pool and rejects an unnamed substitution', async () => {
@@ -340,6 +354,41 @@ describe('reviewed Uniswap V3 pre-trade evidence', () => {
       feeTier: 500,
       token0: { address: '0x55d398326f99059fF775485246999027B3197955', symbol: 'USDT' },
       token1: { address: '0x7130d2A12B9BCbFAe4f2634d864A1Ee1Ce3Ead9c', symbol: 'BTCB' },
+    });
+  });
+
+  it('binds the reviewed Robinhood WETH/USDG pool in both admitted directions', async () => {
+    const forward = await getReviewedUniswapV3PreTradeEvidence({
+      chainId: 4663,
+      asset: 'WETH',
+      destinationAsset: 'USDG',
+      amountIn: '1.5',
+      profileId: 'robinhood-uniswap-v3-weth-usdg-100',
+    });
+    expect(forward).toMatchObject({ profile: 'robinhood-uniswap-v3-weth-usdg-100' });
+    expect(mockedSnapshot.mock.calls[0]?.[0]).toMatchObject({
+      venue: 'uniswap-v3',
+      market: 'WETH/USDG',
+      pool: '0x52e65b17fb6e5ba00ed806f37afcd2daa50271ca',
+      feeTier: 100,
+      token0: { address: '0x0bd7d308f8e1639fab988df18a8011f41eacad73', symbol: 'WETH' },
+      token1: { address: '0x5fc5360d0400a0fd4f2af552add042d716f1d168', symbol: 'USDG' },
+      quoteAmountsToken0Raw: [1_500_000_000_000_000_000n],
+    });
+
+    mockedSnapshot.mockClear();
+    // The native gas asset is admitted under ETH alongside WETH; the reverse
+    // direction quotes USDG base units into the token1 ladder.
+    const reverse = await getReviewedUniswapV3PreTradeEvidence({
+      chainId: 4663,
+      asset: 'USDG',
+      destinationAsset: 'ETH',
+      amountIn: '2500.5',
+      profileId: 'robinhood-uniswap-v3-weth-usdg-100',
+    });
+    expect(reverse).toMatchObject({ profile: 'robinhood-uniswap-v3-weth-usdg-100' });
+    expect(mockedSnapshot.mock.calls[0]?.[0]).toMatchObject({
+      quoteAmountsToken1Raw: [2_500_500_000n],
     });
   });
 });
