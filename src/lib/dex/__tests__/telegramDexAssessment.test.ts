@@ -1,3 +1,5 @@
+import { encodeFunctionData, encodeFunctionResult, parseAbi } from 'viem';
+
 import { getConsensusPrice } from '@/lib/api/services/consensusPriceService';
 import { createTelegramAssessmentEvidenceContract } from '@/lib/telegram/evidence-contract';
 import { TELEGRAM_DEX_PROFILES, TELEGRAM_DEX_PROFILE_IDS } from '@/lib/telegram/scenario-profiles';
@@ -10,6 +12,7 @@ import {
   createTelegramDexAssessment,
   TelegramDexAssessmentInputSchema,
 } from '../telegramDexAssessment';
+import { UniswapV3MarketRpcClient } from '../uniswapV3Market';
 
 jest.mock('../baseAgentSwapGuard', () => ({
   ...jest.requireActual('../baseAgentSwapGuard'),
@@ -274,8 +277,8 @@ describe('Telegram DEX assessment input and route coverage', () => {
     }));
   });
 
-  it('accepts quote-only input for each of the fourteen reviewed routes', () => {
-    expect(TELEGRAM_DEX_PROFILE_IDS).toHaveLength(14);
+  it('accepts quote-only input for each of the fifteen reviewed routes', () => {
+    expect(TELEGRAM_DEX_PROFILE_IDS).toHaveLength(15);
     for (const profileId of TELEGRAM_DEX_PROFILE_IDS) {
       const profile = TELEGRAM_DEX_PROFILES[profileId];
       const result = TelegramDexAssessmentInputSchema.safeParse({
@@ -587,6 +590,216 @@ describe('newly opened Telegram quote-only AMM routes', () => {
         input: {
           profileId: route.profileId,
           direction: route.direction,
+          amountIn: '1',
+          deadlineUnixSeconds,
+        },
+        request: {},
+      })
+    ).rejects.toThrow('SCENARIO_SOURCE_UNAVAILABLE');
+  });
+});
+
+describe('Robinhood WETH/USDG route with the reviewed on-chain benchmark leg', () => {
+  const ROBINHOOD_FEED_ABI = parseAbi([
+    'function decimals() view returns (uint8)',
+    'function description() view returns (string)',
+    'function latestRoundData() view returns (uint80, int256, uint256, uint256, uint80)',
+  ]);
+  const FEED_AGGREGATOR = '0x61B7e5650328764B076A108EFF5fa7282a1B9aD2';
+
+  const robinhoodRoute: NewRouteTest = {
+    profileId: 'robinhood-uniswap-v3-weth-usdg-100',
+    direction: 'token0-to-token1',
+    market: 'WETH/USDG',
+    quoteRate: 2_500 / 1.0001,
+    pool: '0x52e65b17fb6e5ba00ed806f37afcd2daa50271ca',
+    token0: '0x0bd7d308f8e1639fab988df18a8011f41eacad73',
+    token1: '0x5fc5360d0400a0fd4f2af552add042d716f1d168',
+    feeTier: 100,
+  };
+
+  function spyRobinhoodFeed(feedUpdatedAtSeconds: number, answer = 100_009_905n) {
+    const selectors = {
+      decimals: encodeFunctionData({ abi: ROBINHOOD_FEED_ABI, functionName: 'decimals' }),
+      description: encodeFunctionData({ abi: ROBINHOOD_FEED_ABI, functionName: 'description' }),
+      latestRoundData: encodeFunctionData({
+        abi: ROBINHOOD_FEED_ABI,
+        functionName: 'latestRoundData',
+      }),
+    };
+    jest.spyOn(UniswapV3MarketRpcClient.prototype, 'getChainId').mockResolvedValue(4663);
+    jest
+      .spyOn(UniswapV3MarketRpcClient.prototype, 'getBlockNumber')
+      .mockResolvedValue(142_400_000n);
+    jest
+      .spyOn(UniswapV3MarketRpcClient.prototype, 'call')
+      .mockImplementation(async (to: string, data: string) => {
+        expect(to.toLowerCase()).toBe(FEED_AGGREGATOR.toLowerCase());
+        if (data.startsWith(selectors.decimals)) {
+          return encodeFunctionResult({
+            abi: ROBINHOOD_FEED_ABI,
+            functionName: 'decimals',
+            result: 8,
+          }) as `0x${string}`;
+        }
+        if (data.startsWith(selectors.description)) {
+          return encodeFunctionResult({
+            abi: ROBINHOOD_FEED_ABI,
+            functionName: 'description',
+            result: 'USDG / USD',
+          }) as `0x${string}`;
+        }
+        if (data.startsWith(selectors.latestRoundData)) {
+          return encodeFunctionResult({
+            abi: ROBINHOOD_FEED_ABI,
+            functionName: 'latestRoundData',
+            result: [
+              9_223_372_036_854_775_000n,
+              answer,
+              0n,
+              BigInt(feedUpdatedAtSeconds),
+              9_223_372_036_854_775_000n,
+            ],
+          }) as `0x${string}`;
+        }
+        throw new Error(`unexpected probe call data ${data.slice(0, 10)}`);
+      });
+  }
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.restoreAllMocks();
+    (getConsensusPrice as jest.Mock).mockImplementation(async (symbol: string) =>
+      consensusResponse(symbol, BENCHMARK_PRICES[symbol] ?? 1)
+    );
+    (getReviewedUniswapV3PreTradeEvidence as jest.Mock).mockResolvedValue(
+      newRouteEvidence(robinhoodRoute)
+    );
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('returns CAUTION with the mixed benchmark and binds the feed identity into the evidence', async () => {
+    spyRobinhoodFeed(Math.floor(Date.now() / 1_000) - 3_600);
+    const input = {
+      profileId: robinhoodRoute.profileId,
+      direction: robinhoodRoute.direction,
+      amountIn: '1',
+      deadlineUnixSeconds,
+    };
+    const result = (await createTelegramDexAssessment({
+      input,
+      request: { scenario: 'dex_swap', input },
+    })) as unknown as NewRouteAssessment;
+
+    expect(result.verdict).toBe('CAUTION');
+    expect(getConsensusPrice).toHaveBeenCalledTimes(1);
+    expect(getConsensusPrice).toHaveBeenCalledWith(
+      'ETH',
+      'ethereum',
+      undefined,
+      undefined,
+      expect.anything()
+    );
+    expect(result.priceIntegrity.independentBenchmark).toMatchObject({
+      status: 'VERIFIED',
+      provider: 'oracle-consensus',
+      chain: 'ethereum',
+      symbols: ['ETH', 'USDG'],
+      participantCount: 2,
+    });
+    expect(result.sourceEvidence?.[0]).toMatchObject({
+      kind: 'onchain_quote',
+      provider: 'uniswap-v3',
+      source: { contractAddress: robinhoodRoute.pool },
+      verification: { method: 'independent_benchmark', status: 'passed', independent: true },
+    });
+    expect(result.sourceEvidence?.[0].verification.reference).toContain('chainlink-4663:USDG/USD');
+    const contract = createTelegramAssessmentEvidenceContract({
+      scenario: 'dex_swap',
+      input,
+      assessment: result as unknown as Record<string, unknown>,
+    });
+    expect(contract.schema).toBe('insight.telegram-assessment-evidence.v3');
+    expect(contract.observations).toHaveLength(1);
+  });
+
+  it('never queries consensus for the USDG leg', async () => {
+    spyRobinhoodFeed(Math.floor(Date.now() / 1_000) - 3_600);
+    const input = {
+      profileId: robinhoodRoute.profileId,
+      direction: robinhoodRoute.direction,
+      amountIn: '1',
+      deadlineUnixSeconds,
+    };
+    const result = (await createTelegramDexAssessment({
+      input,
+      request: { scenario: 'dex_swap', input },
+    })) as unknown as NewRouteAssessment;
+    expect(result.verdict).toBe('CAUTION');
+    for (const call of (getConsensusPrice as jest.Mock).mock.calls) {
+      expect(call[0]).not.toBe('USDG');
+    }
+  });
+
+  it('fails closed when the on-chain feed answer is stale beyond its heartbeat', async () => {
+    spyRobinhoodFeed(Math.floor(Date.now() / 1_000) - 90_000);
+    await expect(
+      createTelegramDexAssessment({
+        input: {
+          profileId: robinhoodRoute.profileId,
+          direction: robinhoodRoute.direction,
+          amountIn: '1',
+          deadlineUnixSeconds,
+        },
+        request: {},
+      })
+    ).rejects.toThrow('SCENARIO_SOURCE_UNAVAILABLE');
+  });
+
+  it('fails closed when the on-chain feed description pin does not match', async () => {
+    const selectors = {
+      description: encodeFunctionData({
+        abi: ROBINHOOD_FEED_ABI,
+        functionName: 'description',
+      }),
+    };
+    jest.spyOn(UniswapV3MarketRpcClient.prototype, 'getChainId').mockResolvedValue(4663);
+    jest
+      .spyOn(UniswapV3MarketRpcClient.prototype, 'getBlockNumber')
+      .mockResolvedValue(142_400_000n);
+    jest
+      .spyOn(UniswapV3MarketRpcClient.prototype, 'call')
+      .mockImplementation(async (_to: string, data: string) => {
+        if (data.startsWith(selectors.description)) {
+          return encodeFunctionResult({
+            abi: ROBINHOOD_FEED_ABI,
+            functionName: 'description',
+            result: 'Some Other Feed',
+          }) as `0x${string}`;
+        }
+        if (
+          data.startsWith(encodeFunctionData({ abi: ROBINHOOD_FEED_ABI, functionName: 'decimals' }))
+        ) {
+          return encodeFunctionResult({
+            abi: ROBINHOOD_FEED_ABI,
+            functionName: 'decimals',
+            result: 8,
+          }) as `0x${string}`;
+        }
+        return encodeFunctionResult({
+          abi: ROBINHOOD_FEED_ABI,
+          functionName: 'latestRoundData',
+          result: [1n, 100_009_905n, 0n, BigInt(Math.floor(Date.now() / 1_000) - 3_600), 1n],
+        }) as `0x${string}`;
+      });
+    await expect(
+      createTelegramDexAssessment({
+        input: {
+          profileId: robinhoodRoute.profileId,
+          direction: robinhoodRoute.direction,
           amountIn: '1',
           deadlineUnixSeconds,
         },

@@ -12,6 +12,7 @@ export const TELEGRAM_DEX_PROFILE_IDS = [
   'arbitrum-uniswap-v3-weth-usdc-500',
   'base-uniswap-v3-usdc-cbbtc-500',
   'bnb-pancakeswap-v3-usdt-btcb-500',
+  'robinhood-uniswap-v3-weth-usdg-100',
   'hyperevm-hyperswap-v3-whype-usdc-500',
   'solana-jupiter-sol-usdc',
 ] as const;
@@ -23,7 +24,14 @@ export type TelegramDexCallerPolicyField =
   | 'maxReferenceDeviationBps'
   | 'maxQuoteAgeSeconds'
   | 'maxRouteSteps';
-export type TelegramDexNetwork = 'arbitrum' | 'base' | 'bnb' | 'ethereum' | 'hyperevm' | 'solana';
+export type TelegramDexNetwork =
+  | 'arbitrum'
+  | 'base'
+  | 'bnb'
+  | 'ethereum'
+  | 'hyperevm'
+  | 'robinhood'
+  | 'solana';
 export type TelegramDexVenue =
   | 'aerodrome-slipstream'
   | 'uniswap-v3'
@@ -33,7 +41,7 @@ export type TelegramDexVenue =
 
 export interface TelegramDexProfile {
   network: TelegramDexNetwork;
-  chainId: 0 | 1 | 56 | 8453 | 42161 | 999;
+  chainId: 0 | 1 | 56 | 8453 | 42161 | 999 | 4663;
   venue: TelegramDexVenue;
   label: string;
   token0: string;
@@ -150,6 +158,14 @@ export const TELEGRAM_DEX_PROFILES: Record<TelegramDexProfileId, TelegramDexProf
     token0: 'USDT',
     token1: 'BTCB',
   },
+  'robinhood-uniswap-v3-weth-usdg-100': {
+    network: 'robinhood',
+    chainId: 4663,
+    venue: 'uniswap-v3',
+    label: 'Uniswap · WETH / USDG · 0.01% pool',
+    token0: 'WETH',
+    token1: 'USDG',
+  },
   'hyperevm-hyperswap-v3-whype-usdc-500': {
     network: 'hyperevm',
     chainId: 999,
@@ -174,6 +190,7 @@ export const TELEGRAM_DEX_NETWORKS: readonly [TelegramDexNetwork, string][] = [
   ['bnb', 'BNB Chain'],
   ['ethereum', 'Ethereum'],
   ['hyperevm', 'HyperEVM'],
+  ['robinhood', 'Robinhood Chain'],
   ['solana', 'Solana'],
 ];
 
