@@ -5,6 +5,9 @@ import { readRobinhoodUsdgBenchmarkLegForProbe } from '@/lib/dex/telegramDexAsse
 import {
   getUniswapV3MarketSnapshot,
   reviewedUniswapV3PublicProfile,
+  UniswapV3MarketRpcClient,
+  type UniswapV3Hex,
+  type UniswapV3MarketBlock,
 } from '@/lib/dex/uniswapV3Market';
 
 export const dynamic = 'force-dynamic';
@@ -17,13 +20,106 @@ function safeReason(error: unknown, fallback = 'ROBINHOOD_PROBE_FAILED'): string
   return fallback;
 }
 
+/**
+ * Distinguish which deployed runtime RPC step failed without exposing provider
+ * error text. The snapshot itself still runs through the reviewed reader.
+ */
+class StagedRpcClient extends UniswapV3MarketRpcClient {
+  constructor(
+    chainId: number,
+    endpoints: readonly string[],
+    private readonly targets: { factory: string; pool: string; quoter: string; tokens: string[] }
+  ) {
+    super(chainId, endpoints);
+  }
+
+  private stage(code: string, run: () => Promise<unknown>): Promise<unknown> {
+    return run().catch(() => {
+      throw new Error(code);
+    });
+  }
+
+  override async getChainId(signal?: AbortSignal): Promise<number> {
+    return (await this.stage('ROBINHOOD_RPC_CHAIN_ID_FAILED', () =>
+      super.getChainId(signal)
+    )) as number;
+  }
+
+  override async getBlockNumber(signal?: AbortSignal): Promise<bigint> {
+    return (await this.stage('ROBINHOOD_RPC_BLOCK_NUMBER_FAILED', () =>
+      super.getBlockNumber(signal)
+    )) as bigint;
+  }
+
+  override async getBlock(
+    blockNumber: bigint,
+    signal?: AbortSignal
+  ): Promise<UniswapV3MarketBlock> {
+    return (await this.stage('ROBINHOOD_RPC_BLOCK_FAILED', () =>
+      super.getBlock(blockNumber, signal)
+    )) as UniswapV3MarketBlock;
+  }
+
+  override async call(
+    to: UniswapV3Hex,
+    data: UniswapV3Hex,
+    blockNumber: bigint,
+    signal?: AbortSignal
+  ): Promise<UniswapV3Hex> {
+    const target = to.toLowerCase();
+    const code =
+      target === this.targets.factory.toLowerCase()
+        ? 'ROBINHOOD_RPC_GET_POOL_FAILED'
+        : target === this.targets.pool.toLowerCase()
+          ? 'ROBINHOOD_RPC_POOL_READ_FAILED'
+          : target === this.targets.quoter.toLowerCase()
+            ? 'ROBINHOOD_RPC_QUOTE_FAILED'
+            : this.targets.tokens.some((token) => token.toLowerCase() === target)
+              ? 'ROBINHOOD_RPC_BALANCE_FAILED'
+              : 'ROBINHOOD_RPC_CALL_FAILED';
+    return (await this.stage(code, () =>
+      super.call(to, data, blockNumber, signal)
+    )) as UniswapV3Hex;
+  }
+
+  override async getCode(
+    address: UniswapV3Hex,
+    blockNumber: bigint,
+    signal?: AbortSignal
+  ): Promise<UniswapV3Hex> {
+    return (await this.stage('ROBINHOOD_RPC_CODE_FAILED', () =>
+      super.getCode(address, blockNumber, signal)
+    )) as UniswapV3Hex;
+  }
+}
+
+function mapSnapshotReason(error: unknown): string {
+  if (error instanceof Error && /^[A-Z0-9_]+$/.test(error.message)) return error.message;
+  const message = error instanceof Error ? error.message : '';
+  if (/runtime code/i.test(message)) return 'ROBINHOOD_CODE_IDENTITY_MISMATCH';
+  if (/freshness/i.test(message)) return 'ROBINHOOD_BLOCK_STALE';
+  if (/provenance|liquidity/i.test(message)) return 'ROBINHOOD_POOL_PROVENANCE_FAILED';
+  if (/TWAP/i.test(message)) return 'ROBINHOOD_TWAP_INVALID';
+  if (/Quoter|quote/i.test(message)) return 'ROBINHOOD_QUOTE_INVALID';
+  if (/RPC .* unavailable/i.test(message)) return 'ROBINHOOD_RPC_UNAVAILABLE';
+  return 'ROBINHOOD_SNAPSHOT_FAILED';
+}
+
 async function readSnapshot() {
   try {
-    return await getUniswapV3MarketSnapshot(reviewedUniswapV3PublicProfile(PROFILE_ID), {
+    const profile = reviewedUniswapV3PublicProfile(PROFILE_ID);
+    const rpc = new StagedRpcClient(profile.chainId, profile.rpcEndpoints, {
+      factory: profile.factory,
+      pool: profile.pool,
+      quoter: profile.quoterV2,
+      tokens: [profile.token0.address, profile.token1.address],
+    });
+    return await getUniswapV3MarketSnapshot(profile, {
+      rpc,
       signal: AbortSignal.timeout(15_000),
     });
   } catch (error) {
-    throw new Error(safeReason(error, 'ROBINHOOD_SNAPSHOT_FAILED'));
+    throw new Error(mapSnapshotReason(error));
   }
 }
 
