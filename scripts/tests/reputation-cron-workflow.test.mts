@@ -1,15 +1,23 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import test from 'node:test';
 
 const workflow = await readFile(
   new URL('../../.github/workflows/reputation-cron.yml', import.meta.url),
   'utf8'
 );
-const workflowBundle = await readFile(
-  new URL('../../.github/cron-dist/reputation.mjs', import.meta.url),
-  'utf8'
-);
+// esbuild splitting keeps runner-specific code in the reputation entry while
+// shared library code (including the Turso insert SQL) lands in chunks the
+// entry imports at runtime, so the executed program spans both.
+const workflowBundleDir = new URL('../../.github/cron-dist/', import.meta.url);
+const workflowBundle = [
+  await readFile(new URL('reputation.mjs', workflowBundleDir), 'utf8'),
+  ...await Promise.all(
+    (await readdir(new URL('chunks/', workflowBundleDir))).map((name) =>
+      readFile(new URL(`chunks/${name}`, workflowBundleDir), 'utf8')
+    )
+  ),
+].join('\n');
 const runner = await readFile(
   new URL('../../src/app/api/cron/reputation/runner.ts', import.meta.url),
   'utf8'
