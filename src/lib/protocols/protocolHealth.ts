@@ -203,6 +203,9 @@ export async function calculatePositionCriticalDeviation(
 
     for (const c of collaterals) {
       const config = assetConfigs.get(c.symbol)!;
+      if (protocol.dynamicData?.riskStatus && config.liquidationThreshold <= 0) {
+        throw new Error(`Asset ${c.symbol} is not available as collateral`);
+      }
       const price = priceMap.get(c.symbol)!;
       const rawValue = config.exchangeRate * price * c.amount;
 

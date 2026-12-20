@@ -2,6 +2,10 @@ import {
   readProtocolRiskAssets,
   resolveProtocolRiskWorkerBinding,
 } from '@/lib/d1/protocolRiskParamsRepository';
+import {
+  isProtocolRiskD1BaseAsset,
+  isProtocolRiskD1Scoped,
+} from '@/lib/protocols/protocolRiskScope';
 import { createServiceRoleClient } from '@/lib/supabase/server';
 import { TTLCache } from '@/lib/utils/cache';
 import { createLogger } from '@/lib/utils/logger';
@@ -48,19 +52,63 @@ interface ProtocolAssetRiskParamsRow {
 }
 
 export interface DynamicProtocolData {
+  protocolId?: string;
   tvlUsd?: number;
   assets: Partial<Record<string, Partial<ProtocolAssetConfig>>>;
   metricsFetchedAt?: string;
   riskParamsFetchedAt?: string;
+  riskStatus?: 'available' | 'partial' | 'deferred' | 'unavailable';
+  metricsStatus?: 'unavailable';
 }
 
 export interface EnrichedProtocolConfig extends ProtocolConfig {
   dynamicData?: DynamicProtocolData;
 }
 
+function riskStorageMode(): 'd1' | 'legacy' {
+  const storage = process.env.PROTOCOL_RISK_STORAGE ?? 'legacy';
+  if (storage !== 'd1' && storage !== 'legacy') throw new Error('Invalid risk storage mode');
+  return storage;
+}
+
+function hasCompleteRiskAsset(
+  asset: Partial<ProtocolAssetConfig> | undefined,
+  protocolId?: string,
+  symbol?: string
+): boolean {
+  if (protocolId && symbol && isProtocolRiskD1BaseAsset(protocolId, symbol)) {
+    return (
+      !!asset &&
+      asset.liquidationThreshold === 0 &&
+      asset.maxLtv === 0 &&
+      asset.collateralFactor === 0 &&
+      asset.exchangeRate === 1
+    );
+  }
+  return (
+    !!asset &&
+    [asset.liquidationThreshold, asset.maxLtv, asset.collateralFactor, asset.exchangeRate].every(
+      (value) => typeof value === 'number' && Number.isFinite(value) && value > 0
+    )
+  );
+}
+
+export function hasAvailableD1RiskAsset(
+  data: DynamicProtocolData | undefined,
+  symbol: string
+): boolean {
+  return (
+    !!data?.riskStatus &&
+    data.riskStatus !== 'deferred' &&
+    data.riskStatus !== 'unavailable' &&
+    hasCompleteRiskAsset(data.assets[symbol], data.protocolId, symbol)
+  );
+}
+
 async function fetchLatestMetrics(
   protocolIds: string[]
 ): Promise<Record<string, ProtocolMetricsRow>> {
+  if (riskStorageMode() === 'd1') return {};
   const supabase = createServiceRoleClient();
   const { data, error } = await supabase
     .from('protocol_metrics')
@@ -83,13 +131,9 @@ async function fetchLatestMetrics(
 async function fetchLatestRiskParams(
   protocolIds: string[]
 ): Promise<Record<string, Record<string, ProtocolAssetRiskParamsRow>>> {
-  const storage = process.env.PROTOCOL_RISK_STORAGE ?? 'legacy';
+  const storage = riskStorageMode();
   if (storage === 'd1') {
-    const riskIds = protocolIds.filter((id) =>
-      PROTOCOL_REGISTRY.some(
-        (protocol) => protocol.id === id && protocol.protocolType === 'lending'
-      )
-    );
+    const riskIds = protocolIds.filter(isProtocolRiskD1Scoped);
     if (!riskIds.length) return {};
     const db = await resolveProtocolRiskWorkerBinding();
     if (!db) throw new Error('D1 risk binding unavailable');
@@ -98,7 +142,6 @@ async function fetchLatestRiskParams(
     for (const row of rows) (result[row.protocol_id] ??= {})[row.asset_symbol] = row;
     return result;
   }
-  if (storage !== 'legacy') throw new Error('Invalid risk storage mode');
   const supabase = createServiceRoleClient();
   const { data, error } = await supabase
     .from('protocol_asset_risk_params')
@@ -129,7 +172,8 @@ async function getDynamicDataForProtocols(
   // Never sort the caller's array in place: registry arrays are shared by a
   // few request paths, and mutation makes cache optimization observable.
   const canonicalProtocolIds = [...new Set(protocolIds)].sort();
-  const cacheKey = canonicalProtocolIds.join(',');
+  const storage = riskStorageMode();
+  const cacheKey = `${storage}:${canonicalProtocolIds.join(',')}`;
   const cached = dynamicDataCache.get<Record<string, DynamicProtocolData>>(cacheKey);
   if (cached) return cached;
 
@@ -151,6 +195,11 @@ async function getDynamicDataForProtocols(
       const dynamicData: DynamicProtocolData = {
         assets: {},
       };
+      if (storage === 'd1') {
+        dynamicData.protocolId = protocolId;
+        dynamicData.metricsStatus = 'unavailable';
+        dynamicData.riskStatus = isProtocolRiskD1Scoped(protocolId) ? 'unavailable' : 'deferred';
+      }
 
       if (metrics && metrics.tvl_usd != null && metrics.tvl_usd > 0) {
         dynamicData.tvlUsd = Number(metrics.tvl_usd);
@@ -159,7 +208,7 @@ async function getDynamicDataForProtocols(
 
       if (riskParams && Object.keys(riskParams).length > 0) {
         for (const [symbol, row] of Object.entries(riskParams)) {
-          dynamicData.assets[symbol] = {
+          const asset = {
             liquidationThreshold:
               row.liquidation_threshold != null ? Number(row.liquidation_threshold) : undefined,
             maxLtv: row.max_ltv != null ? Number(row.max_ltv) : undefined,
@@ -167,8 +216,23 @@ async function getDynamicDataForProtocols(
               row.collateral_factor != null ? Number(row.collateral_factor) : undefined,
             exchangeRate: row.exchange_rate != null ? Number(row.exchange_rate) : undefined,
           };
+          if (storage !== 'd1' || hasCompleteRiskAsset(asset, protocolId, symbol))
+            dynamicData.assets[symbol] = asset;
         }
         dynamicData.riskParamsFetchedAt = Object.values(riskParams)[0]?.fetched_at;
+        if (storage === 'd1') {
+          const catalog = PROTOCOL_REGISTRY.find((protocol) => protocol.id === protocolId);
+          const usable = (catalog?.assets ?? []).filter((asset) =>
+            hasCompleteRiskAsset(dynamicData.assets[asset.symbol], protocolId, asset.symbol)
+          ).length;
+          dynamicData.riskStatus =
+            usable === 0
+              ? 'unavailable'
+              : usable === catalog?.assets.length
+                ? 'available'
+                : 'partial';
+          if (usable === 0) delete dynamicData.riskParamsFetchedAt;
+        }
       }
 
       result[protocolId] = dynamicData;
@@ -202,13 +266,23 @@ async function getDynamicDataForProtocol(protocolId: string): Promise<DynamicPro
  * Dynamic values only override static values when they are present and valid.
  */
 export async function getProtocolByIdWithDynamicData(
-  id: string
+  id: string,
+  options: { allowUnavailableRisk?: boolean } = {}
 ): Promise<EnrichedProtocolConfig | undefined> {
   const protocol = PROTOCOL_REGISTRY.find((p) => p.id === id);
   if (!protocol) return undefined;
 
   const dynamicData = await getDynamicDataForProtocol(id);
-  return mergeDynamicData(protocol, dynamicData);
+  const enriched = mergeDynamicData(protocol, dynamicData);
+  if (dynamicData.riskStatus && !options.allowUnavailableRisk) {
+    if (dynamicData.riskStatus === 'deferred' || dynamicData.riskStatus === 'unavailable')
+      throw new Error('Protocol risk data unavailable: ' + id);
+    // Risk calculations must not consume catalog-only assets as live risk data.
+    enriched.assets = enriched.assets.filter((asset) =>
+      hasAvailableD1RiskAsset(dynamicData, asset.symbol)
+    );
+  }
+  return enriched;
 }
 
 function mergeDynamicData(
@@ -217,10 +291,27 @@ function mergeDynamicData(
 ): EnrichedProtocolConfig {
   const enriched: EnrichedProtocolConfig = {
     ...protocol,
-    tvlUsd: dynamicData.tvlUsd ?? protocol.tvlUsd,
+    tvlUsd:
+      dynamicData.metricsStatus === 'unavailable'
+        ? undefined
+        : (dynamicData.tvlUsd ?? protocol.tvlUsd),
     dynamicData,
     assets: protocol.assets.map((asset) => {
       const overrides = dynamicData.assets[asset.symbol];
+      if (dynamicData.riskStatus) {
+        const available = hasAvailableD1RiskAsset(dynamicData, asset.symbol);
+        const liquidationThreshold = available ? overrides!.liquidationThreshold! : 0;
+        return {
+          ...asset,
+          liquidationThreshold,
+          maxLtv: available ? overrides!.maxLtv! : 0,
+          collateralFactor: available ? overrides!.collateralFactor! : 0,
+          exchangeRate: available ? overrides!.exchangeRate! : 0,
+          get liquidationCollateralRatio() {
+            return this.liquidationThreshold;
+          },
+        };
+      }
       if (!overrides) return asset;
       return {
         ...asset,
