@@ -101,7 +101,11 @@ const EvidencePackRowSchema = z
 const SELECTS = [
   {
     key: 'watches',
-    sql: 'SELECT * FROM settlement_market_watch ORDER BY market_slug ASC LIMIT ?',
+    sql:
+      'SELECT market_slug, gamma_id, question, asset, window_seconds, window_start_ms, ' +
+      'window_end_ms, settlement_venue, resolution_source_url, closed, declared_outcome, ' +
+      'outcome_prices_json, first_seen_ms, updated_at_ms ' +
+      'FROM settlement_market_watch ORDER BY market_slug ASC LIMIT ?',
     schema: WatchRowSchema,
   },
   {

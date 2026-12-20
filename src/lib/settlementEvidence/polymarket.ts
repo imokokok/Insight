@@ -204,6 +204,13 @@ export function buildWatchRow({
     closed: market.closed === true,
     declaredOutcome: parseDeclaredOutcome(market.outcomes, market.outcomePrices),
     outcomePricesJson: market.outcomePrices ?? null,
+    ruleText: market.description ?? null,
+    outcomesJson: JSON.stringify(
+      (JSON.parse(market.outcomes!) as string[]).map((name, index) => ({
+        name,
+        id: (JSON.parse(market.clobTokenIds!) as string[])[index],
+      }))
+    ),
     firstSeenMs: nowMs,
     updatedAtMs: nowMs,
   };
