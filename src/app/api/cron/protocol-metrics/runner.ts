@@ -14,15 +14,52 @@ import { createLogger, normalizeError } from '@/lib/utils/logger';
 
 const logger = createLogger('CronProtocolMetrics');
 
-type RiskFailureCategory = 'transport' | 'timeout' | 'rpc-application' | 'decode' | 'other';
+type RiskFailureCategory =
+  | 'missing-config'
+  | 'no-supported'
+  | 'empty-return'
+  | 'invalid-address'
+  | 'no-healthy-endpoint'
+  | 'rpc-method'
+  | 'rpc-range'
+  | 'rpc-revert'
+  | 'transport'
+  | 'timeout'
+  | 'rpc-application'
+  | 'decode'
+  | 'other';
 
 /** Classify locally without including error text or endpoint details in diagnostics. */
 function riskFailureCategory(error: unknown): RiskFailureCategory {
   if (typeof error !== 'string') return 'other';
+  if (/^missing .*(?:address|comptroller)|no rpc config/i.test(error)) return 'missing-config';
+  if (/no supported .*?(?:config|market|reserve)/i.test(error)) return 'no-supported';
+  if (/returned no data|returned empty data|empty return data/i.test(error)) return 'empty-return';
+  if (
+    /invalid address|address .* (?:is invalid|is not a valid address)|checksum.*address/i.test(
+      error
+    )
+  )
+    return 'invalid-address';
+  if (/all rpc endpoints failed|no rpc endpoints|no healthy (?:rpc )?endpoint/i.test(error))
+    return 'no-healthy-endpoint';
   if (/timed?\s*out|timeout|abort(?:ed|error)?/i.test(error)) return 'timeout';
+  if (/execution reverted|contract revert|rpc error:.*revert/i.test(error)) return 'rpc-revert';
+  if (
+    /rpc error:.*(?:method .*?(?:not found|not supported|unavailable|not exist)|method (?:not found|not supported|unavailable)|unsupported method)/i.test(
+      error
+    )
+  )
+    return 'rpc-method';
+  if (
+    /rpc error:.*(?:block range|range (?:too|limit|exceed)|too many (?:results|logs)|query returned more|response size|(?:limited to|maximum) .*blocks?)/i.test(
+      error
+    )
+  )
+    return 'rpc-range';
   if (/fetch failed|network|econn|enotfound|socket|rpc call failed:\s*\d/i.test(error))
     return 'transport';
-  if (/rpc error:|execution reverted|contract revert/i.test(error)) return 'rpc-application';
+  if (/rpc error:/i.test(error)) return 'rpc-application';
   if (/decod|\babi\b|invalid (?:return|hex|data)/i.test(error)) return 'decode';
   return 'other';
 }
