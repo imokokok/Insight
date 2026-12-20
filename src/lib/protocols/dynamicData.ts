@@ -1,3 +1,7 @@
+import {
+  readProtocolRiskAssets,
+  resolveProtocolRiskWorkerBinding,
+} from '@/lib/d1/protocolRiskParamsRepository';
 import { createServiceRoleClient } from '@/lib/supabase/server';
 import { TTLCache } from '@/lib/utils/cache';
 import { createLogger } from '@/lib/utils/logger';
@@ -79,6 +83,22 @@ async function fetchLatestMetrics(
 async function fetchLatestRiskParams(
   protocolIds: string[]
 ): Promise<Record<string, Record<string, ProtocolAssetRiskParamsRow>>> {
+  const storage = process.env.PROTOCOL_RISK_STORAGE ?? 'legacy';
+  if (storage === 'd1') {
+    const riskIds = protocolIds.filter((id) =>
+      PROTOCOL_REGISTRY.some(
+        (protocol) => protocol.id === id && protocol.protocolType === 'lending'
+      )
+    );
+    if (!riskIds.length) return {};
+    const db = await resolveProtocolRiskWorkerBinding();
+    if (!db) throw new Error('D1 risk binding unavailable');
+    const rows = await readProtocolRiskAssets(db, riskIds);
+    const result: Record<string, Record<string, ProtocolAssetRiskParamsRow>> = {};
+    for (const row of rows) (result[row.protocol_id] ??= {})[row.asset_symbol] = row;
+    return result;
+  }
+  if (storage !== 'legacy') throw new Error('Invalid risk storage mode');
   const supabase = createServiceRoleClient();
   const { data, error } = await supabase
     .from('protocol_asset_risk_params')
