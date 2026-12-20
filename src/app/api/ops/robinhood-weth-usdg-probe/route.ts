@@ -129,7 +129,7 @@ async function readSnapshot() {
     });
     return await getUniswapV3MarketSnapshot(profile, {
       rpc,
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(60_000),
     });
   } catch (error) {
     throw new Error(mapSnapshotReason(error));
