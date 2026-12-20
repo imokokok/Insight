@@ -11,9 +11,12 @@ import type { Client, InStatement } from '@libsql/client';
 // stream (egress retirement: the Supabase RPC path is restricted). Version 9
 // applies the reduced adaptive persistence policy to secondary assets. Version 10
 // moves the fiat stablecoins (DAI/USDC/USDT) from full to adaptive resolution.
+// Version 11 adds a normalized feed registry. The old JSON snapshot remains
+// read-only as a rollback source until an explicit bounded backfill has been
+// verified and production cutover is complete.
 // Keep this local to Turso so a degraded Supabase control plane
 // cannot stop raw capture.
-export const TURSO_PRICE_SCHEMA_VERSION = 10;
+export const TURSO_PRICE_SCHEMA_VERSION = 11;
 
 export const DEFAULT_TURSO_PRICE_POLICIES = [
   {
@@ -51,6 +54,13 @@ export const DEFAULT_TURSO_PRICE_POLICIES = [
     })
   ),
 ] as const;
+
+// Additive runtime support for fencing concurrent feed-registry refreshes.
+// Keep schema version 11: this table is ensured for already-versioned v11 DBs.
+const FEED_REGISTRY_PUBLISH_FENCE_DDL = `CREATE TABLE IF NOT EXISTS feed_registry_publish_fences (
+  registry_key TEXT PRIMARY KEY,
+  generation INTEGER NOT NULL CHECK (generation >= 1)
+)`;
 
 const ddl: InStatement[] = [
   `CREATE TABLE IF NOT EXISTS _insight_schema_migrations (
@@ -122,6 +132,38 @@ const ddl: InStatement[] = [
     feed_count INTEGER NOT NULL,
     published_at_ms INTEGER NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS feed_registry_state (
+    registry_key TEXT PRIMARY KEY,
+    version_hash TEXT NOT NULL,
+    feed_count INTEGER NOT NULL CHECK (feed_count BETWEEN 0 AND 10000),
+    published_at_ms INTEGER NOT NULL CHECK (published_at_ms >= 0)
+  )`,
+  FEED_REGISTRY_PUBLISH_FENCE_DDL,
+  `CREATE TABLE IF NOT EXISTS feed_registry (
+    provider TEXT NOT NULL CHECK (length(trim(provider)) BETWEEN 1 AND 128),
+    symbol TEXT NOT NULL CHECK (length(trim(symbol)) BETWEEN 1 AND 256),
+    chain_id INTEGER NOT NULL CHECK (chain_id BETWEEN 0 AND 2147483647),
+    feed_id TEXT,
+    address TEXT NOT NULL CHECK (length(address) <= 1024),
+    name TEXT NOT NULL CHECK (length(name) <= 1024),
+    decimals INTEGER NOT NULL CHECK (decimals BETWEEN 0 AND 255),
+    category TEXT NOT NULL CHECK (length(category) <= 128),
+    is_active INTEGER NOT NULL CHECK (is_active IN (0, 1)),
+    source TEXT NOT NULL CHECK (length(source) <= 256),
+    metadata_json TEXT,
+    consecutive_failures INTEGER NOT NULL DEFAULT 0 CHECK (consecutive_failures >= 0),
+    last_success_at TEXT,
+    last_failure_at TEXT,
+    deactivated_reason TEXT,
+    deactivated_at TEXT,
+    absent_discovery_runs INTEGER NOT NULL DEFAULT 0 CHECK (absent_discovery_runs >= 0),
+    last_discovery_at TEXT,
+    created_at TEXT,
+    updated_at TEXT,
+    PRIMARY KEY (provider, symbol, chain_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS feed_registry_active_provider_idx
+    ON feed_registry(is_active, provider, symbol, chain_id)`,
   `CREATE TABLE IF NOT EXISTS price_snapshots (
     slot_ms INTEGER NOT NULL,
     snapshot_hour_ms INTEGER NOT NULL,
@@ -424,6 +466,38 @@ const migrationStatements: Readonly<Record<number, readonly InStatement[]>> = {
          updated_at_ms=CAST(strftime('%s','now') AS INTEGER) * 1000
      WHERE policy_key IN ('DAI','USDC','USDT')`,
   ],
+  11: [
+    `CREATE TABLE IF NOT EXISTS feed_registry_state (
+      registry_key TEXT PRIMARY KEY,
+      version_hash TEXT NOT NULL,
+      feed_count INTEGER NOT NULL CHECK (feed_count BETWEEN 0 AND 10000),
+      published_at_ms INTEGER NOT NULL CHECK (published_at_ms >= 0)
+    )`,
+    `CREATE TABLE IF NOT EXISTS feed_registry (
+      provider TEXT NOT NULL CHECK (length(trim(provider)) BETWEEN 1 AND 128),
+      symbol TEXT NOT NULL CHECK (length(trim(symbol)) BETWEEN 1 AND 256),
+      chain_id INTEGER NOT NULL CHECK (chain_id BETWEEN 0 AND 2147483647),
+      feed_id TEXT,
+      address TEXT NOT NULL CHECK (length(address) <= 1024),
+      name TEXT NOT NULL CHECK (length(name) <= 1024),
+      decimals INTEGER NOT NULL CHECK (decimals BETWEEN 0 AND 255),
+      category TEXT NOT NULL CHECK (length(category) <= 128),
+      is_active INTEGER NOT NULL CHECK (is_active IN (0, 1)),
+      source TEXT NOT NULL CHECK (length(source) <= 256),
+      metadata_json TEXT,
+      consecutive_failures INTEGER NOT NULL DEFAULT 0 CHECK (consecutive_failures >= 0),
+      last_success_at TEXT,
+      last_failure_at TEXT,
+      deactivated_reason TEXT,
+      deactivated_at TEXT,
+      absent_discovery_runs INTEGER NOT NULL DEFAULT 0 CHECK (absent_discovery_runs >= 0),
+      last_discovery_at TEXT,
+      created_at TEXT,
+      updated_at TEXT,
+      PRIMARY KEY (provider, symbol, chain_id)
+    )`,
+    'CREATE INDEX IF NOT EXISTS feed_registry_active_provider_idx ON feed_registry(is_active, provider, symbol, chain_id)',
+  ],
 };
 
 const initializedClients = new WeakSet<Client>();
@@ -482,6 +556,7 @@ export async function ensureTursoPriceSchema(
     throw new Error('Turso price schema version is unsupported');
   }
   if (version === TURSO_PRICE_SCHEMA_VERSION) {
+    await client.execute(FEED_REGISTRY_PUBLISH_FENCE_DDL);
     initializedClients.add(client);
     return;
   }

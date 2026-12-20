@@ -41,10 +41,72 @@ jobs:
       - name: Check rebuilt bundles
         run: npm run build:cron:check
 
+      - name: Write source-bound bundle manifest
+        env:
+          CRON_GITHUB_SHA: ${{ github.sha }}
+          CRON_RUN_ID: ${{ github.run_id }}
+          CRON_RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { createHash } from 'node:crypto';
+          import { execFileSync } from 'node:child_process';
+          import { readdir, readFile, rename, writeFile } from 'node:fs/promises';
+          import { join, relative } from 'node:path';
+
+          const root = '.github/cron-dist';
+          async function walk(directory) {
+            const entries = await readdir(directory, { withFileTypes: true });
+            const paths = [];
+            for (const entry of entries) {
+              const absolute = join(directory, entry.name);
+              if (entry.isSymbolicLink()) throw new Error(`symlink in cron artifact: ${absolute}`);
+              if (entry.isDirectory()) paths.push(...(await walk(absolute)));
+              else if (entry.isFile() && entry.name !== 'manifest.json') paths.push(absolute);
+              else throw new Error(`unsupported cron artifact entry: ${absolute}`);
+            }
+            return paths;
+          }
+
+          const files = [];
+          for (const path of (await walk(root)).sort()) {
+            const bytes = await readFile(path);
+            files.push({
+              path: relative(root, path).replaceAll(String.fromCharCode(92), '/'),
+              sha256: createHash('sha256').update(bytes).digest('hex'),
+            });
+          }
+          if (files.length === 0) throw new Error('cron artifact is empty');
+          const checkedOutSha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+          if (!/^[a-f0-9]{40}$/.test(checkedOutSha) || checkedOutSha !== process.env.CRON_GITHUB_SHA) {
+            throw new Error('checked-out source SHA does not match the workflow GITHUB_SHA');
+          }
+          const manifest = {
+            schema: 1,
+            workflow: 'rebuild-cron-bundles',
+            source_sha: checkedOutSha,
+            run_id: process.env.CRON_RUN_ID,
+            run_attempt: Number(process.env.CRON_RUN_ATTEMPT),
+            artifact_name: `cron-bundles-${process.env.CRON_RUN_ID}-${process.env.CRON_RUN_ATTEMPT}`,
+            files,
+          };
+          if (
+            !/^[a-f0-9]{40}$/.test(manifest.source_sha) ||
+            !Number.isSafeInteger(Number(manifest.run_id)) ||
+            !Number.isInteger(manifest.run_attempt)
+          ) {
+            throw new Error('invalid workflow source or run identity');
+          }
+          const temporary = join(root, `.manifest-${process.pid}.tmp`);
+          await writeFile(temporary, `${JSON.stringify(manifest, null, 2)}${String.fromCharCode(10)}`, {
+            flag: 'wx',
+          });
+          await rename(temporary, join(root, 'manifest.json'));
+          NODE
+
       - name: Upload generated cron bundle artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: cron-bundles-${{ github.run_id }}
+          name: cron-bundles-${{ github.run_id }}-${{ github.run_attempt }}
           path: .github/cron-dist
           if-no-files-found: error
           retention-days: 7

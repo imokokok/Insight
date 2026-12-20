@@ -100,6 +100,20 @@ describe('/api/auth/callback', () => {
       expect(response).toBeInstanceOf(NextResponse);
     });
 
+    it('rejects mismatched CSRF state without applying the separate redirect destination', async () => {
+      const request = createMockRequest(
+        'http://localhost/api/auth/callback?code=valid-code&state=attacker-state&redirect=%2Fsettings',
+        { oauthState: 'server-generated-state' }
+      );
+
+      const response = await GET(request);
+
+      expect(response.headers.get('location')).toBe(
+        'http://localhost/auth/verify-email?error=invalid_state'
+      );
+      expect(mockExchangeCodeForSession).not.toHaveBeenCalled();
+    });
+
     it('should handle authorization code exchange failure', async () => {
       mockExchangeCodeForSession.mockResolvedValue({
         data: { session: null },
@@ -228,7 +242,7 @@ describe('/api/auth/callback', () => {
       expect(response).toBeInstanceOf(NextResponse);
     });
 
-    it('should handle valid state redirect path', async () => {
+    it('keeps valid CSRF state separate from the requested redirect path', async () => {
       const mockSession = {
         access_token: 'test-access-token',
         refresh_token: 'test-refresh-token',
@@ -247,8 +261,8 @@ describe('/api/auth/callback', () => {
       mockUpsert.mockResolvedValue({ error: null });
 
       const request = createMockRequest(
-        'http://localhost/api/auth/callback?code=valid-code&state=/settings%3Ftab%3Dbilling',
-        { oauthState: '/settings?tab=billing' }
+        'http://localhost/api/auth/callback?code=valid-code&state=csrf-state&redirect=%2Fsettings%3Ftab%3Dbilling',
+        { oauthState: 'csrf-state' }
       );
       const response = await GET(request);
 
@@ -256,7 +270,7 @@ describe('/api/auth/callback', () => {
       expect(response.headers.get('location')).toBe('http://localhost/settings?tab=billing');
     });
 
-    it('should reject invalid state redirect path (external URL)', async () => {
+    it('rejects an external redirect path without conflating it with valid CSRF state', async () => {
       const mockSession = {
         access_token: 'test-access-token',
         refresh_token: 'test-refresh-token',
@@ -275,8 +289,8 @@ describe('/api/auth/callback', () => {
       mockUpsert.mockResolvedValue({ error: null });
 
       const request = createMockRequest(
-        'http://localhost/api/auth/callback?code=valid-code&state=https://evil.com',
-        { oauthState: 'https://evil.com' }
+        'http://localhost/api/auth/callback?code=valid-code&state=csrf-state&redirect=https://evil.com',
+        { oauthState: 'csrf-state' }
       );
       const response = await GET(request);
 

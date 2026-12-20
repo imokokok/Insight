@@ -38,6 +38,13 @@ env:
   TURSO_PRICE_DATABASE_URL: libsql://insight-imokokok.aws-ap-southeast-1.turso.io
   TURSO_PRICE_AUTH_TOKEN: ${{ secrets.TURSO_PRICE_AUTH_TOKEN }}
   TURSO_FEED_CADENCE_MODE: ${{ vars.TURSO_FEED_CADENCE_MODE || 'turso' }}
+  # The 121–720h path reads bounded, timestamp-filtered rows from the existing
+  # Supabase history view before the Turso price cutover, then uses Turso's
+  # slot-keyset stream after cutover. Keep both source selectors aligned with
+  # snapshot collection and leave the operational window configurable.
+  TURSO_PRICE_WRITE_MODE: ${{ vars.TURSO_PRICE_WRITE_MODE || 'legacy' }}
+  TURSO_PRICE_READ_CUTOVER_AT: ${{ vars.TURSO_PRICE_READ_CUTOVER_AT || '' }}
+  TURSO_FEED_CADENCE_LOOKBACK_HOURS: ${{ vars.TURSO_FEED_CADENCE_LOOKBACK_HOURS || '48' }}
 
 jobs:
   backfill:

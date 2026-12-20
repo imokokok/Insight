@@ -281,8 +281,11 @@ const REPUTATION_HISTORY_DDL = [
     data_age_seconds INTEGER,
     failure_mode TEXT NOT NULL DEFAULT 'none',
     signal_vector TEXT,
-    consensus_context TEXT
+    consensus_context TEXT,
+    idempotency_key TEXT
   )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS reputation_history_idempotency_key_unique
+     ON reputation_history (idempotency_key)`,
   `CREATE INDEX IF NOT EXISTS reputation_history_provider_ts_idx
      ON reputation_history (provider, snapshot_time)`,
   // 7-day retention support (migration 0138 / cleanup_old_reputation_history).
@@ -444,6 +447,20 @@ async function ensureHourlySourceMetadata(client: Client): Promise<void> {
   }
 }
 
+/** Additive v11 evolution: make exact retries of a normalized history sample idempotent. */
+async function ensureReputationHistoryIdempotencyKey(client: Client): Promise<void> {
+  const info = await client.execute('PRAGMA table_info(reputation_history)');
+  if (info.rows.length === 0) return;
+  const hasColumn = info.rows.some((row) => String(row.name) === 'idempotency_key');
+  if (!hasColumn) {
+    await client.execute('ALTER TABLE reputation_history ADD COLUMN idempotency_key TEXT');
+  }
+  await client.execute(
+    `CREATE UNIQUE INDEX IF NOT EXISTS reputation_history_idempotency_key_unique
+       ON reputation_history (idempotency_key)`
+  );
+}
+
 /** Keep source identities stable across append-only Supabase backfill retries. */
 async function ensureFeedHealthSourceId(client: Client): Promise<void> {
   const info = await client.execute('PRAGMA table_info(feed_health_snapshots)');
@@ -519,6 +536,7 @@ async function applyTursoOpsSchema(client: Client): Promise<void> {
   // existed (that is exactly how production lost the enrolled_at column).
   await ensureCoverageTargetsEnrolledAt(client);
   await ensureHourlySourceMetadata(client);
+  await ensureReputationHistoryIdempotencyKey(client);
   await ensureFeedHealthSourceId(client);
   await ensureReputationHistorySourceId(client);
   await ensureTursoCoverageCadenceSchema(client);

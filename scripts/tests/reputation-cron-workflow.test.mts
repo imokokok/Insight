@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict';
+import { readdir, readFile } from 'node:fs/promises';
+import test from 'node:test';
+
+const workflow = await readFile(
+  new URL('../../.github/workflows/reputation-cron.yml', import.meta.url),
+  'utf8'
+);
+// esbuild splitting keeps runner-specific code in the reputation entry while
+// shared library code (including the Turso insert SQL) lands in chunks the
+// entry imports at runtime, so the executed program spans both.
+const workflowBundleDir = new URL('../../.github/cron-dist/', import.meta.url);
+const workflowBundle = [
+  await readFile(new URL('reputation.mjs', workflowBundleDir), 'utf8'),
+  ...(await Promise.all(
+    (await readdir(new URL('chunks/', workflowBundleDir))).map((name) =>
+      readFile(new URL(`chunks/${name}`, workflowBundleDir), 'utf8')
+    )
+  )),
+].join('\n');
+const runner = await readFile(
+  new URL('../../src/app/api/cron/reputation/runner.ts', import.meta.url),
+  'utf8'
+);
+const script = await readFile(new URL('../reputation.ts', import.meta.url), 'utf8');
+const service = await readFile(
+  new URL('../../src/lib/oracles/services/reputationService.ts', import.meta.url),
+  'utf8'
+);
+const repository = await readFile(
+  new URL('../../src/lib/turso/ops/reputationRepository.ts', import.meta.url),
+  'utf8'
+);
+
+test('reputation cron keeps Turso as its default data plane', () => {
+  assert.match(
+    workflow,
+    /TURSO_REPUTATION_MODE:\s*\$\{\{\s*vars\.TURSO_REPUTATION_MODE\s*\|\|\s*'turso'\s*\}\}/
+  );
+  assert.doesNotMatch(
+    workflow,
+    /TURSO_REPUTATION_MODE:\s*\$\{\{\s*vars\.TURSO_REPUTATION_MODE\s*\|\|\s*'supabase'\s*\}\}/
+  );
+});
+
+test('reputation cron passes the dispatch slot through the real runner to history persistence', () => {
+  assert.match(workflow, /scheduled_for:\s*\n\s*description:.*\n\s*required: true/);
+  assert.match(workflow, /CRON_SCHEDULED_FOR:\s*\$\{\{\s*inputs\.scheduled_for\s*\|\|\s*''\s*\}\}/);
+  assert.doesNotMatch(workflow, /github\.run_started_at/);
+  assert.match(workflow, /permissions:\s*\n\s*actions:\s*read\s*\n\s*contents:\s*read/);
+  assert.match(workflow, /GITHUB_API_URL:\s*\$\{\{\s*github\.api_url\s*\}\}/);
+  assert.match(workflow, /GITHUB_REPOSITORY:\s*\$\{\{\s*github\.repository\s*\}\}/);
+  assert.match(workflow, /GITHUB_RUN_ID:\s*\$\{\{\s*github\.run_id\s*\}\}/);
+  assert.match(workflow, /GITHUB_TOKEN:\s*\$\{\{\s*github\.token\s*\}\}/);
+  assert.match(script, /scheduledFor: process\.env\.CRON_SCHEDULED_FOR,\s*eventName,\s*githubRun/);
+  assert.match(runner, /resolveGithubRunScheduledFor/);
+  assert.match(runner, /reputationService\.calculateAndStore\(\{ snapshotTime \}\)/);
+  assert.match(
+    service,
+    /entries\.map\(\(entry\) => this\.buildHistoryInsertRow\(entry, snapshotTime\)\)/
+  );
+  assert.match(
+    repository,
+    /JSON\.stringify\(\[new Date\(snapshotMs\)\.toISOString\(\), row\.provider, row\.symbol\]\)/
+  );
+});
+
+test('workflow-executed bundle includes stable scheduled slots and idempotent history writes', () => {
+  assert.match(workflow, /node \.github\/cron-dist\/reputation\.mjs/);
+  for (const marker of [
+    'CRON_SCHEDULED_FOR',
+    'GITHUB_RUN_ID',
+    'actions/runs/',
+    'created_at',
+    'GitHub workflow run metadata does not match the scheduled run',
+    'idempotency_key',
+    'ON CONFLICT(idempotency_key) DO NOTHING',
+  ]) {
+    assert.ok(workflowBundle.includes(marker), `workflow bundle is missing ${marker}`);
+  }
+});
