@@ -1,13 +1,35 @@
 const mockVerifyCronSecret = jest.fn();
 const mockSnapshot = jest.fn();
 const mockBenchmarkLeg = jest.fn();
+const mockProfile = jest.fn();
 
 jest.mock('@/lib/api/cronAuth', () => ({
   verifyCronSecret: (...args: unknown[]) => mockVerifyCronSecret(...args),
 }));
 jest.mock('@/lib/dex/uniswapV3Market', () => ({
-  reviewedUniswapV3PublicProfile: jest.fn((id: string) => ({ id })),
+  reviewedUniswapV3PublicProfile: (...args: unknown[]) => mockProfile(...args),
   getUniswapV3MarketSnapshot: (...args: unknown[]) => mockSnapshot(...args),
+  UniswapV3MarketRpcClient: class {
+    constructor(
+      public readonly chainId: number,
+      public readonly endpoints: readonly string[]
+    ) {}
+    async getChainId() {
+      return this.chainId;
+    }
+    async getBlockNumber() {
+      return 1n;
+    }
+    async getBlock() {
+      return {};
+    }
+    async call() {
+      return '0x';
+    }
+    async getCode() {
+      return '0x';
+    }
+  },
 }));
 jest.mock('@/lib/dex/telegramDexAssessment', () => ({
   readRobinhoodUsdgBenchmarkLegForProbe: (...args: unknown[]) => mockBenchmarkLeg(...args),
@@ -43,6 +65,16 @@ describe('GET /api/ops/robinhood-weth-usdg-probe', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockVerifyCronSecret.mockReturnValue(null);
+    mockProfile.mockImplementation((id: string) => ({
+      id,
+      chainId: 4663,
+      rpcEndpoints: ['https://rpc.mainnet.chain.robinhood.com'],
+      factory: `0x${'2'.repeat(40)}`,
+      pool: '0x52e65b17fb6e5ba00ed806f37afcd2daa50271ca',
+      quoterV2: `0x${'3'.repeat(40)}`,
+      token0: { address: `0x${'4'.repeat(40)}` },
+      token1: { address: `0x${'5'.repeat(40)}` },
+    }));
     mockSnapshot.mockResolvedValue(snapshotFixture());
     mockBenchmarkLeg.mockResolvedValue({
       priceUsd: 1.00009905,
@@ -104,6 +136,25 @@ describe('GET /api/ops/robinhood-weth-usdg-probe', () => {
     expect(response.status).toBe(503);
     const body = (await response.json()) as Record<string, unknown>;
     expect(body).toMatchObject({ status: 'unavailable', code: 'ROBINHOOD_SNAPSHOT_FAILED' });
+  });
+
+  it('passes through staged RPC codes and maps reader validation failures', async () => {
+    mockSnapshot.mockRejectedValue(new Error('ROBINHOOD_RPC_QUOTE_FAILED'));
+    const { GET } = await import('../route');
+    const staged = await GET(request());
+    expect(staged.status).toBe(503);
+    expect((await staged.json()) as Record<string, unknown>).toMatchObject({
+      code: 'ROBINHOOD_RPC_QUOTE_FAILED',
+    });
+
+    mockSnapshot.mockRejectedValue(
+      new Error('Uniswap V3 runtime code does not match the reviewed deployment.')
+    );
+    const mapped = await GET(request());
+    expect(mapped.status).toBe(503);
+    expect((await mapped.json()) as Record<string, unknown>).toMatchObject({
+      code: 'ROBINHOOD_CODE_IDENTITY_MISMATCH',
+    });
   });
 
   it('maps a benchmark-leg failure to a staged unavailable code', async () => {
