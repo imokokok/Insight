@@ -171,18 +171,18 @@ export const LIGHTER_PERP_MARKET_IDS = { BTC: 1, ETH: 0 } as const;
 const EXPANDED_CRYPTO_ASSETS = ['SOL', 'XRP', 'DOGE', 'PEPE', 'HYPE'] as const;
 
 /**
- * CATALOG BOUNDARY: Variational (RFQ/OLP) and THORChain (cross-chain swap)
- * remain outside the Telegram perp allowlist; HyperCore native lending/spot
- * needs its own source and asset index evidence. xyz HIP-3 indices and
- * commodities are admitted through the evidence-bound candidate adapter.
- * Jupiter Lend Earn/Borrow are admitted as source-reported Solana candidates
- * with pinned market identity and freshness checks; Robinhood Chain markets
- * remain closed pending per-market oracle and pool verification.
+ * CATALOG BOUNDARY: Variational (RFQ/OLP) remains outside the Telegram perp
+ * allowlist, and HyperCore Spot remains closed pending its own order-book swap
+ * evidence, execution policy, and independent USD benchmark. xyz HIP-3 indices
+ * and commodities are admitted through the evidence-bound candidate adapter.
+ * Jupiter Lend Earn/Borrow and HyperCore Earn are admitted as source-reported
+ * candidates with pinned market identity and freshness checks; Robinhood Chain
+ * WETH/USDG is code-open (production probe currently blocked by RPC rate limits)
+ * while other Robinhood Chain markets remain closed.
  */
 const PERP_CLOSED_CANDIDATES = [
   'Variational: RFQ/OLP quotes are not CLOB depth and the public read API is legacy',
-  'THORChain: cross-chain swap requires a dedicated route/finality model',
-  'HyperCore: native lending/spot needs its own source and asset index evidence',
+  'HyperCore Spot: order-book spot needs dedicated swap evidence, finality policy, and independent USD benchmark',
 ] as const;
 export { PERP_CLOSED_CANDIDATES };
 
