@@ -278,47 +278,32 @@ function buildFallbackResult(protocol: ProtocolConfig, error?: string): Protocol
   };
 }
 
+// The deployed Comet exposes asset information. getConfiguration(address)
+// belongs to the Configurator and can describe a different configuration.
 const COMET_ABI = [
   {
     inputs: [],
-    name: 'getConfiguration',
+    name: 'numAssets',
+    outputs: [{ name: '', type: 'uint8' }],
+    stateMutability: 'view',
+    type: 'function',
+  },
+  {
+    inputs: [{ name: 'i', type: 'uint8' }],
+    name: 'getAssetInfo',
     outputs: [
       {
         components: [
-          { name: 'governor', type: 'address' },
-          { name: 'pauseGuardian', type: 'address' },
-          { name: 'baseToken', type: 'address' },
-          { name: 'baseTokenPriceFeed', type: 'address' },
-          { name: 'extensionDelegate', type: 'address' },
-          { name: 'supplyKink', type: 'uint64' },
-          { name: 'borrowKink', type: 'uint64' },
-          { name: 'supplyPerYearInterestRateSlopeLow', type: 'uint64' },
-          { name: 'supplyPerYearInterestRateSlopeHigh', type: 'uint64' },
-          { name: 'borrowPerYearInterestRateSlopeLow', type: 'uint64' },
-          { name: 'borrowPerYearInterestRateSlopeHigh', type: 'uint64' },
-          { name: 'borrowPerYearInterestRateBase', type: 'uint64' },
-          { name: 'storeFrontPriceFactor', type: 'uint64' },
-          { name: 'trackingIndexScale', type: 'uint64' },
-          { name: 'baseTrackingSupplySpeed', type: 'uint64' },
-          { name: 'baseTrackingBorrowSpeed', type: 'uint64' },
-          { name: 'baseMinForRewards', type: 'uint104' },
-          { name: 'baseBorrowMin', type: 'uint104' },
-          { name: 'targetReserves', type: 'uint104' },
-          {
-            components: [
-              { name: 'asset', type: 'address' },
-              { name: 'priceFeed', type: 'address' },
-              { name: 'decimals', type: 'uint8' },
-              { name: 'borrowCollateralFactor', type: 'uint64' },
-              { name: 'liquidateCollateralFactor', type: 'uint64' },
-              { name: 'liquidationFactor', type: 'uint64' },
-              { name: 'supplyCap', type: 'uint128' },
-            ],
-            name: 'assetConfigs',
-            type: 'tuple[]',
-          },
+          { name: 'offset', type: 'uint8' },
+          { name: 'asset', type: 'address' },
+          { name: 'priceFeed', type: 'address' },
+          { name: 'scale', type: 'uint64' },
+          { name: 'borrowCollateralFactor', type: 'uint64' },
+          { name: 'liquidateCollateralFactor', type: 'uint64' },
+          { name: 'liquidationFactor', type: 'uint64' },
+          { name: 'supplyCap', type: 'uint128' },
         ],
-        name: 'config',
+        name: '',
         type: 'tuple',
       },
     ],
@@ -337,12 +322,6 @@ const ERC20_SYMBOL_ABI = [
   },
 ] as const;
 
-interface CompoundAssetConfig {
-  asset: `0x${string}`;
-  borrowCollateralFactor: bigint;
-  liquidateCollateralFactor: bigint;
-}
-
 async function fetchCompoundV3RiskParams(
   protocol: ProtocolConfig
 ): Promise<ProtocolRiskParamsResult> {
@@ -354,64 +333,64 @@ async function fetchCompoundV3RiskParams(
   try {
     const chainId = getChainId(protocol.chain);
 
-    const cometCallData = encodeFunctionData({
+    const countCall = encodeFunctionData({ abi: COMET_ABI, functionName: 'numAssets' });
+    const countResult = await readContract(chainId, comet, countCall);
+    const count = decodeFunctionResult({
       abi: COMET_ABI,
-      functionName: 'getConfiguration',
+      functionName: 'numAssets',
+      data: countResult as `0x${string}`,
     });
-    const cometResult = await readContract(chainId, comet, cometCallData);
-    const config = decodeFunctionResult({
-      abi: COMET_ABI,
-      functionName: 'getConfiguration',
-      data: cometResult as `0x${string}`,
-    }) as unknown as {
-      assetConfigs: CompoundAssetConfig[];
-      baseToken: `0x${string}`;
-    };
+    // Comet's extended asset list supports at most 24 collateral assets.
+    if (!Number.isInteger(count) || count < 0 || count > 24) {
+      throw new Error('Invalid Compound V3 asset count');
+    }
 
     const supportedSymbols = new Set(protocol.assets.map((a) => a.symbol));
     const params: AssetRiskParam[] = [];
 
-    // Read symbol for each collateral asset.
-    for (const assetConfig of config.assetConfigs) {
-      try {
-        const symbolCallData = encodeFunctionData({
-          abi: ERC20_SYMBOL_ABI,
-          functionName: 'symbol',
-        });
-        const symbolResult = await readContract(chainId, assetConfig.asset, symbolCallData);
-        const rawSymbol = decodeFunctionResult({
-          abi: ERC20_SYMBOL_ABI,
-          functionName: 'symbol',
-          data: symbolResult as `0x${string}`,
-        }) as string;
+    for (let i = 0; i < count; i++) {
+      const infoCall = encodeFunctionData({
+        abi: COMET_ABI,
+        functionName: 'getAssetInfo',
+        args: [i],
+      });
+      const infoResult = await readContract(chainId, comet, infoCall);
+      const assetConfig = decodeFunctionResult({
+        abi: COMET_ABI,
+        functionName: 'getAssetInfo',
+        data: infoResult as `0x${string}`,
+      });
+      const symbolCallData = encodeFunctionData({
+        abi: ERC20_SYMBOL_ABI,
+        functionName: 'symbol',
+      });
+      const symbolResult = await readContract(chainId, assetConfig.asset, symbolCallData);
+      const rawSymbol = decodeFunctionResult({
+        abi: ERC20_SYMBOL_ABI,
+        functionName: 'symbol',
+        data: symbolResult as `0x${string}`,
+      }) as string;
 
-        const symbol = normalizeSymbol(rawSymbol);
-        if (!supportedSymbols.has(symbol)) continue;
+      const symbol = normalizeSymbol(rawSymbol);
+      if (!supportedSymbols.has(symbol)) continue;
 
-        // Compound V3 factors are 18-decimal mantissas (1e18 = 100%).
-        const maxLtv = Number(assetConfig.borrowCollateralFactor) / 1e18;
-        const liquidateFactor = Number(assetConfig.liquidateCollateralFactor) / 1e18;
+      // Compound V3 factors are 18-decimal mantissas (1e18 = 100%).
+      const maxLtv = Number(assetConfig.borrowCollateralFactor) / 1e18;
+      const liquidateFactor = Number(assetConfig.liquidateCollateralFactor) / 1e18;
 
-        // Registry model: liquidationThreshold = 1 / actualLiquidationThreshold.
-        // e.g. liquidateFactor=86% => registry liquidationThreshold ≈ 1.1628.
-        const liquidationThreshold = liquidateFactor > 0 ? 1 / liquidateFactor : 0;
-        const collateralFactor = maxLtv;
+      // Registry model: liquidationThreshold = 1 / actualLiquidationThreshold.
+      // e.g. liquidateFactor=86% => registry liquidationThreshold ≈ 1.1628.
+      const liquidationThreshold = liquidateFactor > 0 ? 1 / liquidateFactor : 0;
+      const collateralFactor = maxLtv;
 
-        params.push({
-          symbol,
-          liquidationThreshold,
-          maxLtv,
-          collateralFactor,
-          // Compound V3 uses direct collateral tokens; exchange rate is 1.
-          exchangeRate: 1,
-        });
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        logger.warn(
-          `Failed to read Compound V3 asset symbol for ${protocol.id} ${assetConfig.asset}`,
-          new Error(message)
-        );
-      }
+      params.push({
+        symbol,
+        liquidationThreshold,
+        maxLtv,
+        collateralFactor,
+        // Compound V3 uses direct collateral tokens; exchange rate is 1.
+        exchangeRate: 1,
+      });
     }
 
     if (params.length === 0) {
