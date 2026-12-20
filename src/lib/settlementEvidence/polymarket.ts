@@ -302,7 +302,7 @@ export async function fetchPriceContractMarkets(options?: {
       end_date_min: iso(nowMs - 12 * hourMs),
       end_date_max: iso(nowMs + hourMs),
       order: 'endDate',
-      ascending: 'true',
+      ascending: 'false',
       limit: String(pageSize),
       offset: String(page * pageSize),
     });
