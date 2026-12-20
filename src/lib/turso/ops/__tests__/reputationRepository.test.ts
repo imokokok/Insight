@@ -18,7 +18,7 @@ import {
   type TursoOracleReputationSeed,
   type ReputationTrendSourceRow,
 } from '@/lib/turso/ops/reputationRepository';
-import { ensureTursoOpsSchema } from '@/lib/turso/ops/schema';
+import { ensureArchiveBStagingSchema, ensureTursoOpsSchema } from '@/lib/turso/ops/schema';
 import { OracleProvider } from '@/types/oracle';
 
 jest.mock('@/lib/supabase/server', () => ({
@@ -357,7 +357,16 @@ describe('Turso ops schema v11 idempotency migration', () => {
       const version = await legacyClient.execute(
         `SELECT value FROM ops_schema_meta WHERE key='schema_version'`
       );
-      expect(String(version.rows[0]?.value)).toBe('11');
+      // Runtime ensure applies the additive idempotency evolution but keeps
+      // the v10 marker: only the explicit Archive B staging migration owns
+      // the bump to v11 (it also creates the archive_b_* tables).
+      expect(String(version.rows[0]?.value)).toBe('10');
+
+      await ensureArchiveBStagingSchema(legacyClient);
+      const upgraded = await legacyClient.execute(
+        `SELECT value FROM ops_schema_meta WHERE key='schema_version'`
+      );
+      expect(String(upgraded.rows[0]?.value)).toBe('11');
     } finally {
       legacyClient.close();
     }

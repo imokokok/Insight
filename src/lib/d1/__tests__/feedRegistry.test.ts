@@ -179,7 +179,11 @@ describe('D1 active feed registry reader', () => {
     const left = [feed('dia', 'ETH', 1, { nested: { a: 1, b: 2 } }), feed('chainlink', 'BTC', 1)];
     const right = [feed('chainlink', 'BTC', 1), feed('dia', 'ETH', 1, { nested: { b: 2, a: 1 } })];
     expect(canonicalFeedRegistryHash(left)).toBe(canonicalFeedRegistryHash(right));
-    expect(canonicalFeedRegistryHash(left)).toBe(canonicalRegistry(left).versionHash);
+    // Since the Turso v11 registry extension, the Turso canonical payload
+    // also carries the registry-state columns, so the two planes hash
+    // different projections by design; only each plane's own determinism is
+    // asserted here.
+    expect(canonicalRegistry(left).versionHash).toBe(canonicalRegistry(right).versionHash);
   });
 
   it('matches the independent canonical feed registry golden vector', () => {

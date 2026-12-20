@@ -1,4 +1,12 @@
 import { calculateConsensusPrice } from '@/lib/analytics/consensusPrice';
+import {
+  isReputationD1Enabled,
+  persistReputationD1Batch,
+  readReputationScores,
+  readReputationWindow,
+  resolveReputationD1Binding,
+  trimReputationD1History,
+} from '@/lib/d1/reputationRepository';
 import type { BaseOracleClient } from '@/lib/oracles/base';
 import { getDefaultFactory } from '@/lib/oracles/factory';
 import { resolveOracleAgeSeconds } from '@/lib/oracles/oracleAge';
@@ -79,6 +87,8 @@ const FALLBACK_TOP_SYMBOLS = [
 ] as const;
 
 const TOP_SYMBOLS_TARGET_COUNT = 9;
+// Matches the Turso retention window (trimTursoReputationHistory(client, 7)).
+const REPUTATION_D1_RETENTION_DAYS = 7;
 
 interface ReputationHistoryEntry {
   provider: string;
@@ -299,7 +309,39 @@ class ReputationService {
         // Data-plane mode (Supabase egress retirement, 2026-11): 'turso'
         // persists reputation_history + aggregates to the Turso ops plane
         // and skips Supabase entirely; 'supabase' keeps the legacy path.
-        if (reputationMode === 'turso') {
+        // REPUTATION_STORAGE=d1 routes the same computed rows to the
+        // forward-only D1 tables (0171) with the identical seven-day score
+        // formula; the batch insert and score upsert are idempotent per slot.
+        if (isReputationD1Enabled()) {
+          const d1Rows = historyRows.map((row) => ({
+            ...row,
+            error_message:
+              row.error_message && row.error_message.length > 2048
+                ? row.error_message.slice(0, 2048)
+                : row.error_message,
+          }));
+          const policies = uniqueProviders.map((provider) => ({
+            provider,
+            latencyBaseline:
+              PROVIDER_TYPE_CONFIG[provider as OracleProvider]?.latencyBaseline ?? 1000,
+            supportedSymbolsCount:
+              oracleSupportedSymbols[provider as keyof typeof oracleSupportedSymbols]?.length ?? 0,
+            supportedChainsCount: this.getSupportedChainsCount(provider as OracleProvider),
+          }));
+          const db = await resolveReputationD1Binding();
+          const persisted = await persistReputationD1Batch(
+            db,
+            d1Rows,
+            policies,
+            new Date(snapshotTime)
+          );
+          const trimmed = await trimReputationD1History(db, REPUTATION_D1_RETENTION_DAYS);
+          logger.info('Reputation D1 batch persisted', {
+            inserted: persisted.inserted,
+            scored: persisted.scored,
+            trimmed,
+          });
+        } else if (reputationMode === 'turso') {
           await this.persistReputationTurso(historyRows, uniqueProviders);
         } else {
           if (!supabase) throw new Error('Supabase reputation client is unavailable');
@@ -712,6 +754,10 @@ class ReputationService {
   }
 
   async getReputations(): Promise<OracleReputation[]> {
+    if (isReputationD1Enabled()) {
+      const rows = await readReputationScores(await resolveReputationD1Binding());
+      return rows.map((row) => mapOracleReputationRow(row as unknown as Record<string, unknown>));
+    }
     const cached = this.reputationsCache.get<OracleReputation[]>(REPUTATIONS_CACHE_KEY);
     if (cached) return cached;
 
@@ -770,6 +816,7 @@ class ReputationService {
     const allReputations = await this.getReputations();
     const cached = allReputations.find((r) => r.provider === provider);
     if (cached) return cached;
+    if (isReputationD1Enabled()) return null;
 
     // 缓存未命中（极端情况），回退到单条查询
     if (readTursoReputationMode() === 'turso') {
@@ -809,14 +856,44 @@ class ReputationService {
     provider: OracleProvider,
     days: number = 30
   ): Promise<ReputationTrendPoint[]> {
-    const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+    const d1Mode = isReputationD1Enabled();
+    if (d1Mode && (!Number.isSafeInteger(days) || days < 1 || days > 30))
+      throw new Error('REPUTATION_D1_TREND_WINDOW_INVALID');
+    // Base the window on Date.now() so clock-mocking in tests (and any
+    // replayable caller) controls the window, matching the legacy path.
+    const now = new Date(Date.now());
+    const since = new Date(now.getTime() - days * 24 * 60 * 60 * 1000).toISOString();
     let data: Array<{
       snapshot_time: string;
       is_success: boolean;
       deviation_pct: number | null;
       latency_ms: number | null;
     }>;
-    if (readTursoReputationMode() === 'turso') {
+    if (d1Mode) {
+      const rows = await readReputationWindow(
+        await resolveReputationD1Binding(),
+        provider,
+        since,
+        now.toISOString()
+      );
+      data = rows.map((row) => {
+        if (
+          typeof row.snapshot_time !== 'string' ||
+          (row.is_success !== 0 && row.is_success !== 1) ||
+          (row.deviation_pct !== null &&
+            (typeof row.deviation_pct !== 'number' || !Number.isFinite(row.deviation_pct))) ||
+          (row.latency_ms !== null &&
+            (typeof row.latency_ms !== 'number' || !Number.isFinite(row.latency_ms)))
+        )
+          throw new Error('REPUTATION_D1_TREND_ROW_INVALID');
+        return {
+          snapshot_time: row.snapshot_time,
+          is_success: row.is_success === 1,
+          deviation_pct: row.deviation_pct,
+          latency_ms: row.latency_ms,
+        };
+      });
+    } else if (readTursoReputationMode() === 'turso') {
       try {
         const client = getTursoOpsClient();
         await ensureTursoOpsSchema(client);
@@ -922,6 +999,7 @@ class ReputationService {
   }
 
   async seedInitialReputations(): Promise<void> {
+    if (isReputationD1Enabled()) throw new Error('REPUTATION_D1_SEED_DISABLED');
     const providers = Object.values(OracleProvider);
 
     // One batched upsert instead of one round-trip per provider: this runs on
