@@ -507,12 +507,24 @@ export class UniswapV3MarketRpcClient {
     for (const endpoint of this.endpoints) {
       const timeout = new AbortController();
       const timeoutId = setTimeout(() => timeout.abort(), 8_000);
+      // Bridge an optional caller signal manually instead of AbortSignal.any:
+      // the deployed runtime does not consistently expose AbortSignal.any, and
+      // swallowing its construction error would misreport every RPC as down.
+      let releaseCallerSignal: (() => void) | undefined;
+      if (signal) {
+        if (signal.aborted) timeout.abort();
+        else {
+          const onAbort = () => timeout.abort();
+          signal.addEventListener('abort', onAbort, { once: true });
+          releaseCallerSignal = () => signal.removeEventListener('abort', onAbort);
+        }
+      }
       try {
         const response = await fetch(endpoint, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-          signal: signal ? AbortSignal.any([signal, timeout.signal]) : timeout.signal,
+          signal: timeout.signal,
         });
         if (!response.ok) continue;
         const body: unknown = await response.json();
@@ -523,6 +535,7 @@ export class UniswapV3MarketRpcClient {
         // errors and URLs may include credentials and never reach callers.
       } finally {
         clearTimeout(timeoutId);
+        releaseCallerSignal?.();
       }
     }
     throw new UniswapV3MarketError(`Uniswap V3 RPC ${method} is unavailable.`);

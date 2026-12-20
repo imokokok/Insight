@@ -233,3 +233,49 @@ describe('shared Uniswap V3 market evidence primitives', () => {
     ).toThrow('invalid numeric configuration');
   });
 });
+
+describe('Uniswap V3 RPC abort bridging', () => {
+  type FetchHost = { fetch?: typeof fetch };
+  const fetchHost = globalThis as FetchHost;
+  const originalFetch = fetchHost.fetch;
+
+  afterEach(() => {
+    fetchHost.fetch = originalFetch;
+    jest.restoreAllMocks();
+  });
+
+  it('bridges an already-aborted caller signal without AbortSignal.any', async () => {
+    const seen: AbortSignal[] = [];
+    fetchHost.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      expect(init?.signal).toBeDefined();
+      seen.push(init!.signal as AbortSignal);
+      return {
+        ok: false,
+        status: 499,
+      } as unknown as Response;
+    }) as typeof fetch;
+    const client = new UniswapV3MarketRpcClient(8453, ['https://example.invalid']);
+    const aborted = AbortSignal.abort();
+
+    await expect(client.getChainId(aborted)).rejects.toThrow('unavailable');
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.aborted).toBe(true);
+  });
+
+  it('aborts in-flight reads when the caller signal fires', async () => {
+    let boundSignal: AbortSignal | undefined;
+    fetchHost.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      boundSignal = init?.signal as AbortSignal;
+      return new Promise<Response>((_resolve, reject) => {
+        boundSignal!.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+      });
+    }) as typeof fetch;
+    const client = new UniswapV3MarketRpcClient(8453, ['https://example.invalid']);
+    const controller = new AbortController();
+    const pending = client.getChainId(controller.signal);
+    controller.abort();
+
+    await expect(pending).rejects.toThrow('unavailable');
+    expect(boundSignal?.aborted).toBe(true);
+  });
+});
