@@ -1,5 +1,10 @@
 import { calculateConsensusPrice } from '@/lib/analytics/consensusPrice';
 import {
+  FEED_REGISTRY_TARGET_SCHEMA_VERSION,
+  readActiveFeedRegistry,
+  type D1FeedRegistryDatabaseLike,
+} from '@/lib/d1/feedRegistry';
+import {
   isReputationD1Enabled,
   persistReputationD1Batch,
   readReputationScores,
@@ -72,9 +77,9 @@ const REPUTATION_TREND_TIMESTAMP =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 
 // Fallback "test basket" used when the DB is unreachable or empty. These
-// 9 symbols cover major crypto + stablecoins so reputation scoring can
+// Documented symbols cover major crypto + stablecoins so reputation scoring can
 // still produce a meaningful cross-provider comparison.
-const FALLBACK_TOP_SYMBOLS = [
+export const FALLBACK_TOP_SYMBOLS = [
   'BTC',
   'ETH',
   'SOL',
@@ -83,7 +88,6 @@ const FALLBACK_TOP_SYMBOLS = [
   'USDT',
   'DAI',
   'XRP',
-  'ADA',
 ] as const;
 
 const TOP_SYMBOLS_TARGET_COUNT = 9;
@@ -199,14 +203,14 @@ class ReputationService {
    * Backed by a single DB query via `getAllActiveFeedsByProvider` (5-min
    * cache) instead of one `getActiveSymbols(provider)` call per provider.
    */
-  private async loadActiveSymbolsByProvider(): Promise<
-    Partial<Record<OracleProvider, Set<string>>>
-  > {
+  private async loadActiveSymbolsByProvider(
+    registryFeeds?: Map<string, OracleFeed[]>
+  ): Promise<Partial<Record<OracleProvider, Set<string>>>> {
     const result: Partial<Record<OracleProvider, Set<string>>> = {};
 
     let feedsByProvider: Map<string, OracleFeed[]> | undefined;
     try {
-      feedsByProvider = await getAllActiveFeedsByProvider();
+      feedsByProvider = registryFeeds ?? (await getAllActiveFeedsByProvider());
     } catch (error) {
       logger.warn(
         'Failed to load active feeds by provider — using fallback symbols',
@@ -222,6 +226,11 @@ class ReputationService {
           symbols.add(extractBaseSymbol(feed.symbol).toUpperCase());
         }
         result[provider] = symbols;
+        continue;
+      }
+
+      if (registryFeeds) {
+        result[provider] = new Set();
         continue;
       }
 
@@ -250,9 +259,12 @@ class ReputationService {
    * Backed by the 5-minute aggregate cache in dynamicFeedResolver, so
    * the typical cron tick pays no DB round-trip here.
    */
-  private async resolveTopSymbols(): Promise<string[]> {
-    const feedsByProvider = await getAllActiveFeedsByProvider();
-    if (feedsByProvider.size === 0) return [...FALLBACK_TOP_SYMBOLS];
+  private async resolveTopSymbols(registryFeeds?: Map<string, OracleFeed[]>): Promise<string[]> {
+    const feedsByProvider = registryFeeds ?? (await getAllActiveFeedsByProvider());
+    if (feedsByProvider.size === 0) {
+      if (registryFeeds) throw new Error('REPUTATION_D1_REGISTRY_EMPTY');
+      return [...FALLBACK_TOP_SYMBOLS];
+    }
 
     const providerCountBySymbol = new Map<string, number>();
     for (const feeds of feedsByProvider.values()) {
@@ -270,13 +282,16 @@ class ReputationService {
       .slice(0, TOP_SYMBOLS_TARGET_COUNT)
       .map(([sym]) => sym);
 
-    return ranked.length > 0 ? ranked : [...FALLBACK_TOP_SYMBOLS];
+    if (ranked.length > 0) return ranked;
+    if (registryFeeds) throw new Error('REPUTATION_D1_REGISTRY_EMPTY');
+    return [...FALLBACK_TOP_SYMBOLS];
   }
 
   async calculateAndStore(
     options: { snapshotTime?: string } = {}
   ): Promise<{ total: number; success: number; failed: number }> {
-    const reputationMode = readTursoReputationMode();
+    const d1Enabled = isReputationD1Enabled();
+    const reputationMode = d1Enabled ? null : readTursoReputationMode();
     const supabase = reputationMode === 'supabase' ? createServiceRoleClient() : null;
     const factory = getDefaultFactory();
     const snapshotTime =
@@ -288,8 +303,26 @@ class ReputationService {
     let failed = 0;
 
     const entries: ReputationHistoryEntry[] = [];
-    const activeSymbolsByProvider = await this.loadActiveSymbolsByProvider();
-    const topSymbols = await this.resolveTopSymbols();
+    let registryFeeds: Map<string, OracleFeed[]> | undefined;
+    if (d1Enabled) {
+      const db = await resolveReputationD1Binding();
+      if (typeof (db as unknown as D1FeedRegistryDatabaseLike).withSession !== 'function') {
+        throw new Error('REPUTATION_D1_REGISTRY_BINDING_UNAVAILABLE');
+      }
+      const registry = await readActiveFeedRegistry(db as unknown as D1FeedRegistryDatabaseLike);
+      if (registry.targetSchemaVersion !== FEED_REGISTRY_TARGET_SCHEMA_VERSION) {
+        throw new Error('REPUTATION_D1_REGISTRY_SCHEMA_UNAVAILABLE');
+      }
+      registryFeeds = new Map();
+      for (const feed of registry.feeds) {
+        if (feed.provider === 'twap-token') continue;
+        const feeds = registryFeeds.get(feed.provider) ?? [];
+        feeds.push(feed);
+        registryFeeds.set(feed.provider, feeds);
+      }
+    }
+    const activeSymbolsByProvider = await this.loadActiveSymbolsByProvider(registryFeeds);
+    const topSymbols = await this.resolveTopSymbols(registryFeeds);
 
     const results = await mapWithConcurrency(topSymbols, REPUTATION_FETCH_CONCURRENCY, (symbol) =>
       this.calculateSymbolEntries(factory, symbol, activeSymbolsByProvider)
@@ -312,7 +345,7 @@ class ReputationService {
         // REPUTATION_STORAGE=d1 routes the same computed rows to the
         // forward-only D1 tables (0171) with the identical seven-day score
         // formula; the batch insert and score upsert are idempotent per slot.
-        if (isReputationD1Enabled()) {
+        if (d1Enabled) {
           const d1Rows = historyRows.map((row) => ({
             ...row,
             error_message:

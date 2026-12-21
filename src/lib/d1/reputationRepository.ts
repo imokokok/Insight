@@ -26,7 +26,12 @@ export function isReputationD1Enabled(): boolean {
   throw new Error('REPUTATION_STORAGE_MODE_INVALID');
 }
 export async function resolveReputationD1Binding(): Promise<ReputationD1Database> {
-  const binding = reputationBindingResolver ? await reputationBindingResolver() : null;
+  const binding = reputationBindingResolver
+    ? await reputationBindingResolver()
+    : new ReputationD1Http(
+        process.env.CLOUDFLARE_ACCOUNT_ID ?? '',
+        process.env.CLOUDFLARE_API_TOKEN ?? ''
+      );
   if (
     !binding ||
     typeof binding !== 'object' ||
@@ -34,6 +39,149 @@ export async function resolveReputationD1Binding(): Promise<ReputationD1Database
   )
     throw new Error('REPUTATION_D1_BINDING_UNAVAILABLE');
   return binding as ReputationD1Database;
+}
+
+// The Node scheduler has no Worker binding. Use the same fixed D1 database
+// through its query API when the scheduler supplies its existing D1 credentials.
+const REPUTATION_D1_DATABASE_ID = '393f8622-5292-4709-98f8-300e19502fb2';
+const REPUTATION_D1_RESPONSE_LIMIT = 32 * 1024 * 1024;
+
+type D1Query = { sql: string; params: Array<string | number | null> };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+class ReputationHttpStatement implements ReputationD1Statement {
+  constructor(
+    private readonly db: ReputationD1Http,
+    readonly sql: string,
+    readonly params: Array<string | number | null> = []
+  ) {}
+  bind(...values: Array<string | number | null>): ReputationHttpStatement {
+    return new ReputationHttpStatement(this.db, this.sql, values);
+  }
+  async all<T = Record<string, unknown>>(): Promise<ReputationD1Result<T>> {
+    return (await this.db.query<T>([{ sql: this.sql, params: this.params }]))[0]!;
+  }
+  async first<T = Record<string, unknown>>(): Promise<T | null> {
+    return (await this.all<T>()).results?.[0] ?? null;
+  }
+  async run(): Promise<ReputationD1Result> {
+    return this.all();
+  }
+}
+
+class ReputationD1Http implements ReputationD1Database {
+  constructor(
+    private readonly accountId: string,
+    private readonly token: string
+  ) {
+    if (!/^[0-9a-f]{32}$/i.test(accountId) || !token) {
+      throw new Error('REPUTATION_D1_HTTP_CONFIGURATION_MISSING');
+    }
+  }
+  prepare(sql: string): ReputationHttpStatement {
+    return new ReputationHttpStatement(this, sql);
+  }
+  withSession(bookmark?: string): ReputationD1Http {
+    if (bookmark !== undefined && bookmark !== 'first-primary') {
+      throw new Error('REPUTATION_D1_HTTP_SESSION_INVALID');
+    }
+    // REST queries use the primary database. Registry pages are also pinned
+    // to the immutable version selected by the initial pointer read.
+    return this;
+  }
+  async batch<T = Record<string, unknown>>(
+    statements: ReputationD1Statement[]
+  ): Promise<Array<ReputationD1Result<T>>> {
+    if (
+      statements.length < 1 ||
+      statements.length > 50 ||
+      statements.some((statement) => !(statement instanceof ReputationHttpStatement))
+    ) {
+      throw new Error('REPUTATION_D1_HTTP_BATCH_INVALID');
+    }
+    return this.query<T>(
+      statements.map((statement) => {
+        const { sql, params } = statement as ReputationHttpStatement;
+        return { sql, params };
+      })
+    );
+  }
+  async query<T>(queries: D1Query[]): Promise<Array<ReputationD1Result<T>>> {
+    if (
+      queries.length < 1 ||
+      queries.length > 50 ||
+      queries.some(
+        ({ sql, params }) =>
+          !sql ||
+          sql.length > 32768 ||
+          params.some(
+            (value) =>
+              value !== null &&
+              (typeof value === 'number'
+                ? !Number.isFinite(value)
+                : typeof value !== 'string' || new TextEncoder().encode(value).length > 262144)
+          )
+      )
+    ) {
+      throw new Error('REPUTATION_D1_HTTP_QUERY_INVALID');
+    }
+    const response = await fetch(
+      `https://api.cloudflare.com/client/v4/accounts/${this.accountId}/d1/database/${REPUTATION_D1_DATABASE_ID}/query`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${this.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(queries.length === 1 ? queries[0] : { batch: queries }),
+        signal: AbortSignal.timeout(20_000),
+      }
+    );
+    if (!response.ok || !response.body) throw new Error('REPUTATION_D1_HTTP_FAILED');
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for (;;) {
+      const part = await reader.read();
+      if (part.done) break;
+      size += part.value.byteLength;
+      if (size > REPUTATION_D1_RESPONSE_LIMIT) {
+        await reader.cancel();
+        throw new Error('REPUTATION_D1_HTTP_RESPONSE_TOO_LARGE');
+      }
+      chunks.push(part.value);
+    }
+    const bytes = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.length;
+    }
+    const body: unknown = JSON.parse(new TextDecoder().decode(bytes));
+    if (
+      !isRecord(body) ||
+      body.success !== true ||
+      !Array.isArray(body.result) ||
+      body.result.length !== queries.length
+    ) {
+      throw new Error('REPUTATION_D1_HTTP_RESPONSE_INVALID');
+    }
+    return body.result.map((result: unknown) => {
+      if (
+        !isRecord(result) ||
+        result.success !== true ||
+        !Array.isArray(result.results) ||
+        !isRecord(result.meta) ||
+        result.meta.served_by_primary !== true ||
+        typeof result.meta.changes !== 'number' ||
+        !Number.isSafeInteger(result.meta.changes) ||
+        result.meta.changes < 0
+      ) {
+        throw new Error('REPUTATION_D1_HTTP_RESULT_INVALID');
+      }
+      return result as unknown as ReputationD1Result<T>;
+    });
+  }
 }
 
 export interface ReputationD1HistoryRow {
@@ -643,8 +791,8 @@ export const DELETE_REPUTATION_HISTORY_BEFORE = `DELETE FROM reputation_d1_histo
 /**
  * Delete history rows strictly older than the retention cutoff. The legacy
  * Turso path keeps the same seven-day window; the delete is chunked through
- * a subquery limit so one run can never exceed a bounded statement and a
- * partial run converges on the next scheduled slot.
+ * a subquery limit so one run can never exceed a bounded statement and remaining rows
+ * are processed on subsequent scheduled slots.
  */
 export async function trimReputationD1History(
   db: ReputationD1Database,
@@ -656,14 +804,10 @@ export async function trimReputationD1History(
   }
   if (!Number.isFinite(now.getTime())) throw new Error('REPUTATION_D1_RETENTION_INVALID');
   const cutoff = new Date(now.getTime() - retentionDays * 86_400_000).toISOString();
-  let trimmed = 0;
-  for (;;) {
-    const result = await db.prepare(DELETE_REPUTATION_HISTORY_BEFORE).bind(cutoff).run();
-    if (result.success !== true) throw new Error('REPUTATION_D1_RETENTION_WRITE_FAILED');
-    const changes = result.meta?.changes;
-    if (!count(changes) || changes === 0) break;
-    trimmed += changes;
-    if (changes < 5000) break;
+  const result = await db.prepare(DELETE_REPUTATION_HISTORY_BEFORE).bind(cutoff).run();
+  const changes = result.meta?.changes;
+  if (result.success !== true || !count(changes) || changes > 5000) {
+    throw new Error('REPUTATION_D1_RETENTION_WRITE_FAILED');
   }
-  return trimmed;
+  return changes;
 }
