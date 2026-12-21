@@ -11,7 +11,7 @@ import { OracleProvider } from '@/types/oracle';
 import { FailureMode } from '@/types/oracle/signals';
 
 import { oracleSupportedSymbols } from '../../constants/supportedSymbols';
-import { reputationService } from '../reputationService';
+import { FALLBACK_TOP_SYMBOLS, reputationService } from '../reputationService';
 
 jest.mock('@/lib/oracles/utils/dynamicFeedResolver', () => ({
   getAllActiveFeedsByProvider: async () => new Map(),
@@ -31,6 +31,25 @@ jest.mock('@/lib/turso/ops/client', () => ({
 
 jest.mock('@/lib/turso/ops/schema', () => ({
   ensureTursoOpsSchema: jest.fn(),
+}));
+
+// D1 mode reads the active feed registry before scoring. Return a minimal
+// chainlink-only registry whose symbols match the fallback basket so the
+// batch-writer assertions stay stable.
+jest.mock('@/lib/d1/feedRegistry', () => ({
+  FEED_REGISTRY_TARGET_SCHEMA_VERSION: 2,
+  readActiveFeedRegistry: async () => ({
+    feeds: ['BTC', 'ETH', 'SOL', 'BNB', 'USDC', 'USDT', 'DAI', 'XRP'].map((symbol) => ({
+      provider: 'chainlink',
+      symbol,
+    })),
+    version: 'test',
+    versionHash: 'test',
+    publishedAtMs: 0,
+    freshnessDeadlineMs: 0,
+    sourceCutoffUtc: '2026-12-20T00:00:00.000Z',
+    targetSchemaVersion: 2,
+  }),
 }));
 
 // The jest config sets resetMocks: true, so module-factory jest.fn(impl)
@@ -62,7 +81,10 @@ jest.mock('@/lib/d1/reputationRepository', () => {
 });
 
 const SLOT = '2026-12-20T00:00:00.000Z';
-const DB = { prepare: () => ({}) } as unknown as ReputationD1Database;
+const DB = {
+  prepare: () => ({}),
+  withSession: () => ({ prepare: () => ({}) }),
+} as unknown as ReputationD1Database;
 
 const service = reputationService as unknown as Record<string, unknown>;
 
@@ -115,7 +137,7 @@ describe('reputationService calculateAndStore D1 writer', () => {
     jest.clearAllMocks();
     process.env.TURSO_REPUTATION_MODE = 'turso';
     resolveMock.mockResolvedValue(DB);
-    persistMock.mockResolvedValue({ inserted: 9, scored: 1 });
+    persistMock.mockResolvedValue({ inserted: FALLBACK_TOP_SYMBOLS.length, scored: 1 });
     trimMock.mockResolvedValue(0);
     installServiceSpies();
   });
@@ -132,7 +154,11 @@ describe('reputationService calculateAndStore D1 writer', () => {
 
     const result = await reputationService.calculateAndStore({ snapshotTime: SLOT });
 
-    expect(result).toEqual({ total: 9, success: 9, failed: 0 });
+    expect(result).toEqual({
+      total: FALLBACK_TOP_SYMBOLS.length,
+      success: FALLBACK_TOP_SYMBOLS.length,
+      failed: 0,
+    });
     expect(persistMock).toHaveBeenCalledTimes(1);
     const [db, rows, policies, calculatedAt] = persistMock.mock.calls[0] as [
       ReputationD1Database,
@@ -142,7 +168,7 @@ describe('reputationService calculateAndStore D1 writer', () => {
     ];
     expect(db).toBe(DB);
     // One row per fallback symbol, all bound to the same replay-safe slot.
-    expect(rows).toHaveLength(9);
+    expect(rows).toHaveLength(FALLBACK_TOP_SYMBOLS.length);
     expect(new Set(rows.map((row) => row.snapshot_time))).toEqual(new Set([SLOT]));
     expect(rows.every((row) => row.provider === 'chainlink')).toBe(true);
     expect(calculatedAt.toISOString()).toBe(SLOT);
@@ -175,12 +201,16 @@ describe('reputationService calculateAndStore D1 writer', () => {
 
     const result = await reputationService.calculateAndStore({ snapshotTime: SLOT });
 
-    expect(result).toEqual({ total: 9, success: 9, failed: 0 });
+    expect(result).toEqual({
+      total: FALLBACK_TOP_SYMBOLS.length,
+      success: FALLBACK_TOP_SYMBOLS.length,
+      failed: 0,
+    });
     expect(persistMock).not.toHaveBeenCalled();
     expect(trimMock).not.toHaveBeenCalled();
     expect(insertTursoReputationHistory).toHaveBeenCalledTimes(1);
     const [client, rows] = (insertTursoReputationHistory as jest.Mock).mock.calls[0];
     expect(client).toEqual({});
-    expect(rows).toHaveLength(9);
+    expect(rows).toHaveLength(FALLBACK_TOP_SYMBOLS.length);
   });
 });
