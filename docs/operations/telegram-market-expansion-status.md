@@ -1,6 +1,14 @@
 # Telegram 市场扩展交付状态
 
-核对时间为 2026-12-21，Asia/Shanghai。
+核对时间为 2026-12-23，Asia/Shanghai。
+
+## 2026-12-22 修复记录
+
+- 生产 503 根因：`#1181` 退役旧 registry 回退后，D1 forward-only 快照只有 Pyth Solana 已验证来源，其余 12 家 provider 以 `omitted:source_not_verified` 记录。`resolveProvidersForSymbol` 把一次成功的空读取当作权威，排除了以太坊/Solana 共识价格所需的所有非 Pyth provider，`getConsensusPrice` 以 `consensus-price-service` 失败，`/api/telegram/scenario-assessment` 返回 `SCENARIO_SOURCE_UNAVAILABLE` 503，借贷、永续与 DEX 评估均无法交付。
+- 修复：`getAllActiveFeedsByProviderWithStatus` 透出 `includedProviders`（schema v2 `providerStatuses` 中 `state: included` 的集合）；`resolveProvidersForSymbol` 仅对 included provider 与旧版完整快照保持权威，对 `omitted:source_not_verified` 的 provider 回退 curated 静态支持。读取失败仍走原失败关闭路径。
+- 第二处回归：`ETHEREUM_UNISWAP_V3_QUOTER_V2` 常量不满足 EIP-55 校验和，viem `isAddress` 拒绝，导致 `ethereum-uniswap-v3-*` 与 `arbitrum-uniswap-v3-weth-usdc-500` 在 `assertUniswapV3MarketProfile` 阶段全部抛错；已修正为 `0x61FFe014ba17989E743c5f6cB21fF9697530b21E`，并新增所有 reviewed profile 的地址断言测试。
+- 交互修复：移除 `#1183` 引入的重复 `hip4-confirm:` 回调分支，使 HIP-4 确认继续走消耗报价、设置 `confirmedHip4Quote` 并触发 `hip4` 评估的处理器；Mini App 在 quote-only 模式把滑点字段标为 `Jupiter 报价滑点（bps）` 并附「仅用于报价、不提交交易」说明，Bot 摘要对 Jupiter 报价滑点回显参数值而非「仅报价，不适用」。
+- 本地复核：root 与 `telegram-bot` tsc、ESLint、Prettier 通过；8 个相关 Jest suite 112 项、`node --test telegram-bot/test/*.test.mts` 108 项通过。生产复核以本轮 PR 部署后的 release SHA、烟测与四场景人工回测为准；人工验收仍为 NOT RUN，HIP-4 testnet 盘口单边/空簿属场所状态，不在本轮代码修复范围内。
 
 ## 当前发布与范围
 

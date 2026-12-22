@@ -81,7 +81,11 @@ import {
   parseScenarioAccountAddressData,
   parseScenarioMiniAppData,
 } from './scenario-mini-app-api.js';
-import { dexDirectionPresentation, lendingPresentation } from './scenario-presentation.ts';
+import {
+  dexDirectionPresentation,
+  dexSlippagePresentation,
+  lendingPresentation,
+} from './scenario-presentation.ts';
 import { collectMarketEvidence, readStoredMarketEvidence } from './source-evidence.js';
 import {
   hypercoreSpotPreviewMessage,
@@ -928,21 +932,6 @@ function parseScenarioCommand(
   return null;
 }
 
-function formatDexSlippageSummary(
-  input: Record<string, unknown>,
-  guarded: boolean,
-  locale: 'en' | 'zh'
-): string {
-  if (!guarded)
-    return locale === 'zh'
-      ? '最大滑点：仅报价，不适用'
-      : 'Maximum slippage: not applicable to quote-only mode';
-  const bps = input.maxSlippageBps;
-  if (typeof bps !== 'number' || !Number.isFinite(bps))
-    return locale === 'zh' ? '最大滑点：未设置' : 'Maximum slippage: not set';
-  return locale === 'zh' ? `最大滑点：${bps} 基点` : `Maximum slippage: ${bps} bps`;
-}
-
 function scenarioInputSummary(
   scenario: string,
   request: Record<string, unknown>,
@@ -1020,7 +1009,7 @@ function scenarioInputSummary(
     : locale === 'zh'
       ? '仅报价；未收集收款地址，滑点未绑定到交易调用'
       : 'Quote only; recipient not collected and slippage is not bound to a transaction call';
-  const slippageSummary = formatDexSlippageSummary(input, guarded, locale);
+  const slippageSummary = dexSlippagePresentation(input, guarded, locale);
   const direction = dexDirectionPresentation(dexProfile, input.direction);
   const directionLabel = direction
     ? `${direction.source} → ${direction.destination}`
@@ -4472,7 +4461,6 @@ export default {
           command: 'check',
           args: `${confirmedAssessment.slug} ${confirmedAssessment.side}`,
         };
-      } else if (callbackData.startsWith('hip4-confirm:')) {
       } else if (callbackData.startsWith('hip4-confirm:')) {
         const token = callbackData.slice('hip4-confirm:'.length);
         const quote = /^[a-f0-9]{24}$/.test(token)

@@ -181,6 +181,40 @@ describe('resolveProvidersForSymbol', () => {
 
     expect(providers).toContain(OracleProvider.API3);
   });
+
+  it('falls back to curated support for providers omitted from a forward-only snapshot', async () => {
+    getAllActiveFeedsByProviderWithStatus.mockResolvedValue({
+      feeds: new Map<string, unknown[]>([
+        [OracleProvider.PYTH, [{ symbol: 'SOL/USD', chain_id: 0 }]],
+      ]),
+      errored: false,
+      includedProviders: new Set<string>([OracleProvider.PYTH]),
+    });
+    isSymbolSupported.mockImplementation(
+      (symbol: string, chain?: Blockchain) => symbol === 'ETH' && chain === Blockchain.ETHEREUM
+    );
+
+    const providers = await resolveProvidersForSymbol('ETH', Blockchain.ETHEREUM);
+
+    expect(providers).toContain(OracleProvider.CHAINLINK);
+    expect(providers).toContain(OracleProvider.API3);
+    expect(providers).not.toContain(OracleProvider.PYTH);
+  });
+
+  it('keeps an included forward-only provider authoritative when it has no feed for the symbol', async () => {
+    getAllActiveFeedsByProviderWithStatus.mockResolvedValue({
+      feeds: new Map(),
+      errored: false,
+      includedProviders: new Set<string>([OracleProvider.PYTH, OracleProvider.CHAINLINK]),
+    });
+    isSymbolSupported.mockReturnValue(true);
+
+    const providers = await resolveProvidersForSymbol('ETH', Blockchain.ETHEREUM);
+
+    expect(providers).not.toContain(OracleProvider.PYTH);
+    expect(providers).not.toContain(OracleProvider.CHAINLINK);
+    expect(providers).toContain(OracleProvider.API3);
+  });
 });
 
 describe('getConsensusPrice failure semantics', () => {

@@ -1,8 +1,10 @@
 import { encodeFunctionResult, keccak256, parseAbi } from 'viem';
 
 import {
+  REVIEWED_UNISWAP_V3_PUBLIC_PROFILE_IDS,
   assertUniswapV3MarketProfile,
   getUniswapV3MarketSnapshot,
+  reviewedUniswapV3PublicProfile,
   uniswapV3ArithmeticMeanTick,
   uniswapV3Token1PerToken0FromTick,
   UniswapV3MarketRpcClient,
@@ -150,6 +152,12 @@ describe('shared Uniswap V3 market evidence primitives', () => {
 
   it('admits a reviewed Base profile without inheriting another profile identity', () => {
     expect(() => assertUniswapV3MarketProfile(baseProfile)).not.toThrow();
+  });
+
+  it('admits every reviewed public profile with checksummed addresses', () => {
+    for (const id of REVIEWED_UNISWAP_V3_PUBLIC_PROFILE_IDS) {
+      expect(() => assertUniswapV3MarketProfile(reviewedUniswapV3PublicProfile(id))).not.toThrow();
+    }
   });
 
   it('rejects a profile whose token metadata cannot identify two assets', () => {

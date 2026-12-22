@@ -114,6 +114,7 @@ export async function resolveProvidersForSymbol(
   const feedRegistry = await getAllActiveFeedsByProviderWithStatus().catch(() => ({
     feeds: new Map<string, unknown[]>(),
     errored: true,
+    includedProviders: null as ReadonlySet<string> | null,
   }));
   const feedsByProvider = feedRegistry.feeds;
 
@@ -123,6 +124,16 @@ export async function resolveProvidersForSymbol(
   for (const provider of Object.values(OracleProvider)) {
     let hasActiveFeed = false;
     let hasSpecificChainFeed = false;
+
+    // A forward-only D1 snapshot explicitly marks providers whose source is
+    // not verified yet as omitted (`omitted:source_not_verified`). Omission is
+    // not a deactivation signal, so those providers keep using the curated
+    // static support list. Providers included in the snapshot (and every
+    // provider in a full snapshot without statuses) stay authoritative: an
+    // empty feed list there means the provider has no active feed.
+    const registryAuthoritativeForProvider =
+      !feedRegistry.errored &&
+      (feedRegistry.includedProviders == null || feedRegistry.includedProviders.has(provider));
 
     const feeds = feedsByProvider.get(provider);
     if (feeds && feeds.length > 0) {
@@ -144,12 +155,13 @@ export async function resolveProvidersForSymbol(
       }
     }
 
-    // The curated static list is only a degraded-mode fallback when the
-    // registry could not be read. A successful registry read with no active
-    // feed is authoritative: discovery may have deliberately deactivated or
-    // excluded that provider. Falling back merely
-    // because a provider has an empty list would silently undo fail-closed
-    // discovery and reintroduce an unverified source into live evaluation.
+    // The curated static list is a degraded-mode fallback when the registry
+    // could not be read, or when a forward-only snapshot explicitly omits that
+    // provider as not yet verified. For providers the registry covers, a
+    // successful read with no active feed is authoritative: discovery may have
+    // deliberately deactivated or excluded them. Falling back merely because
+    // a provider has an empty list would silently undo fail-closed discovery
+    // and reintroduce an unverified source into live evaluation.
     // A concrete, DB-verified active feed on the queried chain may still
     // override a stale static list so legitimately sponsored feeds are not
     // silently dropped from consensus / pre-trade quorum.
@@ -166,7 +178,8 @@ export async function resolveProvidersForSymbol(
         provider === OracleProvider.PYTH && chain === Blockchain.SOLANA && clientSupportsSymbol;
 
       if (
-        (clientSupportsSymbol && (hasActiveFeed || feedRegistry.errored || isPinnedNativePyth)) ||
+        (clientSupportsSymbol &&
+          (hasActiveFeed || !registryAuthoritativeForProvider || isPinnedNativePyth)) ||
         hasSpecificChainFeed
       ) {
         providers.push(provider);
