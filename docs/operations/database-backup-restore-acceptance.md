@@ -34,6 +34,23 @@ hashes: `backups/d1-restore-verify-20261222/MANIFEST.md` (session workspace).
 - R2 cross-provider archive: unavailable (API 10042, dashboard activation
   needed) — the durable-encrypted-artifact requirement remains NEEDS-INFO.
 
+## Owner decision: backup requirement waived (2026-12-22)
+
+The owner decided on 2026-12-22 that scheduled backups are not required for
+this system. Consequences:
+
+- The backup gates below (R2 cross-provider archive, Supabase, Neon) are
+  closed as **WONT-DO (owner decision)**, not NEEDS-INFO: no backup schedule,
+  bucket, or restore objective is planned.
+- The D1 export + isolated restore evidence above is retained as a proven
+  _capability_ record only; nothing schedules or consumes it.
+- Backup workflows are disabled: `turso-ops-backup.yml`,
+  `supabase-archives-backup.yml`, `supabase-assets-backup.yml` (all
+  `disabled_manually`, reversible). The repository/Git history remains the
+  only durability layer for code; database contents are accepted as
+  forward-only data that may be lost entirely.
+- If this decision is reversed, re-run this acceptance from the matrix.
+
 ## Scope and safety
 
 The target architecture stores account/authentication, subscriptions, API keys, and ledger data in Supabase; feeds, cadence, time series/projections, and API usage in Cloudflare D1; and settlement in Neon. The architecture calls for encrypted durable archive copies in R2 and Neon Object Storage; availability of either target must be verified before use. This document does not establish that any target, bucket, plan, schedule, credential, or backup exists.
