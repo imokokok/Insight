@@ -158,8 +158,9 @@ export async function runProtocolMetrics(
   if (mode !== 'risk-params') {
     return { status: 410, body: { error: 'Only risk-params collection remains available' } };
   }
-  const storage =
-    process.env.PROTOCOL_RISK_WRITE_MODE ?? process.env.PROTOCOL_RISK_STORAGE ?? 'legacy';
+  // The scheduled writer publishes D1 only; the manual HTTP fallback follows
+  // the same default so a legacy Supabase write can never diverge from it.
+  const storage = process.env.PROTOCOL_RISK_WRITE_MODE ?? process.env.PROTOCOL_RISK_STORAGE ?? 'd1';
   if (storage !== 'legacy' && storage !== 'd1')
     return { status: 500, body: { success: false, error: 'Invalid risk storage mode' } };
   const useD1 = storage === 'd1' || options.riskD1 !== undefined;
