@@ -3,6 +3,7 @@ import {
   discoverPolymarketEvents,
   discoverPolymarketMarkets,
   normalizePolymarketMarket,
+  normalizePolymarketSearchQuery,
 } from '../market';
 
 const NOW = Date.parse('2026-11-24T12:00:00.000Z');
@@ -89,7 +90,7 @@ describe('Polymarket discovery and read-only assessment', () => {
     const fetchMock = replaceFetch(async (input) => {
       const url = new URL(String(input));
       expect(url.pathname).toBe('/public-search');
-      expect(url.searchParams.get('q')).toBe('BTC');
+      expect(url.searchParams.get('q')).toBe('bitcoin');
       return mockResponse({
         events: [
           {
@@ -307,5 +308,19 @@ describe('Polymarket discovery and read-only assessment', () => {
       execution: 'not_performed',
       suitability: 'not_assessed',
     });
+  });
+});
+
+describe('Polymarket search aliases', () => {
+  it.each([
+    ['比特币价格', 'bitcoin'],
+    ['比特幣', 'bitcoin'],
+    ['BTC', 'bitcoin'],
+    ['Bitcoin', 'bitcoin'],
+    ['以太坊价格', 'ethereum'],
+    ['ETH', 'ethereum'],
+    ['US election', 'US election'],
+  ])('normalizes %s for the venue catalog', (query, expected) => {
+    expect(normalizePolymarketSearchQuery(query)).toBe(expected);
   });
 });

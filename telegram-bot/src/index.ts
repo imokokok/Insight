@@ -80,6 +80,7 @@ import {
   parseScenarioAccountAddressData,
   parseScenarioMiniAppData,
 } from './scenario-mini-app-api.js';
+import { dexDirectionPresentation, lendingPresentation } from './scenario-presentation.ts';
 import { collectMarketEvidence, readStoredMarketEvidence } from './source-evidence.js';
 import {
   hypercoreSpotPreviewMessage,
@@ -949,37 +950,7 @@ function scenarioInputSummary(
 ): string {
   const input = isRecord(request.input) ? request.input : {};
   if (scenario === 'base_lending') {
-    const chains: Record<string, string> = {
-      '56': 'BNB Chain',
-      '137': 'Polygon',
-      '999': 'HyperEVM',
-      '42161': 'Arbitrum',
-      '8453': 'Base',
-    };
-    const protocols: Record<string, string> = {
-      'aave-v3-base': 'Aave V3',
-      'morpho-blue-base': 'Morpho Blue',
-      'compound-v3-base': 'Compound V3',
-      'moonwell-base': 'Moonwell',
-      'aave-v3-polygon': 'Aave V3',
-      'morpho-blue-polygon': 'Morpho Blue',
-      'aave-v3-arbitrum': 'Aave V3',
-      'compound-v3-arbitrum': 'Compound V3',
-      'morpho-blue-arbitrum': 'Morpho Blue',
-      'euler-v2-arbitrum': 'Euler V2',
-      'dolomite-arbitrum': 'Dolomite',
-      'fluid-vault-t1-arbitrum': 'Fluid T1',
-      'aave-v3-bnb': 'Aave V3',
-      'venus-core-bnb': 'Venus Core',
-      'lista-moolah-bnb': 'Lista Moolah',
-      'euler-v2-base': 'Euler V2',
-      'fluid-vault-t1-base': 'Fluid T1',
-      'morpho-blue-hyperevm': 'Morpho Blue',
-      'euler-v2-hyperevm': 'Euler V2',
-      'hyperlend-core-hyperevm': 'HyperLend Core',
-    };
-    const chain = chains[String(input.chainId)] ?? 'Unknown chain';
-    const protocol = protocols[String(input.protocolId)] ?? 'Lending protocol';
+    const { chain, protocol } = lendingPresentation(input.chainId, input.protocolId);
     const reference =
       typeof input.marketId === 'string'
         ? `; market ID: ${input.marketId}`
@@ -1049,9 +1020,16 @@ function scenarioInputSummary(
       ? '仅报价；未收集收款地址，滑点未绑定到交易调用'
       : 'Quote only; recipient not collected and slippage is not bound to a transaction call';
   const slippageSummary = formatDexSlippageSummary(input, guarded, locale);
+  const direction = dexDirectionPresentation(dexProfile, input.direction);
+  const directionLabel = direction
+    ? `${direction.source} → ${direction.destination}`
+    : locale === 'zh'
+      ? '未知'
+      : 'Unknown';
+  const amount = `${String(input.amountIn)}${direction ? ` ${direction.source}` : ''}`;
   return locale === 'zh'
-    ? `兑换路线：${routeName}；方向：${input.direction === 'token1-to-token0' ? '第二种资产换第一种' : '第一种资产换第二种'}；输入数量（由你填写）：${String(input.amountIn)}；${slippageSummary}；评估模式：${executionDetails}；参数截止时间：${new Date(Number(input.deadlineUnixSeconds) * 1000).toISOString()}`
-    : `Route: ${routeName}; direction: ${input.direction === 'token1-to-token0' ? 'second asset to first' : 'first asset to second'}; input amount (you entered): ${String(input.amountIn)}; ${slippageSummary}; mode: ${executionDetails}; request deadline: ${new Date(Number(input.deadlineUnixSeconds) * 1000).toISOString()}`;
+    ? `兑换路线：${routeName}；方向：${directionLabel}；输入数量（由你填写）：${amount}；${slippageSummary}；评估模式：${executionDetails}；参数截止时间：${new Date(Number(input.deadlineUnixSeconds) * 1000).toISOString()}`
+    : `Route: ${routeName}; direction: ${directionLabel}; input amount (you entered): ${amount}; ${slippageSummary}; mode: ${executionDetails}; request deadline: ${new Date(Number(input.deadlineUnixSeconds) * 1000).toISOString()}`;
 }
 
 function scenarioSummaryLines(summary: string, locale: 'en' | 'zh'): string {
@@ -5595,7 +5573,7 @@ export default {
             byte.toString(16).padStart(2, '0')
           ).join('');
           const now = Math.floor(Date.now() / 1_000);
-          object.createEventMarketSelection(
+          await object.createEventMarketSelection(
             token,
             message.chat.id,
             eventChoice.slug,
