@@ -16,7 +16,6 @@ import {
   AerodromeSlipstreamSwapPreparationJsonSchema,
   PancakeSwapV3MarketJsonSchema,
   PancakeSwapV3SwapPreparationJsonSchema,
-  AnomaliesJsonSchema,
   BaseDexMarketJsonSchema,
   BaseDexVenueIntegrationJsonSchema,
   BaseLendingGuardExactJsonSchema,
@@ -121,11 +120,6 @@ const JSON_SCHEMA_MAP: Record<
     properties?: Record<string, unknown>;
     required?: string[];
   },
-  check_liquidation_risk: DateQueryJsonSchema.toJSONSchema() as {
-    type: 'object';
-    properties?: Record<string, unknown>;
-    required?: string[];
-  },
   compare_oracle_deviation: DeviationJsonSchema.toJSONSchema() as {
     type: 'object';
     properties?: Record<string, unknown>;
@@ -216,11 +210,6 @@ const JSON_SCHEMA_MAP: Record<
     properties?: Record<string, unknown>;
     required?: string[];
   },
-  get_daily_report: DateQueryJsonSchema.toJSONSchema() as {
-    type: 'object';
-    properties?: Record<string, unknown>;
-    required?: string[];
-  },
   get_incidents: IncidentsJsonSchema.toJSONSchema() as {
     type: 'object';
     properties?: Record<string, unknown>;
@@ -232,11 +221,6 @@ const JSON_SCHEMA_MAP: Record<
     required?: string[];
   },
   get_latency: LatencyJsonSchema.toJSONSchema() as {
-    type: 'object';
-    properties?: Record<string, unknown>;
-    required?: string[];
-  },
-  get_anomalies: AnomaliesJsonSchema.toJSONSchema() as {
     type: 'object';
     properties?: Record<string, unknown>;
     required?: string[];

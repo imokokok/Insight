@@ -73,17 +73,7 @@
             {
               "description": "Optional metric selector; defaults to the scope default",
               "type": "string",
-              "enum": [
-                "health",
-                "uptime",
-                "exposure",
-                "peg",
-                "latency",
-                "anomalies",
-                "coverage",
-                "counts",
-                "report"
-              ]
+              "enum": ["health", "uptime", "exposure", "peg", "latency", "coverage", "counts"]
             }
           ]
         },
@@ -306,7 +296,6 @@
             "open_perp",
             "close_perp",
             "check_position",
-            "check_liquidation",
             "vault_deposit"
           ],
           "description": "Trade action being considered"

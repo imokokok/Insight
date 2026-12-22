@@ -1,7 +1,7 @@
 import { fetchPriceWithDatabase } from '@/lib/oracles/base/databaseOperations';
 import { getDefaultFactory } from '@/lib/oracles/factory';
 import { getAllActiveFeedsByProviderWithStatus } from '@/lib/oracles/utils/dynamicFeedResolver';
-import { reportService } from '@/lib/reports/reportService';
+import { upsertHourlySnapshots } from '@/lib/reports/hourlySnapshotPersistence';
 import {
   buildSnapshotInputs,
   collectSnapshot,
@@ -41,8 +41,10 @@ jest.mock('@/lib/oracles/utils/dynamicFeedResolver', () => ({
 
 jest.mock('@/lib/oracles/utils/oracleDataUtils', () => ({ extractBaseSymbol: jest.fn() }));
 
-jest.mock('@/lib/reports/reportService', () => ({
-  reportService: { upsertHourlySnapshots: jest.fn() },
+jest.mock('@/lib/reports/hourlySnapshotPersistence', () => ({
+  upsertHourlySnapshots: jest.fn(),
+}));
+jest.mock('@/lib/reports/constants', () => ({
   REPORT_ASSETS: ['BTC', 'ETH'] as const,
   REPORT_PROVIDERS: ['chainlink', 'redstone'] as const,
 }));
@@ -330,7 +332,7 @@ it('records measured adapter durations in hourly inputs for success, invalid pri
     .mockResolvedValueOnce({ ...priceItem().price, price: -1 })
     .mockRejectedValueOnce(new Error('upstream unavailable'))
     .mockResolvedValueOnce(priceItem().price);
-  (reportService.upsertHourlySnapshots as jest.Mock).mockResolvedValue(4);
+  (upsertHourlySnapshots as jest.Mock).mockResolvedValue(4);
   let clock = 0;
   const timer = jest.spyOn(performance, 'now').mockImplementation(() => (clock += 37));
   try {
@@ -338,7 +340,7 @@ it('records measured adapter durations in hourly inputs for success, invalid pri
     expect(result.inputs).toHaveLength(4);
     expect(result.inputs.map((input) => input.latencyMs)).toEqual([37, 37, 37, 37]);
     expect(result.inputs.map((input) => input.isSuccess)).toEqual([true, false, false, true]);
-    expect(reportService.upsertHourlySnapshots).toHaveBeenCalledWith(result.inputs);
+    expect(upsertHourlySnapshots).toHaveBeenCalledWith(result.inputs);
   } finally {
     timer.mockRestore();
   }
@@ -353,7 +355,7 @@ it('fails closed when the registry loads successfully with no active feeds', asy
     getClient: () => ({ isSymbolSupported: () => true }),
   });
   (mapWithConcurrency as jest.Mock).mockResolvedValue([]);
-  (reportService.upsertHourlySnapshots as jest.Mock).mockResolvedValue(0);
+  (upsertHourlySnapshots as jest.Mock).mockResolvedValue(0);
 
   const result = await collectSnapshot(SNAPSHOT_HOUR, { includeAdditionalHealthChecks: false });
 

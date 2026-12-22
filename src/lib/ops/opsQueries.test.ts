@@ -38,14 +38,10 @@ describe('getCronHealth', () => {
     );
 
     const healthPromise = getCronHealth();
-    expect(pending.size).toBe(4);
+    expect(pending.size).toBe(3);
 
     pending.get('hourly_price_snapshots')!({
       data: [{ snapshot_hour: new Date().toISOString() }],
-      error: null,
-    });
-    pending.get('daily_reports')!({
-      data: [{ report_date: new Date().toISOString().slice(0, 10) }],
       error: null,
     });
     pending.get('oracle_reputation')!({ data: null, error: { message: 'unavailable' } });
@@ -55,9 +51,9 @@ describe('getCronHealth', () => {
     });
 
     const health = await healthPromise;
-    expect(health.jobs).toHaveLength(4);
+    expect(health.jobs).toHaveLength(3);
     expect(health.jobs[0].stale).toBe(false);
-    expect(health.jobs[2].stale).toBe(true);
+    expect(health.jobs[1].stale).toBe(true);
     expect(health.errored).toBe(true);
   });
 });

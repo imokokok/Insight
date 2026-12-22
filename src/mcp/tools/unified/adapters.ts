@@ -111,8 +111,8 @@ function lendingProtocolFamily(args: CheckTradeSafetyArgs): 'base' | 'hyperevm' 
 
 /**
  * Chains that carry a lending position surface on this plan. `check_position`
- * and `check_liquidation` are lending inspections, so any chain outside this
- * set must be refused instead of inheriting a protocol model it never had.
+ * is a lending inspection, so any chain outside this set must be refused
+ * instead of inheriting a protocol model it never had.
  */
 const POSITION_INSPECTION_CHAIN_IDS: ReadonlySet<number> = new Set([
   CHAIN_ID.BASE,
@@ -192,9 +192,6 @@ function routePositionInspection(
       context
     );
   }
-  if (args.action === 'check_liquidation') {
-    return callLegacy('check_liquidation_risk', { date: args.date }, context);
-  }
   return null;
 }
 
@@ -257,7 +254,7 @@ export async function routeCheckTradeSafety(
   args: CheckTradeSafetyArgs,
   context?: McpToolCallContext
 ): Promise<string> {
-  if (args.action === 'check_position' || args.action === 'check_liquidation') {
+  if (args.action === 'check_position') {
     // Position and liquidation inspection is lending-scoped. Decide the chain
     // before any protocol branch runs: otherwise an absent chain silently
     // inherits the Base protocol model and returns plausible wrong data.
@@ -477,9 +474,6 @@ export async function routeOracleHealth(
       context
     );
   }
-  if (args.metric === 'anomalies') {
-    return callLegacy('get_anomalies', { days: args.days ?? 7 }, context);
-  }
   if (args.metric === 'coverage') {
     return callLegacy('get_coverage', {}, context);
   }
@@ -492,9 +486,6 @@ export async function routeOracleHealth(
       { protocol: requireValue(subject, 'subject', 'for metric=exposure') },
       context
     );
-  }
-  if (args.metric === 'report') {
-    return callLegacy('get_daily_report', { date: args.date }, context);
   }
   if (args.metric === 'peg') {
     const isStablecoin = STABLECOINS.some((coin) => coin.symbol === subject);

@@ -32,7 +32,6 @@
     "scripts/collect-snapshot.ts",
     "scripts/incident-forensics.ts",
     "scripts/publish-automation-pr.ts",
-    "scripts/daily-report-publish.ts",
     "scripts/feed-cadence.ts",
     "scripts/generate-mcp-catalog.mts",
     "scripts/inspect-dependabot-lock-repair.mts",

@@ -8,7 +8,6 @@ jest.mock('@/lib/oracles/services/reputationService', () => ({ reputationService
 jest.mock('@/lib/oracles/utils/dynamicFeedResolver', () => ({
   getAllActiveFeedsByProvider: jest.fn(),
 }));
-jest.mock('@/lib/reports/anomalyAggregation', () => ({ aggregateAnomalies: jest.fn() }));
 
 it('renders observation percentiles and warns about incomplete history instead of recomputing group means', async () => {
   (getLatencyStatistics as jest.Mock).mockResolvedValue({

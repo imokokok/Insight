@@ -226,36 +226,6 @@ const FEED_HEALTH_SNAPSHOTS_DDL = [
      ON feed_health_snapshots (source_id)`,
 ];
 
-// Daily-report domain (egress retirement v7). Mirrors Supabase
-// public.daily_reports (one row per UTC report_date, upsert on publish).
-// JSON payloads stored as TEXT — stringify on write, parse on read so the
-// caller sees the same shapes Supabase REST returned.
-const DAILY_REPORTS_DDL = [
-  `CREATE TABLE IF NOT EXISTS daily_reports (
-    report_date TEXT PRIMARY KEY,
-    report_title TEXT NOT NULL,
-    summary TEXT NOT NULL,
-    recommendations TEXT NOT NULL,
-    metrics TEXT NOT NULL,
-    top_assets TEXT,
-    provider_rankings TEXT,
-    deviation_events TEXT,
-    anomaly_summary TEXT,
-    coverage_matrix TEXT,
-    failure_breakdown TEXT,
-    previous_day_comparison TEXT,
-    risk_impacts TEXT,
-    protocol_liquidation_risks TEXT,
-    stablecoin_depeg TEXT,
-    wrapped_asset_peg TEXT,
-    settlement_evidence TEXT,
-    generated_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-  )`,
-  `CREATE INDEX IF NOT EXISTS daily_reports_date_idx
-     ON daily_reports (report_date DESC)`,
-];
-
 const OPS_SCHEMA_META_DDL = [
   `CREATE TABLE IF NOT EXISTS ops_schema_meta (
     key TEXT PRIMARY KEY,
@@ -369,7 +339,6 @@ const BASE_DDL: string[] = [
   ...FEED_HEALTH_SNAPSHOTS_DDL,
   ...REPUTATION_HISTORY_DDL,
   ...ORACLE_REPUTATION_DDL,
-  ...DAILY_REPORTS_DDL,
   // Version 9 removes retention indexes duplicated by the existing timestamp
   // indexes. SQLite can scan a B-tree in either direction, so the retained
   // DESC indexes still support the ascending cutoff scans used by cleanup.

@@ -27,17 +27,14 @@ import {
   type SnapshotBatchPriceClient,
   type SnapshotBatchPriceRequest,
 } from '@/lib/oracles/utils/snapshotBatch';
+import { REPORT_ASSETS, REPORT_PROVIDERS } from '@/lib/reports/constants';
 import {
   isFeedReservePlanAssetSymbol,
   isUnboundP1AssetSymbol,
 } from '@/lib/reports/feedReserveSymbols';
-import {
-  reportService,
-  REPORT_ASSETS,
-  REPORT_PROVIDERS,
-  type HourlySnapshotInput,
-} from '@/lib/reports/reportService';
+import { upsertHourlySnapshots } from '@/lib/reports/hourlySnapshotPersistence';
 import { oracleSourceMetadataSchema } from '@/lib/reports/types';
+import type { HourlySnapshotInput } from '@/lib/reports/types';
 import { type OracleFeed } from '@/lib/supabase/queries';
 import { getAdminQueries } from '@/lib/supabase/server';
 import { mapWithConcurrency } from '@/lib/utils/concurrency';
@@ -690,7 +687,7 @@ function calculateConsensusBySymbol(results: BatchResultItem[]): Record<string, 
 
 /**
  * Map raw batch-fetch results into the `HourlySnapshotInput` rows that
- * `reportService.upsertHourlySnapshots` consumes.
+ * `upsertHourlySnapshots` consumes.
  *
  * Extracted from the route handler so the most intricate pure logic —
  * consensus-price gating, deviation calculation + clamping, data-age, and
@@ -1020,7 +1017,7 @@ export async function collectSnapshot(
 
   let insertedHourly = 0;
   try {
-    insertedHourly = await reportService.upsertHourlySnapshots(hourlyInputs);
+    insertedHourly = await upsertHourlySnapshots(hourlyInputs);
     logger.info(`Upserted ${insertedHourly} hourly snapshots for ${snapshotDate}`);
   } catch (upsertError) {
     const error = upsertError instanceof Error ? upsertError : new Error(String(upsertError));

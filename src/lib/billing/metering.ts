@@ -38,7 +38,7 @@ export const METERING_CLASS_ORDER: readonly MeteringClass[] = ['C1', 'C2', 'C3',
  * middleware actually charges — every surface renders from this record.
  */
 export const METERING_CLASS_DESCRIPTION: Record<MeteringClass, string> = {
-  C1: 'Foundational data — prices, listings, daily reports',
+  C1: 'Foundational data — prices, listings',
   C2: 'Deep analysis — deviation, correlation, risk, history',
   C3: 'Agent gates — pre-trade safety across REST, MCP, or Guard',
   C4: 'Proofs & receipts — attested execution receipts across every integration surface',
@@ -117,7 +117,7 @@ const ENDPOINT_RULES: Array<[RegExp, MeteringClass]> = [
   // (`/api/v1/deviation`), so each rule must match a keyword followed by
   // either another path segment or the end of the path — a bare `\/` would
   // never match and would silently underprice these endpoints as C1.
-  [/\/(?:deviation|correlation|latency|anomalies)(?:\/|$)/, 'C2'],
+  [/\/(?:deviation|correlation|latency)(?:\/|$)/, 'C2'],
   [/\/(?:risk|consensus|history|batch|coverage|incidents)(?:\/|$)/, 'C2'],
   [/\/(?:feed-health|feeds\/freshness|oracles\/health|stablecoins|wrapped-assets)(?:\/|$)/, 'C2'],
   [/\/protocol-health(?:\/|$)/, 'C2'],
@@ -138,7 +138,6 @@ const TOOL_RULES: Array<[RegExp, MeteringClass]> = [
   // one class, otherwise the tools could not be merged. Legacy names map to
   // the same class as the unified tool that now covers them.
   [/^get_price_history$/, 'C2'],
-  [/^get_daily_report$/, 'C2'],
   [/^get_metrics$/, 'C2'],
   [/^get_reputation_rankings$/, 'C2'],
   [/^get_provider_reputation$/, 'C2'],
@@ -190,17 +189,17 @@ const TOOL_RULES: Array<[RegExp, MeteringClass]> = [
 
   // C3 — agent gates.
   [
-    /pre_trade|position_safety|liquidation|(?:base|solana|multichain_evm|hyperevm)_lending_guard|loopscale_vault_deposit/,
+    /pre_trade|position_safety|(?:base|solana|multichain_evm|hyperevm)_lending_guard|loopscale_vault_deposit/,
     'C3',
   ],
 
   // C2 — deep analysis tools (non-list).
   [
-    /get_(risk|deviation|correlation|latency|anomal[y]?|consensus|history|incident)|compare_oracle_deviation/,
+    /get_(risk|deviation|correlation|latency|consensus|history|incident)|compare_oracle_deviation/,
     'C2',
   ],
   [/get_(feed|oracle)_(health|freshness|uptime|prices_batch)/, 'C2'],
-  [/check_position_safety|check_liquidation_risk/, 'C2'],
+  [/check_position_safety/, 'C2'],
   // `get_protocol_` (underscore) excludes the plain `get_protocols` listing,
   // which is foundational C1 data — mirroring REST `/api/v1/protocols`.
   [/get_protocol_|get_incident|get_coverage|get_stablecoin|get_wrapped|exposure|spread/, 'C2'],

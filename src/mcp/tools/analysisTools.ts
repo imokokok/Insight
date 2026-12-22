@@ -2,13 +2,10 @@ import { getCorrelationAnalysis } from '@/lib/api/services/correlationService';
 import { getLatencyStatistics } from '@/lib/api/services/latencyService';
 import { reputationService } from '@/lib/oracles/services/reputationService';
 import { getAllActiveFeedsByProvider } from '@/lib/oracles/utils/dynamicFeedResolver';
-import { aggregateAnomalies } from '@/lib/reports/anomalyAggregation';
 import { get7dAgoUtc, getTodayUtc } from '@/lib/utils/date';
 import { OracleProvider } from '@/types/oracle';
 
-import { formatPercent } from './formatters';
 import {
-  AnomaliesInputSchema,
   CorrelationInputSchema,
   CoverageInputSchema,
   LatencyInputSchema,
@@ -61,59 +58,6 @@ export const getLatencyTool: McpToolDefinition<typeof LatencyInputSchema> = {
     }
 
     return lines.filter(Boolean).join('\n');
-  },
-};
-
-export const getAnomaliesTool: McpToolDefinition<typeof AnomaliesInputSchema> = {
-  name: 'get_anomalies',
-  description:
-    'Get aggregated oracle anomaly events over a lookback period (1-30 days), including top deviation events and risk impacts.',
-  parameters: AnomaliesInputSchema,
-  handler: async (args) => {
-    const aggregation = await aggregateAnomalies({ days: args.days });
-
-    if (aggregation.reports.length === 0) {
-      return `No reports available for the requested period.`;
-    }
-
-    const topEvents = aggregation.allEvents
-      .sort((a, b) => Math.abs(Number(b.deviationPct)) - Math.abs(Number(a.deviationPct)))
-      .slice(0, 10);
-
-    const lines = [
-      `**Oracle anomalies (${args.days}d)**`,
-      `- Date range: ${aggregation.dateRange.start} to ${aggregation.dateRange.end}`,
-      `- Total events: ${aggregation.totalEvents}`,
-      `- By severity: critical ${aggregation.bySeverity.critical ?? 0}, high ${aggregation.bySeverity.high ?? 0}, medium ${aggregation.bySeverity.medium ?? 0}, low ${aggregation.bySeverity.low ?? 0}`,
-      '',
-      '**Top deviation events:**',
-    ];
-
-    for (const event of topEvents) {
-      lines.push(
-        `- ${event.reportDate} ${event.provider}/${event.symbol}: ${formatPercent(Number(event.deviationPct))}${event.severity ? ` (${event.severity})` : ''}`
-      );
-    }
-
-    if (Object.keys(aggregation.byProvider).length > 0) {
-      lines.push('', '**Events by provider:**');
-      for (const [provider, count] of Object.entries(aggregation.byProvider).sort(
-        (a, b) => b[1] - a[1]
-      )) {
-        lines.push(`- ${provider.toUpperCase()}: ${count}`);
-      }
-    }
-
-    if (Object.keys(aggregation.byAsset).length > 0) {
-      lines.push('', '**Events by asset:**');
-      for (const [asset, count] of Object.entries(aggregation.byAsset).sort(
-        (a, b) => b[1] - a[1]
-      )) {
-        lines.push(`- ${asset}: ${count}`);
-      }
-    }
-
-    return lines.join('\n');
   },
 };
 

@@ -1,28 +1,9 @@
 import { getIncidentAggregation } from '@/lib/api/services/incidentService';
-import { reportService } from '@/lib/reports/reportService';
 import { get7dAgoUtc, getTodayUtc } from '@/lib/utils/date';
 
-import { formatAsText } from './formatters';
-import { DateQueryInputSchema, IncidentsInputSchema } from './schemas';
+import { IncidentsInputSchema } from './schemas';
 
 import type { McpToolDefinition } from './types';
-
-export const getDailyReportTool: McpToolDefinition<typeof DateQueryInputSchema> = {
-  name: 'get_daily_report',
-  description:
-    'Get the full daily oracle/risk report for a specific date, including liquidation risks, anomalies, and market summary.',
-  parameters: DateQueryInputSchema,
-  handler: async (args) => {
-    const date = args.date ?? getTodayUtc();
-    const report = await reportService.getReportByDate(date);
-
-    if (!report) {
-      return `No daily report available for ${date}.`;
-    }
-
-    return formatAsText(report);
-  },
-};
 
 export const getIncidentsTool: McpToolDefinition<typeof IncidentsInputSchema> = {
   name: 'get_incidents',
