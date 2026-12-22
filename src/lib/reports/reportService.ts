@@ -1,4 +1,11 @@
 import { getMlOutcomeMetrics } from '@/lib/api/services/mlOutcomeMetrics';
+import {
+  listDailyReports,
+  listDailyReportSummaries,
+  readDailyReport,
+  resolveDailyReportsD1Database,
+  writeDailyReport,
+} from '@/lib/d1/dailyReportsRepository';
 import { getModelStatus } from '@/lib/ml/inference';
 import { oracleSourceMetadataSchema } from '@/lib/reports/types';
 import { listEvidencePacks } from '@/lib/settlementEvidence/repository';
@@ -74,6 +81,50 @@ export type {
 export { REPORT_ASSETS, REPORT_PROVIDERS } from './constants';
 
 const logger = createLogger('ReportService');
+
+function isDailyReportsD1Storage(): boolean {
+  const mode = process.env.DAILY_REPORTS_STORAGE;
+  if (mode === undefined || mode === '' || mode === 'legacy') return false;
+  if (mode === 'd1') return true;
+  throw new Error('DAILY_REPORTS_STORAGE must be legacy or d1');
+}
+
+// Preserve the public offset API while reading D1 with date cursors.
+async function readD1Page<T extends { reportDate: string }>(
+  load: (limit: number, before?: string) => Promise<T[]>,
+  limit: number,
+  offset: number,
+  pageSize: number
+): Promise<T[]> {
+  if (
+    !Number.isSafeInteger(limit) ||
+    limit < 1 ||
+    limit > 100 ||
+    !Number.isSafeInteger(offset) ||
+    offset < 0 ||
+    offset > 1000
+  ) {
+    throw new Error('Invalid daily report pagination');
+  }
+  const result: T[] = [];
+  let skipped = 0;
+  let before: string | undefined;
+  while (result.length < limit) {
+    const size = Math.min(pageSize, offset - skipped + limit - result.length);
+    const rows = await load(size, before);
+    if (rows.length === 0) break;
+    for (const row of rows) {
+      if (before !== undefined && row.reportDate >= before) {
+        throw new Error('Daily report pagination did not advance');
+      }
+      before = row.reportDate;
+      if (skipped < offset) skipped++;
+      else result.push(row);
+    }
+    if (rows.length < size) break;
+  }
+  return result;
+}
 
 class ReportService {
   async upsertHourlySnapshots(inputs: HourlySnapshotInput[]): Promise<number> {
@@ -276,6 +327,11 @@ class ReportService {
       updated_at: new Date().toISOString(),
     };
 
+    if (isDailyReportsD1Storage()) {
+      await writeDailyReport(await resolveDailyReportsD1Database(), report);
+      return;
+    }
+
     // Egress retirement (2026-11): under TURSO_DAILY_REPORTS_MODE=turso the
     // report artifact lands in the Turso ops data plane instead of the
     // PostgREST gateway.
@@ -296,6 +352,9 @@ class ReportService {
   }
 
   async getReportByDate(dateStr: string): Promise<DailyReportData | null> {
+    if (isDailyReportsD1Storage()) {
+      return readDailyReport(await resolveDailyReportsD1Database(), dateStr);
+    }
     if (readTursoDailyReportsMode() === 'turso') {
       const row = await readTursoDailyReportByDate(getTursoOpsClient(), dateStr);
       return row === null ? null : this.mapDbRowToReport(row);
@@ -319,6 +378,10 @@ class ReportService {
   }
 
   async listReports(limit: number = 30, offset: number = 0): Promise<DailyReportData[]> {
+    if (isDailyReportsD1Storage()) {
+      const db = await resolveDailyReportsD1Database();
+      return readD1Page((size, before) => listDailyReports(db, size, before), limit, offset, 10);
+    }
     if (readTursoDailyReportsMode() === 'turso') {
       const rows = await listTursoDailyReports(getTursoOpsClient(), limit, offset);
       return rows.map((row) => this.mapDbRowToReport(row));
@@ -345,6 +408,15 @@ class ReportService {
    * dominate the row size. Returns a trimmed ReportSummary.
    */
   async listReportSummaries(limit: number = 30, offset: number = 0): Promise<ReportSummary[]> {
+    if (isDailyReportsD1Storage()) {
+      const db = await resolveDailyReportsD1Database();
+      return readD1Page(
+        (size, before) => listDailyReportSummaries(db, size, before),
+        limit,
+        offset,
+        100
+      );
+    }
     if (readTursoDailyReportsMode() === 'turso') {
       const rows = await listTursoDailyReportSummaries(getTursoOpsClient(), limit, offset);
       return rows.map((row) => this.buildReportSummary(row));
