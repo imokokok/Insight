@@ -6,6 +6,7 @@ import {
   commandMenu,
   homeKeyboard,
   homeText,
+  isResolvedNavigationCallback,
   navigationPage,
   scenarioFailureKeyboard,
   scenarioFormKeyboard,
@@ -275,4 +276,24 @@ test('one-time address forms keep their token and use the sendData-capable launc
   assert.equal(rows[1]?.[0]?.text, '返回场景列表');
   assert.equal(keyboard.one_time_keyboard, true);
   assert.equal('inline_keyboard' in keyboard, false);
+});
+
+test('resolved account and market callbacks continue to command handling', () => {
+  const token = 'abcdef0123456789abcdef01';
+  for (const data of [
+    'account:usage',
+    'account:privacy',
+    `market:event:${token}:select:2:7`,
+    `market:select:${token}:1`,
+  ]) {
+    assert.equal(isResolvedNavigationCallback(data), true, data);
+  }
+  for (const data of [
+    'account:unknown',
+    `market:event:${token}:page:1`,
+    `market:event:${token}:select:2:8`,
+    `market:select:${token}:2`,
+  ]) {
+    assert.equal(isResolvedNavigationCallback(data), false, data);
+  }
 });

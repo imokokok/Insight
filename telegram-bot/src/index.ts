@@ -63,6 +63,7 @@ import {
   commandMenu,
   homeKeyboard,
   homeText,
+  isResolvedNavigationCallback,
   navigationPage,
   scenarioFailureKeyboard,
   scenarioFormKeyboard,
@@ -4015,60 +4016,86 @@ export default {
         callbackData
       );
       if (eventPageMatch || eventMarketMatch) {
-        const token = (eventPageMatch ?? eventMarketMatch)![1]!;
-        const state = env.STATE.getByName(String(message.chat.id));
-        const now = Math.floor(Date.now() / 1_000);
-        if (eventMarketMatch) {
-          const market = await state.consumeEventMarketSelection(
-            token,
-            message.chat.id,
-            Number(eventMarketMatch[2]),
-            Number(eventMarketMatch[3]),
-            now
-          );
-          if (!market) {
+        try {
+          const token = (eventPageMatch ?? eventMarketMatch)![1]!;
+          const state = env.STATE.getByName(String(message.chat.id));
+          const now = Math.floor(Date.now() / 1_000);
+          if (eventMarketMatch) {
+            const market = await state.consumeEventMarketSelection(
+              token,
+              message.chat.id,
+              Number(eventMarketMatch[2]),
+              Number(eventMarketMatch[3]),
+              now
+            );
+            if (!market) {
+              await answerTelegramCallback(
+                env,
+                callback.id,
+                locale === 'zh'
+                  ? '候选项已过期，请重新发送 event 链接。'
+                  : 'These market choices expired. Send the event link again.'
+              );
+              await sendTelegramMessage(
+                env,
+                message.chat.id,
+                locale === 'zh'
+                  ? '市场选项已过期或不可用，请重新搜索。'
+                  : 'Market choices expired or are unavailable. Search again.'
+              );
+              return new Response('ok');
+            }
             await answerTelegramCallback(
               env,
               callback.id,
               locale === 'zh'
-                ? '候选项已过期，请重新发送 event 链接。'
-                : 'These market choices expired. Send the event link again.'
+                ? '已选择市场，正在读取 Yes/No 选项。'
+                : 'Market selected. Loading its Yes/No outcomes.'
             );
-            return new Response('ok');
-          }
-          await answerTelegramCallback(
-            env,
-            callback.id,
-            locale === 'zh'
-              ? '已选择市场，正在读取 Yes/No 选项。'
-              : 'Market selected. Loading its Yes/No outcomes.'
-          );
-          command = { command: 'check', args: market.id };
-        } else {
-          const page = await state.getEventMarketSelectionPage(
-            token,
-            message.chat.id,
-            Number(eventPageMatch![2]),
-            now
-          );
-          if (!page) {
-            await answerTelegramCallback(
+            command = { command: 'check', args: market.id };
+          } else {
+            const page = await state.getEventMarketSelectionPage(
+              token,
+              message.chat.id,
+              Number(eventPageMatch![2]),
+              now
+            );
+            if (!page) {
+              await answerTelegramCallback(
+                env,
+                callback.id,
+                locale === 'zh'
+                  ? '候选项已过期，请重新发送 event 链接。'
+                  : 'These market choices expired. Send the event link again.'
+              );
+              await sendTelegramMessage(
+                env,
+                message.chat.id,
+                locale === 'zh'
+                  ? '市场分页已过期或不可用，请重新搜索。'
+                  : 'Market pages expired or are unavailable. Search again.'
+              );
+              return new Response('ok');
+            }
+            await answerTelegramCallback(env, callback.id);
+            await sendTelegramMessage(
               env,
-              callback.id,
+              message.chat.id,
               locale === 'zh'
-                ? '候选项已过期，请重新发送 event 链接。'
-                : 'These market choices expired. Send the event link again.'
+                ? `${safeField(page.eventTitle, 220)}\n选择一个开放的合约（第 ${page.page + 1}/${page.pageCount} 页），然后选择 Yes 或 No。`
+                : `${safeField(page.eventTitle, 220)}\nChoose an open contract (page ${page.page + 1} of ${page.pageCount}), then choose Yes or No.`,
+              eventMarketSelectionKeyboard(token, page.page, page.pageCount, page.markets, locale)
             );
             return new Response('ok');
           }
+        } catch {
           await answerTelegramCallback(env, callback.id);
           await sendTelegramMessage(
             env,
             message.chat.id,
             locale === 'zh'
-              ? `${safeField(page.eventTitle, 220)}\n选择一个开放的合约（第 ${page.page + 1}/${page.pageCount} 页），然后选择 Yes 或 No。`
-              : `${safeField(page.eventTitle, 220)}\nChoose an open contract (page ${page.page + 1} of ${page.pageCount}), then choose Yes or No.`,
-            eventMarketSelectionKeyboard(token, page.page, page.pageCount, page.markets, locale)
+              ? '暂时无法读取市场选项，请重新搜索。'
+              : 'Market choices are temporarily unavailable. Search again.'
           );
           return new Response('ok');
         }
@@ -4509,7 +4536,8 @@ export default {
         marketSearchPageMatch ||
         marketEventSelectMatch ||
         hip4PageMatch ||
-        hip4SideMatch
+        hip4SideMatch ||
+        (command && isResolvedNavigationCallback(callbackData))
       ) {
         // These callbacks continue through the same bounded reservation path as /multi.
       } else {

@@ -9,6 +9,16 @@ export type InsightScenario = 'base_lending' | 'hyperliquid_perps' | 'dex_swap';
 
 export type ScenarioAvailability = Partial<Record<InsightScenario, boolean>>;
 
+// These callbacks resolve to commands before the final navigation dispatch.
+export function isResolvedNavigationCallback(data: string): boolean {
+  return (
+    data === 'account:usage' ||
+    data === 'account:privacy' ||
+    /^market:event:[a-f0-9]{24}:select:[0-9]{1,2}:[0-7]$/.test(data) ||
+    /^market:select:[a-f0-9]{24}:[01]$/.test(data)
+  );
+}
+
 export type NavigationPage = {
   text: string;
   replyMarkup: Record<string, unknown>;
