@@ -36,7 +36,10 @@ test('reputation cron uses forward-only D1 as its data plane', () => {
   assert.match(workflow, /REPUTATION_STORAGE:\s*d1/);
   assert.doesNotMatch(workflow, /TURSO_REPUTATION_MODE:/);
   assert.match(workflow, /environment:\s*Production/);
-  assert.match(workflow, /CLOUDFLARE_API_TOKEN:\s*\$\{\{\s*secrets\.CLOUDFLARE_D1_API_TOKEN\s*\}\}/);
+  assert.match(
+    workflow,
+    /CLOUDFLARE_API_TOKEN:\s*\$\{\{\s*secrets\.CLOUDFLARE_D1_API_TOKEN\s*\}\}/
+  );
   assert.match(workflow, /CLOUDFLARE_ACCOUNT_ID:\s*\$\{\{\s*vars\.CLOUDFLARE_ACCOUNT_ID\s*\}\}/);
 });
 
