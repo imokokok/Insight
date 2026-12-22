@@ -5,12 +5,18 @@ import {
   resolveDailyReportsD1Database,
   writeDailyReport,
 } from '@/lib/d1/dailyReportsRepository';
+import {
+  resolveHourlySnapshotsD1Database,
+  upsertHourlySnapshotsToD1,
+} from '@/lib/d1/hourlySnapshotsRepository';
+import { OracleProvider } from '@/types/oracle/enums';
 
 import { reportService } from '../reportService';
 
 import type { DailyReportData, ReportSummary } from '../types';
 
 jest.mock('@/lib/d1/dailyReportsRepository');
+jest.mock('@/lib/d1/hourlySnapshotsRepository');
 
 describe('daily report D1 routing', () => {
   const previous = process.env.DAILY_REPORTS_STORAGE;
@@ -60,6 +66,35 @@ describe('daily report D1 routing', () => {
     );
     expect(listDailyReports).toHaveBeenCalledTimes(2);
     expect(await reportService.listReportSummaries(3, 2)).toHaveLength(3);
+  });
+
+  it('routes hourly snapshot evidence writes to D1 when enabled', async () => {
+    process.env.HOURLY_SNAPSHOTS_STORAGE = 'd1';
+    const db = { prepare: jest.fn() };
+    jest.mocked(resolveHourlySnapshotsD1Database).mockResolvedValue(db as never);
+    jest.mocked(upsertHourlySnapshotsToD1).mockResolvedValue(1);
+    const written = await reportService.upsertHourlySnapshots([
+      {
+        snapshotHour: new Date('2026-12-22T00:00:00.000Z'),
+        provider: OracleProvider.Chainlink,
+        symbol: 'ETH',
+        chainId: 1,
+        price: 3000,
+        isSuccess: true,
+      },
+    ]);
+    expect(written).toBe(1);
+    expect(upsertHourlySnapshotsToD1).toHaveBeenCalledWith(
+      db,
+      expect.arrayContaining([
+        expect.objectContaining({
+          snapshot_hour: '2026-12-22T00:00:00.000Z',
+          provider: OracleProvider.Chainlink,
+          symbol: 'ETH',
+          is_success: true,
+        }),
+      ])
+    );
   });
 
   it('fails without D1 credentials instead of falling back to the old store', async () => {
