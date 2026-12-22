@@ -121,6 +121,9 @@ const copy = {
     sent: 'Inputs sent to Insight Bot. Review the parameters and credit cost in chat; the assessment starts only after you confirm.',
     amountHint:
       'Enter an amount greater than zero. USD values are your estimates; no wallet is read.',
+    quoteSlippage: 'Jupiter quote slippage (bps)',
+    quoteSlippageHint:
+      'This value is used for the Jupiter quote only. No transaction is submitted.',
     slippageHint: 'Enter a whole-number slippage limit within the supported range.',
     lendHint:
       'Enter your estimates for total collateral and debt after the action. These describe a hypothetical position. Where supported, you can request a public position separately.',
@@ -226,6 +229,8 @@ const copy = {
     telegramLoadError: 'Telegram 接口加载失败。请关闭此页，再从 Bot 对话中的表单按钮重新打开。',
     sent: '参数已发送到 Insight Bot。请在聊天中核对参数和积分费用；只有点击确认后才会开始评估。',
     amountHint: '请输入大于 0 的数值。美元估值由你填写；系统不会读取钱包。',
+    quoteSlippage: 'Jupiter 报价滑点（bps）',
+    quoteSlippageHint: '此参数仅用于 Jupiter 报价，不会提交交易。',
     slippageHint: '请输入支持范围内的整数滑点上限。',
     lendHint:
       '填写你估计的操作后抵押品总值和债务总额。这些数值用于假设仓位。支持的协议可单独选择读取公开仓位。',
@@ -1211,7 +1216,7 @@ export function TelegramScenarioMiniAppPage() {
                     </label>
                     {dexNeedsSlippage && (
                       <label>
-                        {t.slippage}
+                        {dexExecutionMode === 'quote_only' ? t.quoteSlippage : t.slippage}
                         <input
                           inputMode="numeric"
                           min={profileId === 'solana-jupiter-sol-usdc' ? '1' : '0'}
@@ -1219,6 +1224,7 @@ export function TelegramScenarioMiniAppPage() {
                           value={maxSlippageBps}
                           onChange={(event) => setMaxSlippageBps(event.target.value)}
                         />
+                        {dexExecutionMode === 'quote_only' && <small>{t.quoteSlippageHint}</small>}
                       </label>
                     )}
                     <label>

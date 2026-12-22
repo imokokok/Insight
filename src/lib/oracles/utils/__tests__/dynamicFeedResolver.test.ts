@@ -35,15 +35,20 @@ function feed(provider: string, symbol: string, chain_id: number, address: strin
   };
 }
 
-function setSnapshot(feeds: ReturnType<typeof feed>[], publishedAtMs = Date.now()): void {
+function setSnapshot(
+  feeds: ReturnType<typeof feed>[],
+  publishedAtMs = Date.now(),
+  providerStatuses?: Array<{ providerId: string; state: 'included' | 'omitted' }>
+): void {
   mockedReadD1Registry.mockResolvedValue({
     feeds,
+    ...(providerStatuses ? { providerStatuses } : {}),
     version: 'registry-test-v1',
     versionHash: 'a'.repeat(64),
     publishedAtMs,
     freshnessDeadlineMs: publishedAtMs + FEED_REGISTRY_DEFAULT_MAX_AGE_MS,
     sourceCutoffUtc: new Date(publishedAtMs).toISOString(),
-    targetSchemaVersion: 1,
+    targetSchemaVersion: providerStatuses ? 2 : 1,
   });
 }
 
@@ -94,7 +99,19 @@ describe('dynamicFeedResolver D1 authority', () => {
       errored: true,
       registryVersionHash: null,
       freshnessDeadlineMs: null,
+      includedProviders: null,
     });
+  });
+
+  it('exposes only included providers from a forward-only snapshot', async () => {
+    setSnapshot([feed('pyth', 'SOL/USD', 0, 'SOL')], Date.now(), [
+      { providerId: 'pyth', state: 'included' },
+      { providerId: 'chainlink', state: 'omitted' },
+    ]);
+
+    const registry = await getAllActiveFeedsByProviderWithStatus();
+    expect(registry.errored).toBe(false);
+    expect(Array.from(registry.includedProviders ?? [])).toEqual(['pyth']);
   });
 
   it('does not resurrect a provider omitted from a refreshed D1 registry', async () => {

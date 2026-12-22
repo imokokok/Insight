@@ -1,4 +1,5 @@
 import { readActiveFeedRegistryFromWorkerIfBound } from '@/lib/d1/feedRegistry';
+import type { FeedRegistryProviderStatus } from '@/lib/d1/feedRegistry';
 import { type OracleFeed } from '@/lib/supabase/queries';
 import { createLogger } from '@/lib/utils/logger';
 import { Blockchain } from '@/types/oracle';
@@ -39,6 +40,21 @@ interface AllFeedsCacheEntry {
   chainCountByProvider: Map<string, number>;
   timestamp: number;
   freshnessDeadlineMs: number | null;
+  /**
+   * Providers explicitly included in a forward-only snapshot. Null for full
+   * snapshots (or when no snapshot is available), where the registry remains
+   * authoritative for every provider.
+   */
+  includedProviders: ReadonlySet<string> | null;
+}
+
+function includedProvidersFromStatuses(
+  statuses: readonly FeedRegistryProviderStatus[] | undefined
+): ReadonlySet<string> | null {
+  if (!statuses) return null;
+  return new Set(
+    statuses.filter((status) => status.state === 'included').map((status) => status.providerId)
+  );
 }
 
 let allFeedsCache: AllFeedsCacheEntry | null = null;
@@ -59,7 +75,8 @@ function buildAllFeedsCacheEntry(
   feeds: OracleFeed[],
   timestamp: number,
   versionHash: string,
-  freshnessDeadlineMs: number | null = null
+  freshnessDeadlineMs: number | null = null,
+  includedProviders: ReadonlySet<string> | null = null
 ): AllFeedsCacheEntry {
   const providerSet = new Set<string>();
   const symbolSet = new Set<string>();
@@ -94,6 +111,7 @@ function buildAllFeedsCacheEntry(
     ),
     timestamp,
     freshnessDeadlineMs,
+    includedProviders,
   };
 }
 
@@ -129,7 +147,8 @@ async function loadAuthoritativeFeedRegistry(): Promise<AllFeedsCacheEntry | nul
       d1Snapshot.feeds,
       Date.now(),
       d1Snapshot.versionHash,
-      d1Snapshot.freshnessDeadlineMs
+      d1Snapshot.freshnessDeadlineMs,
+      includedProvidersFromStatuses(d1Snapshot.providerStatuses)
     );
   } catch (error) {
     logger.warn(
@@ -438,11 +457,24 @@ export async function getAllActiveFeedsByProviderWithStatus(): Promise<{
   errored: boolean;
   registryVersionHash: string | null;
   freshnessDeadlineMs?: number | null;
+  /**
+   * Providers explicitly included in a forward-only snapshot, or null when the
+   * snapshot is a full registry. Callers deciding whether an empty provider
+   * list means "deactivated" must treat providers outside this set as omitted
+   * (not yet verified), not as deactivated.
+   */
+  includedProviders?: ReadonlySet<string> | null;
 }> {
   const entry = await loadAllActiveFeeds();
   const result = new Map<string, OracleFeed[]>();
   if (!entry) {
-    return { feeds: result, errored: true, registryVersionHash: null, freshnessDeadlineMs: null };
+    return {
+      feeds: result,
+      errored: true,
+      registryVersionHash: null,
+      freshnessDeadlineMs: null,
+      includedProviders: null,
+    };
   }
   for (const feed of entry.feeds) {
     if (feed.provider === 'twap-token') continue;
@@ -458,6 +490,7 @@ export async function getAllActiveFeedsByProviderWithStatus(): Promise<{
     errored: false,
     registryVersionHash: entry.registryVersionHash,
     freshnessDeadlineMs: entry.freshnessDeadlineMs,
+    includedProviders: entry.includedProviders,
   };
 }
 
