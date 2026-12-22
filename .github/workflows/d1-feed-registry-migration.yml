@@ -86,7 +86,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
-          npm exec -- wrangler d1 execute insight-timeseries --remote --config wrangler.d1-feed-registry.jsonc --command "SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('price_records', 'feed_registry_versions', 'feed_registry_state', 'feed_registry_provider_manifest', 'feed_registry_rows', 'feed_registry_excluded_candidates', 'feed_registry_run_receipts', 'manip_cost_pool_snapshots', 'market_reference_snapshots', 'daily_report_artifacts', 'protocol_risk_publications', 'protocol_risk_active', 'protocol_risk_assets', 'morpho_market_risk_params') ORDER BY name" --json > "$RUNNER_TEMP/insight-timeseries-schema.json"
+          npm exec -- wrangler d1 execute insight-timeseries --remote --config wrangler.d1-feed-registry.jsonc --command "SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('price_records', 'feed_registry_versions', 'feed_registry_state', 'feed_registry_provider_manifest', 'feed_registry_rows', 'feed_registry_excluded_candidates', 'feed_registry_run_receipts', 'manip_cost_pool_snapshots', 'market_reference_snapshots', 'protocol_risk_publications', 'protocol_risk_active', 'protocol_risk_assets', 'morpho_market_risk_params') ORDER BY name" --json > "$RUNNER_TEMP/insight-timeseries-schema.json"
           node --input-type=module <<'NODE'
           import { readFileSync } from 'node:fs';
           const path = process.env.RUNNER_TEMP + '/insight-timeseries-schema.json';
@@ -104,7 +104,6 @@ jobs:
             'feed_registry_run_receipts',
             'manip_cost_pool_snapshots',
             'market_reference_snapshots',
-            'daily_report_artifacts',
             'protocol_risk_publications',
             'protocol_risk_active',
             'protocol_risk_assets',
