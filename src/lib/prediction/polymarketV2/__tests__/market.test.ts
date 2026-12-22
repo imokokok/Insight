@@ -85,6 +85,56 @@ describe('Polymarket discovery and read-only assessment', () => {
     return fetchMock;
   }
 
+  it('normalizes common Chinese search terms and reuses complete event records', async () => {
+    const fetchMock = replaceFetch(async (input) => {
+      const url = new URL(String(input));
+      expect(url.pathname).toBe('/public-search');
+      expect(url.searchParams.get('q')).toBe('BTC');
+      return mockResponse({
+        events: [
+          {
+            id: '900',
+            slug: 'bitcoin-example',
+            title: 'Bitcoin example',
+            active: true,
+            closed: false,
+            markets: [
+              {
+                id: '303',
+                slug: 'bitcoin-example-market',
+                question: 'Will BTC rise?',
+                active: true,
+                closed: false,
+                outcomes: ['Yes', 'No'],
+                clobTokenIds: ['123', '456'],
+              },
+            ],
+          },
+        ],
+      });
+    });
+    const page = await discoverPolymarketEvents({ query: '比特币价格', limit: 8, offset: 0 });
+    expect(page.events).toHaveLength(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports unavailable event details instead of returning an empty search', async () => {
+    replaceFetch(async (input) => {
+      if (String(input).includes('/public-search?'))
+        return mockResponse({ events: [{ id: '900' }] });
+      throw new Error('upstream unavailable');
+    });
+    await expect(discoverPolymarketEvents({ query: 'BTC', limit: 8, offset: 0 })).rejects.toThrow(
+      'Polymarket event details are temporarily unavailable'
+    );
+  });
+
+  it('accepts an explicitly empty search response without treating it as an outage', async () => {
+    replaceFetch(async () => mockResponse({ pagination: { totalResults: 0 } }));
+    const page = await discoverPolymarketEvents({ query: 'unlikely', limit: 8, offset: 0 });
+    expect(page.events).toEqual([]);
+  });
+
   it('loads the default active event feed with Gamma’s supported sort and volume fields', async () => {
     const fetchMock = replaceFetch(async (input) => {
       const url = new URL(String(input));
