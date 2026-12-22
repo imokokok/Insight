@@ -388,7 +388,7 @@ export function isSymbolActiveInCacheSync(provider: string, symbol: string): boo
 
 // ─── Cross-provider aggregates (backed by `loadAllActiveFeeds`) ──────
 // These are used by callers that previously hard-coded the full provider
-// list (sync-feeds cron, daily-report cron, dashboard SSR) or the full
+// list (sync-feeds cron, snapshot collection, dashboard SSR) or the full
 // symbol list (reputation service). Each falls back to `fallback` when
 // the DB is unreachable or empty, preserving the "DB-first, hard-coded
 // fallback" contract documented in project_memory.
@@ -444,7 +444,7 @@ export async function getAllActiveFeedRowsWithStatus(): Promise<{
 /**
  * Get all active feeds grouped by provider, backed by the single
  * cross-provider cache (`loadAllActiveFeeds`). This lets callers that
- * need every provider's feeds (e.g. the daily-report cron, which
+ * need every provider's feeds (e.g. snapshot collection, which
  * previously called `getActiveFeeds(provider)` N times = N DB queries)
  * pay a single DB round-trip instead.
  *
