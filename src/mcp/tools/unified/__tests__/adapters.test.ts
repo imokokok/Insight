@@ -79,7 +79,7 @@ beforeEach(() => {
 
 describe('routeCheckTradeSafety chain gate', () => {
   it('refuses HyperEVM 999 before any position protocol branch', async () => {
-    for (const action of ['check_position', 'check_liquidation'] as const) {
+    for (const action of ['check_position'] as const) {
       await expect(
         routeCheckTradeSafety(CheckTradeSafetyInputSchema.parse({ chain_id: 999, action }))
       ).rejects.toThrow('[unavailable:ecosystem_absent]');

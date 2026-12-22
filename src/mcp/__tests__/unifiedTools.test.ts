@@ -40,6 +40,9 @@ function textOf(result: { content: Array<{ type: string; text?: string }> }): st
 }
 
 const RETIRED_ALIAS_NAMES = [
+  'get_daily_report',
+  'get_anomalies',
+  'check_liquidation_risk',
   'get_oracle_price',
   'get_price_analytics',
   'get_oracle_health',
@@ -188,7 +191,7 @@ describe('consolidated MCP surface', () => {
     expect(LEGACY_TOOL_BY_NAME.size).toBe(new Set(LEGACY_MCP_TOOLS.map((tool) => tool.name)).size);
     expect(LEGACY_TOOL_BY_NAME.has('assess_rwa_evidence')).toBe(false);
     for (const name of RETIRED_ALIAS_NAMES) expect(LEGACY_TOOL_BY_NAME.has(name)).toBe(false);
-    for (const name of ['get_symbols', 'pre_trade_safety_check', 'check_liquidation_risk']) {
+    for (const name of ['get_symbols', 'pre_trade_safety_check']) {
       expect(LEGACY_TOOL_BY_NAME.has(name)).toBe(true);
     }
 

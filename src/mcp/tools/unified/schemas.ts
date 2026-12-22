@@ -76,17 +76,7 @@ export const GetOracleHealthInputSchema = z.object({
     .optional()
     .describe('Feed UUID, provider, protocol, or asset symbol depending on scope'),
   metric: z
-    .enum([
-      'health',
-      'uptime',
-      'exposure',
-      'peg',
-      'latency',
-      'anomalies',
-      'coverage',
-      'counts',
-      'report',
-    ])
+    .enum(['health', 'uptime', 'exposure', 'peg', 'latency', 'coverage', 'counts'])
     .optional()
     .describe('Optional metric selector; defaults to the scope default'),
   period: z.number().int().min(1).max(8760).optional().describe('Period in hours or days'),
@@ -180,7 +170,6 @@ export const CheckTradeSafetyInputSchema = z.object({
       'open_perp',
       'close_perp',
       'check_position',
-      'check_liquidation',
       'vault_deposit',
     ])
     .describe('Trade action being considered'),

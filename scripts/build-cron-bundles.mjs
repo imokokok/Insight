@@ -54,7 +54,6 @@ const entryPoints = {
   'collect-settlement-evidence': 'scripts/collect-settlement-evidence.ts',
   'coverage-slo': 'scripts/coverage-slo.mts',
   'project-turso-price': 'scripts/project-turso-price.ts',
-  'daily-report-publish': 'scripts/daily-report-publish.ts',
   'erc8004-anchor': 'scripts/anchor-erc8004-reputation.ts',
   'feed-cadence': 'scripts/feed-cadence.ts',
   'protocol-metrics': 'scripts/protocol-metrics.ts',

@@ -7,7 +7,7 @@ import {
   resolveHourlySnapshotsD1Database,
   upsertHourlySnapshotsToD1,
 } from '@/lib/d1/hourlySnapshotsRepository';
-import type { HourlySnapshotInput } from '@/lib/reports/reportService';
+import type { HourlySnapshotInput } from '@/lib/reports/types';
 import { oracleSourceMetadataSchema } from '@/lib/reports/types';
 import { retryIdempotentSupabaseWrite } from '@/lib/supabase/idempotentWrite';
 import { createServiceRoleClient } from '@/lib/supabase/server';

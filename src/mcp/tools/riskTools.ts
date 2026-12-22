@@ -1,15 +1,9 @@
 import { getProtocolRiskParamsById } from '@/lib/api/services/protocolRiskParamsApiService';
 import { getRiskSummary } from '@/lib/api/services/riskSummaryService';
-import { reportService } from '@/lib/reports/reportService';
-import { getTodayUtc } from '@/lib/utils/date';
 import { type OracleProvider } from '@/types/oracle';
 
-import { formatAsText, formatPercent } from './formatters';
-import {
-  DateQueryInputSchema,
-  ProtocolRiskParamsInputSchema,
-  RiskSummaryInputSchema,
-} from './schemas';
+import { formatPercent } from './formatters';
+import { ProtocolRiskParamsInputSchema, RiskSummaryInputSchema } from './schemas';
 
 import type { McpToolDefinition } from './types';
 
@@ -72,44 +66,6 @@ export const getRiskSummaryTool: McpToolDefinition<typeof RiskSummaryInputSchema
     }
 
     return lines.filter(Boolean).join('\n');
-  },
-};
-
-export const checkLiquidationRiskTool: McpToolDefinition<typeof DateQueryInputSchema> = {
-  name: 'check_liquidation_risk',
-  description:
-    'Check protocol liquidation risk for a specific date. Returns stress-test results based on representative benchmark positions.',
-  parameters: DateQueryInputSchema,
-  handler: async (args) => {
-    const date = args.date ?? getTodayUtc();
-    const report = await reportService.getReportByDate(date);
-
-    if (!report) {
-      return `No liquidation risk data available for ${date}.`;
-    }
-
-    const risks = report.protocolLiquidationRisks ?? [];
-
-    if (risks.length === 0) {
-      return `No liquidation risks recorded in the report for ${date}.`;
-    }
-
-    const lines = [
-      `**Liquidation risk report for ${report.reportDate}**`,
-      `*Disclaimer: Stress-test results are based on representative benchmark positions, not individual user wallets.*`,
-      '',
-      '**Top risks:**',
-    ];
-
-    for (const risk of risks.slice(0, 10)) {
-      lines.push(formatAsText(risk));
-    }
-
-    if (risks.length > 10) {
-      lines.push('', `... and ${risks.length - 10} more protocols.`);
-    }
-
-    return lines.join('\n');
   },
 };
 

@@ -8,7 +8,6 @@ import { assertX402PaymentScopeDeclaredForMcpTool } from '@/lib/api/x402/capabil
 import { prepareAerodromeSlipstreamSwapTool } from '../aerodromeSlipstreamTools';
 import { agentBeginTradeTool } from '../agentBeginTradeTools';
 import {
-  getAnomaliesTool,
   getCorrelationTool,
   getCoverageTool,
   getLatencyTool,
@@ -75,13 +74,9 @@ import {
 } from '../positionLifecycleTools';
 import { preTradeSafetyCheckTool } from '../preTradeSafetyTools';
 import { getProtocolOracleExposureTool, getProtocolsTool } from '../protocolTools';
-import { getDailyReportTool, getIncidentsTool } from '../reportTools';
+import { getIncidentsTool } from '../reportTools';
 import { getProviderReputationTool, getReputationRankingsTool } from '../reputationTools';
-import {
-  checkLiquidationRiskTool,
-  getProtocolRiskParamsTool,
-  getRiskSummaryTool,
-} from '../riskTools';
+import { getProtocolRiskParamsTool, getRiskSummaryTool } from '../riskTools';
 import { checkPositionSafetyTool } from '../safetyTools';
 import { getSettlementEvidenceTool } from '../settlementEvidenceTools';
 import { solanaLendingGuardTool } from '../solanaLendingGuardTools';
@@ -112,7 +107,6 @@ const LEGACY_IMPLEMENTATION_TOOLS: McpToolDefinition[] = [
   getConsensusPriceTool,
   getRiskSummaryTool,
   getOracleHealthTool,
-  checkLiquidationRiskTool,
   compareOracleDeviationTool,
   getStablecoinPegTool,
   getProtocolRiskParamsTool,
@@ -131,11 +125,9 @@ const LEGACY_IMPLEMENTATION_TOOLS: McpToolDefinition[] = [
   getFeedUptimeTool,
   getReputationRankingsTool,
   getProviderReputationTool,
-  getDailyReportTool,
   getIncidentsTool,
   getSettlementEvidenceTool,
   getLatencyTool,
-  getAnomaliesTool,
   getCorrelationTool,
   getCoverageTool,
   getMetricsTool,

@@ -200,21 +200,19 @@ describe('chain 999 (hyperevm) data-plane behaviour', () => {
     }
   );
 
-  it.each(['check_position', 'check_liquidation'] as const)(
-    'check_trade_safety action=%s stays ecosystem_absent on chain 999 (no position surface)',
-    async (action) => {
-      const result = await executeTool('trade_guard', {
-        op: 'check_safety',
-        chain_id: 999,
-        action,
-      });
+  it('check_trade_safety action=check_position stays ecosystem_absent on chain 999 (no position surface)', async () => {
+    const action = 'check_position' as const;
+    const result = await executeTool('trade_guard', {
+      op: 'check_safety',
+      chain_id: 999,
+      action,
+    });
 
-      expect(result.isError).toBe(true);
-      const text = textOf(result);
-      expect(text).toContain('[unavailable:ecosystem_absent]');
-      expect(assessProductOutcome(text).outcome).toBe('unavailable');
-    }
-  );
+    expect(result.isError).toBe(true);
+    const text = textOf(result);
+    expect(text).toContain('[unavailable:ecosystem_absent]');
+    expect(assessProductOutcome(text).outcome).toBe('unavailable');
+  });
 
   it.each(['lend', 'borrow'] as const)(
     'check_trade_safety action=%s reaches the HyperLend guard on chain 999 and demands protocol_id',

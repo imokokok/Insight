@@ -595,21 +595,20 @@ async function latestTimestamp(
   if (!data || data.length === 0) return { value: null, errored: false };
   const value = (data[0] as unknown as Record<string, unknown>)[column];
   if (value == null) return { value: null, errored: false };
-  // hourly_price_snapshots.snapshot_hour is a timestamptz; daily_reports.report_date is a date.
+
   return { value: String(value), errored: false };
 }
 
 export async function getCronHealth(): Promise<CronHealth> {
   const jobs: CronJob[] = [];
 
-  const [snapshot, report, reputation, checks] = await Promise.all([
+  const [snapshot, reputation, checks] = await Promise.all([
     latestTimestamp('hourly_price_snapshots', 'snapshot_hour'),
-    latestTimestamp('daily_reports', 'report_date'),
     latestTimestamp('oracle_reputation', 'last_calculated_at'),
     latestTimestamp('pre_trade_checks', 'created_at'),
   ]);
 
-  const errored = [snapshot, report, reputation, checks].some((r) => r.errored);
+  const errored = [snapshot, reputation, checks].some((r) => r.errored);
 
   const mk = (
     name: string,
@@ -635,7 +634,6 @@ export async function getCronHealth(): Promise<CronHealth> {
   jobs.push(
     mk('Snapshot collection (15m)', 'hourly_price_snapshots', 'snapshot_hour', snapshot.value, 90)
   );
-  jobs.push(mk('Daily report (24h)', 'daily_reports', 'report_date', report.value, 26 * 60));
   jobs.push(
     mk('Reputation recalc (1h)', 'oracle_reputation', 'last_calculated_at', reputation.value, 90)
   );

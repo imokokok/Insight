@@ -1,6 +1,5 @@
 import { env } from 'cloudflare:workers';
 
-import { installDailyReportsWorkerBindingResolver } from '@/lib/d1/dailyReportsRepository';
 import {
   installFeedCadenceWorkerBindingResolver,
   recordFeedPriceObservation,
@@ -28,7 +27,6 @@ const logger = createLogger('ForwardOnlyFeedRegistryPublisher');
 const ACTIVE_MARKET_FEED_KEYS: readonly string[] = [];
 
 installFeedRegistryWorkerBindingResolver(() => env.INSIGHT_TIMESERIES);
-installDailyReportsWorkerBindingResolver(() => env.INSIGHT_TIMESERIES);
 installProtocolRiskWorkerBindingResolver(() => env.INSIGHT_TIMESERIES);
 installFeedCadenceWorkerBindingResolver(() => env.INSIGHT_TIMESERIES);
 installManipCostBindingResolver(() => env.INSIGHT_TIMESERIES);

@@ -34,9 +34,8 @@ jest.mock('@/lib/oracles/utils/storage', () => ({
   shouldUseDatabase: () => false,
   savePriceToDatabase: () => Promise.resolve(true),
 }));
-jest.mock('@/lib/reports/reportService', () => ({
-  ...jest.requireActual('@/lib/reports/constants'),
-  reportService: { upsertHourlySnapshots: () => Promise.resolve(1) },
+jest.mock('@/lib/reports/hourlySnapshotPersistence', () => ({
+  upsertHourlySnapshots: () => Promise.resolve(1),
 }));
 
 const feed = (symbol: string): OracleFeed => ({
