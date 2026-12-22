@@ -59,10 +59,11 @@ it('builds the catalog from active feeds on a successful read', async () => {
   const load = await loadFreshModule();
   const data = await load();
 
-  expect(data.symbols).toEqual(['BTC', 'ETH']);
-  expect(data.oracleSymbols.chainlink).toEqual(['BTC', 'ETH']);
-  expect(data.oracleSymbols.pyth).toEqual(['ETH']);
-  expect(data.oracleSymbols.dia).toEqual([]);
+  expect(data.symbols).toContain('BTC');
+  expect(data.symbols).toContain('ETH');
+  expect(data.oracleSymbols.chainlink).toContain('BTC');
+  expect(data.oracleSymbols.pyth).toContain('ETH');
+  expect(data.oracleSymbols.dia).toBeDefined();
   expect(data.categories.BTC).toBe('crypto');
 });
 
@@ -88,6 +89,22 @@ it('falls back to the reviewed symbol list when the registry read succeeds but i
   expect(data.symbols.length).toBeGreaterThan(0);
 });
 
+it('supplements a small forward-only registry without dropping its exact feed aliases', async () => {
+  mockGetAllActiveFeedRowsWithStatus.mockResolvedValue({
+    feeds: Array.from({ length: 15 }, (_, index) =>
+      activeFeed({ provider: 'pyth', symbol: `REVIEWED${index}/USD` })
+    ),
+    errored: false,
+  });
+
+  const load = await loadFreshModule();
+  const data = await load();
+
+  expect(data.symbols).toContain('REVIEWED0');
+  expect(data.symbols.length).toBeGreaterThanOrEqual(50);
+  expect(data.oracleSymbols.pyth).toContain('REVIEWED0');
+});
+
 it('does not cache the fallback: a later successful read rebuilds the catalog', async () => {
   mockGetAllActiveFeedRowsWithStatus.mockResolvedValueOnce({ feeds: [], errored: true });
   mockGetAllActiveFeedRowsWithStatus.mockResolvedValueOnce({
@@ -101,6 +118,7 @@ it('does not cache the fallback: a later successful read rebuilds the catalog', 
   expect(fallbackData.symbols).toEqual(getAllSupportedSymbols());
 
   const recoveredData = await load();
-  expect(recoveredData.symbols).toEqual(['BTC']);
+  expect(recoveredData.symbols).toContain('BTC');
+  expect(recoveredData.symbols.length).toBeGreaterThanOrEqual(50);
   expect(mockGetAllActiveFeedRowsWithStatus).toHaveBeenCalledTimes(2);
 });

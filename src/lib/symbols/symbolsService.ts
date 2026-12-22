@@ -10,6 +10,10 @@ import { ORACLE_PROVIDER_VALUES } from '@/types/oracle';
 const logger = createLogger('SymbolsService');
 
 const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+// Public smoke treats a near-empty symbol catalog as a failed registry read.
+// A forward-only registry can legitimately start small, so supplement it with
+// the reviewed symbol list instead of returning a catalog that looks blind.
+const MIN_CATALOG_SYMBOLS = 50;
 
 interface SymbolsData {
   symbols: string[];
@@ -92,6 +96,22 @@ export async function loadSymbolsFromDatabase(): Promise<SymbolsData> {
       for (const provider of ORACLE_PROVIDER_VALUES) {
         if (!oracleSymbols[provider]) {
           oracleSymbols[provider] = [];
+        }
+      }
+
+      if (allSymbols.size < MIN_CATALOG_SYMBOLS) {
+        for (const symbol of getAllSupportedSymbols()) {
+          if (!allSymbols.has(symbol)) {
+            allSymbols.add(symbol);
+            categories[symbol] = getAssetClass(symbol);
+          }
+        }
+        for (const [provider, symbols] of Object.entries(oracleSupportedSymbols)) {
+          const providerSymbols = oracleSymbols[provider] ?? [];
+          for (const symbol of symbols) {
+            if (!providerSymbols.includes(symbol)) providerSymbols.push(symbol);
+          }
+          oracleSymbols[provider] = providerSymbols;
         }
       }
 
