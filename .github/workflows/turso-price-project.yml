@@ -30,9 +30,9 @@ env:
   TURSO_PRICE_AUTH_TOKEN: ${{ secrets.TURSO_PRICE_AUTH_TOKEN }}
   TURSO_PRICE_PARTITION_KEY: ${{ vars.TURSO_PRICE_PARTITION_KEY || 'bootstrap' }}
   TURSO_PRICE_WRITE_MODE: ${{ vars.TURSO_PRICE_WRITE_MODE || 'legacy' }}
-  # Delivery target for the Turso outbox. 'turso' routes hourly rows + ledger
-  # to the ops data plane so Supabase egress never gates the projection.
-  TURSO_PRICE_PROJECTION_MODE: ${{ vars.TURSO_PRICE_PROJECTION_MODE || 'supabase' }}
+  # Delivery target for the Turso outbox. 'd1' routes hourly rows directly to
+  # the insight-timeseries D1 table consumed by the daily-report pipeline.
+  TURSO_PRICE_PROJECTION_MODE: d1
   TURSO_PRICE_READ_CUTOVER_AT: ${{ vars.TURSO_PRICE_READ_CUTOVER_AT || '' }}
   CRON_WORKFLOW: turso-price-project.yml
   CRON_DISPATCH_ID: ${{ inputs.dispatch_id || '' }}
@@ -50,7 +50,11 @@ env:
 jobs:
   project:
     runs-on: ubuntu-24.04
+    environment: Production
     timeout-minutes: 8
+    env:
+      CLOUDFLARE_D1_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
