@@ -41,11 +41,11 @@ These are four scenario modules on one evidence and assessment foundation, not f
 
 ## Coverage, freshness, and availability
 
-Insight currently integrates 13 oracle providers and oracle data across 40+ networks. Those figures describe source availability, not universal support: coverage varies by asset, chain, data source, and scenario profile. A reviewed Guard profile is narrower still: it names the admitted scenario, protocol, action shape, and evidence checks.
+Insight integrates oracle feeds exclusively through its reviewed D1 feed registry — currently 15 audited Pyth feeds covering Solana mainnet and HyperEVM. Coverage is whitelist-based: a feed must be written into the reviewed Feed document, approved, and registered before any collection, resolution, or storage consumes it, and unregistered feeds fail closed by design. A reviewed Guard profile is narrower still: it names the admitted scenario, protocol, action shape, and evidence checks.
 
 Payment availability is a separate dimension. Do not infer payment support from oracle or Guard coverage. For a particular route, the live `PAYMENT-REQUIRED` response and its `accepts[]` options are authoritative; see the [x402 guide](https://www.oracleinsight.xyz/docs/x402) and [current pricing](https://www.oracleinsight.xyz/pricing).
 
-> Feed-health snapshots are collected every 30 minutes, reputation scores are recalculated hourly, and data is aggregated into daily reports. Insight is not a continuously updating oracle feed. Check the assessment's own timestamps, coverage, and validity before relying on it.
+> Registry feeds are snapshotted hourly, and reputation scores are recalculated hourly from that data. Insight is not a continuously updating oracle feed. Check the assessment's own timestamps, coverage, and validity before relying on it.
 
 <details>
 <summary>Reviewed Guard coverage snapshot</summary>
