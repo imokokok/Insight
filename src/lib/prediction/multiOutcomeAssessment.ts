@@ -8,6 +8,7 @@ import {
 } from './hyperliquidOutcomeGuard';
 import {
   discoverPolymarketEvents,
+  normalizePredictionSearchQuery,
   getPolymarketEventGroupBySlug,
   getPolymarketOrderBooks,
   type PolymarketBatchBook,
@@ -1083,7 +1084,7 @@ export async function discoverMultiOutcomeMarketGroups(rawInput: MultiOutcomeDis
       throw new Error('Hyperliquid returned invalid or duplicate HIP-4 outcome metadata');
     outcomeMap.set(id, raw);
   }
-  const needle = input.query.toLocaleLowerCase('en-US');
+  const needle = normalizePredictionSearchQuery(input.query).toLocaleLowerCase('en-US');
   const questions = value.questions
     .map(parseHip4Question)
     .filter((question): question is Hip4QuestionRecord => question !== null);

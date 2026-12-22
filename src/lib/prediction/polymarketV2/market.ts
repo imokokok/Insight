@@ -3,6 +3,13 @@ import { z } from 'zod';
 
 const GAMMA = 'https://gamma-api.polymarket.com';
 const CLOB = 'https://clob.polymarket.com';
+/** Normalize common localized terms used in venue catalog searches. */
+export function normalizePredictionSearchQuery(query: string): string {
+  const value = query.trim();
+  if (/^(比特币|比特幣)(价格|價格)?$/.test(value)) return 'BTC';
+  if (/^(以太坊|以太币|以太幣)(价格|價格)?$/.test(value)) return 'ETH';
+  return value;
+}
 
 export const PolymarketDiscoveryInputSchema = z
   .object({
@@ -295,10 +302,16 @@ export async function discoverPolymarketEvents(input: PolymarketEventDiscoveryIn
     const search = record(
       await gamma(
         '/public-search',
-        new URLSearchParams({ q: input.query, limit: String(input.limit) }),
+        new URLSearchParams({
+          q: normalizePredictionSearchQuery(input.query),
+          limit: String(input.limit),
+        }),
         deadlineAt
       )
     );
+    if (search && search.events == null && record(search.pagination)?.totalResults === 0) {
+      return { events: [], fetchedAt: new Date().toISOString(), hasMore: false };
+    }
     if (!search || !Array.isArray(search.events))
       throw new Error('Polymarket Gamma returned malformed event search results');
     const refs = search.events
@@ -308,19 +321,35 @@ export async function discoverPolymarketEvents(input: PolymarketEventDiscoveryIn
         (item): item is Record<string, unknown> =>
           item !== null && (typeof item.id === 'string' || typeof item.id === 'number')
       );
-    candidates = await Promise.all(
-      refs.map(async (item) => {
-        try {
-          return await gamma(
-            `/events/${encodeURIComponent(String(item.id))}`,
-            new URLSearchParams(),
-            deadlineAt
-          );
-        } catch {
-          return null;
-        }
-      })
-    );
+    candidates = [];
+    let detailFailures = 0;
+    // Bound concurrent event detail requests when search returns references.
+    for (let offset = 0; offset < refs.length; offset += 3) {
+      const batch = await Promise.all(
+        refs.slice(offset, offset + 3).map(async (item) => {
+          const normalized = normalizePolymarketEvent(item);
+          if (
+            normalized?.active === true &&
+            normalized.closed === false &&
+            normalized.markets.length
+          )
+            return item;
+          try {
+            return await gamma(
+              `/events/${encodeURIComponent(String(item.id))}`,
+              new URLSearchParams(),
+              deadlineAt
+            );
+          } catch {
+            detailFailures++;
+            return null;
+          }
+        })
+      );
+      candidates.push(...batch);
+    }
+    if (refs.length > 0 && detailFailures === refs.length)
+      throw new Error('Polymarket event details are temporarily unavailable');
     hasMore = false;
   } else {
     const params = new URLSearchParams({
