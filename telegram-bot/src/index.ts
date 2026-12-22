@@ -926,6 +926,21 @@ function parseScenarioCommand(
   return null;
 }
 
+function formatDexSlippageSummary(
+  input: Record<string, unknown>,
+  guarded: boolean,
+  locale: 'en' | 'zh'
+): string {
+  if (!guarded)
+    return locale === 'zh'
+      ? '最大滑点：仅报价，不适用'
+      : 'Maximum slippage: not applicable to quote-only mode';
+  const bps = input.maxSlippageBps;
+  if (typeof bps !== 'number' || !Number.isFinite(bps))
+    return locale === 'zh' ? '最大滑点：未设置' : 'Maximum slippage: not set';
+  return locale === 'zh' ? `最大滑点：${bps} 基点` : `Maximum slippage: ${bps} bps`;
+}
+
 function scenarioInputSummary(
   scenario: string,
   request: Record<string, unknown>,
@@ -1033,9 +1048,10 @@ function scenarioInputSummary(
     : locale === 'zh'
       ? '仅报价；未收集收款地址，滑点未绑定到交易调用'
       : 'Quote only; recipient not collected and slippage is not bound to a transaction call';
+  const slippageSummary = formatDexSlippageSummary(input, guarded, locale);
   return locale === 'zh'
-    ? `兑换路线：${routeName}；方向：${input.direction === 'token1-to-token0' ? '第二种资产换第一种' : '第一种资产换第二种'}；输入数量（由你填写）：${String(input.amountIn)}；最大滑点：${String(input.maxSlippageBps)} 基点；评估模式：${executionDetails}；参数截止时间：${new Date(Number(input.deadlineUnixSeconds) * 1000).toISOString()}`
-    : `Route: ${routeName}; direction: ${input.direction === 'token1-to-token0' ? 'second asset to first' : 'first asset to second'}; input amount (you entered): ${String(input.amountIn)}; maximum slippage: ${String(input.maxSlippageBps)} bps; mode: ${executionDetails}; request deadline: ${new Date(Number(input.deadlineUnixSeconds) * 1000).toISOString()}`;
+    ? `兑换路线：${routeName}；方向：${input.direction === 'token1-to-token0' ? '第二种资产换第一种' : '第一种资产换第二种'}；输入数量（由你填写）：${String(input.amountIn)}；${slippageSummary}；评估模式：${executionDetails}；参数截止时间：${new Date(Number(input.deadlineUnixSeconds) * 1000).toISOString()}`
+    : `Route: ${routeName}; direction: ${input.direction === 'token1-to-token0' ? 'second asset to first' : 'first asset to second'}; input amount (you entered): ${String(input.amountIn)}; ${slippageSummary}; mode: ${executionDetails}; request deadline: ${new Date(Number(input.deadlineUnixSeconds) * 1000).toISOString()}`;
 }
 
 function scenarioSummaryLines(summary: string, locale: 'en' | 'zh'): string {
@@ -1650,6 +1666,7 @@ function predictionMarketDiscoveryKeyboard(
     eventToken: string | null;
     venue: 'polymarket' | 'hyperliquid_hip4';
     title: string;
+    groupId: string;
     relationship: 'single_market' | 'mutually_exclusive' | 'related_markets' | 'unknown';
     candidateCount: number | null;
   }>,
@@ -1673,8 +1690,13 @@ function predictionMarketDiscoveryKeyboard(
             : locale === 'zh'
               ? '关系待核验'
               : 'Relationship unknown';
-    const count = selection.candidateCount === null ? '' : ` · ${selection.candidateCount}`;
-    const title = safeField(selection.title, 26);
+    const count =
+      selection.candidateCount === null || selection.relationship === 'single_market'
+        ? ''
+        : ` · ${selection.candidateCount}`;
+    const id =
+      selection.venue === 'hyperliquid_hip4' ? ` · #${safeField(selection.groupId, 20)}` : '';
+    const title = safeField(selection.title, 44) + id;
     if (selection.relationship === 'mutually_exclusive')
       return [
         {
@@ -1730,6 +1752,20 @@ function hip4OutcomeSelectionKeyboard(
   return { inline_keyboard: rows };
 }
 
+function hip4DisplayLabel(value: string, locale: 'en' | 'zh'): string {
+  if (!value.startsWith('template:')) return value;
+  const name = value.slice('template:'.length);
+  const labels: Record<string, [string, string]> = {
+    Yes: ['Yes', '是'],
+    No: ['No', '否'],
+    binaryPrice: ['Binary price', '二元价格'],
+  };
+  const label = labels[name];
+  return label
+    ? label[locale === 'zh' ? 1 : 0]
+    : name.replace(/([a-z])([A-Z])/g, '$1 $2') || (locale === 'zh' ? '未知' : 'Unknown');
+}
+
 function hip4SideSelectionKeyboard(
   outcomeId: number,
   network: 'mainnet' | 'testnet',
@@ -1740,7 +1776,7 @@ function hip4SideSelectionKeyboard(
     inline_keyboard: [
       ...sideNames.map((name, sideIndex) => [
         {
-          text: safeField(name, 50),
+          text: safeField(hip4DisplayLabel(name, locale), 50),
           callback_data: `hip4-side:${network}:${outcomeId}:${sideIndex}`,
         },
       ]),
@@ -3464,7 +3500,7 @@ export default {
           env,
           message.chat.id,
           locale === 'zh'
-            ? `${venueName}\n${directInput}，Bot 会按平台数据进入对应的评估流程。也可以发送关键词搜索，结果会标明单个合约、平台明确标记的互斥结果组、关联市场或关系待核验；只有互斥组可以整组评估。\n\n搜索示例：${venue === 'hyperliquid_hip4' ? '/market hip4 [--testnet] 比特币价格' : `/market ${venue} 比特币价格`}`
+            ? `${venueName}\n${directInput}，Bot 会按平台数据进入对应的评估流程。也可以发送关键词搜索，结果会标明单个合约、平台明确标记的互斥结果组、关联市场或关系待核验；只有互斥组可以整组评估。\n\n搜索示例：${venue === 'hyperliquid_hip4' ? '/market hip4 BTC' : `/market ${venue} 比特币价格`}`
             : `${venueName}\n${directInput} to enter the venue-specific assessment flow. Search terms to see single contracts, venue-declared exclusive groups, related markets, or unknown relationships. Only explicitly exclusive groups can be assessed together.\n\nSearch example: ${venue === 'hyperliquid_hip4' ? '/market hip4 [--testnet] bitcoin price' : `/market ${venue} bitcoin price`}`,
           {
             inline_keyboard: [
@@ -4907,6 +4943,7 @@ export default {
                   eventToken,
                   venue: event.venue,
                   title: event.title,
+                  groupId: event.groupId,
                   relationship: event.relationship,
                   candidateCount: event.candidateCount,
                 })),
@@ -5114,8 +5151,8 @@ export default {
                   : 'not provided by the venue';
             reply =
               locale === 'zh'
-                ? `HIP-4 单个 outcome 报价确认\n${safeField(market.name, 120)} · #${hip4CommandRequest.outcomeId} · ${safeField(sideName, 80)} · ${hip4CommandRequest.network}\n所选 side 买价/卖价/中间价：${bid} / ${(ask * 100).toFixed(2)}¢ / ${mid}\n盘口观测时间（UTC）：${safeField(observedAt, 40)}\n费用：${cost} 积分 · 当前可用：${available}\n确认截止（UTC）：${new Date(expiresAt * 1_000).toISOString()}\n确认时会重读盘口、校验签名和余额；卖价变动超过 1¢ 的 Insight 复核阈值时需重新确认。未知结算模板会提示复核。本流程不预测结果、不下单。`
-                : `HIP-4 single-outcome quote confirmation\n${safeField(market.name, 120)} · #${hip4CommandRequest.outcomeId} · ${safeField(sideName, 80)} · ${hip4CommandRequest.network}\nSelected-side bid/ask/mid: ${bid} / ${(ask * 100).toFixed(2)}¢ / ${mid}\nBook observed (UTC): ${safeField(observedAt, 40)}\nCost: ${cost} credits · available: ${available}\nConfirm by (UTC): ${new Date(expiresAt * 1_000).toISOString()}\nBooks, signature, and balance are checked again after confirmation. A move above Insight’s 1¢ review tolerance requires a new confirmation; this is not the venue tick size. Unknown settlement templates are flagged. No outcome forecast or order is produced.`;
+                ? `HIP-4 单个 outcome 报价确认\n${safeField(hip4DisplayLabel(String(market.name ?? ''), locale), 120)} · #${hip4CommandRequest.outcomeId} · ${safeField(hip4DisplayLabel(sideName, locale), 80)} · ${hip4CommandRequest.network}\n所选 side 买价/卖价/中间价：${bid} / ${(ask * 100).toFixed(2)}¢ / ${mid}\n盘口观测时间（UTC）：${safeField(observedAt, 40)}\n费用：${cost} 积分 · 当前可用：${available}\n确认截止（UTC）：${new Date(expiresAt * 1_000).toISOString()}\n确认时会重读盘口、校验签名和余额；卖价变动超过 1¢ 的 Insight 复核阈值时需重新确认。未知结算模板会提示复核。本流程不预测结果、不下单。`
+                : `HIP-4 single-outcome quote confirmation\n${safeField(hip4DisplayLabel(String(market.name ?? ''), locale), 120)} · #${hip4CommandRequest.outcomeId} · ${safeField(hip4DisplayLabel(sideName, locale), 80)} · ${hip4CommandRequest.network}\nSelected-side bid/ask/mid: ${bid} / ${(ask * 100).toFixed(2)}¢ / ${mid}\nBook observed (UTC): ${safeField(observedAt, 40)}\nCost: ${cost} credits · available: ${available}\nConfirm by (UTC): ${new Date(expiresAt * 1_000).toISOString()}\nBooks, signature, and balance are checked again after confirmation. A move above Insight’s 1¢ review tolerance requires a new confirmation; this is not the venue tick size. Unknown settlement templates are flagged. No outcome forecast or order is produced.`;
             replyMarkup = {
               inline_keyboard: [
                 [
