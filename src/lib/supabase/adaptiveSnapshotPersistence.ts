@@ -2,6 +2,11 @@ import { createHash } from 'node:crypto';
 
 import { z } from 'zod';
 
+import {
+  HOURLY_SNAPSHOTS_MAX_BATCH,
+  resolveHourlySnapshotsD1Database,
+  upsertHourlySnapshotsToD1,
+} from '@/lib/d1/hourlySnapshotsRepository';
 import type { HourlySnapshotInput } from '@/lib/reports/reportService';
 import { oracleSourceMetadataSchema } from '@/lib/reports/types';
 import { retryIdempotentSupabaseWrite } from '@/lib/supabase/idempotentWrite';
@@ -442,6 +447,20 @@ async function projectTursoPriceSlot(
   rawDigest: string
 ): Promise<{ hourlyWritten: number; replayed: boolean }> {
   const { partitionKey } = readTursoPriceConfig();
+  if (readTursoPriceProjectionMode() === 'd1') {
+    // Forward-only D1 delivery target: the same immutable outbox feeds the
+    // daily-report hourly table, with dedupe and failure→success semantics
+    // enforced by upsertHourlySnapshotsToD1.
+    const db = await resolveHourlySnapshotsD1Database();
+    let hourlyWritten = 0;
+    for (let offset = 0; offset < hourlyRows.length; offset += HOURLY_SNAPSHOTS_MAX_BATCH) {
+      hourlyWritten += await upsertHourlySnapshotsToD1(
+        db,
+        hourlyRows.slice(offset, offset + HOURLY_SNAPSHOTS_MAX_BATCH)
+      );
+    }
+    return { hourlyWritten, replayed: false };
+  }
   if (readTursoPriceProjectionMode() === 'turso') {
     // Egress-retired end state: the delivery ledger and business hourly rows
     // land in Turso's ops data plane, so Supabase egress never gates the

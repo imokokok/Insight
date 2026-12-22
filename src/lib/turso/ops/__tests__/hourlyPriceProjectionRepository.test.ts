@@ -75,8 +75,9 @@ describe('readTursoPriceProjectionMode', () => {
     expect(readTursoPriceProjectionMode(undefined)).toBe('supabase');
     expect(readTursoPriceProjectionMode('')).toBe('supabase');
     expect(readTursoPriceProjectionMode('turso')).toBe('turso');
+    expect(readTursoPriceProjectionMode('d1')).toBe('d1');
     expect(() => readTursoPriceProjectionMode('shadow')).toThrow(
-      'TURSO_PRICE_PROJECTION_MODE must be supabase or turso'
+      'TURSO_PRICE_PROJECTION_MODE must be supabase, turso or d1'
     );
   });
 });
