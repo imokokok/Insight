@@ -1,8 +1,5 @@
 import { readActiveFeedRegistryFromWorkerIfBound } from '@/lib/d1/feedRegistry';
 import { type OracleFeed } from '@/lib/supabase/queries';
-import { getTursoPriceClient, readTursoFeedRegistryPolicy } from '@/lib/turso/price/client';
-import { readTursoFeedRegistry } from '@/lib/turso/price/controlPlaneRepository';
-import { ensureTursoPriceSchema } from '@/lib/turso/price/schema';
 import { createLogger } from '@/lib/utils/logger';
 import { Blockchain } from '@/types/oracle';
 
@@ -22,7 +19,7 @@ interface FeedCacheEntry {
   /** Case-insensitive index into `feeds`, for O(1) lookup/resolution. */
   lookup: Map<string, OracleFeed>;
   timestamp: number;
-  /** D1 snapshot freshness deadline; null preserves the Turso pre-cutover policy. */
+  /** D1 snapshot freshness deadline; null when the snapshot carries none. */
   freshnessDeadlineMs: number | null;
 }
 
@@ -119,42 +116,21 @@ function hydrateFeedCaches(entry: AllFeedsCacheEntry): void {
 }
 
 /**
- * D1 becomes authoritative as soon as its Worker binding is installed. Until
- * the binding exists, retain the current Turso registry reader for a safe
- * pre-cutover deployment. A configured but unhealthy D1 binding fails closed
- * and never falls back to Turso or Supabase.
+ * The D1 feed registry is the sole authoritative source. A missing binding,
+ * an unhealthy binding, or a read failure all fail closed: callers observe an
+ * empty registry (or the errored bit via the *WithStatus exports) and never
+ * fall back to Turso or Supabase.
  */
 async function loadAuthoritativeFeedRegistry(): Promise<AllFeedsCacheEntry | null> {
   try {
     const d1Snapshot = await readActiveFeedRegistryFromWorkerIfBound();
-    if (d1Snapshot) {
-      return buildAllFeedsCacheEntry(
-        d1Snapshot.feeds,
-        Date.now(),
-        d1Snapshot.versionHash,
-        d1Snapshot.freshnessDeadlineMs
-      );
-    }
-
-    const client = getTursoPriceClient();
-    await ensureTursoPriceSchema(client);
-    const snapshot = await readTursoFeedRegistry(client);
-    if (!snapshot) return null;
-    const { maxAgeMs } = readTursoFeedRegistryPolicy();
-    const ageMs = Date.now() - snapshot.publishedAtMs;
-    if (ageMs < 0) {
-      logger.warn('Turso feed registry has a future publication timestamp', {
-        publishedAtMs: snapshot.publishedAtMs,
-      });
-      return null;
-    }
-    if (ageMs > maxAgeMs) {
-      logger.warn('Turso authoritative feed registry is stale; using the last published snapshot', {
-        ageMs,
-        maxAgeMs,
-      });
-    }
-    return buildAllFeedsCacheEntry(snapshot.feeds, Date.now(), snapshot.versionHash);
+    if (!d1Snapshot) return null;
+    return buildAllFeedsCacheEntry(
+      d1Snapshot.feeds,
+      Date.now(),
+      d1Snapshot.versionHash,
+      d1Snapshot.freshnessDeadlineMs
+    );
   } catch (error) {
     logger.warn(
       'Failed to load authoritative feed registry',

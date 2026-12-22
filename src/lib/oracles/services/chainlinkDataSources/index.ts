@@ -3,7 +3,6 @@ import {
   getFeedFromCatalog,
 } from '../../constants/chainlinkCatalogLoader';
 
-import { feedCache, feedCacheKey, getFeedFromDatabase, isFeedCacheStale } from './cache';
 import { CHAINLINK_PRICE_FEEDS, type ChainlinkPriceFeed } from './priceFeedConfig';
 import { CHAINLINK_RPC_CONFIG, type ChainlinkRPCConfig } from './rpcConfig';
 
@@ -18,9 +17,10 @@ function getFeedFromHardcoded(symbol: string, chainId: number): ChainlinkPriceFe
 }
 
 /**
- * Get Chainlink price feed info from database first, then the committed catalog
- * directory (official universe), falling back to the curated hardcoded map so
- * basic assets work when the database is unavailable.
+ * Get Chainlink price feed info from the committed catalog directory
+ * (official universe), falling back to the curated hardcoded map. The legacy
+ * Supabase oracle_feeds lookup is retired; the catalog is the canonical
+ * source and no runtime path reads the excluded legacy database.
  */
 export async function getChainlinkPriceFeedAsync(
   symbol: string,
@@ -29,36 +29,11 @@ export async function getChainlinkPriceFeedAsync(
   if (typeof window !== 'undefined') {
     return null;
   }
-
-  const dbFeed = await getFeedFromDatabase(symbol, chainId);
-  if (dbFeed) {
-    return dbFeed;
-  }
-
-  // Directory-first: the committed catalog is the canonical official universe.
-  // Fall back to the curated hardcoded map only if the catalog has no entry.
   return getFeedFromCatalog(symbol, chainId) ?? getFeedFromHardcoded(symbol, chainId);
 }
 
-/**
- * Synchronous version — reads from database cache if available.
- * Falls back to the catalog directory, then the curated hardcoded map (for
- * bootstrapping before the DB is seeded).
- */
+/** Synchronous variant with identical catalog-first resolution. */
 export function getChainlinkPriceFeed(symbol: string, chainId: number): ChainlinkPriceFeed | null {
-  // Check database cache first. On a cache hit we return immediately; on a
-  // cache miss we must still fall through to the catalog / curated map rather
-  // than returning null. The cache is populated ONLY from oracle_feeds, so any
-  // symbol that lives in the committed catalog (or curated map) but has no DB
-  // row — e.g. TBTC, which discovery's verify step cannot probe because it is
-  // itself gated on this resolver — would otherwise be permanently unresolvable
-  // once the cache is warm. This preserves the documented resolution priority
-  // (DB cache → catalog directory → curated hardcoded map).
-  if (!isFeedCacheStale() && feedCache) {
-    const cached = feedCache.get(feedCacheKey(symbol, chainId));
-    if (cached) return cached;
-  }
-  // Catalog directory before the curated hardcoded fallback
   return getFeedFromCatalog(symbol, chainId) ?? getFeedFromHardcoded(symbol, chainId);
 }
 
