@@ -179,31 +179,6 @@ export const BACKFILL_TABLE_SPECS: TableSpec[] = [
     dropCols: [],
     cursorColumns: ['chain_id', 'dex', 'pool_address'],
   },
-  {
-    table: 'daily_reports',
-    conflictKeys: ['report_date'],
-    boolCols: [],
-    jsonCols: [
-      'recommendations',
-      'metrics',
-      'top_assets',
-      'provider_rankings',
-      'deviation_events',
-      'anomaly_summary',
-      'coverage_matrix',
-      'failure_breakdown',
-      'previous_day_comparison',
-      'risk_impacts',
-      'protocol_liquidation_risks',
-      'stablecoin_depeg',
-      'wrapped_asset_peg',
-    ],
-    // Supabase has a surrogate id; the Turso mirror keys on report_date.
-    // (settlement_evidence exists only in Turso and backfills as NULL.)
-    dropCols: ['id'],
-    cursorColumns: ['report_date'],
-    timeFilter: { column: 'report_date', kind: 'date' },
-  },
 ];
 
 export function parsePgBackfillArgs(args: readonly string[] = process.argv.slice(2)) {

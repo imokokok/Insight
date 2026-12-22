@@ -76,7 +76,6 @@ const tables = [
   { name: 'reputation_history', purpose: 'Per-fetch samples for scoring' },
   { name: 'oracle_reputation', purpose: 'Aggregated 7-day provider scores' },
   { name: 'api_keys', purpose: 'Key-based API authentication' },
-  { name: 'daily_reports', purpose: 'Generated market snapshots' },
 ];
 
 const cronJobs = [
@@ -120,11 +119,6 @@ const cronJobs = [
     name: 'feed-reactivation',
     schedule: '12 hours',
     purpose: 'Re-probe deactivated feeds and revive recovered ones',
-  },
-  {
-    name: 'daily-report/publish',
-    schedule: 'Daily',
-    purpose: 'Generate and persist the daily report',
   },
   {
     name: 'billing',

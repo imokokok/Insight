@@ -11,8 +11,8 @@ test('skips the runtime build only for declared non-runtime paths', () => {
   assert.equal(
     requiresRuntimeBuild([
       'docs/research/release-notes.md',
-      '.github/workflows/daily-report.yml',
-      '.github/cron-dist/daily-report.mjs',
+      '.github/workflows/daily-report-cron.yml',
+      '.github/cron-dist/collect-snapshot.mjs',
       'README.md',
     ]),
     false

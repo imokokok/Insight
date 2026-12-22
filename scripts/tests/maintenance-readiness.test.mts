@@ -207,14 +207,6 @@ test('REST and Postgres coverage pages use bounded composite keyset queries', ()
   assert.match(sql, /"target_id" = 'ETH:1\.policy\*' AND t\."slot" > 1794301200/);
   assert.match(sql, /LIMIT 500/);
   assert.doesNotMatch(sql, /OFFSET/i);
-
-  const dailyPgSpec = PG_BACKFILL_TABLE_SPECS.find((spec) => spec.table === 'daily_reports');
-  assert.ok(dailyPgSpec);
-  const middayCutoff = new Date('2026-12-01T12:00:00.000Z');
-  assert.match(
-    buildPgPageSql(dailyPgSpec, middayCutoff, null, 10),
-    /"report_date" >= '2026-12-02'/
-  );
 });
 
 test('backfill page parsers and budgets fail closed at byte and row bounds', async () => {

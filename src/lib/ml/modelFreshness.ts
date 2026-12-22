@@ -12,7 +12,7 @@ export interface MlModelFreshnessStatus {
 }
 
 /**
- * Classify model age using the existing daily-report review window. A score
+ * Classify model age using the shared snapshot review window. A score
  * remains available when the model is stale; callers surface the status so
  * consumers can judge its freshness explicitly.
  */

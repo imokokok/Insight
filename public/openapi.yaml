@@ -238,7 +238,7 @@ tags:
   - name: Risk Signals
     description: Peg Risk for stablecoins and wrapped/LST assets, plus incidents
   - name: Data
-    description: Snapshots, exports, and daily reports
+    description: Snapshots and exports
   - name: Execution Evidence
     description: Issue, retrieve, and independently verify signed execution receipts
   - name: Prediction Markets

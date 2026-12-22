@@ -76,7 +76,7 @@ export const CORE_MCP_TOOLS: McpToolDefinition[] = [
   defineTool({
     name: 'get_oracle_health',
     description:
-      'Read oracle ecosystem, feed, provider, protocol or asset health. Use it to answer freshness, uptime, latency, anomaly, coverage, peg, exposure, incident and daily-report questions before trusting a price or a protocol. Do not use it for a price quote (get_oracle_price) or for a trade gate (check_trade_safety). Returns the matching health rows, verdicts, counts and timestamps for the selected scope.',
+      'Read oracle ecosystem, feed, provider, protocol or asset health. Use it to answer freshness, uptime, latency, anomaly, coverage, peg, exposure and incident questions before trusting a price or a protocol. Do not use it for a price quote (get_oracle_price) or for a trade gate (check_trade_safety). Returns the matching health rows, verdicts, counts and timestamps for the selected scope.',
     parameters: GetOracleHealthInputSchema,
     inputSchema: jsonSchema(GetOracleHealthInputSchema),
     handler: routeOracleHealth,
