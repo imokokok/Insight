@@ -47,6 +47,7 @@ jobs:
           CRON_RUN_ID: ${{ github.run_id }}
           CRON_RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
+          export CRON_GITHUB_SHA="$(git rev-parse HEAD)"
           node --input-type=module <<'NODE'
           import { createHash } from 'node:crypto';
           import { execFileSync } from 'node:child_process';
