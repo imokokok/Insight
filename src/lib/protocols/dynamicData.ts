@@ -80,7 +80,9 @@ function isFreshD1RiskObservation(value: string, now: number): boolean {
 }
 
 function riskStorageMode(): 'd1' | 'legacy' {
-  const storage = process.env.PROTOCOL_RISK_STORAGE ?? 'legacy';
+  // The scheduled writer publishes risk observations to D1 only; D1 is also
+  // the read default so the read side cannot silently pin stale legacy rows.
+  const storage = process.env.PROTOCOL_RISK_STORAGE ?? 'd1';
   if (storage !== 'd1' && storage !== 'legacy') throw new Error('Invalid risk storage mode');
   return storage;
 }
