@@ -52,6 +52,33 @@
 - Keep code readable and cohesive. Follow established patterns and types, validate untrusted inputs at system boundaries, and make errors, retries, and resource limits explicit.
 - When describing performance or resource impact, identify available evidence and its measurement window. Label estimates and assumptions; treat unmeasured values as unknown and do not claim savings without comparable usage data.
 
+## Feed registry policy (D1-only, forward-only) — applies to ALL feed work
+
+- **New architecture (current, since 2026-12-22):** the D1 feed registry
+  (`feed_registry_rows` / `feed_registry_state` in Cloudflare D1) is the single
+  source of truth for oracle feeds. Feed collection, runtime resolution
+  (`dynamicFeedResolver`), and price storage (`hourly_price_snapshots`,
+  `price_records`, cadence baselines) only ever cover feeds registered there.
+  The resolver is fail-closed: an unregistered feed resolves to nothing and the
+  consuming feature must degrade, not fall back.
+- **Old architecture (retired, do not resurrect):** the legacy Turso feed
+  registry, the old Supabase `oracle_feeds` table and its Chainlink cache, the
+  `feedDiscovery` discoverers, `feedRegistryService`, `sync-feeds` /
+  `feedProbeRegistry`, and all auto-sync/auto-discovery pipelines were removed
+  in PR #1181. Their data in the old Turso/Supabase projects is frozen and MUST
+  NOT be read, migrated, or re-linked at runtime. Do not re-add any fallback
+  path that reads a second feed store.
+- **Adding a feed is an owner-gated review flow, never a code change:** the
+  candidate feed is first written into the reviewed Feed document (scope,
+  provider, verification method), the owner approves it, and only then is it
+  registered for D1 registry publication. Never integrate a data source
+  directly in code, and never bypass the registry because a consumer (API,
+  MCP, x402, Telegram bot) "needs" the data — fail-closed unavailability is
+  the intended behavior for unregistered feeds.
+- If a consumer breaks because a feed is not in the registry, that is the
+  registry policy working as designed. The fix is the review flow above, not
+  a data path around it.
+
 ## Database migrations
 
 - Migration numbers are one global four-digit sequence; do not reuse numbers. `0076` is the only documented historical gap.
