@@ -11,6 +11,14 @@ export function normalizePredictionSearchQuery(query: string): string {
   return value;
 }
 
+/** Polymarket's catalog uses asset names for these common ticker searches. */
+export function normalizePolymarketSearchQuery(query: string): string {
+  const value = normalizePredictionSearchQuery(query);
+  if (/^(btc|bitcoin)$/i.test(value)) return 'bitcoin';
+  if (/^(eth|ethereum)$/i.test(value)) return 'ethereum';
+  return value;
+}
+
 export const PolymarketDiscoveryInputSchema = z
   .object({
     query: z.string().trim().max(120).optional(),
@@ -303,7 +311,7 @@ export async function discoverPolymarketEvents(input: PolymarketEventDiscoveryIn
       await gamma(
         '/public-search',
         new URLSearchParams({
-          q: normalizePredictionSearchQuery(input.query),
+          q: normalizePolymarketSearchQuery(input.query),
           limit: String(input.limit),
         }),
         deadlineAt
