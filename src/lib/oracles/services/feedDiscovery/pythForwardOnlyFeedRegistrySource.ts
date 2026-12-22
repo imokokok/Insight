@@ -615,3 +615,24 @@ export async function collectPythForwardOnlyFeedRegistrySnapshot(
   options.onObservations?.(observations);
   return snapshot;
 }
+
+/**
+ * Resolve exact active-market feed keys from the reviewed Pyth sponsored
+ * catalogue. Every key carries a canonical Pyth Core feed ID, so no ticker is
+ * ever inferred into an active-market binding. The alias allowlists are limited
+ * to assets in the three supported scenarios (lending, perps, DEX swap) and
+ * their documented reference benchmarks.
+ */
+export function resolveReviewedPythActiveMarketFeedKeys(): readonly string[] {
+  const keys: string[] = [];
+  for (const feed of PYTH_SOLANA_SPONSORED_FEEDS) {
+    if (!DOCUMENTED_PYTH_SOLANA_ALIASES.has(feed.alias.toUpperCase())) continue;
+    keys.push(`pyth:solana:mainnet-beta:${feed.id.toLowerCase()}`);
+  }
+  const hyperNetworkId = `hyperevm:${PYTH_HYPEREVM_CHAIN_ID}`;
+  for (const feed of PYTH_HYPEREVM_SPONSORED_FEEDS) {
+    if (!DOCUMENTED_PYTH_HYPEREVM_ALIASES.has(feed.alias.toUpperCase())) continue;
+    keys.push(`pyth:${hyperNetworkId}:${pinnedHyperEvmFeedId(feed)}`);
+  }
+  return keys;
+}

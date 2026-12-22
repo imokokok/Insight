@@ -32,15 +32,15 @@ const repository = await readFile(
   'utf8'
 );
 
-test('reputation cron keeps Turso as its default data plane', () => {
+test('reputation cron uses forward-only D1 as its data plane', () => {
+  assert.match(workflow, /REPUTATION_STORAGE:\s*d1/);
+  assert.doesNotMatch(workflow, /TURSO_REPUTATION_MODE:/);
+  assert.match(workflow, /environment:\s*Production/);
   assert.match(
     workflow,
-    /TURSO_REPUTATION_MODE:\s*\$\{\{\s*vars\.TURSO_REPUTATION_MODE\s*\|\|\s*'turso'\s*\}\}/
+    /CLOUDFLARE_API_TOKEN:\s*\$\{\{\s*secrets\.CLOUDFLARE_D1_API_TOKEN\s*\}\}/
   );
-  assert.doesNotMatch(
-    workflow,
-    /TURSO_REPUTATION_MODE:\s*\$\{\{\s*vars\.TURSO_REPUTATION_MODE\s*\|\|\s*'supabase'\s*\}\}/
-  );
+  assert.match(workflow, /CLOUDFLARE_ACCOUNT_ID:\s*\$\{\{\s*vars\.CLOUDFLARE_ACCOUNT_ID\s*\}\}/);
 });
 
 test('reputation cron passes the dispatch slot through the real runner to history persistence', () => {

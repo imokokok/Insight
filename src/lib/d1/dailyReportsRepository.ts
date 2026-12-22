@@ -3,30 +3,19 @@ import { z } from 'zod';
 import type { DailyReportData, ReportSummary } from '@/lib/reports/types';
 import { OracleProvider } from '@/types/oracle/enums';
 
-// Minimal D1 interface shared by a database and a session.
-interface Result<T> {
-  success?: boolean;
-  results?: T[];
-  meta?: { changes?: number };
-}
-interface Statement {
-  bind(...values: unknown[]): Statement;
-  first<T = Record<string, unknown>>(): Promise<T | null>;
-  all<T = Record<string, unknown>>(): Promise<Result<T>>;
-  run(): Promise<Result<never>>;
-}
-interface Database {
-  prepare(sql: string): Statement;
-}
+import {
+  installInsightTimeseriesWorkerBindingResolver,
+  resolveInsightTimeseriesD1Database,
+  resolveInsightTimeseriesWorkerBinding,
+} from './insightTimeseriesD1';
 
-let dailyReportsWorkerBindingResolver: (() => unknown | Promise<unknown>) | undefined;
+import type { Database } from './insightTimeseriesD1';
 
 /** Install the Worker-only D1 binding lookup from the Worker entrypoint. */
 export function installDailyReportsWorkerBindingResolver(
   resolver: () => unknown | Promise<unknown>
 ): void {
-  if (typeof resolver !== 'function') throw new TypeError('Invalid D1 binding resolver');
-  dailyReportsWorkerBindingResolver = resolver;
+  installInsightTimeseriesWorkerBindingResolver(resolver);
 }
 
 /** Reading from D1 is opt-in. Other runtimes retain the existing read path by default. */
@@ -35,14 +24,12 @@ export function isDailyReportsD1ReadEnabled(): boolean {
 }
 
 export async function resolveDailyReportsWorkerBinding(): Promise<Database | null> {
-  const binding = dailyReportsWorkerBindingResolver
-    ? await dailyReportsWorkerBindingResolver()
-    : null;
-  return binding &&
-    typeof binding === 'object' &&
-    typeof (binding as Database).prepare === 'function'
-    ? (binding as Database)
-    : null;
+  return resolveInsightTimeseriesWorkerBinding();
+}
+
+/** Resolve the same insight-timeseries database for Node schedulers. */
+export async function resolveDailyReportsD1Database(): Promise<Database> {
+  return resolveInsightTimeseriesD1Database();
 }
 
 const MAX_PAYLOAD_BYTES = 1_048_576;
@@ -428,6 +415,14 @@ async function readPage(
   const result = await statement.all<Record<string, unknown>>();
   if (result.success !== true || !Array.isArray(result.results) || result.results.length > limit) {
     throw new Error('Daily report page read failed');
+  }
+  let previousDate = before;
+  for (const row of result.results) {
+    const parsedDate = date.safeParse(row.report_date);
+    if (!parsedDate.success || (previousDate !== null && parsedDate.data >= previousDate)) {
+      throw new Error('Invalid daily report page order');
+    }
+    previousDate = parsedDate.data;
   }
   return result.results;
 }

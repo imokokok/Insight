@@ -37,11 +37,11 @@ env:
   SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
   SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
   CRON_SECRET: ${{ secrets.CRON_SECRET }}
-  # Egress retirement (2026-11): report reads/writes ride the Turso ops plane.
-  TURSO_PRICE_PROJECTION_MODE: turso
-  TURSO_DAILY_REPORTS_MODE: turso
-  TURSO_OPS_DATABASE_URL: libsql://insight-imokokok.aws-ap-southeast-1.turso.io
-  TURSO_OPS_AUTH_TOKEN: ${{ secrets.TURSO_PRICE_AUTH_TOKEN }}
+  # Forward-only D1 storage for daily report artifacts and hourly evidence (2026-12).
+  # The Turso ops database is read-blocked on its free plan; report inputs and
+  # artifacts go directly to D1 via the Node HTTP adapter.
+  DAILY_REPORTS_STORAGE: d1
+  HOURLY_SNAPSHOTS_STORAGE: d1
   SITE_URL: ${{ vars.SITE_URL || 'https://www.oracleinsight.xyz' }}
   CRON_WORKFLOW: daily-report-publish-cron.yml
   CRON_DISPATCH_ID: ${{ inputs.dispatch_id || '' }}
@@ -51,6 +51,7 @@ jobs:
     name: Publish (Supabase primary)
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
+    environment: Production
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -64,6 +65,9 @@ jobs:
         run: node scripts/cron-control.mjs start
 
       - name: Publish previous day's daily report (retry x3)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -u
           for attempt in 1 2 3; do
@@ -114,6 +118,7 @@ jobs:
     name: Backfill (05:30 UTC, if missing)
     if: github.event.schedule == '30 5 * * *'
     runs-on: ubuntu-24.04
+    environment: Production
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -129,6 +134,9 @@ jobs:
       - name: Publish previous day's report only if missing
         # The runner is idempotent with --if-missing, so a short retry absorbs
         # transient database/provider failures without duplicating a report.
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -u
           for attempt in 1 2 3; do

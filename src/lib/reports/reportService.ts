@@ -1,4 +1,15 @@
 import { getMlOutcomeMetrics } from '@/lib/api/services/mlOutcomeMetrics';
+import {
+  listDailyReports,
+  listDailyReportSummaries,
+  readDailyReport,
+  resolveDailyReportsD1Database,
+  writeDailyReport,
+} from '@/lib/d1/dailyReportsRepository';
+import {
+  resolveHourlySnapshotsD1Database,
+  upsertHourlySnapshotsToD1,
+} from '@/lib/d1/hourlySnapshotsRepository';
 import { getModelStatus } from '@/lib/ml/inference';
 import { oracleSourceMetadataSchema } from '@/lib/reports/types';
 import { listEvidencePacks } from '@/lib/settlementEvidence/repository';
@@ -20,7 +31,7 @@ import { ensureTursoOpsSchema } from '@/lib/turso/ops/schema';
 import { createLogger } from '@/lib/utils/logger';
 
 import { calculatePercentageChange, sanitizeJsonValue } from './helpers';
-import { loadHourlySnapshotsForRange } from './loadHourlySnapshots';
+import { isHourlySnapshotsD1Storage, loadHourlySnapshotsForRange } from './loadHourlySnapshots';
 import {
   calculateAnomalySummary,
   calculateAssetStats,
@@ -75,9 +86,80 @@ export { REPORT_ASSETS, REPORT_PROVIDERS } from './constants';
 
 const logger = createLogger('ReportService');
 
+function isDailyReportsD1Storage(): boolean {
+  const mode = process.env.DAILY_REPORTS_STORAGE;
+  if (mode === undefined || mode === '' || mode === 'legacy') return false;
+  if (mode === 'd1') return true;
+  throw new Error('DAILY_REPORTS_STORAGE must be legacy or d1');
+}
+
+// Preserve the public offset API while reading D1 with date cursors.
+async function readD1Page<T extends { reportDate: string }>(
+  load: (limit: number, before?: string) => Promise<T[]>,
+  limit: number,
+  offset: number,
+  pageSize: number
+): Promise<T[]> {
+  if (
+    !Number.isSafeInteger(limit) ||
+    limit < 1 ||
+    limit > 100 ||
+    !Number.isSafeInteger(offset) ||
+    offset < 0 ||
+    offset > 1000
+  ) {
+    throw new Error('Invalid daily report pagination');
+  }
+  const result: T[] = [];
+  let skipped = 0;
+  let before: string | undefined;
+  while (result.length < limit) {
+    const size = Math.min(pageSize, offset - skipped + limit - result.length);
+    const rows = await load(size, before);
+    if (rows.length === 0) break;
+    for (const row of rows) {
+      if (before !== undefined && row.reportDate >= before) {
+        throw new Error('Daily report pagination did not advance');
+      }
+      before = row.reportDate;
+      if (skipped < offset) skipped++;
+      else result.push(row);
+    }
+    if (rows.length < size) break;
+  }
+  return result;
+}
+
 class ReportService {
   async upsertHourlySnapshots(inputs: HourlySnapshotInput[]): Promise<number> {
     if (inputs.length === 0) return 0;
+
+    // Forward-only D1 storage: hourly evidence lands in the same D1 database
+    // as daily report artifacts, without touching Turso or Supabase.
+    if (isHourlySnapshotsD1Storage()) {
+      const db = await resolveHourlySnapshotsD1Database();
+      return upsertHourlySnapshotsToD1(
+        db,
+        inputs.map((input) => ({
+          snapshot_hour: input.snapshotHour.toISOString(),
+          provider: input.provider,
+          symbol: input.symbol,
+          chain_id: input.chainId ?? 0,
+          price: input.price,
+          consensus_price: input.consensusPrice ?? null,
+          deviation_pct: input.deviationPct ?? null,
+          latency_ms: input.latencyMs ?? null,
+          data_age_seconds: input.dataAgeSeconds ?? null,
+          confidence: input.confidence ?? null,
+          is_success: input.isSuccess,
+          error_message: input.errorMessage ?? null,
+          source_metadata:
+            input.sourceMetadata == null
+              ? null
+              : JSON.stringify(oracleSourceMetadataSchema.parse(input.sourceMetadata)),
+        }))
+      );
+    }
 
     // Egress retirement (2026-11): under TURSO_PRICE_PROJECTION_MODE=turso the
     // hourly evidence lands in the Turso ops data plane (JS port of the
@@ -276,6 +358,11 @@ class ReportService {
       updated_at: new Date().toISOString(),
     };
 
+    if (isDailyReportsD1Storage()) {
+      await writeDailyReport(await resolveDailyReportsD1Database(), report);
+      return;
+    }
+
     // Egress retirement (2026-11): under TURSO_DAILY_REPORTS_MODE=turso the
     // report artifact lands in the Turso ops data plane instead of the
     // PostgREST gateway.
@@ -296,6 +383,9 @@ class ReportService {
   }
 
   async getReportByDate(dateStr: string): Promise<DailyReportData | null> {
+    if (isDailyReportsD1Storage()) {
+      return readDailyReport(await resolveDailyReportsD1Database(), dateStr);
+    }
     if (readTursoDailyReportsMode() === 'turso') {
       const row = await readTursoDailyReportByDate(getTursoOpsClient(), dateStr);
       return row === null ? null : this.mapDbRowToReport(row);
@@ -319,6 +409,10 @@ class ReportService {
   }
 
   async listReports(limit: number = 30, offset: number = 0): Promise<DailyReportData[]> {
+    if (isDailyReportsD1Storage()) {
+      const db = await resolveDailyReportsD1Database();
+      return readD1Page((size, before) => listDailyReports(db, size, before), limit, offset, 10);
+    }
     if (readTursoDailyReportsMode() === 'turso') {
       const rows = await listTursoDailyReports(getTursoOpsClient(), limit, offset);
       return rows.map((row) => this.mapDbRowToReport(row));
@@ -345,6 +439,15 @@ class ReportService {
    * dominate the row size. Returns a trimmed ReportSummary.
    */
   async listReportSummaries(limit: number = 30, offset: number = 0): Promise<ReportSummary[]> {
+    if (isDailyReportsD1Storage()) {
+      const db = await resolveDailyReportsD1Database();
+      return readD1Page(
+        (size, before) => listDailyReportSummaries(db, size, before),
+        limit,
+        offset,
+        100
+      );
+    }
     if (readTursoDailyReportsMode() === 'turso') {
       const rows = await listTursoDailyReportSummaries(getTursoOpsClient(), limit, offset);
       return rows.map((row) => this.buildReportSummary(row));

@@ -12,6 +12,28 @@ A Neon snapshot dated **2026-12-13 21:05 CST** recorded Free v3, a 32,227,328-by
 
 The migration matrix updated 2026-12-14 records no durable artifact with verified readback and no isolated restore proof. This is not a current provider measurement. Supabase, D1, and Neon recovery must be tested independently.
 
+## Recorded evidence — Cloudflare D1 isolated restore, 2026-12-22
+
+Scope: user-authorized minimal non-destructive verification for `insight-timeseries`
+only (forward-only architecture; source read-only throughout; restore target was a
+fresh isolated database deleted after verification). Full manifest and row-level
+hashes: `backups/d1-restore-verify-20261222/MANIFEST.md` (session workspace).
+
+- Backup: D1 REST export of `insight-timeseries` at bookmark
+  `00000128-00000000-00005149-154b21697aac75c1267380439912689d`
+  (2026-12-22T10:18:33Z), artifact 421,770 bytes,
+  SHA256 `2d5323e9ac2d082bc12ba2a02b3d994b7a408fa91400aac2c439f1a5a8933812`.
+- Readback: full SQL dump downloaded over TLS and imported with
+  `wrangler d1 execute --remote` into the isolated database
+  `insight-restore-verify-20261222`; import measured 5 seconds (RTO component).
+- Reconciliation: per-table counts match for all 17 measured tables; row-by-row
+  content identical (empty diff) for `hourly_price_snapshots` (15),
+  `reputation_d1_scores` (1), `feed_registry_rows` (15),
+  `market_reference_snapshots` (402), `manip_cost_pool_snapshots` (88).
+- RPO: consistent bookmark snapshot; zero missing rows at reconciliation.
+- R2 cross-provider archive: unavailable (API 10042, dashboard activation
+  needed) — the durable-encrypted-artifact requirement remains NEEDS-INFO.
+
 ## Scope and safety
 
 The target architecture stores account/authentication, subscriptions, API keys, and ledger data in Supabase; feeds, cadence, time series/projections, and API usage in Cloudflare D1; and settlement in Neon. The architecture calls for encrypted durable archive copies in R2 and Neon Object Storage; availability of either target must be verified before use. This document does not establish that any target, bucket, plan, schedule, credential, or backup exists.
@@ -56,12 +78,12 @@ The inputs must be one `supabase-new` report and one `neon` report in `postgres-
 
 A source passes only when every column has evidence. Missing evidence is **NEEDS-INFO**; a mismatch, unreadable artifact, or failed restore is **FAIL**.
 
-| Store                          | Snapshot/checkpoint | Durable encrypted artifact | Readback hash | Counts/hashes reconcile | Isolated restore | Key recovery | Measured RPO/RTO | Status     |
-| ------------------------------ | ------------------- | -------------------------- | ------------- | ----------------------- | ---------------- | ------------ | ---------------- | ---------- |
-| Supabase Auth and account data | NEEDS-INFO          | NEEDS-INFO                 | NEEDS-INFO    | NEEDS-INFO              | NEEDS-INFO       | NEEDS-INFO   | NEEDS-INFO       | NEEDS-INFO |
-| Cloudflare D1                  | NEEDS-INFO          | NEEDS-INFO                 | NEEDS-INFO    | NEEDS-INFO              | NEEDS-INFO       | NEEDS-INFO   | NEEDS-INFO       | NEEDS-INFO |
-| Neon settlement                | NEEDS-INFO          | NEEDS-INFO                 | NEEDS-INFO    | NEEDS-INFO              | NEEDS-INFO       | NEEDS-INFO   | NEEDS-INFO       | NEEDS-INFO |
-| Cross-provider archive copy    | NEEDS-INFO          | NEEDS-INFO                 | NEEDS-INFO    | NEEDS-INFO              | NEEDS-INFO       | NEEDS-INFO   | NEEDS-INFO       | NEEDS-INFO |
+| Store                          | Snapshot/checkpoint                                                   | Durable encrypted artifact                     | Readback hash                         | Counts/hashes reconcile                   | Isolated restore                                                                   | Key recovery                 | Measured RPO/RTO                   | Status         |
+| ------------------------------ | --------------------------------------------------------------------- | ---------------------------------------------- | ------------------------------------- | ----------------------------------------- | ---------------------------------------------------------------------------------- | ---------------------------- | ---------------------------------- | -------------- |
+| Supabase Auth and account data | NEEDS-INFO                                                            | NEEDS-INFO                                     | NEEDS-INFO                            | NEEDS-INFO                                | NEEDS-INFO                                                                         | NEEDS-INFO                   | NEEDS-INFO                         | NEEDS-INFO     |
+| Cloudflare D1                  | PASS (2026-12-22, bookmark export + isolated restore, evidence above) | Readback verified (TLS download + full import) | PASS (row counts + row-by-row hashes) | PASS (17 tables, 5 row-level diffs empty) | PASS (fresh DB `insight-restore-verify-20261222`, no bindings/jobs, deleted after) | N/A (no encryption key used) | RPO 0 rows measured; RTO import 5s | PASS (D1 only) |
+| Neon settlement                | NEEDS-INFO                                                            | NEEDS-INFO                                     | NEEDS-INFO                            | NEEDS-INFO                                | NEEDS-INFO                                                                         | NEEDS-INFO                   | NEEDS-INFO                         | NEEDS-INFO     |
+| Cross-provider archive copy    | NEEDS-INFO                                                            | NEEDS-INFO                                     | NEEDS-INFO                            | NEEDS-INFO                                | NEEDS-INFO                                                                         | NEEDS-INFO                   | NEEDS-INFO                         | NEEDS-INFO     |
 
 This is a checklist, not evidence that a row was tested. Record run ID, timestamp, artifact hashes, and evidence path with each status change.
 

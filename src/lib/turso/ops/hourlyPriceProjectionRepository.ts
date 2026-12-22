@@ -22,7 +22,7 @@ import { loadSlotAlignedPage } from '@/lib/turso/slotAlignedPage';
 
 import type { Client, InStatement, InValue } from '@libsql/client/web';
 
-export type TursoPriceProjectionMode = 'supabase' | 'turso';
+export type TursoPriceProjectionMode = 'supabase' | 'turso' | 'd1';
 
 /**
  * Delivery target for the Turso price-slot outbox. Unlike the market-ref
@@ -34,8 +34,8 @@ export function readTursoPriceProjectionMode(
   value: string | undefined = process.env.TURSO_PRICE_PROJECTION_MODE
 ): TursoPriceProjectionMode {
   if (value === undefined || value === '' || value === 'supabase') return 'supabase';
-  if (value === 'turso') return value;
-  throw new Error('TURSO_PRICE_PROJECTION_MODE must be supabase or turso');
+  if (value === 'turso' || value === 'd1') return value;
+  throw new Error('TURSO_PRICE_PROJECTION_MODE must be supabase, turso or d1');
 }
 
 export interface TursoPriceSlotProjectionInput {
