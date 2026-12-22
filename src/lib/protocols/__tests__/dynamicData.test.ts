@@ -28,8 +28,15 @@ function makeQuery(result: Promise<QueryResult>) {
 
 describe('dynamic protocol data cache', () => {
   beforeEach(() => {
+    // This suite exercises the legacy Supabase read path explicitly; D1 is
+    // the production default (the scheduled writer publishes D1 only).
+    process.env.PROTOCOL_RISK_STORAGE = 'legacy';
     resetDynamicDataCacheForTests();
     jest.clearAllMocks();
+  });
+
+  afterEach(() => {
+    delete process.env.PROTOCOL_RISK_STORAGE;
   });
 
   it('coalesces a concurrent all-protocol cache miss into one pair of database reads', async () => {
