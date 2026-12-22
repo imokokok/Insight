@@ -36,6 +36,7 @@ export async function main(): Promise<void> {
       canonical_rows_sha256: receipt.canonicalRowsSha256,
       activated: receipt.activated,
       idempotent_replay: receipt.idempotentReplay,
+      hourly_written: receipt.hourlyWritten,
     })
   );
 }
