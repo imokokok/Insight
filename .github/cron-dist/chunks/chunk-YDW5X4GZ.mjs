@@ -134,28 +134,7 @@ var TURSO_OPS_SCHEMA_VERSION=11,TURSO_OPS_BASE_SCHEMA_VERSION=10;var schemaEnsur
   )`,`CREATE INDEX IF NOT EXISTS feed_health_snapshots_symbol_ts_idx
      ON feed_health_snapshots (symbol, chain, evaluated_at DESC)`,`CREATE INDEX IF NOT EXISTS feed_health_snapshots_retention_idx
      ON feed_health_snapshots (evaluated_at)`,`CREATE UNIQUE INDEX IF NOT EXISTS feed_health_snapshots_source_id_unique
-     ON feed_health_snapshots (source_id)`],DAILY_REPORTS_DDL=[`CREATE TABLE IF NOT EXISTS daily_reports (
-    report_date TEXT PRIMARY KEY,
-    report_title TEXT NOT NULL,
-    summary TEXT NOT NULL,
-    recommendations TEXT NOT NULL,
-    metrics TEXT NOT NULL,
-    top_assets TEXT,
-    provider_rankings TEXT,
-    deviation_events TEXT,
-    anomaly_summary TEXT,
-    coverage_matrix TEXT,
-    failure_breakdown TEXT,
-    previous_day_comparison TEXT,
-    risk_impacts TEXT,
-    protocol_liquidation_risks TEXT,
-    stablecoin_depeg TEXT,
-    wrapped_asset_peg TEXT,
-    settlement_evidence TEXT,
-    generated_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-  )`,`CREATE INDEX IF NOT EXISTS daily_reports_date_idx
-     ON daily_reports (report_date DESC)`],OPS_SCHEMA_META_DDL=[`CREATE TABLE IF NOT EXISTS ops_schema_meta (
+     ON feed_health_snapshots (source_id)`],OPS_SCHEMA_META_DDL=[`CREATE TABLE IF NOT EXISTS ops_schema_meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
   )`],REPUTATION_HISTORY_DDL=[`CREATE TABLE IF NOT EXISTS reputation_history (
@@ -233,7 +212,7 @@ var TURSO_OPS_SCHEMA_VERSION=11,TURSO_OPS_BASE_SCHEMA_VERSION=10;var schemaEnsur
     auth_tag BLOB NOT NULL CHECK (length(auth_tag) = 16),
     ciphertext BLOB NOT NULL CHECK (length(ciphertext) = plaintext_bytes),
     PRIMARY KEY (artifact_sha256, chunk_index)
-  )`],BASE_DDL=[...OPS_SCHEMA_META_DDL,...MARKET_REFERENCE_SNAPSHOTS_DDL,...HOURLY_PRICE_SNAPSHOTS_DDL,...PRICE_SLOT_PROJECTION_RUNS_DDL,...MANIP_COST_POOL_SNAPSHOTS_DDL,...COVERAGE_SLO_DDL,...COVERAGE_SLO_CADENCE_DDL,...FEED_HEALTH_SNAPSHOTS_DDL,...REPUTATION_HISTORY_DDL,...ORACLE_REPUTATION_DDL,...DAILY_REPORTS_DDL,"DROP INDEX IF EXISTS market_reference_retention_idx","DROP INDEX IF EXISTS hourly_price_snapshots_retention_idx","DROP INDEX IF EXISTS manip_cost_pool_snapshots_retention_idx"],ALL_DDL=[...BASE_DDL,...ARCHIVE_B_ARTIFACTS_DDL];function tursoOpsMigrations(){return ALL_DDL}async function isTursoOpsSchemaCurrent(client){try{let result=await client.execute("SELECT value FROM ops_schema_meta WHERE key = 'schema_version'"),version=Number(result.rows[0]?.value);return version===10||version===11}catch{return!1}}async function isArchiveBStagingSchemaCurrent(client){try{let[versionResult,tablesResult]=await Promise.all([client.execute("SELECT value FROM ops_schema_meta WHERE key = 'schema_version'"),client.execute({sql:`SELECT name FROM sqlite_master
+  )`],BASE_DDL=[...OPS_SCHEMA_META_DDL,...MARKET_REFERENCE_SNAPSHOTS_DDL,...HOURLY_PRICE_SNAPSHOTS_DDL,...PRICE_SLOT_PROJECTION_RUNS_DDL,...MANIP_COST_POOL_SNAPSHOTS_DDL,...COVERAGE_SLO_DDL,...COVERAGE_SLO_CADENCE_DDL,...FEED_HEALTH_SNAPSHOTS_DDL,...REPUTATION_HISTORY_DDL,...ORACLE_REPUTATION_DDL,"DROP INDEX IF EXISTS market_reference_retention_idx","DROP INDEX IF EXISTS hourly_price_snapshots_retention_idx","DROP INDEX IF EXISTS manip_cost_pool_snapshots_retention_idx"],ALL_DDL=[...BASE_DDL,...ARCHIVE_B_ARTIFACTS_DDL];function tursoOpsMigrations(){return ALL_DDL}async function isTursoOpsSchemaCurrent(client){try{let result=await client.execute("SELECT value FROM ops_schema_meta WHERE key = 'schema_version'"),version=Number(result.rows[0]?.value);return version===10||version===11}catch{return!1}}async function isArchiveBStagingSchemaCurrent(client){try{let[versionResult,tablesResult]=await Promise.all([client.execute("SELECT value FROM ops_schema_meta WHERE key = 'schema_version'"),client.execute({sql:`SELECT name FROM sqlite_master
               WHERE type = 'table' AND name IN (?, ?)`,args:["archive_b_artifacts","archive_b_chunks"]})]);return Number(versionResult.rows[0]?.value)===11&&tablesResult.rows.length===2}catch{return!1}}async function ensureCoverageTargetsEnrolledAt(client){let info=await client.execute("PRAGMA table_info(coverage_slo_targets)");if(info.rows.length===0)return;info.rows.some(row=>String(row.name)==="enrolled_at")||await client.execute(`ALTER TABLE coverage_slo_targets
        ADD COLUMN enrolled_at TEXT NOT NULL DEFAULT ''`)}async function ensureHourlySourceMetadata(client){let info=await client.execute("PRAGMA table_info(hourly_price_snapshots)");if(info.rows.length===0)return;info.rows.some(row=>String(row.name)==="source_metadata")||await client.execute("ALTER TABLE hourly_price_snapshots ADD COLUMN source_metadata TEXT")}async function ensureReputationHistoryIdempotencyKey(client){let info=await client.execute("PRAGMA table_info(reputation_history)");if(info.rows.length===0)return;info.rows.some(row=>String(row.name)==="idempotency_key")||await client.execute("ALTER TABLE reputation_history ADD COLUMN idempotency_key TEXT"),await client.execute(`CREATE UNIQUE INDEX IF NOT EXISTS reputation_history_idempotency_key_unique
        ON reputation_history (idempotency_key)`)}async function ensureFeedHealthSourceId(client){let info=await client.execute("PRAGMA table_info(feed_health_snapshots)");info.rows.length!==0&&(info.rows.some(row=>String(row.name)==="source_id")||await client.execute("ALTER TABLE feed_health_snapshots ADD COLUMN source_id TEXT"),await client.execute(`CREATE UNIQUE INDEX IF NOT EXISTS feed_health_snapshots_source_id_unique
