@@ -6,6 +6,10 @@ import {
   resolveDailyReportsD1Database,
   writeDailyReport,
 } from '@/lib/d1/dailyReportsRepository';
+import {
+  resolveHourlySnapshotsD1Database,
+  upsertHourlySnapshotsToD1,
+} from '@/lib/d1/hourlySnapshotsRepository';
 import { getModelStatus } from '@/lib/ml/inference';
 import { oracleSourceMetadataSchema } from '@/lib/reports/types';
 import { listEvidencePacks } from '@/lib/settlementEvidence/repository';
@@ -27,7 +31,7 @@ import { ensureTursoOpsSchema } from '@/lib/turso/ops/schema';
 import { createLogger } from '@/lib/utils/logger';
 
 import { calculatePercentageChange, sanitizeJsonValue } from './helpers';
-import { loadHourlySnapshotsForRange } from './loadHourlySnapshots';
+import { isHourlySnapshotsD1Storage, loadHourlySnapshotsForRange } from './loadHourlySnapshots';
 import {
   calculateAnomalySummary,
   calculateAssetStats,
@@ -129,6 +133,33 @@ async function readD1Page<T extends { reportDate: string }>(
 class ReportService {
   async upsertHourlySnapshots(inputs: HourlySnapshotInput[]): Promise<number> {
     if (inputs.length === 0) return 0;
+
+    // Forward-only D1 storage: hourly evidence lands in the same D1 database
+    // as daily report artifacts, without touching Turso or Supabase.
+    if (isHourlySnapshotsD1Storage()) {
+      const db = await resolveHourlySnapshotsD1Database();
+      return upsertHourlySnapshotsToD1(
+        db,
+        inputs.map((input) => ({
+          snapshot_hour: input.snapshotHour.toISOString(),
+          provider: input.provider,
+          symbol: input.symbol,
+          chain_id: input.chainId ?? 0,
+          price: input.price,
+          consensus_price: input.consensusPrice ?? null,
+          deviation_pct: input.deviationPct ?? null,
+          latency_ms: input.latencyMs ?? null,
+          data_age_seconds: input.dataAgeSeconds ?? null,
+          confidence: input.confidence ?? null,
+          is_success: input.isSuccess,
+          error_message: input.errorMessage ?? null,
+          source_metadata:
+            input.sourceMetadata == null
+              ? null
+              : JSON.stringify(oracleSourceMetadataSchema.parse(input.sourceMetadata)),
+        }))
+      );
+    }
 
     // Egress retirement (2026-11): under TURSO_PRICE_PROJECTION_MODE=turso the
     // hourly evidence lands in the Turso ops data plane (JS port of the

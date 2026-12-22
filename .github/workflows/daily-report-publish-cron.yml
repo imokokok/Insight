@@ -37,14 +37,11 @@ env:
   SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
   SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
   CRON_SECRET: ${{ secrets.CRON_SECRET }}
-  # Forward-only D1 storage for daily report artifacts (2026-12).
-  # The Turso ops database is read-blocked on its free plan; report reads and
-  # writes go directly to D1 via the Node HTTP adapter.
+  # Forward-only D1 storage for daily report artifacts and hourly evidence (2026-12).
+  # The Turso ops database is read-blocked on its free plan; report inputs and
+  # artifacts go directly to D1 via the Node HTTP adapter.
   DAILY_REPORTS_STORAGE: d1
-  TURSO_PRICE_PROJECTION_MODE: turso
-  TURSO_DAILY_REPORTS_MODE: turso
-  TURSO_OPS_DATABASE_URL: libsql://insight-imokokok.aws-ap-southeast-1.turso.io
-  TURSO_OPS_AUTH_TOKEN: ${{ secrets.TURSO_PRICE_AUTH_TOKEN }}
+  HOURLY_SNAPSHOTS_STORAGE: d1
   SITE_URL: ${{ vars.SITE_URL || 'https://www.oracleinsight.xyz' }}
   CRON_WORKFLOW: daily-report-publish-cron.yml
   CRON_DISPATCH_ID: ${{ inputs.dispatch_id || '' }}

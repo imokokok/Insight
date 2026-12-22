@@ -1,3 +1,7 @@
+import {
+  readHourlySnapshotsFromD1,
+  resolveHourlySnapshotsD1Database,
+} from '@/lib/d1/hourlySnapshotsRepository';
 import { createArchiveServiceRoleClient } from '@/lib/supabase/server';
 import { loadArchivedSnapshots, loadLatestArchiveDay } from '@/lib/supabase/snapshotArchives';
 import { getTursoOpsClient } from '@/lib/turso/ops/client';
@@ -174,6 +178,14 @@ async function loadHourlySnapshotsFromTurso(
   return snapshots.sort((a, b) => Date.parse(a.snapshot_hour) - Date.parse(b.snapshot_hour));
 }
 
+/** Read hourly evidence from the forward-only D1 data plane when enabled. */
+export function isHourlySnapshotsD1Storage(): boolean {
+  const mode = process.env.HOURLY_SNAPSHOTS_STORAGE;
+  if (mode === undefined || mode === '' || mode === 'legacy') return false;
+  if (mode === 'd1') return true;
+  throw new Error('HOURLY_SNAPSHOTS_STORAGE must be legacy or d1');
+}
+
 /**
  * Read a report/backfill range in seven-day windows. This preserves complete
  * history for long maintenance jobs while preventing one request from
@@ -190,6 +202,11 @@ export async function loadHourlySnapshotsForRange(
     throw new Error('Invalid hourly snapshot read window');
   }
   if (end === start) return [];
+
+  if (isHourlySnapshotsD1Storage()) {
+    const db = await resolveHourlySnapshotsD1Database();
+    return readHourlySnapshotsFromD1(db, startAt, endAt);
+  }
 
   if (readTursoPriceProjectionMode() === 'turso') {
     return loadHourlySnapshotsFromTurso(startAt, endAt);
