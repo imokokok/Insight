@@ -14,7 +14,7 @@
 // which feed exists* previously depended on the on-chain Feed Registry being
 // reachable at request time, which is fragile. The directory makes resolution
 // deterministic and offline-capable; the Feed Registry is now only a best-effort
-// freshness supplement (see feedSyncService.syncChainlinkFeedsFromRegistry).
+
 //
 // Resolution priority (see chainlinkDataSources/index.ts):
 //   DB cache  →  catalog directory  →  curated hardcoded map
