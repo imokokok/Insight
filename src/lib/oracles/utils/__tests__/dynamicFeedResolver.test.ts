@@ -2,9 +2,6 @@ import {
   FEED_REGISTRY_DEFAULT_MAX_AGE_MS,
   readActiveFeedRegistryFromWorkerIfBound,
 } from '@/lib/d1/feedRegistry';
-import { getTursoPriceClient, readTursoFeedRegistryPolicy } from '@/lib/turso/price/client';
-import { readTursoFeedRegistry } from '@/lib/turso/price/controlPlaneRepository';
-import { ensureTursoPriceSchema } from '@/lib/turso/price/schema';
 
 import {
   getActiveFeedsMap,
@@ -17,31 +14,9 @@ jest.mock('@/lib/d1/feedRegistry', () => ({
   FEED_REGISTRY_DEFAULT_MAX_AGE_MS: 24 * 60 * 60 * 1_000,
   readActiveFeedRegistryFromWorkerIfBound: jest.fn(),
 }));
-jest.mock('@/lib/turso/price/client', () => ({
-  getTursoPriceClient: jest.fn(),
-  readTursoFeedRegistryPolicy: jest.fn(() => ({ maxAgeMs: 24 * 60 * 60 * 1_000 })),
-}));
-jest.mock('@/lib/turso/price/schema', () => ({ ensureTursoPriceSchema: jest.fn() }));
-jest.mock('@/lib/turso/price/controlPlaneRepository', () => ({
-  readTursoFeedRegistry: jest.fn(),
-}));
-
 const mockedReadD1Registry = readActiveFeedRegistryFromWorkerIfBound as jest.MockedFunction<
   typeof readActiveFeedRegistryFromWorkerIfBound
 >;
-const mockedGetTursoPriceClient = getTursoPriceClient as jest.MockedFunction<
-  typeof getTursoPriceClient
->;
-const mockedReadTursoFeedRegistryPolicy = readTursoFeedRegistryPolicy as jest.MockedFunction<
-  typeof readTursoFeedRegistryPolicy
->;
-const mockedReadTursoFeedRegistry = readTursoFeedRegistry as jest.MockedFunction<
-  typeof readTursoFeedRegistry
->;
-const mockedEnsureTursoPriceSchema = ensureTursoPriceSchema as jest.MockedFunction<
-  typeof ensureTursoPriceSchema
->;
-
 afterEach(() => jest.useRealTimers());
 
 function feed(provider: string, symbol: string, chain_id: number, address: string) {
@@ -76,10 +51,6 @@ describe('dynamicFeedResolver D1 authority', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockedReadD1Registry.mockReset();
-    mockedReadTursoFeedRegistry.mockReset();
-    mockedGetTursoPriceClient.mockReturnValue({} as never);
-    mockedReadTursoFeedRegistryPolicy.mockReturnValue({ maxAgeMs: 24 * 60 * 60 * 1_000 });
-    mockedEnsureTursoPriceSchema.mockResolvedValue(undefined as never);
     invalidateAllFeedsCache();
   });
 
@@ -146,24 +117,16 @@ describe('dynamicFeedResolver D1 authority', () => {
     });
     await expect(getActiveFeedsMap('redstone')).resolves.toEqual(new Map());
     expect(mockedReadD1Registry).toHaveBeenCalledTimes(1);
-    expect(mockedReadTursoFeedRegistry).not.toHaveBeenCalled();
   });
 
-  it('uses the existing Turso registry only before the D1 binding is installed', async () => {
-    const rows = [feed('chainlink', 'BTC', 1, 'btc')];
+  it('fails closed without a D1 snapshot and never falls back to Turso', async () => {
     mockedReadD1Registry.mockResolvedValueOnce(null);
-    mockedReadTursoFeedRegistry.mockResolvedValueOnce({
-      feeds: rows,
-      versionHash: 'b'.repeat(64),
-      publishedAtMs: Date.now(),
-    });
 
     await expect(getAllActiveFeedsByProviderWithStatus()).resolves.toMatchObject({
-      errored: false,
-      registryVersionHash: 'b'.repeat(64),
-      feeds: new Map([['chainlink', rows]]),
+      errored: true,
+      registryVersionHash: null,
+      feeds: new Map(),
     });
-    expect(mockedReadTursoFeedRegistry).toHaveBeenCalledTimes(1);
   });
 
   it('expires the warm D1 cache at the registry source freshness deadline', async () => {

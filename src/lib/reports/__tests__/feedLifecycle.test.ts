@@ -1,10 +1,8 @@
 /** Offline lifecycle regressions: real collectors and clients, simulated upstream and DB. */
-import { runFeedSync } from '@/app/api/cron/sync-feeds/runner';
 import { fetchPriceWithDatabase } from '@/lib/oracles/base/databaseOperations';
 import { API3Client } from '@/lib/oracles/clients/api3';
 import { getDefaultFactory } from '@/lib/oracles/factory';
 import { api3NetworkService } from '@/lib/oracles/services/api3NetworkService';
-import { feedDiscoveryService } from '@/lib/oracles/services/feedDiscovery';
 import {
   getActiveFeedsMap,
   getAllActiveFeedsByProviderWithStatus,
@@ -19,7 +17,6 @@ jest.mock('@/lib/oracles/factory', () => ({
   getDefaultFactory: jest.fn(),
 }));
 jest.mock('@/lib/oracles/services/api3NetworkService');
-jest.mock('@/lib/oracles/services/feedDiscovery');
 jest.mock('@/lib/supabase/server');
 jest.mock('@/lib/oracles/utils/dynamicFeedResolver', () => ({
   getActiveFeedsMap: jest.fn(),
@@ -159,48 +156,7 @@ it('resets live failure streaks on successful upstream reads', async () => {
   ]);
 });
 
-it('keeps rediscovered recovered feeds active and clears prior health failures', async () => {
-  const { admin } = setup();
-  const row = {
-    ...feed('ETH'),
-    is_active: false,
-    consecutive_failures: 3,
-    deactivated_reason: 'health_failed',
-  };
-  (feedDiscoveryService.discoverAll as jest.Mock).mockResolvedValue([
-    {
-      provider: 'redstone',
-      discovered: 1,
-      errors: [],
-      feeds: [{ ...feed('ETH'), metadata: { preverified: true, discoveredTimestamp: Date.now() } }],
-    },
-  ]);
-  (createServiceRoleClient as jest.Mock).mockReturnValue({
-    from: () => ({
-      upsert: (rows: object[]) => {
-        Object.assign(row, rows[0]);
-        return { select: async () => ({ data: [row], error: null }) };
-      },
-    }),
-  });
-  admin.deactivateStaleFeeds.mockImplementation(async (threshold) => {
-    if (row.is_active && row.consecutive_failures >= threshold) {
-      row.is_active = false;
-      return 1;
-    }
-    return 0;
-  });
-  const result = await runFeedSync('discover', 'redstone');
-  expect(result.status).toBe(200);
-  expect(row.is_active).toBe(true);
-  expect(row.consecutive_failures).toBe(0);
-  expect(row.deactivated_reason).toBeNull();
-  expect(
-    (result.body.results as Array<{ verified: number; healthDeactivated: number }>)[0]
-  ).toMatchObject({ verified: 1, healthDeactivated: 0 });
-});
-
-it('records an expired API3 price as failed, consistently with discovery', async () => {
+it('records an expired API3 price as failed', async () => {
   const { admin } = setup();
   const api3Feed = { ...feed('ETH/USD'), provider: 'api3', chain_id: 1, address: 'ETH/USD' };
   (getActiveFeedsMap as jest.Mock).mockResolvedValue(new Map([['ETH/USD', api3Feed]]));
@@ -224,19 +180,6 @@ it('records an expired API3 price as failed, consistently with discovery', async
   const result = await collectSnapshot();
   expect(result.inputs[0].isSuccess).toBe(false);
   expect(admin.batchUpdateFeedHealth.mock.calls[0][0][0].isSuccess).toBe(false);
-  // Weekly discovery rejects this same stale response but does not apply its
-  // failed verification to an existing row, since its key is still discovered.
-  admin.getOracleFeeds.mockResolvedValue([api3Feed]);
-  (feedDiscoveryService.discoverAll as jest.Mock).mockResolvedValue([
-    { provider: 'api3', discovered: 1, errors: [], feeds: [api3Feed] },
-  ]);
-  const discovery = await runFeedSync('discover', 'api3');
-  expect((discovery.body.results as object[])[0]).toMatchObject({
-    verified: 0,
-    verifiedFailed: 1,
-    pruned: 0,
-  });
-  expect(admin.updateFeedHealth).not.toHaveBeenCalled();
 });
 
 it('rotates bounded health batches through documented non-report candidates', async () => {
@@ -268,84 +211,6 @@ it('leaves forced snapshot outcomes to the batch updater without double-counting
   getPrice.mockResolvedValue(price('ETH'));
   await fetchPriceWithDatabase('redstone', 'ETH', undefined, false, true);
   expect(admin.updateFeedHealth).not.toHaveBeenCalled();
-});
-
-it('rotates failed recovery probes so a recovered row beyond the first 200 is reached', async () => {
-  const { getPrice, admin } = setup();
-  const rows: OracleFeed[] = Array.from({ length: 201 }, (_, i) => ({
-    ...feed(i === 200 ? 'RECOVERED' : `DEAD${i}`),
-    is_active: false,
-    consecutive_failures: 3,
-    updated_at: new Date(Date.now() - (201 - i) * 1000).toISOString(),
-    last_failure_at: new Date(Date.now() - i * 1000).toISOString(),
-  }));
-  // Execute the real query methods against a stateful Supabase-shaped store.
-  const client = {
-    from: () => {
-      const filters: Array<(row: OracleFeed) => boolean> = [];
-      const orders: Array<{ key: keyof OracleFeed; ascending: boolean }> = [];
-      let count = Infinity;
-      let update: Partial<OracleFeed> | undefined;
-      const chain = {
-        select() {
-          return chain;
-        },
-        update(payload: Partial<OracleFeed>) {
-          update = payload;
-          return chain;
-        },
-        eq(key: keyof OracleFeed, value: unknown) {
-          filters.push((row) => row[key] === value);
-          return chain;
-        },
-        in(key: keyof OracleFeed, values: unknown[]) {
-          filters.push((row) => values.includes(row[key]));
-          return chain;
-        },
-        order(key: keyof OracleFeed, options: { ascending: boolean }) {
-          orders.push({ key, ...options });
-          return chain;
-        },
-        limit(n: number) {
-          count = n;
-          return chain;
-        },
-        then(resolve: (value: { data: OracleFeed[]; error: null }) => void) {
-          const selected = rows
-            .filter((row) => filters.every((filter) => filter(row)))
-            .sort((a, b) => {
-              for (const { key, ascending } of orders) {
-                const comparison = String(a[key]).localeCompare(String(b[key]));
-                if (comparison) return ascending ? comparison : -comparison;
-              }
-              return 0;
-            })
-            .slice(0, count);
-          if (update) selected.forEach((row) => Object.assign(row, update));
-          resolve({ data: selected, error: null });
-        },
-      };
-      return chain;
-    },
-  };
-  const queries = new DatabaseQueries(client as never);
-  (getAdminQueries as jest.Mock).mockReturnValue({
-    ...admin,
-    getInactiveFeeds: queries.getInactiveFeeds.bind(queries),
-    markFeedReactivationAttempts: queries.markFeedReactivationAttempts.bind(queries),
-    reactivateOracleFeed: queries.reactivateOracleFeed.bind(queries),
-  });
-  getPrice.mockImplementation(async (symbol: string) => {
-    if (symbol === 'RECOVERED') return price(symbol);
-    throw new Error('permanently dead');
-  });
-  const originalFailures = rows.map((row) => row.last_failure_at);
-  const first = await runFeedSync('reactivate', '');
-  expect((first.body.results as object[])[0]).toMatchObject({ probed: 200, reactivated: 0 });
-  const second = await runFeedSync('reactivate', '');
-  expect((second.body.results as object[])[0]).toMatchObject({ probed: 200, reactivated: 1 });
-  expect(rows[200]).toMatchObject({ is_active: true, consecutive_failures: 0 });
-  expect(rows.map((row) => row.last_failure_at)).toEqual(originalFailures);
 });
 
 it('preserves the smaller HTTP fallback sampling budget', async () => {
