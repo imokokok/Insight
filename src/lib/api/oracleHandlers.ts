@@ -30,7 +30,6 @@ async function fetchPriceFromOracle(params: OracleQueryParams): Promise<PriceDat
     params.provider,
     baseSymbol,
     params.chain,
-    true,
     params.forceRefresh,
     params.signal
   );
@@ -48,7 +47,6 @@ async function fetchHistoricalFromOracle(params: OracleQueryParams): Promise<Pri
     baseSymbol,
     params.chain,
     params.period,
-    !params.forceRefresh,
     params.forceRefresh,
     params.signal
   );

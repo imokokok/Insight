@@ -20,7 +20,6 @@ export async function fetchPricesForPosition(
         query.provider,
         query.symbol,
         query.chain,
-        true,
         false
       );
       const price = priceData.price;

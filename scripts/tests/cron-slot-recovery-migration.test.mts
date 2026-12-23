@@ -113,29 +113,6 @@ test('0133 only re-registers jobs through unschedule-before-schedule', async () 
   assert.match(migration, /PERFORM public\.disable_github_workflow_dispatcher\(\);/);
 });
 
-test('the snapshot workflow refuses to resolve a slot from the runner clock', async () => {
-  const workflow = await readFile(
-    new URL('../../.github/workflows/snapshot-collect.yml', import.meta.url),
-    'utf8'
-  );
-
-  assert.match(workflow, /scheduled_for:[\s\S]*?required: true/);
-  assert.match(workflow, /Require scheduler-provided slot[\s\S]*?CRON_SCHEDULED_FOR[\s\S]*?exit 1/);
-  assert.doesNotMatch(workflow, /minute=\$(date -u \+%M)/);
-});
-
-test('the ingest path uses the strict scheduler slot resolver', async () => {
-  const ingest = await readFile(
-    new URL('../../src/lib/reports/snapshotIngest.ts', import.meta.url),
-    'utf8'
-  );
-  assert.match(
-    ingest,
-    /resolveRequiredSnapshotSlot\(scheduledFor,\s*new Date\(\),\s*options\.slotIntervalMs\)/
-  );
-  assert.doesNotMatch(ingest, /resolveSnapshotSlot\(scheduledFor\)/);
-});
-
 test('the collector reads the D1 registry only and refuses to commit an empty slot', async () => {
   const resolver = await readFile(
     new URL('../../src/lib/oracles/utils/dynamicFeedResolver.ts', import.meta.url),

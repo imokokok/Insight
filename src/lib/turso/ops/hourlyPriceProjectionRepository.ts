@@ -12,7 +12,6 @@
 // but do not rewrite the same hourly keys. Re-projecting an immutable payload
 // is a no-op that reports replayed=true.
 import { oracleSourceMetadataSchema } from '@/lib/reports/types';
-import type { HourlySnapshotRow } from '@/lib/supabase/adaptiveSnapshotPersistence';
 import {
   evaluateCaptureContinuity,
   expectedRecentSlotMs,
@@ -21,6 +20,26 @@ import {
 import { loadSlotAlignedPage } from '@/lib/turso/slotAlignedPage';
 
 import type { Client, InStatement, InValue } from '@libsql/client/web';
+
+// Hourly projection row shape (formerly re-exported from the retired
+// adaptiveSnapshotPersistence module). Kept as the write contract for the
+// Turso hourly projection target and its tests.
+
+export type HourlySnapshotRow = {
+  provider: string;
+  symbol: string;
+  chain_id: number;
+  price: number;
+  consensus_price: number | null;
+  deviation_pct: number | null;
+  latency_ms: number | null;
+  data_age_seconds: number | null;
+  confidence: number | null;
+  is_success: boolean;
+  error_message: string | null;
+  snapshot_hour: string;
+  source_metadata?: string | null;
+};
 
 export type TursoPriceProjectionMode = 'supabase' | 'turso' | 'd1';
 

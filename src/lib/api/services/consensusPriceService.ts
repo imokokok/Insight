@@ -267,8 +267,8 @@ async function readProviderPrice(
   const duration = () => Math.round(performance.now() - startedAt);
   try {
     const priceData = await (signal
-      ? fetchPriceWithDatabase(provider, symbol, chain, true, false, signal)
-      : fetchPriceWithDatabase(provider, symbol, chain, true, false));
+      ? fetchPriceWithDatabase(provider, symbol, chain, false, signal)
+      : fetchPriceWithDatabase(provider, symbol, chain, false));
     return {
       provider,
       priceData,

@@ -55,7 +55,7 @@ async function fetchCurrentPrices(
 ): Promise<CurrentPriceResult[]> {
   return mapWithConcurrency(providers, FETCH_CONCURRENCY, async (provider) => {
     try {
-      const priceData = await fetchPriceWithDatabase(provider, symbol, undefined, true);
+      const priceData = await fetchPriceWithDatabase(provider, symbol, undefined);
       return { provider, priceData };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

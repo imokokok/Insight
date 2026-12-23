@@ -19,7 +19,6 @@ export const getOraclePricesBatchTool: McpToolDefinition<typeof BatchPriceInputS
             query.provider as OracleProvider,
             query.symbol,
             query.chain as Blockchain | undefined,
-            true,
             args.forceRefresh
           );
           return {
