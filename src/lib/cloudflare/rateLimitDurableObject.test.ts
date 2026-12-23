@@ -2,16 +2,16 @@ import { MAX_PENDING_USAGE_ROWS_PER_SHARD, RateLimitDurableObject } from './rate
 
 const mockFlushApiKeyUsage = jest.fn();
 const mockTrimApiKeyUsage = jest.fn();
-const mockTursoClient = {};
+const mockD1Database = {};
+const mockEnvironment = { INSIGHT_TIMESERIES: mockD1Database };
+const mockGetApiKeyUsageD1Database = jest.fn(() => mockD1Database);
 
-jest.mock('@/lib/turso/ops/apiKeyUsageClient', () => ({
-  createApiKeyUsageTursoClient: () => mockTursoClient,
-}));
-
-jest.mock('@/lib/turso/ops/apiKeyUsageRepository', () => ({
-  ...jest.requireActual('@/lib/turso/ops/apiKeyUsageRepository'),
+jest.mock('@/lib/d1/apiKeyUsageRepository', () => ({
+  ...jest.requireActual('@/lib/d1/apiKeyUsageRepository'),
   flushApiKeyUsageHourlySnapshots: (...args: unknown[]) => mockFlushApiKeyUsage(...args),
   trimApiKeyUsageRetention: (...args: unknown[]) => mockTrimApiKeyUsage(...args),
+  getApiKeyUsageD1DatabaseFromEnvironment: (...args: unknown[]) =>
+    mockGetApiKeyUsageD1Database(...args),
 }));
 
 jest.mock(
@@ -125,8 +125,10 @@ function makeState() {
         return { one: () => rows[0] ?? {}, toArray: () => rows.map((row) => ({ ...row })) };
       }
       if (query.includes('DELETE FROM api_key_usage_hourly_local') && query.includes('VALUES')) {
-        for (let index = 0; index < values.length; index += 2) {
-          usageRows.delete(`${values[index]}:${values[index + 1]}`);
+        for (let index = 0; index < values.length; index += 3) {
+          const key = `${values[index]}:${values[index + 1]}`;
+          const row = usageRows.get(key);
+          if (row?.metrics_json === values[index + 2]) usageRows.delete(key);
         }
         return { one: () => ({}), toArray: () => [] };
       }
@@ -134,8 +136,12 @@ function makeState() {
         query.includes('DELETE FROM api_key_usage_capacity_drops_local') &&
         query.includes('VALUES')
       ) {
-        for (let index = 0; index < values.length; index += 2) {
-          usageDrops.delete(`${values[index]}:${values[index + 1]}`);
+        for (let index = 0; index < values.length; index += 4) {
+          const key = `${values[index]}:${values[index + 1]}`;
+          const row = usageDrops.get(key);
+          if (row?.dropped_count === values[index + 2] && row.warned === values[index + 3]) {
+            usageDrops.delete(key);
+          }
         }
         return { one: () => ({}), toArray: () => [] };
       }
@@ -231,7 +237,8 @@ function makeState() {
 describe('RateLimitDurableObject', () => {
   beforeEach(() => {
     mockFlushApiKeyUsage.mockReset().mockResolvedValue(0);
-    mockTrimApiKeyUsage.mockReset().mockImplementation(async (_client: unknown, now: number) => ({
+    mockGetApiKeyUsageD1Database.mockReset().mockReturnValue(mockD1Database);
+    mockTrimApiKeyUsage.mockReset().mockImplementation(async (_db: unknown, now: number) => ({
       deleted: 0,
       moreDue: false,
       nextRunAt: now + 24 * 60 * 60 * 1000,
@@ -243,7 +250,7 @@ describe('RateLimitDurableObject', () => {
   it('increments atomically within the fixed window and resets after expiration', async () => {
     jest.useFakeTimers().setSystemTime(new Date('2026-12-06T06:00:00.000Z'));
     const fake = makeState();
-    const durableObject = new RateLimitDurableObject(fake.state as never, {});
+    const durableObject = new RateLimitDurableObject(fake.state as never, mockEnvironment);
     const key = 'a'.repeat(64);
 
     await expect(durableObject.increment(key, 60_000)).resolves.toEqual({
@@ -265,7 +272,7 @@ describe('RateLimitDurableObject', () => {
   it('cleans expired keys in bounded batches and removes an empty alarm', async () => {
     jest.useFakeTimers().setSystemTime(new Date('2026-12-06T06:00:00.000Z'));
     const fake = makeState();
-    const durableObject = new RateLimitDurableObject(fake.state as never, {});
+    const durableObject = new RateLimitDurableObject(fake.state as never, mockEnvironment);
 
     await durableObject.increment('b'.repeat(64), 1_000);
     await durableObject.increment('c'.repeat(64), 10_000);
@@ -284,7 +291,7 @@ describe('RateLimitDurableObject', () => {
 
   it('rejects malformed keys and out-of-range windows', async () => {
     const fake = makeState();
-    const durableObject = new RateLimitDurableObject(fake.state as never, {});
+    const durableObject = new RateLimitDurableObject(fake.state as never, mockEnvironment);
 
     await expect(durableObject.increment('bad-key', 60_000)).rejects.toThrow(
       'Invalid rate-limit key hash'
@@ -297,7 +304,7 @@ describe('RateLimitDurableObject', () => {
   it('persists bounded per-key hourly aggregates without retaining request details', async () => {
     jest.useFakeTimers().setSystemTime(new Date('2026-12-06T06:15:00.000Z'));
     const fake = makeState();
-    const durableObject = new RateLimitDurableObject(fake.state as never, {});
+    const durableObject = new RateLimitDurableObject(fake.state as never, mockEnvironment);
     const apiKeyHash = 'e'.repeat(64);
 
     await durableObject.recordUsage(apiKeyHash, '/api/v1/prices/BTC', 200, 9);
@@ -322,7 +329,7 @@ describe('RateLimitDurableObject', () => {
 
   it('hard-caps pending key-hour rows per shard while allowing existing aggregates to advance', async () => {
     const fake = makeState();
-    const durableObject = new RateLimitDurableObject(fake.state as never, {});
+    const durableObject = new RateLimitDurableObject(fake.state as never, mockEnvironment);
     const hourStart = Math.floor(Date.now() / 3_600_000) * 3_600_000;
     jest.useFakeTimers().setSystemTime(hourStart + 15 * 60_000);
     const metricsJson = JSON.stringify({});
@@ -363,7 +370,7 @@ describe('RateLimitDurableObject', () => {
   it('groups dynamic resource paths before persisting endpoint labels', async () => {
     jest.useFakeTimers().setSystemTime(new Date('2026-12-06T06:15:00.000Z'));
     const fake = makeState();
-    const durableObject = new RateLimitDurableObject(fake.state as never, {});
+    const durableObject = new RateLimitDurableObject(fake.state as never, mockEnvironment);
     const apiKeyHash = 'd'.repeat(64);
 
     await durableObject.recordUsage(
@@ -381,7 +388,7 @@ describe('RateLimitDurableObject', () => {
   it('collapses 100 endpoints into the reserved overflow label and flushes parseable JSON', async () => {
     jest.useFakeTimers().setSystemTime(new Date('2026-12-06T06:15:00.000Z'));
     const fake = makeState();
-    const durableObject = new RateLimitDurableObject(fake.state as never, {});
+    const durableObject = new RateLimitDurableObject(fake.state as never, mockEnvironment);
     const apiKeyHash = 'f'.repeat(64);
     for (let index = 0; index < 100; index++) {
       await durableObject.recordUsage(apiKeyHash, `/api/v1/group-${index}/items`, 200, index);
@@ -394,15 +401,15 @@ describe('RateLimitDurableObject', () => {
     expect(mockFlushApiKeyUsage).toHaveBeenCalledTimes(1);
     expect(() =>
       jest
-        .requireActual('@/lib/turso/ops/apiKeyUsageRepository')
+        .requireActual('@/lib/d1/apiKeyUsageRepository')
         .parseApiKeyUsageMetrics(mockFlushApiKeyUsage.mock.calls[0][1][0].metricsJson)
     ).not.toThrow();
   });
 
-  it('flushes only closed-hour snapshots and removes them after an absolute Turso upsert', async () => {
+  it('flushes only closed-hour snapshots and removes them after an absolute D1 upsert', async () => {
     jest.useFakeTimers().setSystemTime(new Date('2026-12-06T07:00:07.000Z'));
     const fake = makeState();
-    const durableObject = new RateLimitDurableObject(fake.state as never, {});
+    const durableObject = new RateLimitDurableObject(fake.state as never, mockEnvironment);
     const hourStart = Date.parse('2026-12-06T06:00:00.000Z');
     const apiKeyHash = 'a'.repeat(64);
     fake.flushState.enabled = 1;
@@ -422,7 +429,7 @@ describe('RateLimitDurableObject', () => {
     await durableObject.alarm();
 
     expect(mockFlushApiKeyUsage).toHaveBeenCalledWith(
-      mockTursoClient,
+      mockD1Database,
       [expect.objectContaining({ apiKeyHash, hourStart: '2026-12-06T06:00:00.000Z' })],
       []
     );
@@ -430,10 +437,10 @@ describe('RateLimitDurableObject', () => {
     expect(fake.flushState.failure_count).toBe(0);
   });
 
-  it('retains snapshots on Turso failure and persists capped exponential backoff', async () => {
+  it('retains snapshots on D1 failure and persists capped exponential backoff', async () => {
     jest.useFakeTimers().setSystemTime(new Date('2026-12-06T07:00:08.000Z'));
     const fake = makeState();
-    const durableObject = new RateLimitDurableObject(fake.state as never, {});
+    const durableObject = new RateLimitDurableObject(fake.state as never, mockEnvironment);
     const hourStart = Date.parse('2026-12-06T06:00:00.000Z');
     fake.flushState.enabled = 1;
     fake.usageRows.set(`b:${hourStart}`, {
@@ -448,7 +455,7 @@ describe('RateLimitDurableObject', () => {
         },
       }),
     });
-    mockFlushApiKeyUsage.mockRejectedValueOnce(new Error('Turso unavailable'));
+    mockFlushApiKeyUsage.mockRejectedValueOnce(new Error('D1 unavailable'));
 
     await durableObject.alarm();
 
@@ -462,9 +469,9 @@ describe('RateLimitDurableObject', () => {
     const fake = makeState();
     fake.flushState.enabled = 1;
     fake.flushState.retention_check_after = Date.now() + 24 * 60 * 60 * 1000;
-    const reconstructed = new RateLimitDurableObject(fake.state as never, {});
+    const durableObject = new RateLimitDurableObject(fake.state as never, mockEnvironment);
 
-    await reconstructed.alarm();
+    await durableObject.alarm();
 
     expect(mockTrimApiKeyUsage).not.toHaveBeenCalled();
     expect(fake.getAlarm()).toBe(fake.flushState.retention_check_after);
@@ -480,7 +487,7 @@ describe('RateLimitDurableObject', () => {
       nextRunAt: Date.now() + 60_000,
     });
     const log = jest.spyOn(console, 'info').mockImplementation(() => undefined);
-    const durableObject = new RateLimitDurableObject(fake.state as never, {});
+    const durableObject = new RateLimitDurableObject(fake.state as never, mockEnvironment);
 
     await durableObject.alarm();
 
@@ -496,7 +503,7 @@ describe('RateLimitDurableObject', () => {
   it('caps each alarm flush to 25 rows and schedules remaining closed hours promptly', async () => {
     jest.useFakeTimers().setSystemTime(new Date('2026-12-06T07:00:01.000Z'));
     const fake = makeState();
-    const durableObject = new RateLimitDurableObject(fake.state as never, {});
+    const durableObject = new RateLimitDurableObject(fake.state as never, mockEnvironment);
     const hourStart = Date.parse('2026-12-06T06:00:00.000Z');
     fake.flushState.enabled = 1;
     for (let index = 0; index < 26; index++) {
@@ -513,12 +520,76 @@ describe('RateLimitDurableObject', () => {
           },
         }),
       });
+      const shardId = index.toString(16).padStart(2, '0');
+      fake.usageDrops.set(`${shardId}:${hourStart}`, {
+        shard_id: shardId,
+        hour_start_ms: hourStart,
+        dropped_count: index + 1,
+        warned: 1,
+      });
     }
 
     await durableObject.alarm();
 
     expect(mockFlushApiKeyUsage.mock.calls[0][1]).toHaveLength(25);
+    expect(mockFlushApiKeyUsage.mock.calls[0][2]).toHaveLength(25);
     expect(fake.usageRows.size).toBe(1);
+    expect(fake.usageDrops.size).toBe(1);
     expect(fake.getAlarm()).toBe(Date.now() + 10_240);
+  });
+
+  it('keeps a newer local outbox version after the earlier D1 snapshot succeeds', async () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-12-06T07:00:20.000Z'));
+    const fake = makeState();
+    const durableObject = new RateLimitDurableObject(fake.state as never, mockEnvironment);
+    const hourStart = Date.parse('2026-12-06T06:00:00.000Z');
+    const apiKeyHash = 'd'.repeat(64);
+    fake.flushState.enabled = 1;
+    const originalMetrics = JSON.stringify({
+      '/api/v1/prices': {
+        requests: 1,
+        errors: 0,
+        latencySumMs: 3,
+        latencyHistogram: Array.from({ length: 24 }, (_, index) => (index === 2 ? 1 : 0)),
+      },
+    });
+    const newerMetrics = JSON.stringify({
+      '/api/v1/prices': {
+        requests: 2,
+        errors: 0,
+        latencySumMs: 6,
+        latencyHistogram: Array.from({ length: 24 }, (_, index) => (index === 2 ? 2 : 0)),
+      },
+    });
+    fake.usageRows.set(`${apiKeyHash}:${hourStart}`, {
+      api_key_hash: apiKeyHash,
+      hour_start_ms: hourStart,
+      metrics_json: originalMetrics,
+    });
+    fake.usageDrops.set(`dd:${hourStart}`, {
+      shard_id: 'dd',
+      hour_start_ms: hourStart,
+      dropped_count: 2,
+      warned: 1,
+    });
+    mockFlushApiKeyUsage.mockImplementationOnce(async () => {
+      fake.usageRows.set(`${apiKeyHash}:${hourStart}`, {
+        api_key_hash: apiKeyHash,
+        hour_start_ms: hourStart,
+        metrics_json: newerMetrics,
+      });
+      fake.usageDrops.set(`dd:${hourStart}`, {
+        shard_id: 'dd',
+        hour_start_ms: hourStart,
+        dropped_count: 3,
+        warned: 1,
+      });
+      return 2;
+    });
+
+    await durableObject.alarm();
+
+    expect(fake.usageRows.get(`${apiKeyHash}:${hourStart}`)?.metrics_json).toBe(newerMetrics);
+    expect(fake.usageDrops.get(`dd:${hourStart}`)?.dropped_count).toBe(3);
   });
 });

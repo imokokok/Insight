@@ -19,12 +19,6 @@ export function installReputationD1BindingResolver(
 ): void {
   reputationBindingResolver = resolver;
 }
-export function isReputationD1Enabled(): boolean {
-  const mode = process.env.REPUTATION_STORAGE;
-  if (!mode || mode === 'legacy') return false;
-  if (mode === 'd1') return true;
-  throw new Error('REPUTATION_STORAGE_MODE_INVALID');
-}
 export async function resolveReputationD1Binding(): Promise<ReputationD1Database> {
   const binding = reputationBindingResolver
     ? await reputationBindingResolver()
@@ -784,15 +778,14 @@ export async function persistReputationD1Batch(
   return { inserted, scored };
 }
 
-/** Bounded retention delete mirroring trimTursoReputationHistory(7). */
+/** Bounded retention delete for the seven-day reputation history window. */
 export const DELETE_REPUTATION_HISTORY_BEFORE = `DELETE FROM reputation_d1_history
   WHERE id IN (SELECT id FROM reputation_d1_history WHERE snapshot_time < ? LIMIT 5000)`;
 
 /**
- * Delete history rows strictly older than the retention cutoff. The legacy
- * Turso path keeps the same seven-day window; the delete is chunked through
- * a subquery limit so one run can never exceed a bounded statement and remaining rows
- * are processed on subsequent scheduled slots.
+ * Delete history rows strictly older than the retention cutoff. The delete is
+ * chunked through a subquery limit so one run can never exceed a bounded
+ * statement and remaining rows are processed on subsequent scheduled slots.
  */
 export async function trimReputationD1History(
   db: ReputationD1Database,
