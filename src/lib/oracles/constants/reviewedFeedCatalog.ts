@@ -11,8 +11,13 @@
 
 import { getAllCatalogFeeds, type CatalogFeed } from './chainlinkCatalogLoader';
 
-/** EVM chains named by the reserve plan's lending deployments. */
-export const REVIEWED_CHAINLINK_CHAIN_IDS = [1, 56, 137, 999, 8453, 42161] as const;
+/**
+ * EVM chains with reviewed Chainlink AggregatorV3 deployments for the reserve
+ * plan's asset set. The first six are the reserve plan's EVM lending/venue
+ * chains; Optimism and Avalanche add exact independent cross-chain references
+ * for the same reviewed USD assets (no new out-of-plan tickers).
+ */
+export const REVIEWED_CHAINLINK_CHAIN_IDS = [1, 10, 56, 137, 8453, 42161, 43114, 999] as const;
 
 /**
  * USD base symbols named by the reserve plan's three scenarios.
