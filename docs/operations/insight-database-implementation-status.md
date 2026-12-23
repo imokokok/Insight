@@ -334,3 +334,12 @@ plan?)`. No Turso rows were read and no D1 rows were written; history remains
   that also occur on `main` here, while GitHub CI Reliability passed after the
   bundle-marker fix. The stale dependabot PR #1162 blocking the cron-bundle
   artifact gate was closed with owner approval.
+
+## Continuation update — 2026-12-23 historical hourly backfill cancelled
+
+The owner decided historical data is not needed. The repository variable
+`HOURLY_SNAPSHOTS_BACKFILL_ENABLED` was deleted, the one-time Turso hourly
+backfill is cancelled, and pre-cutover historical hourly rows are intentionally
+not retained. Hourly analysis history intentionally begins with the D1 pipeline
+data from 2026-12-22 onward. See the change record in
+`docs/operations/d1-ops-plane-cutover.md`.
