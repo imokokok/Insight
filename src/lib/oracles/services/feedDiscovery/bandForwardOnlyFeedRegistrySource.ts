@@ -24,6 +24,7 @@ const NETWORK_ID = 'bandchain:laozi-1';
 const SOURCE_IDENTITY = 'band.v3-rest/laozi1/reviewed-reserve-plan-signals';
 const MAX_AGE_SECONDS = 300;
 const FEED_CONCURRENCY = 4;
+const SIGNAL_BATCH_SIZE = 25;
 
 interface ReviewedBandSignal {
   symbol: string;
@@ -49,6 +50,45 @@ interface BandReading {
   maxAgeSeconds: number;
 }
 
+interface BandPricePayload {
+  status?: unknown;
+  signal_id?: unknown;
+  price?: unknown;
+  timestamp?: unknown;
+}
+
+function parseSignalReading(
+  reading: BandPricePayload | undefined,
+  signal: ReviewedBandSignal,
+  nowSeconds: number
+): BandReading | null {
+  if (
+    !reading ||
+    reading.status !== 'PRICE_STATUS_AVAILABLE' ||
+    reading.signal_id !== signal.signalId ||
+    typeof reading.price !== 'string' ||
+    !/^\d+$/.test(reading.price) ||
+    typeof reading.timestamp !== 'string' ||
+    !/^\d+$/.test(reading.timestamp)
+  ) {
+    return null;
+  }
+  const timestamp = Number(reading.timestamp);
+  if (!Number.isSafeInteger(timestamp) || timestamp <= 0) return null;
+  const ageSeconds = nowSeconds - timestamp;
+  const priceE8 = priceE8FromInteger(BigInt(reading.price), BAND_PRICE_DECIMALS);
+  if (!priceE8 || ageSeconds < -BAND_MAX_FUTURE_SKEW_SECONDS || ageSeconds > MAX_AGE_SECONDS) {
+    return null;
+  }
+  return {
+    symbol: signal.symbol,
+    signalId: signal.signalId,
+    priceE8,
+    timestamp,
+    maxAgeSeconds: MAX_AGE_SECONDS,
+  };
+}
+
 async function readSignal(
   evidence: EvidenceBundle,
   signal: ReviewedBandSignal,
@@ -59,40 +99,40 @@ async function readSignal(
     const parsed = (await fetchBoundedJson(evidence, {
       identity: `band:${signal.signalId}`,
       endpoint: url,
-    })) as {
-      price?: {
-        status?: unknown;
-        signal_id?: unknown;
-        price?: unknown;
-        timestamp?: unknown;
-      };
-    };
-    const reading = parsed.price;
-    if (
-      !reading ||
-      reading.status !== 'PRICE_STATUS_AVAILABLE' ||
-      reading.signal_id !== signal.signalId ||
-      typeof reading.price !== 'string' ||
-      !/^\d+$/.test(reading.price) ||
-      typeof reading.timestamp !== 'string' ||
-      !/^\d+$/.test(reading.timestamp)
-    ) {
-      return null;
+    })) as { price?: BandPricePayload };
+    return parseSignalReading(parsed.price, signal, nowSeconds);
+  } catch {
+    return null;
+  }
+}
+
+async function readSignalBatch(
+  evidence: EvidenceBundle,
+  signals: readonly ReviewedBandSignal[],
+  nowSeconds: number,
+  batchIndex: number
+): Promise<Map<string, BandReading> | null> {
+  const params = new URLSearchParams();
+  for (const signal of signals) params.append('signal_ids', signal.signalId);
+  const url = `${BAND_V3_API_BASE_URL}/feeds/v1beta1/prices?${params.toString()}`;
+  try {
+    const parsed = (await fetchBoundedJson(evidence, {
+      identity: `band:batch:${batchIndex}`,
+      endpoint: url,
+    })) as { prices?: unknown };
+    if (!Array.isArray(parsed.prices)) return null;
+    const signalsById = new Map(signals.map((signal) => [signal.signalId, signal]));
+    const readings = new Map<string, BandReading>();
+    for (const item of parsed.prices) {
+      if (!item || typeof item !== 'object') continue;
+      const payload = item as BandPricePayload;
+      if (typeof payload.signal_id !== 'string') continue;
+      const signal = signalsById.get(payload.signal_id);
+      if (!signal) continue;
+      const reading = parseSignalReading(payload, signal, nowSeconds);
+      if (reading) readings.set(signal.signalId, reading);
     }
-    const timestamp = Number(reading.timestamp);
-    if (!Number.isSafeInteger(timestamp) || timestamp <= 0) return null;
-    const ageSeconds = nowSeconds - timestamp;
-    const priceE8 = priceE8FromInteger(BigInt(reading.price), BAND_PRICE_DECIMALS);
-    if (!priceE8 || ageSeconds < -BAND_MAX_FUTURE_SKEW_SECONDS || ageSeconds > MAX_AGE_SECONDS) {
-      return null;
-    }
-    return {
-      symbol: signal.symbol,
-      signalId: signal.signalId,
-      priceE8,
-      timestamp,
-      maxAgeSeconds: MAX_AGE_SECONDS,
-    };
+    return readings;
   } catch {
     return null;
   }
@@ -120,12 +160,26 @@ export async function collectBandForwardOnlyFeedRegistrySnapshot(
   const excludedCandidates: ForwardOnlyExcludedCandidate[] = [];
   const observations: Array<Omit<FeedPriceObservation, 'registryVersion'>> = [];
 
-  const readings = await mapWithConcurrency(signals, FEED_CONCURRENCY, (signal) =>
-    readSignal(evidence, signal, nowSeconds)
-  );
+  const readingsBySignal = new Map<string, BandReading>();
+  let batchIndex = 0;
+  for (let start = 0; start < signals.length; start += SIGNAL_BATCH_SIZE) {
+    const chunk = signals.slice(start, start + SIGNAL_BATCH_SIZE);
+    const batch = await readSignalBatch(evidence, chunk, nowSeconds, batchIndex++);
+    if (batch) {
+      for (const [signalId, reading] of batch) readingsBySignal.set(signalId, reading);
+      continue;
+    }
+    const fallback = await mapWithConcurrency(chunk, FEED_CONCURRENCY, (signal) =>
+      readSignal(evidence, signal, nowSeconds)
+    );
+    for (let index = 0; index < chunk.length; index += 1) {
+      const reading = fallback[index];
+      if (reading) readingsBySignal.set(chunk[index]!.signalId, reading);
+    }
+  }
   for (let i = 0; i < signals.length; i++) {
     const signal = signals[i]!;
-    const reading = readings[i];
+    const reading = readingsBySignal.get(signal.signalId);
     if (!reading) {
       excludedCandidates.push({
         providerId: 'band',

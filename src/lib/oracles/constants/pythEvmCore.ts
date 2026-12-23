@@ -49,6 +49,7 @@ export const PYTH_EVM_CORE_CHAINS: Record<PythEvmCoreChainId, PythEvmCoreChainCo
 
 export type PythEvmCoreAlias =
   | 'AERO/USD'
+  | 'BEHYPE/HYPE.RR'
   | 'GHO/USD'
   | 'HYPE/USD'
   | 'PYUSD/USD'
@@ -115,6 +116,14 @@ export const PYTH_EVM_CORE_REVIEWED_FEEDS: readonly PythEvmCoreFeed[] = [
     timeDifferenceSeconds: 3600,
     priceDeviationPercent: 0.2,
     quoteType: 'price',
+  },
+  {
+    alias: 'BEHYPE/HYPE.RR',
+    chainId: 10,
+    feedId: '0x0f150eddafc98344c37f6ebe90fe303c12136436baf242f3c5ab412dbf91312c',
+    timeDifferenceSeconds: 3600,
+    priceDeviationPercent: 2,
+    quoteType: 'reference-rate',
   },
   {
     alias: 'HYPE/USD',

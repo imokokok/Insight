@@ -238,6 +238,11 @@ export const DIA_ASSET_MAPPING: Record<string, DIAAssetConfig> = {
     blockchain: 'Ethereum',
     address: ETHEREUM_TOKEN_ADDRESSES.RSETH,
   },
+  EZETH: {
+    symbol: 'EZETH',
+    blockchain: 'Ethereum',
+    address: ETHEREUM_TOKEN_ADDRESSES.EZETH,
+  },
   CBBTC: {
     symbol: 'CBBTC',
     blockchain: 'Ethereum',
