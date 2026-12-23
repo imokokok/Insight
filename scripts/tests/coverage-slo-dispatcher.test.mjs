@@ -117,8 +117,10 @@ test('Coverage SLO workflow records dispatched runs and guards its delayed nativ
   assert.match(workflow, /node scripts\/cron-control\.mjs start/);
   assert.match(
     workflow,
-    /actions\/setup-node@a0853c24544627f65ddf259abe73b1d18a591444[\s\S]*cache: npm/
+    /actions\/setup-node@a0853c24544627f65ddf259abe73b1d18a591444[\s\S]*node-version: 22\.23\.2/
   );
+  assert.doesNotMatch(workflow, /npm ci/);
+  assert.match(workflow, /node \.github\/cron-dist\/coverage-slo\.mjs/);
   assert.match(workflow, /CRON_CONCLUSION: \$\{\{ steps\.collect\.outcome \}\}/);
   assert.match(workflow, /node scripts\/cron-control\.mjs finish/);
   assert.match(workflow, /Rolling coverage SLO needs attention/);

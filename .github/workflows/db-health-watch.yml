@@ -3,10 +3,10 @@ name: DB Health Watch
 # Lightweight watchdog for the Supabase free-tier nano instance. The
 # 2026-11-04T20:00Z incident (db+rest UNHEALTHY, queries hanging 90s+) was only
 # noticed because a Snapshot Collect run failed; this watch detects the same
-# condition directly and files/updates a GitHub issue. GitHub throttles
-# scheduled workflows on public repos (measured: 15-min crons firing every
-# 4-8h), so the probe is paired with a collector-heartbeat check whose signal
-# is durable across skipped slots — see the step comment below.
+# condition directly and files/updates a GitHub issue. The retired Daily Report
+# heartbeat check was removed: the hourly snapshot writer now runs through the
+# feed-registry publisher, so the old workflow's stale heartbeat only produced
+# false incidents while the Supabase probe itself was healthy.
 #
 # Schedule is deliberately offset from every other writer:
 #   :00/:15/:30/:45  Snapshot Collect (Supabase-dispatched)
@@ -97,46 +97,13 @@ jobs:
             echo "healthy=false" >> "$GITHUB_OUTPUT"
           fi
 
-      # GitHub heavily throttles scheduled workflows on public repos: the
-      # :08/:23/:38/:53 slots above can be skipped for hours (measured: the
-      # 15-min Coverage SLO workflow fired only ~every 4-8h). A momentary
-      # probe can therefore miss an outage entirely. The Cloudflare-owned
-      # cron clock dispatches the Daily Report Hourly Snapshot collection
-      # every hour; when the app or the D1 store hangs those dispatches
-      # fail/stop, so a stale or failing last-run is a durable signal of the
-      # same incident (detectable even hours later).
-      - name: Check collector heartbeat
-        id: freshness
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-        run: |
-          set -eu
-          last="$(gh run list --repo "$REPO" --workflow daily-report-cron.yml --limit 1 --json createdAt --jq '.[0].createdAt' || true)"
-          if [ -z "$last" ]; then
-            echo "no collector run found"
-            echo "stale=true" >> "$GITHUB_OUTPUT"
-            echo "last_run=none" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          age=$(( ( $(date -u +%s) - $(date -u -d "$last" +%s) ) / 60 ))
-          echo "last collector run: $last (${age}m ago)"
-          echo "last_run=$last" >> "$GITHUB_OUTPUT"
-          if [ "$age" -gt 150 ]; then
-            echo "stale=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "stale=false" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: File or update incident issue (unhealthy)
         id: incident
-        if: steps.probe.outputs.healthy == 'false' || steps.freshness.outputs.stale == 'true'
+        if: steps.probe.outputs.healthy == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PROBE_HEALTHY: ${{ steps.probe.outputs.healthy }}
-          STALE: ${{ steps.freshness.outputs.stale }}
-          LAST_RUN: ${{ steps.freshness.outputs.last_run }}
         run: |
           set -eu
           stamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -144,7 +111,6 @@ jobs:
           existing="$(gh issue list --repo "$REPO" --state open --search "in:title \"$marker\"" --json number --jq '.[0].number' || true)"
           body="🚨 Data-plane incident detected at ${stamp}.
           - Authenticated REST probe: ${PROBE_HEALTHY:-unknown} (false = failed 3x at 20s); known signature is db+rest UNHEALTHY with queries hanging while unauthenticated 401s stay fast.
-          - Collector heartbeat: stale=${STALE:-unknown}, last Daily Report Snapshot run ${LAST_RUN:-unknown} (threshold 150m; the scheduler dispatches hourly).
           The watch will attempt an automatic restart (45-min cooldown between attempts)."
           if [ -n "${existing:-}" ]; then
             gh issue comment "$existing" --repo "$REPO" --body "$body"
@@ -157,10 +123,9 @@ jobs:
             echo "created issue #$num"
           fi
 
-      # Auto-restart gate: probe-hard-failure only (a stale heartbeat alone can
-      # be a GitHub throttling artifact, not a DB outage). Cooldown: at most
-      # one restart attempt per 45 minutes, enforced via an [auto-restart]
-      # marker comment on the incident issue.
+      # Auto-restart gate: probe-hard-failure only. Cooldown: at most one
+      # restart attempt per 45 minutes, enforced via an [auto-restart] marker
+      # comment on the incident issue.
       - name: Auto-restart database (probe unhealthy)
         if: steps.probe.outputs.healthy == 'false'
         env:
@@ -239,13 +204,13 @@ jobs:
           fi
 
       - name: Fail the run when unhealthy (watch signal)
-        if: steps.probe.outputs.healthy == 'false' || steps.freshness.outputs.stale == 'true'
+        if: steps.probe.outputs.healthy == 'false'
         run: |
-          echo "unhealthy: probe=${{ steps.probe.outputs.healthy }} stale=${{ steps.freshness.outputs.stale }}"
+          echo "unhealthy: probe=${{ steps.probe.outputs.healthy }}"
           exit 1
 
       - name: Auto-recover incident issue (healthy again)
-        if: steps.probe.outputs.healthy == 'true' && steps.freshness.outputs.stale == 'false'
+        if: steps.probe.outputs.healthy == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -255,7 +220,7 @@ jobs:
           existing="$(gh issue list --repo "$REPO" --state open --search "in:title \"$marker\"" --json number --jq '.[0].number' || true)"
           if [ -n "${existing:-}" ]; then
             stamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-            gh issue close "$existing" --repo "$REPO" --comment "✅ Probe healthy and collector heartbeat fresh at ${stamp}. Auto-closing."
+            gh issue close "$existing" --repo "$REPO" --comment "✅ Probe healthy at ${stamp}. Auto-closing."
             echo "closed issue #$existing"
           else
             echo "no open incident issue"
