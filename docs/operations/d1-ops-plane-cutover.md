@@ -42,8 +42,12 @@ has no Turso imports or Turso environment bindings.
   transitions read/write D1 via `src/lib/d1/coverageSloRepository.ts`.
 - Migration `0175_coverage_slo_d1_rollout.sql` activates the 1800-second
   ledger for the active `strict-300s.v5` policy
-  (`0x633ca10530e5e042cdb31518afc4e02891adcc22e072011f52891a708cafe54f`) with
-  start slot `1798027200` (2026-12-23T12:00:00Z).
+  (`0x633ca10530e5e042cdb31518afc4e02891adcc22e072011f52891a708cafe54f`);
+  `0176_coverage_slo_d1_start_slot.sql` moves its start slot from the
+  provisional `1798027200` (2026-12-23T12:00:00Z) to `1798023600`
+  (2026-12-23T11:00:00Z) so the 11:30Z slot after deploy is accepted.
+  Enrollment timestamps still bound expected counts, so pre-enrollment slots
+  are not counted as missing.
 - All five coverage targets are enrolled, including `HYPE` on chain `999`.
   The D1 summary/history read guards now allow five targets.
 - The GitHub coverage runner resolves D1 via `CLOUDFLARE_ACCOUNT_ID` /
@@ -68,9 +72,9 @@ has no Turso imports or Turso environment bindings.
 
 1. Merge the change to `main`.
 2. Dispatch `d1-feed-registry-migration.yml` from `main` with the merged
-   `expected_sha`. It applies pending migrations `0174` and `0175` and verifies
-   the schema readback (including the new API usage, reputation, and coverage
-   tables).
+   `expected_sha`. It applies pending migrations `0174`, `0175` and `0176` and
+   verifies the schema readback (including the new API usage, reputation, and
+   coverage tables).
 3. Let `deploy-production.yml` deploy the merged SHA, then verify:
    - `/api/health/release` reports the merged SHA.
    - `/api/v1/reputation` returns rows calculated from D1.
@@ -81,6 +85,27 @@ has no Turso imports or Turso environment bindings.
 4. Run the one-time hourly-history backfill (see
    `docs/operations/d1-hourly-history-cutover.md`). It remains the only runtime
    reason for the Turso ops credentials and must be run with explicit approval.
+
+## Production execution record (2026-12-23)
+
+- **Merge and deploy:** PR #1204 merged by rebase as `52e2cdbe`; production
+  deploy run `51321312367` succeeded and
+  `https://oracleinsight.xyz/api/health/release` returned
+  `{"releaseSha":"52e2cdbebb4113cde318dcb41f171914210f8a32"}`.
+- **D1 migrations:** `d1-feed-registry-migration.yml` run `51321377753`
+  succeeded and verified the schema readback with the new API usage,
+  reputation and coverage tables.
+- **Reputation production run:** manual `reputation-cron.yml` run
+  `51322037484` succeeded on `main`; it calculated and persisted D1 scores.
+- **Coverage production run:** `coverage-slo.yml` had been
+  `disabled_manually`; it was re-enabled and a manual run `51322031005` for
+  slot `2026-12-23T11:30:00Z` reached the D1 rollout gate and failed closed
+  with `COVERAGE_SLOT_BEFORE_ROLLOUT` because the provisional 12:00Z start
+  slot was still in the future. Migration `0176` corrects that start slot to
+  11:00Z; the next run verifies collection.
+- **Pre-existing verification gap:** `/api/v1/reputation` and
+  `/api/v1/coverage/slo` return 401 to unauthenticated probes, so their data
+  bodies require an authorized API key or the scheduled workflow evidence.
 
 ## Historical backfill status (2026-12-23)
 
