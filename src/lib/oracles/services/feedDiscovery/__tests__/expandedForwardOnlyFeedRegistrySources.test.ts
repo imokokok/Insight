@@ -1,3 +1,4 @@
+/** @jest-environment node */
 import { encodeAbiParameters, encodeFunctionResult } from 'viem';
 
 import {
@@ -19,18 +20,26 @@ import { collectBandForwardOnlyFeedRegistrySnapshot } from '../bandForwardOnlyFe
 import { collectChainlinkSolanaForwardOnlyFeedRegistrySnapshot } from '../chainlinkSolanaForwardOnlyFeedRegistrySource';
 import { collectDiaForwardOnlyFeedRegistrySnapshot } from '../diaForwardOnlyFeedRegistrySource';
 import { collectFlareForwardOnlyFeedRegistrySnapshot } from '../flareForwardOnlyFeedRegistrySource';
+import { collectReflectorForwardOnlyFeedRegistrySnapshot } from '../reflectorForwardOnlyFeedRegistrySource';
 import {
   SUPRA_PROOF_PARAMETER,
   collectSupraForwardOnlyFeedRegistrySnapshot,
 } from '../supraForwardOnlyFeedRegistrySource';
+import { collectWinklinkForwardOnlyFeedRegistrySnapshot } from '../winklinkForwardOnlyFeedRegistrySource';
 
 function jsonResponse(payload: unknown, status = 200) {
   const bytes = new TextEncoder().encode(JSON.stringify(payload));
+  const text = new TextDecoder().decode(bytes);
   let delivered = false;
   return {
     ok: status >= 200 && status < 300,
     status,
     headers: new Map<string, string>(),
+    // Some HTTP clients (stellar-sdk's axios transport) call res.text() /
+    // res.json(); provide them so evidence-wrapped fetch mocks stay usable.
+    text: async () => text,
+    json: async () => JSON.parse(text),
+    arrayBuffer: async () => bytes.slice().buffer,
     body: {
       getReader: () => ({
         read: async () => {
@@ -284,5 +293,125 @@ describe('collectChainlinkSolanaForwardOnlyFeedRegistrySnapshot', () => {
     });
     expect(result.excludedCandidates).toHaveLength(REVIEWED_CHAINLINK_SOLANA_FEEDS.length - 1);
     expect(result.evidence.responseBytes?.byteLength).toBeGreaterThan(0);
+  });
+});
+
+describe('collectWinklinkForwardOnlyFeedRegistrySnapshot', () => {
+  it('pins official aggregator addresses, decodes latestRoundData, and excludes stale feeds', async () => {
+    const nowMs = Date.parse('2026-12-23T08:00:00.000Z');
+    const nowSeconds = Math.floor(nowMs / 1000);
+    const word = (value: bigint | number, width = 64) => value.toString(16).padStart(width, '0');
+    const roundDataHex = (updatedAt: number) => {
+      const answer = 47_345_213_670n; // 6-decimal BTC/USD
+      return [
+        word(100n), // uint80 roundId
+        word(answer), // int256 answer
+        word(BigInt(updatedAt)), // uint256 startedAt
+        word(BigInt(updatedAt)), // uint256 updatedAt
+        word(100n), // uint80 answeredInRound
+      ].join('');
+    };
+    installFetch((_url, init) => {
+      const body = JSON.parse(String(init?.body)) as {
+        contract_address: string;
+        function_selector: string;
+      };
+      const hex =
+        body.function_selector === 'decimals()'
+          ? word(6)
+          : body.contract_address === 'TQoijQ1iZKRgJsAAWNPMu6amgtCJ3WMUV7'
+            ? roundDataHex(nowSeconds - 60)
+            : roundDataHex(nowSeconds - 200_000);
+      return jsonResponse({ constant_result: [hex], energy_used: 0 });
+    });
+
+    const result = await collectWinklinkForwardOnlyFeedRegistrySnapshot({ nowMs });
+    // BTC feed is fresh; every other reviewed aggregator response is stale.
+    expect(result.activeRows).toHaveLength(1);
+    expect(result.activeRows[0]?.projection).toMatchObject({
+      provider: 'winklink',
+      symbol: 'BTC/USD',
+      chain_id: 0,
+      address: 'TQoijQ1iZKRgJsAAWNPMu6amgtCJ3WMUV7',
+      source: 'winklink-reviewed-aggregator',
+    });
+    expect(result.activeRows[0]?.naturalKey).toBe('TQoijQ1iZKRgJsAAWNPMu6amgtCJ3WMUV7');
+    expect(result.excludedCandidates).toHaveLength(4);
+    expect(result.excludedCandidates.every((c) => c.reasonCode === 'stale_or_unusable')).toBe(true);
+    expect(result.evidence.responseBytes?.byteLength).toBeGreaterThan(0);
+    expect(result.observations[0]).toMatchObject({
+      providerId: 'winklink',
+      networkId: 'tron:mainnet',
+      sourceTimestampIsOracleUpdate: true,
+    });
+  });
+});
+
+describe('collectReflectorForwardOnlyFeedRegistrySnapshot', () => {
+  it('reads lastprice with contract assets() ScVals and excludes stale feeds', async () => {
+    const nowMs = Date.parse('2026-12-23T08:00:00.000Z');
+    const nowSeconds = Math.floor(nowMs / 1000);
+    const { nativeToScVal, xdr } = await import('@stellar/stellar-sdk');
+    // The collector reads serially: decimals, assets, then one lastprice call
+    // per reviewed asset in sorted-symbol order.
+    const sortedSymbols = ['BTC', 'EURC', 'ETH', 'LINK', 'SOL', 'USDC', 'USDT', 'XRP'];
+    let callIndex = 0;
+    installFetch(() => {
+      let retval: ReturnType<typeof xdr.ScVal.scvU32>;
+      if (callIndex === 0) {
+        retval = nativeToScVal(14, { type: 'u32' });
+      } else if (callIndex === 1) {
+        retval = xdr.ScVal.scvVec(
+          sortedSymbols.map((symbol) =>
+            xdr.ScVal.scvVec([
+              xdr.ScVal.scvSymbol('Other'),
+              nativeToScVal(symbol, { type: 'symbol' }),
+            ])
+          )
+        );
+      } else {
+        const symbol = sortedSymbols[callIndex - 2]!;
+        const isBtc = symbol === 'BTC';
+        retval = xdr.ScVal.scvMap([
+          new xdr.ScMapEntry({
+            key: xdr.ScVal.scvSymbol('price'),
+            val: nativeToScVal(47_000_000_000_000_000_000_000n, { type: 'i128' }),
+          }),
+          new xdr.ScMapEntry({
+            key: xdr.ScVal.scvSymbol('timestamp'),
+            val: nativeToScVal(BigInt(isBtc ? nowSeconds - 60 : nowSeconds - 10_000), {
+              type: 'u64',
+            }),
+          }),
+        ]);
+      }
+      callIndex += 1;
+      return jsonResponse({
+        jsonrpc: '2.0',
+        id: 1,
+        result: { results: [{ xdr: retval.toXDR('base64') }] },
+      });
+    });
+
+    const result = await collectReflectorForwardOnlyFeedRegistrySnapshot({ nowMs });
+    // BTC is fresh; the remaining reviewed assets get a 10_000s-old timestamp.
+    expect(result.activeRows).toHaveLength(1);
+    expect(result.activeRows[0]?.projection).toMatchObject({
+      provider: 'reflector',
+      symbol: 'BTC/USD',
+      chain_id: 0,
+      address: 'CAFJZQWSED6YAWZU3GWRTOCNPPCGBN32L7QV43XX5LZLFTK6JLN34DLN',
+      source: 'reflector-soroban-reviewed-asset',
+    });
+    expect(result.activeRows[0]?.naturalKey).toBe(
+      'CAFJZQWSED6YAWZU3GWRTOCNPPCGBN32L7QV43XX5LZLFTK6JLN34DLN:BTC'
+    );
+    expect(result.excludedCandidates.length).toBeGreaterThan(0);
+    expect(result.evidence.responseBytes?.byteLength).toBeGreaterThan(0);
+    expect(result.observations[0]).toMatchObject({
+      providerId: 'reflector',
+      networkId: 'stellar:pubnet',
+      sourceTimestampIsOracleUpdate: true,
+    });
   });
 });

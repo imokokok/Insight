@@ -16,7 +16,9 @@ import { collectFlareForwardOnlyFeedRegistrySnapshot } from '../flareForwardOnly
 import { writeHourlySnapshotsFromObservations } from '../hourlySnapshotsFromObservations';
 import { publishReviewedFeedRegistry } from '../publishReviewedFeedRegistry';
 import { collectPythForwardOnlyFeedRegistryEvidence } from '../pythForwardOnlyFeedRegistrySource';
+import { collectReflectorForwardOnlyFeedRegistrySnapshot } from '../reflectorForwardOnlyFeedRegistrySource';
 import { collectSupraForwardOnlyFeedRegistrySnapshot } from '../supraForwardOnlyFeedRegistrySource';
+import { collectWinklinkForwardOnlyFeedRegistrySnapshot } from '../winklinkForwardOnlyFeedRegistrySource';
 
 jest.mock('@/lib/d1/forwardOnlyFeedRegistryPublisher', () => ({
   beginFeedRegistryRun: jest.fn(),
@@ -51,11 +53,26 @@ jest.mock('../flareForwardOnlyFeedRegistrySource', () => ({
 jest.mock('../api3ForwardOnlyFeedRegistrySource', () => ({
   collectApi3ForwardOnlyFeedRegistrySnapshot: jest.fn(),
 }));
+jest.mock('../winklinkForwardOnlyFeedRegistrySource', () => ({
+  collectWinklinkForwardOnlyFeedRegistrySnapshot: jest.fn(),
+}));
+jest.mock('../reflectorForwardOnlyFeedRegistrySource', () => ({
+  collectReflectorForwardOnlyFeedRegistrySnapshot: jest.fn(),
+}));
 
 const fakeDb = { prepare: jest.fn() } as unknown as ForwardOnlyD1Database;
 const fakeReceipt = { version: 'v1-1-' + 'b'.repeat(64), activated: true };
 
-type ProviderId = 'chainlink' | 'pyth' | 'band' | 'dia' | 'supra' | 'flare' | 'api3';
+type ProviderId =
+  | 'chainlink'
+  | 'pyth'
+  | 'band'
+  | 'dia'
+  | 'supra'
+  | 'flare'
+  | 'api3'
+  | 'winklink'
+  | 'reflector';
 
 function sourceFixture(provider: ProviderId, suffix = '') {
   const observedAtMs = Date.now() - 2_000;
@@ -74,7 +91,11 @@ function sourceFixture(provider: ProviderId, suffix = '') {
               ? 'supra:mainnet-dora-2'
               : provider === 'flare'
                 ? 'flare:mainnet'
-                : 'evm:1';
+                : provider === 'winklink'
+                  ? 'tron:mainnet'
+                  : provider === 'reflector'
+                    ? 'stellar:pubnet'
+                    : 'evm:1';
   const naturalKey = `${provider}${suffix}:${'c'.repeat(32)}`;
   const symbol = `${provider.toUpperCase()}/USD`;
   return {
@@ -158,6 +179,12 @@ describe('publishReviewedFeedRegistry', () => {
     jest
       .mocked(collectApi3ForwardOnlyFeedRegistrySnapshot)
       .mockImplementation(async () => sourceFixture('api3') as never);
+    jest
+      .mocked(collectWinklinkForwardOnlyFeedRegistrySnapshot)
+      .mockImplementation(async () => sourceFixture('winklink') as never);
+    jest
+      .mocked(collectReflectorForwardOnlyFeedRegistrySnapshot)
+      .mockImplementation(async () => sourceFixture('reflector') as never);
     jest.mocked(publishForwardOnlyFeedRegistrySnapshot).mockResolvedValue(fakeReceipt as never);
     jest.mocked(writeHourlySnapshotsFromObservations).mockResolvedValue(8);
   });
@@ -182,13 +209,23 @@ describe('publishReviewedFeedRegistry', () => {
       nowMs: expect.any(Number),
     });
     const published = jest.mocked(publishForwardOnlyFeedRegistrySnapshot).mock.calls[0][1];
-    expect(published.snapshot.rowCount).toBe(8);
+    expect(published.snapshot.rowCount).toBe(10);
     const includedProviders = published.snapshot.providerManifest
       .filter((entry) => entry.includedCount > 0)
       .map((entry) => entry.providerId);
-    expect(includedProviders).toHaveLength(7);
+    expect(includedProviders).toHaveLength(9);
     expect(includedProviders).toEqual(
-      expect.arrayContaining(['chainlink', 'pyth', 'band', 'dia', 'supra', 'flare', 'api3'])
+      expect.arrayContaining([
+        'chainlink',
+        'pyth',
+        'band',
+        'dia',
+        'supra',
+        'flare',
+        'api3',
+        'winklink',
+        'reflector',
+      ])
     );
     const chainlinkManifest = published.snapshot.providerManifest.find(
       (entry) => entry.providerId === 'chainlink'
@@ -200,7 +237,7 @@ describe('publishReviewedFeedRegistry', () => {
       published.snapshot.providerManifest.filter(
         (entry) => entry.sourceIdentity === 'omitted:source_not_verified'
       )
-    ).toHaveLength(6);
+    ).toHaveLength(4);
     expect(writeHourlySnapshotsFromObservations).toHaveBeenCalledWith(
       fakeDb,
       expect.arrayContaining([

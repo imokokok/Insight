@@ -28,7 +28,9 @@ import {
   collectPythForwardOnlyFeedRegistryEvidence,
   resolveReviewedPythActiveMarketFeedKeys,
 } from './pythForwardOnlyFeedRegistrySource';
+import { collectReflectorForwardOnlyFeedRegistrySnapshot } from './reflectorForwardOnlyFeedRegistrySource';
 import { collectSupraForwardOnlyFeedRegistrySnapshot } from './supraForwardOnlyFeedRegistrySource';
+import { collectWinklinkForwardOnlyFeedRegistrySnapshot } from './winklinkForwardOnlyFeedRegistrySource';
 
 /**
  * Publish one forward-only D1 registry version from the reviewed reserve-plan
@@ -64,6 +66,8 @@ export async function publishReviewedFeedRegistry(
       collectSupraForwardOnlyFeedRegistrySnapshot({ nowMs: startedAtMs }),
       collectFlareForwardOnlyFeedRegistrySnapshot({ nowMs: startedAtMs }),
       collectApi3ForwardOnlyFeedRegistrySnapshot({ nowMs: startedAtMs }),
+      collectWinklinkForwardOnlyFeedRegistrySnapshot({ nowMs: startedAtMs }),
+      collectReflectorForwardOnlyFeedRegistrySnapshot({ nowMs: startedAtMs }),
     ]);
     const activeRows = [];
     const excludedCandidates = [];
