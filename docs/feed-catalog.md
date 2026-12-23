@@ -241,7 +241,7 @@
 
 **当前状态（2026-12-23 实施后）：**
 
-1. **P0 精确 USD 参考价缺口已闭合**：Ethereum / Base / Arbitrum / BNB / Polygon / HyperEVM 的 `BTC`、`ETH`、`USDC`、`USDT`、`WETH`、`WBTC`、`CBBTC`、`SOL`、`BNB`、`HYPE` 等已有精确 Chainlink 代理地址与链上新鲜度校验，按每小时 forward-only 发布进入 D1；与 Pyth 15 条一起构成 155 条活跃行（2026-12-23 本机实测 140 Chainlink + 15 Pyth，15 条过期/不可用被排除）。生产生效以 workflow 发布后的 D1 `feed_registry_rows` 与 `/api/telegram/scenario-assessment` 人工回测为准。
+1. **P0 精确 USD 参考价缺口已闭合**：Ethereum / Base / Arbitrum / BNB / Polygon / HyperEVM 的 `BTC`、`ETH`、`USDC`、`USDT`、`WETH`、`WBTC`、`CBBTC`、`SOL`、`BNB`、`HYPE` 等已有精确 Chainlink 代理地址与链上新鲜度校验，按每小时 forward-only 发布进入 D1；与 Pyth 一起构成生产已激活的 **154 条活跃行、16 条排除项**（2026-12-23 05:43 UTC，`d1-feed-registry-publish.yml` run `51258710384` 回执，`row_count=154`、`excluded_count=16`、`activated=true`、`version=v1-1798004625129-602d7859...`；生产 SHA `a05a70c4`）。此前 Pyth-only 版本为 15 条活跃行。四场景 Telegram 人工回测仍为 NOT RUN，以真实评估为准。
 2. **维持严格白名单**：新增 feed 必须先写入本清单与 `reviewedFeedCatalog.ts` 的储备计划集合，owner 审核后再发布；不按 ticker 推断、不扩 provider。
 3. **剩余场景证据链**：包装/兑换率、协议状态、永续 venue 与 DEX 池级报价仍按各自场景规则消费，不进入 D1 价格 registry。
 
