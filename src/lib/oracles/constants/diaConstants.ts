@@ -205,6 +205,104 @@ export const DIA_ASSET_MAPPING: Record<string, DIAAssetConfig> = {
     blockchain: 'Ethereum',
     address: ETHEREUM_TOKEN_ADDRESSES.STETH,
   },
+  // ─── Cross-provider validation set: pinned DIA quotations (2026-12-23) ───
+  // Assets whose reserve-plan coverage needs a third independent provider.
+  // Each (blockchain, address) pair was verified against DIA's exact
+  // assetQuotation endpoint (symbol, chain, contract and freshness) before
+  // inclusion; the collector still re-validates identity and 900s freshness on
+  // every run. AERO quotes on Base, ASTER on BNB Smart Chain, and JitoSOL /
+  // mSOL on Solana, so their pinned chain must stay in sync with the
+  // DIA_BLOCKCHAIN_CHAIN_ID map in the forward-only collector.
+  WSTETH: {
+    symbol: 'WSTETH',
+    blockchain: 'Ethereum',
+    address: ETHEREUM_TOKEN_ADDRESSES.WSTETH,
+  },
+  CBETH: {
+    symbol: 'CBETH',
+    blockchain: 'Ethereum',
+    address: ETHEREUM_TOKEN_ADDRESSES.CBETH,
+  },
+  RETH: {
+    symbol: 'RETH',
+    blockchain: 'Ethereum',
+    address: ETHEREUM_TOKEN_ADDRESSES.RETH,
+  },
+  WEETH: {
+    symbol: 'WEETH',
+    blockchain: 'Ethereum',
+    address: ETHEREUM_TOKEN_ADDRESSES.WEETH,
+  },
+  RSETH: {
+    symbol: 'RSETH',
+    blockchain: 'Ethereum',
+    address: ETHEREUM_TOKEN_ADDRESSES.RSETH,
+  },
+  CBBTC: {
+    symbol: 'CBBTC',
+    blockchain: 'Ethereum',
+    address: ETHEREUM_TOKEN_ADDRESSES.CBBTC,
+  },
+  LBTC: {
+    symbol: 'LBTC',
+    blockchain: 'Ethereum',
+    address: ETHEREUM_TOKEN_ADDRESSES.LBTC,
+  },
+  KBTC: {
+    symbol: 'KBTC',
+    blockchain: 'Ethereum',
+    address: ETHEREUM_TOKEN_ADDRESSES.KBTC,
+  },
+  USDE: {
+    symbol: 'USDE',
+    blockchain: 'Ethereum',
+    address: ETHEREUM_TOKEN_ADDRESSES.USDE,
+  },
+  USDS: {
+    symbol: 'USDS',
+    blockchain: 'Ethereum',
+    address: ETHEREUM_TOKEN_ADDRESSES.USDS,
+  },
+  PYUSD: {
+    symbol: 'PYUSD',
+    blockchain: 'Ethereum',
+    address: ETHEREUM_TOKEN_ADDRESSES.PYUSD,
+  },
+  GHO: {
+    symbol: 'GHO',
+    blockchain: 'Ethereum',
+    address: ETHEREUM_TOKEN_ADDRESSES.GHO,
+  },
+  EURC: {
+    symbol: 'EURC',
+    blockchain: 'Ethereum',
+    address: ETHEREUM_TOKEN_ADDRESSES.EURC,
+  },
+  USDG: {
+    symbol: 'USDG',
+    blockchain: 'Ethereum',
+    address: ETHEREUM_TOKEN_ADDRESSES.USDG,
+  },
+  AERO: {
+    symbol: 'AERO',
+    blockchain: 'Base',
+    address: '0x940181a94A35A4569E4529A3CDfB74e38FD98631',
+  },
+  ASTER: {
+    symbol: 'ASTER',
+    blockchain: 'BinanceSmartChain',
+    address: '0x000Ae314E2A2172a039B26378814C252734f556A',
+  },
+  JITOSOL: {
+    symbol: 'JITOSOL',
+    blockchain: 'Solana',
+    address: 'J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn',
+  },
+  MSOL: {
+    symbol: 'MSOL',
+    blockchain: 'Solana',
+    address: 'mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So',
+  },
   // ─── Raul canary set: verified DIA asset identifiers (2026-08-18) ────────
   // These four were empirically confirmed against DIA's API to resolve to the
   // CORRECT asset (no symbol-mapping collision) with 0% price spread across

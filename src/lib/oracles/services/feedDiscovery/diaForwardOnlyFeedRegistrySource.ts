@@ -30,6 +30,7 @@ const DIA_BLOCKCHAIN_CHAIN_ID: Record<string, number> = {
   Ethereum: 1,
   BinanceSmartChain: 56,
   Polygon: 137,
+  Base: 8453,
   Bitcoin: 0,
   Solana: 0,
   Hyperliquid: 999,
