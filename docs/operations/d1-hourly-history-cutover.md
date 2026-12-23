@@ -28,22 +28,27 @@ Removed with the same cutover:
 The D1-backed reads require `CLOUDFLARE_ACCOUNT_ID` and a D1-capable
 `CLOUDFLARE_API_TOKEN` in the app runtime (or the Worker D1 binding).
 
-## Historical backfill
+## Historical backfill (cancelled)
 
-Pre-cutover hourly history is imported from the frozen Turso ops projection by
-the one-time **`backfill-hourly-snapshots-d1.yml`** workflow:
+The owner cancelled the one-time pre-cutover Turso backfill on 2026-12-23:
+historical data is not needed and pre-2026-12-22 hourly rows are intentionally
+not retained. Repository variable `HOURLY_SNAPSHOTS_BACKFILL_ENABLED` was
+deleted, and PR #1218 (merged as `e4354e2c`) removed
+`.github/workflows/backfill-hourly-snapshots-d1.yml`,
+`scripts/backfill-hourly-snapshots-d1.mts`, and its `tsconfig.scripts.json`
+entry. Do not recreate or run the backfill.
 
-1. Set repository variable `HOURLY_SNAPSHOTS_BACKFILL_ENABLED=true`.
-2. Dispatch the workflow from `main` with `expected_sha` = the HEAD SHA,
-   `before_at` = the exclusive ISO upper bound (use the D1 pipeline start so
-   overlapping rows are never re-imported; the conflict rule keeps existing
-   D1 successes), and optionally `dry_run` for a count-only pass.
-3. Check the run summary: `read=` counts Turso rows, `written=` counts D1
-   upserts. Reruns are idempotent.
+The earlier dry-run `51318147158` failed closed before reading any row because
+the frozen Turso ops database blocks SQL reads on its current plan:
 
-The script reads with `TURSO_OPS_DATABASE_URL` / `TURSO_OPS_AUTH_TOKEN` and
-writes with `CLOUDFLARE_D1_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` (all present in
-the Production environment secrets).
+```
+[backfill] failed: BLOCKED: Operation was blocked: SQL read operations are forbidden
+(reads are blocked, do you need to upgrade your plan?)
+```
+
+No Turso rows were read and no D1 rows were written. Offline `src/lib/turso`
+scripts remain only for archive maintenance, not runtime or historical
+backfill.
 
 ## Runtime verification
 
@@ -53,5 +58,5 @@ After deploy, confirm:
 - `/api/v1/deviation?symbol=ETH` returns a timeline whose last bucket is recent.
 - The settings page price-history export downloads hourly snapshots.
 
-Until the backfill runs, only post-D1-pipeline history is available; the
-analysis endpoints will show a shorter window, not an error.
+Historical hourly analysis intentionally starts with the D1 pipeline data from
+2026-12-22 onward; the analysis endpoints show a shorter window, not an error.

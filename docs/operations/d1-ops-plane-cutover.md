@@ -64,8 +64,9 @@ has no Turso imports or Turso environment bindings.
 - `src/lib/runtime/insightEnvironment.ts`, `deploy-production.yml`, and
   `scripts/write-cloudflare-worker-secrets.mts` no longer carry `TURSO_*`
   build variables or Worker secrets. The legacy Turso price/feed/ops clients
-  are still present only for offline maintenance and the one-time hourly
-  backfill script; no Worker or Next.js route imports them.
+  are still present only for offline archive maintenance; the one-time hourly
+  backfill was cancelled and its workflow/script were removed in PR #1218. No
+  Worker or Next.js route imports them.
 - `AGENTS.md` records the D1-only operational-store policy.
 
 ## Applying and verifying
@@ -82,9 +83,9 @@ has no Turso imports or Turso environment bindings.
      `COVERAGE_D1_ROLLOUT_UNAVAILABLE`).
    - The next `coverage-slo.yml` and `reputation-cron.yml` runs succeed from
      `main`, and `/ops/usage` reads the D1 usage tables.
-4. Run the one-time hourly-history backfill (see
-   `docs/operations/d1-hourly-history-cutover.md`). It remains the only runtime
-   reason for the Turso ops credentials and must be run with explicit approval.
+4. Historical hourly backfill is cancelled; its workflow and script no longer
+   exist. Do not run or recreate them. See
+   `docs/operations/d1-hourly-history-cutover.md`.
 
 ## Production execution record (2026-12-23)
 
@@ -131,7 +132,7 @@ The frozen Turso ops database is read-blocked on its current plan, so the
 one-time backfill cannot run without an owner change to that database's read
 capability (or a previously exported copy). No Turso rows were read and no
 D1 rows were written by that run. Historical hourly analysis remains limited
-to the post-2026-12-22 D1 pipeline window until the owner resolves this;
+to the post-2026-12-22 D1 pipeline window until the owner resolves this.
 
 ## Change record — 2026-12-23 historical backfill cancelled
 
@@ -143,3 +144,33 @@ pending owner decision described above; no Turso ops credentials are required
 for any pending work. Analysis history intentionally starts from D1 data
 produced on or after 2026-12-22. Offline `src/lib/turso` scripts remain only
 for archive maintenance, not runtime or backfill.
+
+## Change record — 2026-12-24 post-cutover cleanup
+
+- **Historical backfill workflow/script removed:** PR #1218 (`e4354e2c`)
+  deleted `backfill-hourly-snapshots-d1.yml`,
+  `scripts/backfill-hourly-snapshots-d1.mts`, its `tsconfig.scripts.json`
+  entry, and marked `src/lib/turso/ops/client.ts` as a retained archive entry
+  in `knip.json`.
+- **Legacy Supabase cron-control ledger retired:** PR #1218 removed
+  `scripts/cron-control.mjs`, its timeout test, and guard/start/finish steps
+  from `coverage-slo.yml`, `reputation-cron.yml`, and `billing-cron.yml`.
+  Coverage and reputation run directly through native GitHub schedules and
+  direct D1 runners; billing keeps Supabase only for its billing data path.
+  `SUPABASE_*`, `CRON_WORKFLOW`, `CRON_DISPATCH_ID`, and the legacy
+  `dispatch_id` inputs were removed from the coverage/reputation workflows.
+- **Retired scheduler experiment removed:** PR #1218 deleted the never-deployed
+  `workers/collect-scheduler`, `workers/insight-scheduler`, and
+  `src/lib/cloudflareScheduler/__tests__/scheduler.test.ts`.
+- **Earlier cleanup in the same series:** PR #1214 (`e9cf6103`) reduced
+  non-Telegram scheduled load (manip-cost/market-reference to hourly,
+  reputation to 6-hourly, settlement evidence to hourly, provenance audit to
+  daily) and switched coverage/settlement to cron bundles; PR #1216
+  (`c4c6d012`) bundled the hourly feed-registry publisher, removed dead legacy
+  Turso modules, and removed the retired `/api/cron/sync-feeds` route.
+- **Production verification:** deploy run `51393024873` succeeded for
+  `e4354e2c`; `/api/health/release` returned
+  `{"releaseSha":"e4354e2cd84e0ad6590f84e39cc08ebb977f2ee5"}`. Manual
+  `reputation-cron.yml` run `51393101710` succeeded (`56/65` providers) without
+  the legacy ledger. Hourly publisher bundle run `51388484650` succeeded after
+  PR #1216.
