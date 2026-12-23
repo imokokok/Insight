@@ -425,3 +425,21 @@ schedule counts and per-run dependency installs are reduced.
 - **Intentionally not changed:** hourly snapshot collection architecture
   (`daily-report-cron.yml` + Pyth forward-only observations) and Supabase DB
   health probe; no Telegram API path or freshness budget was changed.
+
+## Delivery record — 2026-12-24 cleanup series
+
+- **PR #1214 (`e9cf6103`):** reduced non-Telegram scheduled load; deploy run
+  `51383947274` succeeded. Manual `db-health-watch.yml` run `51384121538`
+  succeeded and closed the false incident issue `#918`.
+- **PR #1216 (`c4c6d012`):** bundled the hourly feed-registry publisher and
+  removed dead legacy Turso modules plus `/api/cron/sync-feeds`; deploy run
+  `51388439653` succeeded, release endpoint returned `c4c6d012`, and manual
+  publisher run `51388484650` succeeded.
+- **PR #1218 (`e4354e2c`):** retired the Supabase cron-control ledger,
+  removed cancelled backfill and retired scheduler experiment files; deploy run
+  `51393024873` succeeded, release endpoint returned
+  `e4354e2cd84e0ad6590f84e39cc08ebb977f2ee5`, and manual reputation run
+  `51393101710` succeeded (`56/65` providers).
+- **Verification:** focused workflow node tests passed (7 tests), app
+  `tsc --noEmit` passed, `knip` passed in CI, and edited workflow YAML parsed
+  cleanly. No Telegram API code or freshness budget was changed.
