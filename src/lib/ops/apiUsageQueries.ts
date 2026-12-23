@@ -1,9 +1,9 @@
 import {
   API_USAGE_HISTOGRAM_BIN_COUNT,
+  getApiKeyUsageD1DatabaseFromWorker,
   readApiKeyUsageWindowWithDrops,
   type ApiKeyUsageHourlyRow,
-} from '@/lib/turso/ops/apiKeyUsageRepository';
-import { getTursoOpsClient } from '@/lib/turso/ops/client';
+} from '@/lib/d1/apiKeyUsageRepository';
 import { TTLCache } from '@/lib/utils/cache';
 import { roundTo } from '@/lib/utils/format';
 import { createLogger } from '@/lib/utils/logger';
@@ -72,14 +72,14 @@ async function computeApiUsage(windowHours: number): Promise<ApiUsage> {
   let capacityDroppedRequests: number;
   try {
     const window = await readApiKeyUsageWindowWithDrops(
-      getTursoOpsClient(),
+      await getApiKeyUsageD1DatabaseFromWorker(),
       since,
       finalizedThrough
     );
     data = window.rows;
     capacityDroppedRequests = window.droppedCount;
   } catch (error) {
-    logger.warn('Failed to read bounded Turso API usage window', {
+    logger.warn('Failed to read bounded D1 API usage window', {
       error: error instanceof Error ? error.message : String(error),
       windowHours,
     });

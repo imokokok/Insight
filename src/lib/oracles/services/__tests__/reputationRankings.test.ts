@@ -4,13 +4,11 @@ import { reputationService, type OracleReputation } from '../reputationService';
 jest.mock('../reputationService', () => ({
   reputationService: {
     getReputations: jest.fn(),
-    seedInitialReputations: jest.fn(),
     getReputationTrend: jest.fn(),
   },
 }));
 
 const getReputations = jest.mocked(reputationService.getReputations);
-const seedInitialReputations = jest.mocked(reputationService.seedInitialReputations);
 const getReputationTrend = jest.mocked(reputationService.getReputationTrend);
 
 function reputation(
@@ -79,27 +77,15 @@ it('keeps ranking output while loading each provider history once', async () => 
   ]);
   expect(getReputationTrend).toHaveBeenCalledTimes(rows.length);
   expect(getReputationTrend).toHaveBeenCalledWith('chainlink', 7);
-  expect(seedInitialReputations).not.toHaveBeenCalled();
 });
 
-it('returns seeded providers on the first request', async () => {
-  getReputations.mockResolvedValueOnce([]).mockResolvedValueOnce([reputation('chainlink', 75)]);
-  seedInitialReputations.mockResolvedValue();
-  getReputationTrend.mockResolvedValue([]);
+it('returns an empty ranking while D1 scores are not yet calculated', async () => {
+  getReputations.mockResolvedValue([]);
 
   const rankings = await getReputationRankings(7);
 
-  expect(seedInitialReputations).toHaveBeenCalledTimes(1);
-  expect(getReputations).toHaveBeenCalledTimes(2);
-  expect(rankings).toEqual([
-    expect.objectContaining({
-      provider: 'chainlink',
-      rank: 1,
-      previousRank: null,
-      rankChange: null,
-      trend: 'no_data',
-    }),
-  ]);
+  expect(rankings).toEqual([]);
+  expect(getReputations).toHaveBeenCalledTimes(1);
 });
 
 it('keeps a provider without usable history unranked when its trend lookup fails', async () => {

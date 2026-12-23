@@ -38,10 +38,8 @@ env:
   # Dispatch supplies the exact PostgreSQL slot. Native schedules resolve the
   # stable workflow-run created_at from the GitHub API using github.run_id.
   CRON_SCHEDULED_FOR: ${{ inputs.scheduled_for || '' }}
-  # Egress retirement (2026-12): reputation data plane is forward-only on D1.
-  # The legacy Turso ops database is read-blocked on its free plan, so this
-  # pipeline writes and reads D1 directly via the Node HTTP adapter.
-  REPUTATION_STORAGE: d1
+  # Reputation data plane is forward-only on D1 and writes/reads it directly
+  # via the Node HTTP adapter.
 
 jobs:
   calculate:

@@ -28,13 +28,15 @@ const service = await readFile(
   'utf8'
 );
 const repository = await readFile(
-  new URL('../../src/lib/turso/ops/reputationRepository.ts', import.meta.url),
+  new URL('../../src/lib/d1/reputationRepository.ts', import.meta.url),
   'utf8'
 );
 
 test('reputation cron uses forward-only D1 as its data plane', () => {
-  assert.match(workflow, /REPUTATION_STORAGE:\s*d1/);
+  assert.doesNotMatch(workflow, /REPUTATION_STORAGE:/);
   assert.doesNotMatch(workflow, /TURSO_REPUTATION_MODE:/);
+  assert.doesNotMatch(service, /turso\/ops\/reputationRepository/);
+  assert.doesNotMatch(service, /createServiceRoleClient/);
   assert.match(workflow, /environment:\s*Production/);
   assert.match(
     workflow,
@@ -59,10 +61,7 @@ test('reputation cron passes the dispatch slot through the real runner to histor
     service,
     /entries\.map\(\(entry\) => this\.buildHistoryInsertRow\(entry, snapshotTime\)\)/
   );
-  assert.match(
-    repository,
-    /JSON\.stringify\(\[new Date\(snapshotMs\)\.toISOString\(\), row\.provider, row\.symbol\]\)/
-  );
+  assert.match(repository, /ON CONFLICT\(snapshot_time, provider, symbol\) DO NOTHING/);
 });
 
 test('workflow-executed bundle includes stable scheduled slots and idempotent history writes', () => {
