@@ -22,7 +22,6 @@ permissions:
 env:
   SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
   SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-  CRON_WORKFLOW: billing-cron.yml
 
 jobs:
   billing-cron:
@@ -30,14 +29,6 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-
-      - name: Start run ledger
-        env:
-          GITHUB_RUN_ID: ${{ github.run_id }}
-          GITHUB_SERVER_URL: ${{ github.server_url }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          GITHUB_EVENT_NAME: ${{ github.event_name }}
-        run: node scripts/cron-control.mjs start
 
       - name: Run billing cron
         run: |
@@ -52,9 +43,3 @@ jobs:
           done
           echo "::error::Billing failed after three attempts"
           exit 1
-
-      - name: Finish run ledger
-        if: always()
-        env:
-          CRON_CONCLUSION: ${{ job.status }}
-        run: node scripts/cron-control.mjs finish
