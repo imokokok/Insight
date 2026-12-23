@@ -5,7 +5,6 @@ import {
   recordFeedPriceObservation,
 } from '@/lib/d1/feedCadence';
 import type { FeedPriceObservation } from '@/lib/d1/feedCadence';
-import { installInsightTimeseriesWorkerBindingResolver } from '@/lib/d1/insightTimeseriesD1';
 import { installFeedRegistryWorkerBindingResolver } from '@/lib/d1/feedRegistry';
 import {
   beginFeedRegistryRun,
@@ -13,6 +12,7 @@ import {
   publishForwardOnlyFeedRegistrySnapshot,
 } from '@/lib/d1/forwardOnlyFeedRegistryPublisher';
 import type { ForwardOnlyD1Database } from '@/lib/d1/forwardOnlyFeedRegistryPublisher';
+import { installInsightTimeseriesWorkerBindingResolver } from '@/lib/d1/insightTimeseriesD1';
 import { installProtocolRiskWorkerBindingResolver } from '@/lib/d1/protocolRiskParamsRepository';
 import { installReputationD1BindingResolver } from '@/lib/d1/reputationRepository';
 import { installManipCostBindingResolver } from '@/lib/manipCost/baseline';
