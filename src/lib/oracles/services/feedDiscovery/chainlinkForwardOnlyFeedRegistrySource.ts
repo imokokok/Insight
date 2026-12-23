@@ -528,12 +528,11 @@ export async function collectChainlinkForwardOnlyFeedRegistrySnapshot(
   }
 
   const asOfUtc = new Date(startedAtMs).toISOString();
-  const oldestUpdateMs = Math.min(
-    ...activeRows.map((row) =>
-      Date.parse(String((row.projection.metadata as Record<string, unknown>).updatedAtUtc))
-    )
-  );
-  const sourceCutoffUtc = new Date(oldestUpdateMs).toISOString();
+  // The provider source-data watermark is the instant the on-chain aggregator
+  // state was read, not the oldest individual round timestamp (some reviewed
+  // feeds legitimately have a 24h heartbeat). Each row keeps its own
+  // `updatedAtUtc` and `maxAgeSeconds` metadata for per-feed freshness gating.
+  const sourceCutoffUtc = asOfUtc;
   const reviewedFeedSet = feeds.map(
     (feed) => `evm:${feed.chainId}:${feed.proxyAddress.toLowerCase()}`
   );
