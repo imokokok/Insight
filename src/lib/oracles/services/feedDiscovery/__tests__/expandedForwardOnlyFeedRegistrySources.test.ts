@@ -1,4 +1,5 @@
 /** @jest-environment node */
+import { computeCommunalApi3ReaderProxyV1Address } from '@api3/contracts';
 import { encodeAbiParameters, encodeFunctionResult } from 'viem';
 
 import {
@@ -202,14 +203,21 @@ describe('collectSupraForwardOnlyFeedRegistrySnapshot', () => {
               committee_data: {
                 committee_feed: [
                   {
-                    pair: 0,
+                    pair: 18,
                     price: 47_000_000_000_000_000_000_000n,
                     timestamp: BigInt(nowMilliseconds - 5_000),
                     decimals: 18,
                     round: 1n,
                   },
                   {
-                    pair: 41,
+                    pair: 469,
+                    price: 1_084_780_494_000_000_000n,
+                    timestamp: BigInt(nowMilliseconds - 5_000),
+                    decimals: 18,
+                    round: 1n,
+                  },
+                  {
+                    pair: 436,
                     price: 1_000_000_000_000_000_000n,
                     timestamp: 1_000_000_000_000n,
                     decimals: 18,
@@ -227,15 +235,30 @@ describe('collectSupraForwardOnlyFeedRegistrySnapshot', () => {
     installFetch(() => jsonResponse({ proof_bytes: proofHex.slice(2) }));
 
     const result = await collectSupraForwardOnlyFeedRegistrySnapshot({ nowMs });
-    expect(result.activeRows.some((row) => row.naturalKey === 'pair:0')).toBe(true);
-    expect(result.excludedCandidates.some((candidate) => candidate.naturalKey === 'pair:41')).toBe(
+    expect(result.activeRows.some((row) => row.naturalKey === 'pair:18')).toBe(true);
+    expect(result.excludedCandidates.some((candidate) => candidate.naturalKey === 'pair:436')).toBe(
       true
     );
-    expect(result.activeRows.find((row) => row.naturalKey === 'pair:0')?.projection).toMatchObject({
+    expect(result.activeRows.find((row) => row.naturalKey === 'pair:18')?.projection).toMatchObject(
+      {
+        provider: 'supra',
+        symbol: 'BTC/USD',
+        chain_id: 0,
+        is_active: true,
+        category: 'crypto',
+        metadata: { pair: 'BTC_USD', pairQuote: 'USD', quoteType: 'price' },
+      }
+    );
+    expect(
+      result.activeRows.find((row) => row.naturalKey === 'pair:469')?.projection
+    ).toMatchObject({
       provider: 'supra',
-      symbol: 'BTC/USD',
+      symbol: 'EZETH/WETH',
       chain_id: 0,
       is_active: true,
+      category: 'reference-rate',
+      source: 'supra-dora-reviewed-rate-pair',
+      metadata: { base: 'EZETH', quote: 'WETH', quoteType: 'reference-rate' },
     });
     expect(result.evidence.responseBytes?.byteLength).toBeGreaterThan(0);
   });
@@ -307,6 +330,67 @@ describe('collectApi3ForwardOnlyFeedRegistrySnapshot', () => {
     expect(result.activeRows.some((row) => row.networkId === 'evm:56')).toBe(true);
     expect(result.excludedCandidates.length).toBeGreaterThan(0);
     expect(result.evidence.responseBytes?.byteLength).toBeGreaterThan(0);
+  });
+
+  it('projects new reviewed USD dAPIs and exchange-rate dAPIs with exact quote symbols', async () => {
+    const nowMs = Date.parse('2026-12-23T06:00:00.000Z');
+    const nowSeconds = Math.floor(nowMs / 1000);
+    const freshReadings = new Map<string, bigint>([
+      [
+        computeCommunalApi3ReaderProxyV1Address(1, 'USDe/USD').toLowerCase(),
+        1_000_000_000_000_000_000n,
+      ],
+      [
+        computeCommunalApi3ReaderProxyV1Address(8453, 'HYPE/USD').toLowerCase(),
+        66_860_000_000_000_000_000n,
+      ],
+      [
+        computeCommunalApi3ReaderProxyV1Address(8453, 'ezETH/ETH Exchange Rate').toLowerCase(),
+        1_084_780_494_000_000_000n,
+      ],
+    ]);
+    installFetch((_url, init) => {
+      const calls = JSON.parse(String(init?.body)) as Array<{
+        id: string;
+        params: [{ to: string }];
+      }>;
+      return jsonResponse(
+        calls.map((call) => {
+          const freshValue = freshReadings.get(call.params[0].to.toLowerCase());
+          return {
+            jsonrpc: '2.0',
+            id: call.id,
+            result: encodeAbiParameters(
+              [{ type: 'int224' }, { type: 'uint32' }],
+              [freshValue ?? 0n, freshValue === undefined ? 0 : nowSeconds - 60]
+            ),
+          };
+        })
+      );
+    });
+
+    const result = await collectApi3ForwardOnlyFeedRegistrySnapshot({ nowMs });
+    const bySymbol = new Map(
+      result.activeRows.map((row) => [row.projection.symbol, row.projection])
+    );
+    expect(bySymbol.get('USDE/USD')).toMatchObject({
+      provider: 'api3',
+      chain_id: 1,
+      source: 'api3-reviewed-dapi',
+    });
+    expect(bySymbol.get('HYPE/USD')).toMatchObject({
+      provider: 'api3',
+      chain_id: 8453,
+      source: 'api3-reviewed-dapi',
+    });
+    const ezethRates = result.activeRows.filter((row) => row.projection.symbol === 'EZETH/ETH');
+    expect(ezethRates.map((row) => row.projection.chain_id)).toEqual([8453, 42161]);
+    expect(ezethRates[0]?.projection).toMatchObject({
+      provider: 'api3',
+      category: 'reference-rate',
+      source: 'api3-reviewed-rate-dapi',
+      metadata: { base: 'EZETH', quote: 'ETH', quoteType: 'reference-rate' },
+    });
   });
 });
 

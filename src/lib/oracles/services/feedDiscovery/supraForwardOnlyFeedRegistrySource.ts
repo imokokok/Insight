@@ -3,8 +3,11 @@ import { bytesToHex } from '@noble/hashes/utils';
 import { decodeAbiParameters } from 'viem';
 
 import type { FeedPriceObservation } from '@/lib/d1/feedCadence';
-import { REVIEWED_CHAINLINK_BASE_SYMBOLS } from '@/lib/oracles/constants/reviewedFeedCatalog';
-import { SUPRA_DORA_REST_URL, SUPRA_PAIR_INDEX_MAP } from '@/lib/oracles/constants/supraConstants';
+import {
+  REVIEWED_SUPRA_PRICE_PAIRS,
+  REVIEWED_SUPRA_RATE_PAIRS,
+  SUPRA_DORA_REST_URL,
+} from '@/lib/oracles/constants/supraConstants';
 
 import { EvidenceBundle, fetchBoundedJson, priceE8FromInteger } from './forwardOnlyEvidenceBundle';
 
@@ -56,24 +59,49 @@ export const SUPRA_PROOF_PARAMETER = {
 } as const;
 
 interface ReviewedSupraPair {
-  symbol: string;
+  base: string;
+  quote: string;
+  pair: string;
   pairIndex: number;
+  /** Actual quote carried by the provider pair name (`USD`, `USDT`, or `USDC`). */
+  pairQuote: string;
+  symbol: string;
+  quoteType: 'price' | 'reference-rate';
+  category: 'crypto' | 'reference-rate';
+  source: 'supra-dora-reviewed-pair' | 'supra-dora-reviewed-rate-pair';
 }
 
 interface SupraReading {
-  symbol: string;
-  pairIndex: number;
+  feed: ReviewedSupraPair;
   priceE8: string;
   timestampMs: number;
   maxAgeSeconds: number;
 }
 
 function resolveReviewedPairs(): readonly ReviewedSupraPair[] {
-  return REVIEWED_CHAINLINK_BASE_SYMBOLS.filter((symbol) =>
-    Object.hasOwn(SUPRA_PAIR_INDEX_MAP, symbol)
-  )
-    .map((symbol) => ({ symbol, pairIndex: SUPRA_PAIR_INDEX_MAP[symbol]! }))
-    .sort((left, right) => left.pairIndex - right.pairIndex);
+  const pricePairs: ReviewedSupraPair[] = REVIEWED_SUPRA_PRICE_PAIRS.map((pair) => ({
+    base: pair.symbol,
+    quote: 'USD',
+    pair: pair.pair,
+    pairIndex: pair.pairIndex,
+    pairQuote: pair.pairQuote,
+    symbol: `${pair.symbol}/USD`,
+    quoteType: 'price',
+    category: 'crypto',
+    source: 'supra-dora-reviewed-pair',
+  }));
+  const ratePairs: ReviewedSupraPair[] = REVIEWED_SUPRA_RATE_PAIRS.map((pair) => ({
+    base: pair.base,
+    quote: pair.quote,
+    pair: pair.pair,
+    pairIndex: pair.pairIndex,
+    pairQuote: pair.quote,
+    symbol: `${pair.base}/${pair.quote}`,
+    quoteType: 'reference-rate',
+    category: 'reference-rate',
+    source: 'supra-dora-reviewed-rate-pair',
+  }));
+  return [...pricePairs, ...ratePairs].sort((left, right) => left.pairIndex - right.pairIndex);
 }
 
 function decodeProofFeeds(
@@ -143,8 +171,7 @@ export async function collectSupraForwardOnlyFeedRegistrySnapshot(
       const priceE8 = priceE8FromInteger(feed.price, feed.decimals);
       if (priceE8 && ageSeconds >= -MAX_FUTURE_SKEW_SECONDS && ageSeconds <= MAX_AGE_SECONDS) {
         reading = {
-          symbol: pair.symbol,
-          pairIndex: pair.pairIndex,
+          feed: pair,
           priceE8,
           timestampMs: feed.timestamp,
           maxAgeSeconds: MAX_AGE_SECONDS,
@@ -168,18 +195,21 @@ export async function collectSupraForwardOnlyFeedRegistrySnapshot(
       naturalKey,
       projection: {
         provider: 'supra',
-        symbol: `${reading.symbol}/USD`,
+        symbol: reading.feed.symbol,
         chain_id: 0,
         address: naturalKey,
-        name: `Supra ${reading.symbol}/USD (pair ${reading.pairIndex})`,
+        name: `Supra ${reading.feed.pair} (pair ${reading.feed.pairIndex})`,
         decimals: 8,
-        category: 'crypto',
+        category: reading.feed.category,
         is_active: true,
-        source: 'supra-dora-reviewed-pair',
+        source: reading.feed.source,
         metadata: {
-          base: reading.symbol,
-          quote: 'USD',
-          pairIndex: reading.pairIndex,
+          base: reading.feed.base,
+          quote: reading.feed.quote,
+          quoteType: reading.feed.quoteType,
+          pair: reading.feed.pair,
+          pairQuote: reading.feed.pairQuote,
+          pairIndex: reading.feed.pairIndex,
           maxAgeSeconds: reading.maxAgeSeconds,
           updatedAtUtc: new Date(reading.timestampMs).toISOString(),
           observedAtUtc: new Date(startedAtMs).toISOString(),
@@ -190,8 +220,8 @@ export async function collectSupraForwardOnlyFeedRegistrySnapshot(
       providerId: 'supra',
       networkId: NETWORK_ID,
       naturalKey,
-      symbol: `${reading.symbol}/USD`,
-      source: 'supra-dora-reviewed-pair',
+      symbol: reading.feed.symbol,
+      source: reading.feed.source,
       priceE8: reading.priceE8,
       sourceTimestampMs: reading.timestampMs,
       observedAtMs: startedAtMs,
