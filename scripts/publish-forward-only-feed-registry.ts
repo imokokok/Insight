@@ -1,9 +1,10 @@
 /* eslint-disable no-console */
 /**
- * Publish the forward-only D1 feed registry from the reviewed Pyth sponsored
- * feed set. Every active row carries a canonical Pyth Core feed ID and an
- * on-chain price observation; providers without verified evidence are recorded
- * as omitted rather than inferred from ticker names.
+ * Publish the forward-only D1 feed registry from the reviewed reserve-plan
+ * feed set: exact Chainlink AggregatorV3 proxies on six EVM chains plus exact
+ * Pyth Core feed IDs on Solana mainnet and HyperEVM. Every active row carries
+ * an on-chain feed identity and a fresh price observation; providers without
+ * verified evidence are recorded as omitted rather than inferred from tickers.
  *
  * Run locally:
  *   CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_D1_API_TOKEN=... \
