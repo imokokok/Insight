@@ -5,6 +5,7 @@
     "scripts/collect-market-reference-d1.mts",
     "scripts/x402/agent-registry-register.mts",
     "src/worker.ts",
+    "src/lib/turso/ops/client.ts",
     "src/lib/oracles/services/feedDiscovery/forwardOnlyFeedSourceContract.ts"
   ],
   "project": ["src/**/*.ts", "src/**/*.tsx"],
