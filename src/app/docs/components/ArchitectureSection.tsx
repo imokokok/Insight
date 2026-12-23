@@ -101,11 +101,6 @@ const cronJobs = [
     purpose: 'Refresh per-feed observed staleness baselines (GitHub Actions)',
   },
   {
-    name: 'safety-outcome',
-    schedule: '2 hours',
-    purpose: 'Backfill outcome labels for pre-trade risk verdicts',
-  },
-  {
     name: 'protocol-metrics (tvl)',
     schedule: '4 hours',
     purpose: 'Sync protocol TVL from DefiLlama',

@@ -74,6 +74,19 @@
   an error instead of silently serving a frozen legacy-store row. Do not
   reintroduce legacy-store cache reads, feed-health writes, or the retired
   Supabase RPC metadata persistence.
+- **Historical analysis surfaces are D1-only (since 2026-12-23):** the hourly
+  snapshot archive in the insight-timeseries D1 database (`hourly_price_snapshots`)
+  is the only history store for `/api/v1/hourly-snapshots`, the deviation /
+  correlation / latency / risk-summary analysis services, the Oracle Watch 30h
+  baseline (pre-trade ML features), and the user price-history export. The
+  former Supabase/Turso dual-source history layer
+  (`src/lib/supabase/snapshotHistory.ts`), the 15-minute `/api/v1/price-snapshots`
+  endpoint, the duplicated `/api/v1/price-records/export` route, and the
+  2-hourly `safety-outcome` cron were all removed — do not resurrect them or
+  add new reads of the frozen stores. New hourly history is written by the
+  daily-report pipeline; pre-cutover history comes from the one-time Turso
+  backfill (`backfill-hourly-snapshots-d1.yml`, gated by
+  `vars.HOURLY_SNAPSHOTS_BACKFILL_ENABLED`).
 - **Adding a feed is an owner-gated review flow, never a code change:** the
   candidate feed is first written into the reviewed Feed document (scope,
   provider, verification method), the owner approves it, and only then is it

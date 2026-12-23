@@ -1,5 +1,4 @@
-import { createServiceRoleClient } from '@/lib/supabase/server';
-import { loadSnapshotHistoryRange } from '@/lib/supabase/snapshotHistory';
+import { loadHourlyHistoryRange, resolveHourlyHistoryDatabase } from '@/lib/d1/hourlyHistory';
 import { startOfDayUtc, endOfDayExclusiveUtc } from '@/lib/utils/date';
 
 export type DeviationInterval = '1h' | '6h' | '24h';
@@ -36,26 +35,21 @@ export interface DeviationServiceResult {
   timeline: DeviationTimelineBucket[];
 }
 
-const DEVIATION_COLUMNS = [
-  'snapshot_hour',
-  'provider',
-  'price',
-  'consensus_price',
-  'deviation_pct',
-  'latency_ms',
-  'is_success',
-] as const;
-
 export async function loadDeviationHistory(symbol: string, from: string, to: string) {
-  const supabase = createServiceRoleClient();
-  return loadSnapshotHistoryRange(
-    supabase,
-    'hourly',
-    startOfDayUtc(from),
-    endOfDayExclusiveUtc(to),
-    DEVIATION_COLUMNS,
-    { symbol, ascending: true }
-  );
+  const db = await resolveHourlyHistoryDatabase();
+  const rows = await loadHourlyHistoryRange(db, startOfDayUtc(from), endOfDayExclusiveUtc(to), {
+    symbol,
+    ascending: true,
+  });
+  return rows.map((row) => ({
+    snapshot_hour: row.snapshot_hour,
+    provider: row.provider,
+    price: row.price,
+    consensus_price: row.consensus_price,
+    deviation_pct: row.deviation_pct,
+    latency_ms: row.latency_ms,
+    is_success: row.is_success,
+  }));
 }
 
 type DeviationRow = Awaited<ReturnType<typeof loadDeviationHistory>>[number];

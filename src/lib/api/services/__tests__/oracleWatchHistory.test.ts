@@ -1,12 +1,14 @@
+import { loadHourlyHistoryRange, resolveHourlyHistoryDatabase } from '@/lib/d1/hourlyHistory';
+
 import { fetchHistoricalOracleState, clearOracleHistoryCache } from '../oracleWatchHistory';
 
-const mockLimit = jest.fn();
-const mockRpc = jest.fn(() => ({ abortSignal: mockLimit }));
-const mockCreateServiceRoleClient = jest.fn(() => ({ rpc: mockRpc }));
-
-jest.mock('@/lib/supabase/server', () => ({
-  createServiceRoleClient: mockCreateServiceRoleClient,
+jest.mock('@/lib/d1/hourlyHistory', () => ({
+  loadHourlyHistoryRange: jest.fn(),
+  resolveHourlyHistoryDatabase: jest.fn(),
 }));
+
+const db = { prepare: jest.fn() } as never;
+const mockLoad = jest.mocked(loadHourlyHistoryRange);
 
 /** Produce the canonical UTC hour keys stored by hourly_price_snapshots. */
 function hoursAgo(n: number): string {
@@ -14,19 +16,32 @@ function hoursAgo(n: number): string {
   return new Date(currentHour - n * 3600_000).toISOString();
 }
 
+let rowId = 0;
+
 /**
- * Seed one row per (hour, deviation). Every hour gets the same provider set,
- * with `brokenDev` standing in for a feed that is simply wrong — e.g. a
- * cross-rate registered as a USD quote, parked at a fixed huge deviation.
+ * Seed one participant row per (hour, deviation). Every hour gets the same
+ * provider count, with the deviation values standing in for per-provider
+ * observations — the service groups them into per-hour baselines itself.
  */
 function seedHistory(hourDeviations: number[][], price = 100): void {
-  const rows = hourDeviations.map((devs, i) => ({
-    hour: hoursAgo(hourDeviations.length - i),
-    max_deviation_pct: Math.max(...devs.map(Math.abs)),
-    consensus_price: price,
-    participant_count: devs.length,
-  }));
-  mockLimit.mockResolvedValue({ data: rows, error: null });
+  const rows = hourDeviations.flatMap((devs, i) =>
+    devs.map((deviation_pct) => ({
+      id: ++rowId,
+      snapshot_hour: hoursAgo(hourDeviations.length - i),
+      provider: 'chainlink',
+      symbol: 'ETH',
+      chain_id: 1,
+      price,
+      consensus_price: price,
+      deviation_pct,
+      latency_ms: null,
+      data_age_seconds: null,
+      confidence: null,
+      is_success: true,
+      error_message: null,
+    }))
+  );
+  mockLoad.mockResolvedValue(rows as never);
 }
 
 const live = { maxDeviationPct: 0.3, consensusPrice: 100, participantCount: 6 };
@@ -35,8 +50,7 @@ describe('fetchHistoricalOracleState', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     clearOracleHistoryCache();
-    mockCreateServiceRoleClient.mockImplementation(() => ({ rpc: mockRpc }));
-    mockRpc.mockImplementation(() => ({ abortSignal: mockLimit }));
+    jest.mocked(resolveHourlyHistoryDatabase).mockResolvedValue(db);
   });
 
   it('computes a normal z-score without clamping it', async () => {
@@ -48,6 +62,12 @@ describe('fetchHistoricalOracleState', () => {
     expect(state.history.length).toBe(6);
     expect(state.maxDeviationZscore24h).toBeGreaterThan(0);
     expect(Math.abs(state.maxDeviationZscore24h)).toBeLessThanOrEqual(10);
+    expect(loadHourlyHistoryRange).toHaveBeenCalledWith(
+      db,
+      expect.any(String),
+      expect.any(String),
+      expect.objectContaining({ symbol: 'ETH', successOnly: true })
+    );
   });
 
   it('bounds the z-score when the baseline is poisoned by a broken feed', async () => {
@@ -81,13 +101,39 @@ describe('fetchHistoricalOracleState', () => {
   });
 
   it('does not treat a gapped observation as the 1h predecessor', async () => {
-    mockLimit.mockResolvedValue({
-      data: [
-        { hour: hoursAgo(3), max_deviation_pct: 0.2, consensus_price: 99, participant_count: 1 },
-        { hour: hoursAgo(2), max_deviation_pct: 0.4, consensus_price: 100, participant_count: 1 },
-      ],
-      error: null,
-    });
+    // Hour 3 at price 99, hour 2 at price 100; no hour-1 row.
+    mockLoad.mockResolvedValue([
+      {
+        id: 1,
+        snapshot_hour: hoursAgo(3),
+        provider: 'chainlink',
+        symbol: 'ETH',
+        chain_id: 1,
+        price: 99,
+        consensus_price: 99,
+        deviation_pct: 0.2,
+        latency_ms: null,
+        data_age_seconds: null,
+        confidence: null,
+        is_success: true,
+        error_message: null,
+      },
+      {
+        id: 2,
+        snapshot_hour: hoursAgo(2),
+        provider: 'chainlink',
+        symbol: 'ETH',
+        chain_id: 1,
+        price: 100,
+        consensus_price: 100,
+        deviation_pct: 0.4,
+        latency_ms: null,
+        data_age_seconds: null,
+        confidence: null,
+        is_success: true,
+        error_message: null,
+      },
+    ] as never);
 
     const state = await fetchHistoricalOracleState('ETH', live);
 
@@ -97,7 +143,7 @@ describe('fetchHistoricalOracleState', () => {
   });
 
   it('degrades to an empty history when the table has no rows', async () => {
-    mockLimit.mockResolvedValue({ data: [], error: null });
+    mockLoad.mockResolvedValue([] as never);
 
     const state = await fetchHistoricalOracleState('ETH', live);
 
@@ -107,7 +153,7 @@ describe('fetchHistoricalOracleState', () => {
   });
 
   it('degrades to an empty history when the query fails', async () => {
-    mockLimit.mockResolvedValue({ data: null, error: { message: 'boom' } });
+    mockLoad.mockRejectedValue(new Error('boom'));
 
     const state = await fetchHistoricalOracleState('ETH', live);
 
@@ -121,32 +167,41 @@ describe('fetchHistoricalOracleState', () => {
         fetchHistoricalOracleState('ETH', { ...live, maxDeviationPct: i + 1 })
       )
     );
-    expect(mockRpc).toHaveBeenCalledTimes(1);
+    expect(mockLoad).toHaveBeenCalledTimes(1);
     expect(states[0].deviationVelocity1h).not.toBe(states[1].deviationVelocity1h);
     states[0].history[0].consensusPrice = 999;
     expect((await fetchHistoricalOracleState('ETH', live)).history[0].consensusPrice).toBe(100);
   });
 
   it('retries a failed query without caching it', async () => {
-    mockLimit.mockResolvedValueOnce({ data: null, error: { message: 'temporary' } });
+    mockLoad.mockRejectedValueOnce(new Error('temporary'));
     expect((await fetchHistoricalOracleState('ETH', live)).history).toEqual([]);
     seedHistory([[0.2]]);
     expect((await fetchHistoricalOracleState('ETH', live)).history).toHaveLength(1);
-    expect(mockRpc).toHaveBeenCalledTimes(2);
+    expect(mockLoad).toHaveBeenCalledTimes(2);
   });
 
-  it.each([0, -1, 1.5, NaN])('rejects invalid participant count %s', async (count) => {
-    mockLimit.mockResolvedValue({
-      data: [
-        {
-          hour: hoursAgo(1),
-          max_deviation_pct: 0.2,
-          consensus_price: 100,
-          participant_count: count,
-        },
-      ],
-      error: null,
-    });
+  it('drops rows with non-positive prices from the baseline', async () => {
+    // participant_count is derived locally from the surviving row count on the
+    // D1 path, so it cannot be invalid; the equivalent guard is the RPC's
+    // price > 0 filter, mirrored by the local baseline computation.
+    mockLoad.mockResolvedValue([
+      {
+        id: 1,
+        snapshot_hour: hoursAgo(1),
+        provider: 'chainlink',
+        symbol: 'ETH',
+        chain_id: 1,
+        price: 0,
+        consensus_price: 0,
+        deviation_pct: 0.2,
+        latency_ms: null,
+        data_age_seconds: null,
+        confidence: null,
+        is_success: true,
+        error_message: null,
+      },
+    ] as never);
     expect((await fetchHistoricalOracleState('ETH', live)).history).toEqual([]);
   });
 
@@ -158,7 +213,7 @@ describe('fetchHistoricalOracleState', () => {
       clock.mockReturnValue(Date.parse('2026-09-27T06:00:01Z'));
       seedHistory([[0.2], [0.3], [0.4]]);
       await fetchHistoricalOracleState('ETH', live);
-      expect(mockRpc).toHaveBeenCalledTimes(2);
+      expect(mockLoad).toHaveBeenCalledTimes(2);
     } finally {
       clock.mockRestore();
     }

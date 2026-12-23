@@ -1,9 +1,5 @@
-import { z } from 'zod';
-
-import { createServiceRoleClient } from '@/lib/supabase/server';
-import { loadSnapshotHistoryPage } from '@/lib/supabase/snapshotHistory';
-import { readTursoPriceWriteMode } from '@/lib/turso/price/client';
-import { addDay, endOfDayExclusiveUtc, startOfDayUtc } from '@/lib/utils/date';
+import { loadHourlyHistoryPage, resolveHourlyHistoryDatabase } from '@/lib/d1/hourlyHistory';
+import { addDay } from '@/lib/utils/date';
 
 export interface LatencyServiceInput {
   from: string;
@@ -43,60 +39,21 @@ export interface LatencyServiceResult {
   entries: LatencyEntry[];
 }
 
-const nonnegativeCount = z.number().int().nonnegative().safe();
-const duration = z.number().int().nonnegative().nullable();
-const percentiles = z.object({
-  p50: duration,
-  p90: duration,
-  p95: duration,
-  p99: duration,
-});
-const latencyStatisticsSchema = z
-  .object({
-    rowsExamined: nonnegativeCount,
-    sampleSize: nonnegativeCount,
-    overall: percentiles.nullable(),
-    entries: z.array(
-      percentiles.extend({
-        provider: z.string().min(1),
-        symbol: z.string().min(1),
-        sampleSize: nonnegativeCount,
-        successRate: z.number().finite().min(0).max(100),
-        min: duration,
-        max: duration,
-        mean: duration,
-      })
-    ),
-  })
-  .refine(
-    (result) =>
-      result.rowsExamined >= result.sampleSize &&
-      (result.overall !== null) === result.sampleSize > 0 &&
-      result.entries.reduce((sum, entry) => sum + entry.sampleSize, 0) === result.sampleSize,
-    'Incomplete latency aggregate'
-  );
-
 function percentile(sorted: number[], p: number): number | null {
   if (sorted.length === 0) return null;
   return sorted[Math.max(0, Math.ceil((p / 100) * sorted.length) - 1)];
 }
 
-/** Bounded client aggregation for the fallback and Turso's fine-grained spine. */
-async function getSnapshotFallback(
-  input: LatencyServiceInput,
-  kind: 'price' | 'hourly'
-): Promise<LatencyServiceResult> {
+/** Bounded client aggregation over the D1 hourly snapshot archive. */
+async function getSnapshotFallback(input: LatencyServiceInput): Promise<LatencyServiceResult> {
   const { provider, symbol, from, to } = input;
-  const time = kind === 'price' ? 'snapshot_ts' : 'snapshot_hour';
-  const page = await loadSnapshotHistoryPage(
-    createServiceRoleClient(),
-    kind,
-    from,
-    addDay(to),
-    ['provider', 'symbol', 'latency_ms', 'is_success', time],
-    { providers: provider ? [provider] : undefined, symbol, ascending: true, limit: 10001 }
-  );
-  const rows = page.slice(0, 10000);
+  const page = await loadHourlyHistoryPage(await resolveHourlyHistoryDatabase(), from, addDay(to), {
+    providers: provider ? [provider] : undefined,
+    symbol,
+    ascending: true,
+    limit: 10_001,
+  });
+  const rows = page.rows.slice(0, 10000);
   const groups = new Map<
     string,
     { provider: string; symbol: string; total: number; successes: number; latencies: number[] }
@@ -137,11 +94,11 @@ async function getSnapshotFallback(
   return {
     from,
     to,
-    observationSource: kind === 'price' ? 'price_snapshots' : 'hourly_price_snapshots',
+    observationSource: 'hourly_price_snapshots',
     latencyDataAvailable: allLatencies.length > 0,
     sampleSize: allLatencies.length,
     rowsExamined: rows.length,
-    truncated: page.length > 10000,
+    truncated: page.truncated,
     overall:
       allLatencies.length > 0
         ? {
@@ -156,38 +113,12 @@ async function getSnapshotFallback(
 }
 
 /**
- * Complete 30-minute collector statistics, aggregated inside Postgres across
- * hot and archived observations. Before migration 0074 is installed, retain
- * the former hourly result and identify its distinct sampling source.
+ * Hourly snapshot statistics from the D1 archive, aggregated client-side.
+ * The former Supabase RPC path (`get_oracle_latency_statistics`) and the
+ * Turso fine-grained spine were retired with the legacy feed stores.
  */
 export async function getLatencyStatistics(
   input: LatencyServiceInput
 ): Promise<LatencyServiceResult> {
-  if (readTursoPriceWriteMode() === 'primary') return getSnapshotFallback(input, 'price');
-  const { provider, symbol, from, to } = input;
-  const { data, error } = await createServiceRoleClient()
-    .rpc('get_oracle_latency_statistics', {
-      p_from: startOfDayUtc(from),
-      p_before: endOfDayExclusiveUtc(to),
-      p_provider: provider ?? null,
-      p_symbol: symbol ?? null,
-    })
-    .abortSignal(AbortSignal.timeout(30_000));
-  if (error?.code === 'PGRST202' || error?.code === '42883') {
-    return getSnapshotFallback(input, 'hourly');
-  }
-  if (error) throw new Error(`Latency statistics read failed: ${error.message}`);
-
-  const statistics = latencyStatisticsSchema.parse(data);
-  return {
-    from,
-    to,
-    observationSource: 'price_snapshots',
-    latencyDataAvailable: statistics.sampleSize > 0,
-    sampleSize: statistics.sampleSize,
-    rowsExamined: statistics.rowsExamined,
-    truncated: false,
-    overall: statistics.overall,
-    entries: statistics.entries,
-  };
+  return getSnapshotFallback(input);
 }
