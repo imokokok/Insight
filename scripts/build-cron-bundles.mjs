@@ -52,6 +52,7 @@ const entryPoints = {
   'coverage-slo': 'scripts/coverage-slo.mts',
   'erc8004-anchor': 'scripts/anchor-erc8004-reputation.ts',
   'protocol-metrics': 'scripts/protocol-metrics.ts',
+  'publish-feed-registry': 'scripts/publish-forward-only-feed-registry.ts',
   reputation: 'scripts/reputation.ts',
 };
 
