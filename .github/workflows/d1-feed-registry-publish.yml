@@ -1,8 +1,10 @@
 name: D1 Feed Registry Publish
 
-# Publishes a forward-only D1 registry version from the reviewed Pyth
-# sponsored feed set. Every active row is backed by an on-chain Pyth Core feed
-# ID and a fresh price observation; other providers remain explicitly omitted.
+# Publishes a forward-only D1 registry version from the reviewed reserve-plan
+# feed set: exact Chainlink AggregatorV3 feeds on the six EVM deployment chains
+# and exact Pyth Core feeds on Solana mainnet / HyperEVM. Every active row is
+# backed by an on-chain feed identity and a fresh price observation; other
+# providers remain explicitly omitted.
 on:
   schedule:
     - cron: '17 * * * *'
@@ -23,6 +25,11 @@ jobs:
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      ALCHEMY_ETHEREUM_RPC: ${{ secrets.ALCHEMY_ETHEREUM_RPC }}
+      ALCHEMY_ARBITRUM_RPC: ${{ secrets.ALCHEMY_ARBITRUM_RPC }}
+      ALCHEMY_POLYGON_RPC: ${{ secrets.ALCHEMY_POLYGON_RPC }}
+      ALCHEMY_BASE_RPC: ${{ secrets.ALCHEMY_BASE_RPC }}
+      ALCHEMY_BNB_RPC: ${{ secrets.ALCHEMY_BNB_RPC }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:

@@ -24,6 +24,7 @@ import type {
   ForwardOnlyFeedRow,
   ForwardOnlyExcludedCandidate,
   ForwardOnlyFeedSnapshot,
+  ForwardOnlyFeedSourceResult,
   ForwardOnlyProviderEvidence,
 } from '@/lib/oracles/services/feedDiscovery/forwardOnlyFeedSourceContract';
 import { PythSolanaOnChainService } from '@/lib/oracles/services/pythSolanaOnChainService';
@@ -436,10 +437,10 @@ export interface CollectPythForwardOnlyFeedRegistryOptions {
   onObservations?: (observations: readonly Omit<FeedPriceObservation, 'registryVersion'>[]) => void;
 }
 
-/** Build a bounded snapshot only for documented feeds bound to active markets. */
-export async function collectPythForwardOnlyFeedRegistrySnapshot(
+/** Collect exact Pyth evidence only for documented feeds bound to active markets. */
+export async function collectPythForwardOnlyFeedRegistryEvidence(
   options: CollectPythForwardOnlyFeedRegistryOptions
-): Promise<ForwardOnlyFeedSnapshot> {
+): Promise<ForwardOnlyFeedSourceResult> {
   if (!options || !Array.isArray(options.activeMarketFeedKeys)) {
     throw new Error('Pyth collection requires an active-market feed-key list');
   }
@@ -596,24 +597,36 @@ export async function collectPythForwardOnlyFeedRegistrySnapshot(
     candidateCount: pythCandidateCount,
     responseBytes: evidenceBytes,
   };
-  const providerEvidence = FORWARD_ONLY_FEED_PROVIDER_IDS.map((providerId) =>
-    providerId === 'pyth'
-      ? pythEvidence
-      : createOmittedForwardOnlyProviderEvidence(providerId, 'source_not_verified')
-  );
-
-  const snapshot = buildForwardOnlyFeedSnapshot({
-    asOfUtc,
-    providers: providerEvidence,
+  options.onObservations?.(observations);
+  return {
+    providerId: 'pyth',
+    evidence: pythEvidence,
     activeRows,
     excludedCandidates,
+    observations,
+  };
+}
+
+/** Build a single-provider Pyth snapshot (kept for direct source consumers). */
+export async function collectPythForwardOnlyFeedRegistrySnapshot(
+  options: CollectPythForwardOnlyFeedRegistryOptions
+): Promise<ForwardOnlyFeedSnapshot> {
+  const result = await collectPythForwardOnlyFeedRegistryEvidence(options);
+  const providerEvidence = FORWARD_ONLY_FEED_PROVIDER_IDS.map((providerId) =>
+    providerId === 'pyth'
+      ? result.evidence
+      : createOmittedForwardOnlyProviderEvidence(providerId, 'source_not_verified')
+  );
+  return buildForwardOnlyFeedSnapshot({
+    asOfUtc: result.evidence.observedAtUtc as string,
+    providers: providerEvidence,
+    activeRows: result.activeRows,
+    excludedCandidates: result.excludedCandidates,
     maxActiveRows: 10_000,
     maxExcludedCandidates: 10_000,
     maxEvidenceBytes: MAX_EVIDENCE_BYTES,
     maxCanonicalPayloadBytes: 16 * 1_024 * 1_024,
   });
-  options.onObservations?.(observations);
-  return snapshot;
 }
 
 /**
