@@ -212,6 +212,33 @@ describe('hourlySnapshotsRepository', () => {
     expect(rows.find((row) => row.provider === 'pyth')?.price).toBe(90000);
   });
 
+  it('does not let a later same-batch failure overwrite an earlier success', async () => {
+    const { db, rows, queries } = fakeD1();
+    const written = await upsertHourlySnapshotsToD1(db, [
+      upsertRow({ is_success: true, price: 3001 }),
+      upsertRow({ is_success: false, price: 0, error_message: 'late rpc timeout' }),
+    ]);
+    expect(written).toBe(1);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.is_success).toBe(1);
+    expect(rows[0]?.price).toBe(3001);
+    expect(rows[0]?.error_message).toBeNull();
+    expect(queries).toHaveLength(1);
+  });
+
+  it('breaks same-status ties by later ordinality', async () => {
+    const { db, rows } = fakeD1();
+    await upsertHourlySnapshotsToD1(db, [
+      upsertRow({ is_success: true, price: 3001 }),
+      upsertRow({ is_success: true, price: 3002 }),
+      upsertRow({ provider: 'pyth', symbol: 'BTC', is_success: false, error_message: 'first' }),
+      upsertRow({ provider: 'pyth', symbol: 'BTC', is_success: false, error_message: 'second' }),
+    ]);
+    expect(rows).toHaveLength(2);
+    expect(rows.find((row) => row.provider === 'chainlink')?.price).toBe(3002);
+    expect(rows.find((row) => row.provider === 'pyth')?.error_message).toBe('second');
+  });
+
   it('rejects oversized batches', async () => {
     const { db } = fakeD1();
     const batch = Array.from({ length: 501 }, (_, index) => upsertRow({ symbol: `ASSET${index}` }));
