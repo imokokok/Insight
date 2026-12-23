@@ -343,3 +343,42 @@ backfill is cancelled, and pre-cutover historical hourly rows are intentionally
 not retained. Hourly analysis history intentionally begins with the D1 pipeline
 data from 2026-12-22 onward. See the change record in
 `docs/operations/d1-ops-plane-cutover.md`.
+
+## Continuation update — 2026-12-24 runtime task simplification
+
+Reviewed scheduled workflow consumption against Telegram-reachable paths
+(`/api/telegram/*`, `/api/v1/safety/prediction-guard*`) before changing
+cadence. Telegram scenario assessment calls `preTradeSafetyCheck`, which reads
+the D1 manipulation-cost advisory (2h freshness limit) and market reference
+(3h freshness limit), and consensus pricing reads D1 reputation scores. Those
+consumers shaped the safe cuts:
+
+- **`d1-manip-cost-collect.yml`:** four 15-minute schedules reduced to hourly
+  (`3 * * * *`). The existing market-reference runner already accepts this
+  slot and keeps both advisory reads inside their freshness limits.
+- **`reputation-cron.yml`:** native fallback reduced from every 2 hours to
+  every 6 hours (`7 */6 * * *`). Observed scheduled runs were already ~5-9h
+  apart under GitHub throttling, and scores change slowly.
+- **`d1-feed-registry-publish.yml` left hourly:** it is also the hourly
+  `hourly_price_snapshots` writer (`writeHourlySnapshotsFromObservations`), so
+  slowing it would change history freshness.
+- **`coverage-slo.yml`:** kept its 15-minute fallback clock, but now runs the
+  committed `.github/cron-dist/coverage-slo.mjs` bundle instead of `npm ci` +
+  `tsx`, removing per-run dependency installation without changing collection.
+- **`settlement-evidence-neon.yml`:** reduced from every 30 minutes to hourly
+  (`41 * * * *`), and switched from `npm ci` + `tsx` to the committed
+  `.github/cron-dist/collect-settlement-evidence.mjs` bundle. The workflow's
+  own Neon estimate halves from 60 to 30 CU-hours/month at the new cadence.
+- **`production-provenance-audit.yml`:** reduced from every 10 minutes to a
+  daily `17 3 * * *` audit with a 26-hour lookback, preserving coverage of all
+  versions while removing ten-minute Cloudflare API polling.
+- **`db-health-watch.yml`:** removed the obsolete `daily-report-cron.yml`
+  stale-heartbeat check that was filing false incidents while the Supabase
+  REST probe was healthy. The Supabase probe, auto-restart cooldown, incident
+  filing, and healthy auto-recovery remain intact for Telegram's
+  account/credit/assessment dependency.
+
+Focused node workflow tests (`reputation-cron-workflow.test.mts`,
+`coverage-slo-dispatcher.test.mjs`) passed. Actual GitHub Actions minutes,
+Workers/D1/provider savings are not measured in this change; only workflow
+schedule counts and per-run dependency installs are reduced.

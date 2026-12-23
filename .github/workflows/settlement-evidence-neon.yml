@@ -3,9 +3,9 @@ name: Settlement evidence (Neon only)
 on:
   schedule:
     # Neon Free has 100 CU-hours per project per month. With a 0.25 CU compute,
-    # a 5-minute run plus the 5-minute idle scale-to-zero window at this
-    # half-hour cadence is an estimated upper bound of 60 CU-hours/month.
-    - cron: '*/30 * * * *'
+    # a 5-minute run plus the 5-minute idle scale-to-zero window at this hourly
+    # cadence is an estimated upper bound of 30 CU-hours/month.
+    - cron: '41 * * * *'
   workflow_dispatch:
     inputs:
       expected_sha:
@@ -67,8 +67,5 @@ jobs:
             fi
           fi
 
-      - name: Install locked dependencies
-        run: npm ci --no-audit --no-fund
-
       - name: Collect settlement evidence into Neon
-        run: node --import tsx scripts/collect-settlement-evidence.ts
+        run: node .github/cron-dist/collect-settlement-evidence.mjs

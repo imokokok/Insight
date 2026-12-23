@@ -6,11 +6,10 @@ name: Reputation Calculation
 
 on:
   schedule:
-    # Native fallback every 2 hours at :07, offset from the primary Supabase
-    # dispatch slot (github-dispatch-reputation, every 2 hours at :13 per migration 0143)
-    # and reduced from hourly to halve write load on the Supabase nano instance.
+    # Native fallback every 6 hours at :07. Reputation snapshots change slowly;
+    # observed scheduled runs were already ~5-9h apart under GitHub throttling.
     # Remains a guarded fallback.
-    - cron: '7 */2 * * *'
+    - cron: '7 */6 * * *'
   workflow_dispatch:
     inputs:
       dispatch_id:
