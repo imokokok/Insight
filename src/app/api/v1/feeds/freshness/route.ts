@@ -9,8 +9,11 @@ import {
   V1_STANDARD_MIDDLEWARES,
 } from '@/lib/api/handler';
 import { createCachedJsonResponse } from '@/lib/api/utils';
+import {
+  FeedRegistryUnavailableError,
+  getRegistryFeedFreshness,
+} from '@/lib/oracles/services/feedListingService';
 import { SafeProviderSchema, SafeSymbolSchema } from '@/lib/security/validation';
-import { FeedRegistryUnavailableError, getRegistryFeedFreshness } from '@/lib/oracles/services/feedListingService';
 
 const FreshnessQuerySchema = z.object({
   provider: SafeProviderSchema.optional(),
@@ -29,10 +32,7 @@ export const GET = createApiHandler(
       freshnessEntries = await getRegistryFeedFreshness({ provider, symbol, category });
     } catch (error) {
       if (error instanceof FeedRegistryUnavailableError) {
-        return ApiResponseBuilder.serverError(
-          'Feed registry unavailable',
-          context.requestId
-        );
+        return ApiResponseBuilder.serverError('Feed registry unavailable', context.requestId);
       }
       throw error;
     }

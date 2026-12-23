@@ -2,9 +2,9 @@ import {
   readActiveFeedRegistryFromWorkerIfBound,
   FeedRegistryUnavailableError,
 } from '@/lib/d1/feedRegistry';
+import { resolveHourlySnapshotsD1Database } from '@/lib/d1/hourlySnapshotsRepository';
 
 export { FeedRegistryUnavailableError };
-import { resolveHourlySnapshotsD1Database } from '@/lib/d1/hourlySnapshotsRepository';
 
 export interface FeedListFilters {
   provider?: string;

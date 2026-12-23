@@ -20,4 +20,3 @@ export async function loadHourlySnapshotsForRange(
   const db = await resolveHourlySnapshotsD1Database();
   return readHourlySnapshotsFromD1(db, startAt, endAt);
 }
-

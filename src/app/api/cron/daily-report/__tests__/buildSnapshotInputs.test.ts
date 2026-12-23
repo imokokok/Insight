@@ -5,7 +5,7 @@ import { upsertHourlySnapshots } from '@/lib/reports/hourlySnapshotPersistence';
 import {
   buildSnapshotInputs,
   collectSnapshot,
-    type BatchResultItem,
+  type BatchResultItem,
 } from '@/lib/reports/snapshotCollector';
 import { mapWithConcurrency } from '@/lib/utils/concurrency';
 
@@ -215,4 +215,3 @@ describe('buildSnapshotInputs', () => {
     expect(inputs[0].snapshotHour).toBe(SNAPSHOT_HOUR);
   });
 });
-

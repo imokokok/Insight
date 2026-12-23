@@ -1,16 +1,15 @@
 import {
+  resolveHourlySnapshotsD1Database,
+  readHourlySnapshotsFromD1,
+} from '@/lib/d1/hourlySnapshotsRepository';
+import {
   getRegistryFeedFreshness,
   listOracleFeeds,
 } from '@/lib/oracles/services/feedListingService';
-import { resolveHourlySnapshotsD1Database, readHourlySnapshotsFromD1 } from '@/lib/d1/hourlySnapshotsRepository';
 import { get7dAgoUtc, getTodayUtc, addDay } from '@/lib/utils/date';
 import { roundTo } from '@/lib/utils/format';
 
-import {
-  FeedFreshnessInputSchema,
-  FeedsInputSchema,
-  LatencyInputSchema,
-} from './schemas';
+import { FeedFreshnessInputSchema, FeedsInputSchema, LatencyInputSchema } from './schemas';
 
 import type { McpToolDefinition } from './types';
 
@@ -47,9 +46,7 @@ export const getFeedFreshnessTool: McpToolDefinition<typeof FeedFreshnessInputSc
     if (staleOrWorse.length > 0) {
       lines.push('**Feeds needing attention:**');
       for (const e of staleOrWorse.slice(0, 20)) {
-        lines.push(
-          `- ${e.provider.toUpperCase()} ${e.symbol} (chain ${e.chainId}): ${e.status}`
-        );
+        lines.push(`- ${e.provider.toUpperCase()} ${e.symbol} (chain ${e.chainId}): ${e.status}`);
       }
       if (staleOrWorse.length > 20) {
         lines.push('', `... and ${staleOrWorse.length - 20} more.`);

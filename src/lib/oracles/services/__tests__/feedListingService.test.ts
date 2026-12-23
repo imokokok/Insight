@@ -1,13 +1,10 @@
 import {
-  listOracleFeeds,
-  getRegistryFeedFreshness,
-} from '../feedListingService';
-
-import {
   readActiveFeedRegistryFromWorkerIfBound,
   FeedRegistryUnavailableError,
 } from '@/lib/d1/feedRegistry';
 import { resolveHourlySnapshotsD1Database } from '@/lib/d1/hourlySnapshotsRepository';
+
+import { listOracleFeeds, getRegistryFeedFreshness } from '../feedListingService';
 
 jest.mock('@/lib/d1/feedRegistry', () => {
   const actual = jest.requireActual('@/lib/d1/feedRegistry');
@@ -80,7 +77,9 @@ describe('listOracleFeeds (D1 registry)', () => {
   });
 
   it('paginates in memory over the registry snapshot', async () => {
-    const many = Array.from({ length: 5 }, (_, i) => registryFeed({ id: `f${i}`, symbol: `S${i}/USD` }));
+    const many = Array.from({ length: 5 }, (_, i) =>
+      registryFeed({ id: `f${i}`, symbol: `S${i}/USD` })
+    );
     mockedReadRegistry.mockResolvedValue({
       feeds: many,
       version: 'v1-test',

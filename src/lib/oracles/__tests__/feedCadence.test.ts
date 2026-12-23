@@ -1,3 +1,4 @@
+import { resolveInsightTimeseriesD1Database } from '@/lib/d1/insightTimeseriesD1';
 import {
   isCadenceStale,
   isCadenceCautionEnabled,
@@ -7,8 +8,6 @@ import {
   getFeedStalenessBaselineMap,
   resetFeedStalenessBaselineCacheForTests,
 } from '@/lib/oracles/feedCadence';
-
-import { resolveInsightTimeseriesD1Database } from '@/lib/d1/insightTimeseriesD1';
 
 jest.mock('@/lib/d1/insightTimeseriesD1');
 
@@ -21,16 +20,6 @@ afterEach(() => {
   mockedResolve.mockReset();
   jest.restoreAllMocks();
 });
-
-import {
-  isCadenceStale,
-  isCadenceCautionEnabled,
-  CAUTION_STALE_MULTIPLIER,
-  STALE_FLOOR_SECONDS,
-  HARD_STALE_BLOCK_SECONDS,
-  getFeedStalenessBaselineMap,
-  resetFeedStalenessBaselineCacheForTests,
-} from '@/lib/oracles/feedCadence';
 
 afterEach(() => {
   resetFeedStalenessBaselineCacheForTests();
@@ -165,7 +154,9 @@ describe('getFeedStalenessBaselineMap (D1 registry baselines)', () => {
   it('treats stale baselines as absent so the absolute backstop still applies', async () => {
     const now = Date.now();
     mockedResolve.mockResolvedValue(
-      baselineDb([{ provider_id: 'pyth', p90_seconds: 900, calculated_at_ms: now - 27 * 3600 * 1000 }])
+      baselineDb([
+        { provider_id: 'pyth', p90_seconds: 900, calculated_at_ms: now - 27 * 3600 * 1000 },
+      ])
     );
     const map = await getFeedStalenessBaselineMap('ETH');
     expect(map.get('pyth')).toBeNull();
@@ -197,9 +188,7 @@ describe('getFeedStalenessBaselineMap (D1 registry baselines)', () => {
     const first = getFeedStalenessBaselineMap('ETH');
     const second = getFeedStalenessBaselineMap('ETH');
 
-    resolveDb(
-      baselineDb([{ provider_id: 'pyth', p90_seconds: 900, calculated_at_ms: now }])
-    );
+    resolveDb(baselineDb([{ provider_id: 'pyth', p90_seconds: 900, calculated_at_ms: now }]));
 
     await expect(Promise.all([first, second])).resolves.toEqual([
       new Map([['pyth', 900]]),

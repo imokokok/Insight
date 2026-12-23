@@ -4,7 +4,6 @@ import {
 } from '@/lib/d1/hourlySnapshotsRepository';
 import { oracleSourceMetadataSchema } from '@/lib/reports/types';
 
-
 import type { HourlySnapshotInput } from './types';
 
 export type { HourlySnapshotInput } from './types';

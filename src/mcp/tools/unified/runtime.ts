@@ -36,11 +36,7 @@ import {
 } from '../dexMarketTools';
 import { executionPreflightTool } from '../executionPreflightTools';
 import { executionReceiptTool } from '../executionReceiptTools';
-import {
-  getFeedFreshnessTool,
-  getFeedUptimeTool,
-  getFeedsTool,
-} from '../feedTools';
+import { getFeedFreshnessTool, getFeedUptimeTool, getFeedsTool } from '../feedTools';
 import {
   hyperEvmLendingGuardExactCallTool,
   hyperEvmLendingGuardTool,

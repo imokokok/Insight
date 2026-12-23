@@ -127,9 +127,7 @@ export async function getFeedStalenessBaselineMap(
   return new Map(result);
 }
 
-async function loadFeedStalenessBaselineMap(
-  symbol: string
-): Promise<Map<string, number | null>> {
+async function loadFeedStalenessBaselineMap(symbol: string): Promise<Map<string, number | null>> {
   const db = await resolveInsightTimeseriesD1Database();
   const result = await db
     .prepare(
@@ -169,4 +167,3 @@ async function loadFeedStalenessBaselineMap(
   }
   return map;
 }
-
