@@ -1,6 +1,5 @@
 import { createClient, type Client } from '@libsql/client';
 
-import type { HourlySnapshotRow } from '../hourlyPriceProjectionRepository';
 import { expectedRecentSlotMs } from '@/lib/supabase/captureContinuity';
 import {
   readTursoOracleHistoryBaseline,
@@ -16,6 +15,8 @@ import {
   isTursoOpsSchemaCurrent,
   TURSO_OPS_SCHEMA_VERSION,
 } from '@/lib/turso/ops/schema';
+
+import type { HourlySnapshotRow } from '../hourlyPriceProjectionRepository';
 
 let client: Client;
 

@@ -43,7 +43,6 @@ jest.mock('../../utils/dynamicFeedResolver', () => ({
     feed.chain_id === 0 || feed.chain_id === targetChainId,
 }));
 
-// eslint-disable-next-line max-lines-per-function
 describe('databaseOperations (D1-only, legacy stores retired)', () => {
   const mockProvider: OracleProvider = 'dia';
   const mockSymbol = 'BTC';
@@ -168,12 +167,13 @@ describe('databaseOperations (D1-only, legacy stores retired)', () => {
     });
 
     it('falls back to the curated client symbol list when the registry is unreachable', async () => {
+      const expected = createMockPriceData();
       mockGetActiveFeedsMap.mockRejectedValue(new Error('D1 unavailable'));
-      mockClientGetPrice.mockResolvedValue(createMockPriceData());
+      mockClientGetPrice.mockResolvedValue(expected);
 
       const result = await fetchPriceWithDatabase(mockProvider, mockSymbol, mockChain);
 
-      expect(result).toEqual(createMockPriceData());
+      expect(result).toBe(expected);
     });
 
     it('clears the client cache only on forced refresh', async () => {

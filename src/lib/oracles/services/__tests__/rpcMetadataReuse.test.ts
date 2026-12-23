@@ -66,12 +66,12 @@ test('Chainlink cold read uses four calls, fresh-process reuse uses one and stil
   // warm cache a long-lived process would have (the former Supabase preload is
   // retired; rememberRpcMetadata is the same writer the live path uses).
   chainlinkOnChainService.clearCache();
-  rememberRpcMetadata(
-    'chainlink',
-    1,
-    '0x' + 'ab'.repeat(20),
-    { decimals: 8, description: 'ETH / USD', version: '4', phase: 0 }
-  );
+  rememberRpcMetadata('chainlink', 1, '0x' + 'ab'.repeat(20), {
+    decimals: 8,
+    description: 'ETH / USD',
+    version: '4',
+    phase: 0,
+  });
   (global.fetch as jest.Mock).mockClear();
   round = 101n;
   const second = await chainlinkOnChainService.getPrice('ETH', 1, undefined, address);
@@ -166,12 +166,12 @@ test('Chainlink aggregator phase change refreshes decimals before scaling the ne
   const address = ('0x' + 'ab'.repeat(20)) as `0x${string}`;
   await chainlinkOnChainService.getPrice('ETH', 1, undefined, address);
   chainlinkOnChainService.clearCache();
-  rememberRpcMetadata(
-    'chainlink',
-    1,
-    '0x' + 'ab'.repeat(20),
-    { decimals: 8, description: 'ETH / USD', version: '4', phase: 0 }
-  );
+  rememberRpcMetadata('chainlink', 1, '0x' + 'ab'.repeat(20), {
+    decimals: 8,
+    description: 'ETH / USD',
+    version: '4',
+    phase: 0,
+  });
   (global.fetch as jest.Mock).mockClear();
   round = (2n << 64n) | 101n;
   decimals = 18n;

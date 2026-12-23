@@ -85,11 +85,6 @@ describe('databaseOperations symbol case normalization', () => {
       PriceFetchError
     );
 
-    expect(mockClientGetHistoricalPrices).toHaveBeenCalledWith(
-      'BTC',
-      chain,
-      24,
-      expect.anything()
-    );
+    expect(mockClientGetHistoricalPrices).toHaveBeenCalledWith('BTC', chain, 24, expect.anything());
   });
 });
