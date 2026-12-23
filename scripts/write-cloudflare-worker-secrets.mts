@@ -4,6 +4,10 @@ import { PolymarketEvidenceRegistrySchema } from '../src/lib/prediction/polymark
 
 const runtimeSecretNames = [
   'ALCHEMY_ARBITRUM_RPC',
+  // D1 timeseries HTTP adapter credentials (fail-closed without them since the
+  // legacy Turso/Supabase snapshot stores were retired 2026-12-23).
+  'CLOUDFLARE_ACCOUNT_ID',
+  'CLOUDFLARE_API_TOKEN',
   'ALCHEMY_AVALANCHE_RPC',
   'ALCHEMY_BASE_RPC',
   'ALCHEMY_BNB_RPC',
