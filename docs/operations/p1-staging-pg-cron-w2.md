@@ -1,8 +1,16 @@
 # P1 W2 Staging pg_cron runbook (canonical)
 
-This is the sole current operator runbook for P1 W2 in the isolated Insight
-Staging project. It is not a migration. The only supported W2 clock is the
-explicitly activated Staging Supabase `pg_cron` job, which uses `pg_net` to
+> **RETIRED (2026-12-23, PR #1196).** This runbook is historical record only.
+> The P1 W2 Staging experiment is fully retired: `snapshot-collect.yml`, the
+> collector cron bundles, and `scripts/staging/p1-staging-w2-dispatch.mts` have
+> been removed from `main`, so every instruction below now references artifacts
+> that no longer exist. Do not install the Staging SQL, create the GitHub
+> token, activate `p1_staging_w2`, or operate any W2 clock. Price collection
+> runs exclusively through the D1-only `daily-report-cron.yml` pipeline.
+
+This was the sole current operator runbook for P1 W2 in the isolated Insight
+Staging project while the experiment was active. It is not a migration. The only supported W2 clock was the
+explicitly activated Staging Supabase `pg_cron` job, which used `pg_net` to
 call `snapshot-collect.yml` on `main` through `workflow_dispatch` with
 `scheduled_for`, `staging_validation=true`, and
 `turso_only_manual_validation=true`. The child collector uses the isolated

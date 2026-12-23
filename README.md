@@ -101,7 +101,7 @@ npm run mcp:stdio
 npm run mcp:http
 ```
 
-The app uses Next.js, React, TypeScript, Tailwind CSS, and Supabase. App routes and API handlers live under `src/app/`; core oracle, risk, attestation, and billing logic lives under `src/lib/`; MCP code lives under `src/mcp/`.
+The app uses Next.js, React, TypeScript, Tailwind CSS, and Supabase. Supabase remains the store for auth, user profiles, and audit/evidence data only. The price API path is live-only (since 2026-12-23): prices come from oracle providers and persist exclusively in Cloudflare D1 (`daily-report-cron.yml`); the legacy Supabase/Turso price stores are retired and must not be resurrected. App routes and API handlers live under `src/app/`; core oracle, risk, attestation, and billing logic lives under `src/lib/`; MCP code lives under `src/mcp/`.
 
 ### Regenerate scheduled cron bundles
 
