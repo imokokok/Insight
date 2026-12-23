@@ -8,7 +8,7 @@
 
 **2026-12-23 第二轮扩展（owner 授权「参照旧架构补充可获得的数据」）：** 新增 6 个已验证 provider source（Chainlink Solana、Band、DIA、Supra、Flare、API3），全部并入同一 forward-only registry，见下方「当前状态」第 2 条；`chainlinkSolanaOnChainService` 的 legacy 验证目录（RDD OCR2）复用为 Chainlink Solana 精确身份源。
 
-> **重要边界：** 登记在本清单 ≠ 已启用、≠ 已进入 verdict、≠ 已进入 Telegram allowlist。当前 D1 publisher 实现 8 个 forward-only source（Chainlink EVM、Chainlink Solana、Pyth Solana/HyperEVM、Band、DIA、Supra、Flare、API3），其余 5 家 provider 在快照中均为 `omitted:source_not_verified`。任何未收录 feed 按 `AGENTS.md` fail-closed。不得按 ticker 猜合约、market ID、pool ID 或 provider；不得为消费方开代码级旁路。按 2026-12-21 00:43 CST 决定，无法获取或缺少精确身份证据的条目记 `UNAVAILABLE / DEFERRED`，保留文档说明，不进入本阶段采集。
+> **重要边界：** 登记在本清单 ≠ 已启用、≠ 已进入 verdict、≠ 已进入 Telegram allowlist。当前 D1 publisher 实现 10 个 forward-only source（Chainlink EVM、Chainlink Solana、Pyth Solana/HyperEVM、Band、DIA、Supra、Flare、API3、WINkLink Tron、Reflector Stellar pubnet），其余 4 家 provider（`stork`：官方 registry 的 USD 现货 feed 未推送到任何已审链；`redstone`：认证网关需要 `REDSTONE_GATEWAY_API_KEY`，未配置；`twap` / `twap-token`：Uniswap V3 池 TWAP 属派生价且依赖其他 provider 的 USD 价换算，非独立基准）在快照中均为 `omitted:source_not_verified`。任何未收录 feed 按 `AGENTS.md` fail-closed。不得按 ticker 猜合约、market ID、pool ID 或 provider；不得为消费方开代码级旁路。按 2026-12-21 00:43 CST 决定，无法获取或缺少精确身份证据的条目记 `UNAVAILABLE / DEFERRED`，保留文档说明，不进入本阶段采集。
 
 ---
 
