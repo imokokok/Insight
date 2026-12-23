@@ -97,12 +97,22 @@ has no Turso imports or Turso environment bindings.
   reputation and coverage tables.
 - **Reputation production run:** manual `reputation-cron.yml` run
   `51322037484` succeeded on `main`; it calculated and persisted D1 scores.
+- **Coverage D1 adapter fix:** PR #1207 added `withSession().batch()` over the
+  D1 HTTP query API in `InsightTimeseriesD1Http` so the Node coverage runner
+  can read the schema-v2 D1 feed registry. It was squash-merged as `ced863d9`;
+  deploy run `51369344619` succeeded and the release endpoint returned
+  `{"releaseSha":"ced863d977d6ff6b7b747148b1d70d3459f4bfa2"}`.
 - **Coverage production run:** `coverage-slo.yml` had been
-  `disabled_manually`; it was re-enabled and a manual run `51322031005` for
-  slot `2026-12-23T11:30:00Z` reached the D1 rollout gate and failed closed
-  with `COVERAGE_SLOT_BEFORE_ROLLOUT` because the provisional 12:00Z start
-  slot was still in the future. Migration `0176` corrects that start slot to
-  11:00Z; the next run verifies collection.
+  `disabled_manually`; it is active again. After `0176` moved the start slot to
+  11:00Z, manual run `51369480703` on `main` (`ced863d9`, slot
+  `2026-12-23T15:30:00Z`) succeeded end to end: it read the D1 feed registry
+  and reputation scores, evaluated all five targets (including HYPE:999), and
+  persisted the D1 samples and summaries. All five targets evaluated as
+  `INSUFFICIENT_COVERAGE` (provider freshness / chain-match and independence
+  reasons, for example Chainlink/Api3 `SOURCE_TOO_OLD` on ETH and
+  Pyth/Redstone `CHAIN_MISMATCH`), so the rolling ledger reports
+  `MEASUREMENT_GAP`; this is provider coverage evidence, not a D1 or runner
+  failure.
 - **Pre-existing verification gap:** `/api/v1/reputation` and
   `/api/v1/coverage/slo` return 401 to unauthenticated probes, so their data
   bodies require an authorized API key or the scheduled workflow evidence.
