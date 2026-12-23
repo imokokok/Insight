@@ -81,3 +81,19 @@ has no Turso imports or Turso environment bindings.
 4. Run the one-time hourly-history backfill (see
    `docs/operations/d1-hourly-history-cutover.md`). It remains the only runtime
    reason for the Turso ops credentials and must be run with explicit approval.
+
+## Historical backfill status (2026-12-23)
+
+The enabled workflow dry-run `51318147158` (run from `main` at `f6b0d6f8`,
+`before_at=2026-12-22T09:25:00Z`) failed before reading any row:
+
+```
+[backfill] failed: BLOCKED: Operation was blocked: SQL read operations are forbidden
+(reads are blocked, do you need to upgrade your plan?)
+```
+
+The frozen Turso ops database is read-blocked on its current plan, so the
+one-time backfill cannot run without an owner change to that database's read
+capability (or a previously exported copy). No Turso rows were read and no
+D1 rows were written by that run. Historical hourly analysis remains limited
+to the post-2026-12-22 D1 pipeline window until the owner resolves this;
