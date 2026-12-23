@@ -1,10 +1,10 @@
 import { z } from 'zod';
 
-import { getTursoOpsClient } from '@/lib/turso/ops/client';
 import {
-  readTursoOracleHistoryBaseline,
-  readTursoPriceProjectionMode,
-} from '@/lib/turso/ops/hourlyPriceProjectionRepository';
+  loadHourlyHistoryRange,
+  resolveHourlyHistoryDatabase,
+  type HourlyHistoryRow,
+} from '@/lib/d1/hourlyHistory';
 import { TTLCache } from '@/lib/utils/cache';
 import { roundTo } from '@/lib/utils/format';
 import { createLogger, normalizeError } from '@/lib/utils/logger';
@@ -120,6 +120,71 @@ export function clearOracleHistoryCache(): void {
   historyReads.clear();
 }
 
+function medianInterpolated(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  // percentile_cont(0.5) semantics: linear interpolation for even counts.
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+/**
+ * JS port of the get_oracle_history_baseline RPC against the D1 hourly archive:
+ * per completed hour in [sinceMs, beforeMs), max(abs(deviation_pct || 0)),
+ * median(price) with percentile_cont linear interpolation, and row count.
+ * Rows mirror the RPC's filters: is_success, price > 0. The SQL window is
+ * widened by one hour on the lower bound so boundary hour rows are grouped
+ * precisely here.
+ */
+async function readD1OracleHistoryBaseline(
+  symbol: string,
+  sinceMs: number,
+  beforeMs: number
+): Promise<
+  Array<{
+    hour: string;
+    max_deviation_pct: number;
+    consensus_price: number;
+    participant_count: number;
+  }>
+> {
+  if (!Number.isFinite(sinceMs) || !Number.isFinite(beforeMs) || beforeMs <= sinceMs) {
+    throw new Error('Invalid oracle history baseline window');
+  }
+  const lower = new Date(sinceMs - 3_600_000).toISOString();
+  const upper = new Date(beforeMs).toISOString();
+  const rows: HourlyHistoryRow[] = await loadHourlyHistoryRange(
+    await resolveHourlyHistoryDatabase(),
+    lower,
+    upper,
+    { symbol, successOnly: true, ascending: true }
+  );
+  interface HourGroup {
+    deviations: number[];
+    prices: number[];
+  }
+  const groups = new Map<number, HourGroup>();
+  for (const row of rows) {
+    const tsMs = Date.parse(row.snapshot_hour);
+    if (!Number.isFinite(tsMs) || tsMs < sinceMs || tsMs >= beforeMs) continue;
+    if (tsMs % 3_600_000 !== 0) continue; // completed hours only, like the RPC
+    if (!Number.isFinite(row.price) || row.price <= 0) continue;
+    // A NULL deviation is the RPC's coalesce(…, 0).
+    const deviation = row.deviation_pct === null ? 0 : Math.abs(row.deviation_pct);
+    const group = groups.get(tsMs) ?? { deviations: [], prices: [] };
+    group.deviations.push(Number.isFinite(deviation) ? deviation : 0);
+    group.prices.push(row.price);
+    groups.set(tsMs, group);
+  }
+  return [...groups.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([tsMs, group]) => ({
+      hour: new Date(tsMs).toISOString(),
+      max_deviation_pct: Math.max(...group.deviations, 0),
+      consensus_price: medianInterpolated(group.prices),
+      participant_count: group.prices.length,
+    }));
+}
+
 async function loadCompletedHistory(asset: string, now: number): Promise<HourlyPoint[]> {
   const hour = Math.floor(now / 3600_000) * 3600_000;
   // Preserve the old rolling 30h cutoff exactly for hour-grained records.
@@ -131,27 +196,11 @@ async function loadCompletedHistory(asset: string, now: number): Promise<HourlyP
   const pending = historyReads.get(key);
   if (pending) return pending;
   const read = (async () => {
-    // Egress retirement (2026-11): under TURSO_PRICE_PROJECTION_MODE=turso the
-    // hourly snapshot history lives in the Turso ops data plane (backfilled
-    // through 2026-11-09 + collector writes), so the 30h baseline is computed
-    // locally (JS port of the get_oracle_history_baseline RPC) instead of via
-    // the PostgREST gateway.
-    let data: unknown;
-    const readMode = readTursoPriceProjectionMode();
-    if (readMode === 'turso') {
-      data = await readTursoOracleHistoryBaseline(getTursoOpsClient(), symbol, since, hour);
-    } else {
-      const { createServiceRoleClient } = await import('@/lib/supabase/server');
-      const { data: rpcData, error } = await createServiceRoleClient()
-        .rpc('get_oracle_history_baseline', {
-          p_symbol: symbol,
-          p_since: new Date(since).toISOString(),
-          p_before: new Date(hour).toISOString(),
-        })
-        .abortSignal(AbortSignal.timeout(10_000));
-      if (error) throw error;
-      data = rpcData;
-    }
+    // The hourly snapshot history lives in the insight-timeseries D1 archive
+    // since the legacy Supabase/Turso feed stores were retired (2026-12-23);
+    // the 30h baseline is computed locally (JS port of the
+    // get_oracle_history_baseline RPC) instead of via the PostgREST gateway.
+    const data = await readD1OracleHistoryBaseline(symbol, since, hour);
     const rows = baselineSchema.parse(data);
     const seen = new Set<number>();
     const points = rows
@@ -173,8 +222,7 @@ async function loadCompletedHistory(asset: string, now: number): Promise<HourlyP
     // Keep successful history warm across repeat assessments; the live
     // features are still evaluated per call. Empty results expire sooner so
     // a newly available history is picked up promptly.
-    const cacheTtl =
-      points.length > 0 && readMode === 'turso' ? COMPLETED_HISTORY_CACHE_TTL_MS : 60_000;
+    const cacheTtl = points.length > 0 ? COMPLETED_HISTORY_CACHE_TTL_MS : 60_000;
     historyCache.set(key, points, cacheTtl);
     return points;
   })().finally(() => historyReads.delete(key));

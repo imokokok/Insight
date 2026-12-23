@@ -38,7 +38,7 @@
     "scripts/oracle-testing/verifier-testrun-e2e.mts",
     "scripts/protocol-metrics.ts",
     "scripts/reputation.ts",
-    "scripts/safety-outcome.ts",
+    "scripts/backfill-hourly-snapshots-d1.mts",
     "scripts/build-headless-h4-issuer-profile.mts",
     "scripts/turso/migrate-price.mts",
     "scripts/p4-archive/archiveCleanup.mts",

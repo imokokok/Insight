@@ -1,19 +1,22 @@
 import { type NextRequest, NextResponse } from 'next/server';
 
 import { createApiHandler } from '@/lib/api/handler';
+import { loadHourlyHistoryPage, resolveHourlyHistoryDatabase } from '@/lib/d1/hourlyHistory';
 import { getBlockchainByChainId } from '@/lib/oracles/constants/chainMapping';
-import { getTursoPriceClient } from '@/lib/turso/price/client';
-import {
-  loadTursoPriceHistoryPage,
-  type TursoPriceHistoryRecord,
-} from '@/lib/turso/price/historyRepository';
-import { ensureTursoPriceSchema } from '@/lib/turso/price/schema';
 
-function serializeSnapshot(row: TursoPriceHistoryRecord) {
+function serializeSnapshot(row: {
+  snapshot_hour: string;
+  provider: string;
+  symbol: string;
+  chain_id: number;
+  price: number;
+  confidence: number | null;
+  data_age_seconds: number | null;
+}) {
   if (
     typeof row.provider !== 'string' ||
     typeof row.symbol !== 'string' ||
-    typeof row.snapshot_ts !== 'string'
+    typeof row.snapshot_hour !== 'string'
   ) {
     return null;
   }
@@ -28,10 +31,10 @@ function serializeSnapshot(row: TursoPriceHistoryRecord) {
     chain: getBlockchainByChainId(chainId) ?? null,
     chainId,
     price,
-    timestamp: row.snapshot_ts,
+    timestamp: row.snapshot_hour,
     confidence: row.confidence === null ? null : Number(row.confidence),
     dataAgeSeconds: row.data_age_seconds === null ? null : Number(row.data_age_seconds),
-    source: 'price_snapshots',
+    source: 'hourly_price_snapshots',
     verification: null,
   };
 }
@@ -42,6 +45,19 @@ function extractBearerToken(request: NextRequest): string | null {
     return null;
   }
   return authHeader.slice(7);
+}
+
+/** Last 24 hours of successful hourly snapshots from the D1 archive, newest first. */
+async function loadExportSnapshots(limit: number) {
+  const endTime = Date.now();
+  const db = await resolveHourlyHistoryDatabase();
+  const page = await loadHourlyHistoryPage(
+    db,
+    new Date(endTime - 24 * 60 * 60 * 1_000).toISOString(),
+    new Date(endTime).toISOString(),
+    { successOnly: true, ascending: false, limit }
+  );
+  return page.rows;
 }
 
 export const GET = createApiHandler(
@@ -65,17 +81,9 @@ export const GET = createApiHandler(
     const limit =
       Number.isFinite(parsedLimit) && parsedLimit > 0 ? Math.min(parsedLimit, 10000) : 10000;
 
-    let snapshotRows: TursoPriceHistoryRecord[];
+    let snapshotRows: Awaited<ReturnType<typeof loadExportSnapshots>>;
     try {
-      const endTime = Date.now();
-      const client = getTursoPriceClient();
-      await ensureTursoPriceSchema(client);
-      snapshotRows = await loadTursoPriceHistoryPage(
-        client,
-        endTime - 24 * 60 * 60 * 1_000,
-        endTime,
-        { successOnly: true, ascending: false, limit }
-      );
+      snapshotRows = await loadExportSnapshots(limit);
     } catch {
       return NextResponse.json(
         {
@@ -87,7 +95,8 @@ export const GET = createApiHandler(
     }
 
     // Rich `price_records` were not migrated; S5 confirmed zero rows in each
-    // source. Canonical snapshot history remains available below.
+    // source. The hourly snapshot archive lives in the insight-timeseries D1
+    // database since the legacy feed stores were retired (2026-12-23).
     const data: never[] = [];
     const snapshots = snapshotRows.flatMap((row) => {
       const snapshot = serializeSnapshot(row);

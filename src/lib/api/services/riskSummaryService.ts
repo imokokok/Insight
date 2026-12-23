@@ -4,12 +4,11 @@
  */
 
 import { calculateRiskMetrics, type RiskMetrics } from '@/lib/analytics/riskMetrics';
+import { loadHourlyHistoryRange, resolveHourlyHistoryDatabase } from '@/lib/d1/hourlyHistory';
 import { fetchPriceWithDatabase } from '@/lib/oracles/base/databaseOperations';
 import { resolveOracleAgeSeconds } from '@/lib/oracles/oracleAge';
 import { extractBaseSymbol } from '@/lib/oracles/utils/oracleDataUtils';
 import { getProviderDefaults } from '@/lib/oracles/utils/performanceMetricsConfig';
-import { createServiceRoleClient } from '@/lib/supabase/server';
-import { loadSnapshotHistoryRange } from '@/lib/supabase/snapshotHistory';
 import { mapWithConcurrency } from '@/lib/utils/concurrency';
 import { createLogger, normalizeError } from '@/lib/utils/logger';
 import { type OracleProvider, type Blockchain, type PriceData } from '@/types/oracle';
@@ -86,15 +85,13 @@ async function fetchHourlyHistories(
   const cutoff = new Date(Date.now() - periodHours * 60 * 60 * 1000).toISOString();
 
   try {
-    const supabase = createServiceRoleClient();
-    const data = await loadSnapshotHistoryRange(
-      supabase,
-      'hourly',
-      cutoff,
-      new Date().toISOString(),
-      ['provider', 'snapshot_hour', 'price'],
-      { symbol: baseSymbol, providers, successOnly: true, ascending: true }
-    );
+    const db = await resolveHourlyHistoryDatabase();
+    const data = await loadHourlyHistoryRange(db, cutoff, new Date().toISOString(), {
+      symbol: baseSymbol,
+      providers,
+      successOnly: true,
+      ascending: true,
+    });
 
     for (const row of data ?? []) {
       const list = priceHistoriesByProvider.get(row.provider) ?? [];

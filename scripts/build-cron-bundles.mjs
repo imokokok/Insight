@@ -53,7 +53,6 @@ const entryPoints = {
   'erc8004-anchor': 'scripts/anchor-erc8004-reputation.ts',
   'protocol-metrics': 'scripts/protocol-metrics.ts',
   reputation: 'scripts/reputation.ts',
-  'safety-outcome': 'scripts/safety-outcome.ts',
 };
 
 const esmCompatibilityBanner = [

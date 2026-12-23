@@ -16,7 +16,14 @@ import { createServiceRoleClient } from '@/lib/supabase/server';
 import { roundTo } from '@/lib/utils/format';
 import { createLogger } from '@/lib/utils/logger';
 
-import { OUTCOME_THRESHOLDS } from './safetyOutcomeService';
+/** Label metadata carried by outcome rows (from the retired safety-outcome
+ *  backfill cron; kept so metric comparisons stay spec-aligned). */
+const OUTCOME_LABEL_VERSIONS = {
+  /** Label spec version — must match ml/train.py LABEL_SPEC_VERSION. */
+  labelSpecVersion: 3,
+  /** Distinguishes corrected dual-spine/coverage labels from older v2 rows. */
+  methodVersion: 2,
+} as const;
 
 const logger = createLogger('MlOutcomeMetrics');
 const METRICS_PAGE_SIZE = 1_000;
@@ -169,7 +176,7 @@ function labeledRows(
     if (
       !outcome ||
       typeof outcome !== 'object' ||
-      (outcome as Record<string, unknown>).methodVersion !== OUTCOME_THRESHOLDS.methodVersion
+      (outcome as Record<string, unknown>).methodVersion !== OUTCOME_LABEL_VERSIONS.methodVersion
     )
       return [];
     if (typeof score !== 'number' || !Number.isFinite(score) || typeof label !== 'boolean') {

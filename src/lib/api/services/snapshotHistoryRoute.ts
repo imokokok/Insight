@@ -4,10 +4,9 @@ import { z } from 'zod';
 
 import { createApiHandler, ApiResponseBuilder, V1_STANDARD_MIDDLEWARES } from '@/lib/api/handler';
 import { createCachedJsonResponse } from '@/lib/api/utils';
+import { loadHourlyHistoryPage, resolveHourlyHistoryDatabase } from '@/lib/d1/hourlyHistory';
 import { MAX_OFFSET_PAGE_WINDOW, isWithinOffsetPageWindow } from '@/lib/database/readBudget';
 import { SafeProviderSchema, SafeSymbolSchema } from '@/lib/security/validation';
-import { createServiceRoleClient } from '@/lib/supabase/server';
-import { loadSnapshotHistoryPage } from '@/lib/supabase/snapshotHistory';
 import { get7dAgoUtc, getTodayUtc, addDay } from '@/lib/utils/date';
 
 const SnapshotQuerySchema = z
@@ -31,7 +30,8 @@ const SnapshotQuerySchema = z
     message: `Combined limit and offset must not exceed ${MAX_OFFSET_PAGE_WINDOW}.`,
   });
 
-const SHARED_COLUMNS = [
+/** Columns returned by the hourly history route (matches the former contract). */
+const HOURLY_COLUMNS = [
   'snapshot_hour',
   'provider',
   'symbol',
@@ -45,33 +45,39 @@ const SHARED_COLUMNS = [
   'is_success',
 ] as const;
 
-export function createSnapshotHistoryRoute(kind: 'price' | 'hourly') {
+/**
+ * Hourly snapshot history from the D1 insight-timeseries archive. The 15-minute
+ * price-snapshot route and the Supabase/Turso dual-source history layer were
+ * retired with the legacy feed stores (2026-12-23).
+ */
+export function createHourlySnapshotsRoute() {
   return createApiHandler(
     async (_request: NextRequest, context) => {
       const { symbol, provider, chainId, from, to, limit, offset } = context.validated!.query!;
       const fromOrDefault = from ?? get7dAgoUtc();
       const toOrDefault = to ?? getTodayUtc();
 
-      const supabase = createServiceRoleClient();
       let data;
       try {
-        data = await loadSnapshotHistoryPage(
-          supabase,
-          kind,
-          fromOrDefault,
-          addDay(toOrDefault),
-          kind === 'price' ? (['snapshot_ts', ...SHARED_COLUMNS] as const) : SHARED_COLUMNS,
-          { providers: provider ? [provider] : undefined, symbol, chainId, limit, offset }
+        const db = await resolveHourlyHistoryDatabase();
+        const page = await loadHourlyHistoryPage(db, fromOrDefault, addDay(toOrDefault), {
+          providers: provider ? [provider] : undefined,
+          symbol,
+          chainId,
+          limit,
+          offset,
+        });
+        data = page.rows.map((row) =>
+          Object.fromEntries(HOURLY_COLUMNS.map((column) => [column, row[column]]))
         );
       } catch {
         return ApiResponseBuilder.serverError(
-          kind === 'price' ? 'Failed to fetch price snapshots' : 'Failed to fetch hourly snapshots',
+          'Failed to fetch hourly snapshots',
           context.requestId
         );
       }
 
       const payload = {
-        ...(kind === 'price' ? { grain: '30min' } : {}),
         from: fromOrDefault,
         to: toOrDefault,
         count: data?.length ?? 0,
@@ -83,7 +89,7 @@ export function createSnapshotHistoryRoute(kind: 'price' | 'hourly') {
       );
     },
     {
-      // Both historical reads remain authenticated and credit-metered.
+      // Historical reads remain authenticated and credit-metered.
       middlewares: V1_STANDARD_MIDDLEWARES,
       validation: { query: SnapshotQuerySchema },
     }
