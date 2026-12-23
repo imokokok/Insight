@@ -5,7 +5,9 @@ name: Cloudflare production provenance audit
 # is reachable from main, then files one deduplicated review issue per violation.
 on:
   schedule:
-    - cron: '*/10 * * * *'
+    # Daily audit with a 26-hour lookback covers every version from the prior
+    # day while avoiding ten-minute polling of the Cloudflare API.
+    - cron: '17 3 * * *'
   workflow_dispatch:
 
 permissions:
@@ -27,7 +29,7 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22.23.2
-      - name: Audit Worker versions from the last two hours
+      - name: Audit Worker versions from the last 26 hours
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
@@ -43,4 +45,4 @@ jobs:
             echo "::error::CLOUDFLARE_ACCOUNT_ID is not configured; the provenance audit cannot run"
             exit 1
           fi
-          node scripts/audit-production-provenance.mts --lookback-hours 2
+          node scripts/audit-production-provenance.mts --lookback-hours 26
