@@ -4,12 +4,14 @@ import {
   SPREAD_PERCENTAGES,
   isRedStoneSymbolSupportedAsync,
 } from '@/lib/oracles/constants/redstoneConstants';
+import { findReviewedRedstonePushFeedBySymbol } from '@/lib/oracles/constants/reviewedRedstonePushFeedCatalog';
 import { redstoneSymbols } from '@/lib/oracles/constants/supportedSymbols';
 import { resolveOracleAgeSeconds } from '@/lib/oracles/oracleAge';
 import {
   fetchRedStoneFeedSnapshot,
   REDSTONE_AUTHENTICATED_GATEWAY_URL,
 } from '@/lib/oracles/services/redstoneGateway';
+import { readRedstonePushAggregator } from '@/lib/oracles/services/redstonePushOnChain';
 import { isSymbolActiveInCacheSync } from '@/lib/oracles/utils/dynamicFeedResolver';
 import { withOracleRetry, ORACLE_RETRY_PRESETS } from '@/lib/oracles/utils/retry';
 import { buildApiVerification } from '@/lib/oracles/utils/verificationUtils';
@@ -161,6 +163,29 @@ export class RedStoneClient extends BaseOracleClient {
     const cached = this.cache.get<PriceData>(cacheKey);
     if (cached) {
       return cached;
+    }
+
+    const pushFeed = findReviewedRedstonePushFeedBySymbol(symbol);
+    if (pushFeed) {
+      const reading = await readRedstonePushAggregator(pushFeed, { signal });
+      if (reading) {
+        const priceData: PriceData = {
+          provider: this.name,
+          symbol,
+          price: reading.price,
+          timestamp: reading.timestampMs,
+          decimals: 8,
+          confidence: 0.97,
+          confidenceSource: 'estimated',
+          confidenceInterval: this.generateConfidenceInterval(reading.price, symbol),
+          change24h: 0,
+          change24hPercent: 0,
+          source: 'redstone-push-onchain',
+          ingestionTimestamp: Date.now(),
+        };
+        this.cache.set(cacheKey, priceData, REDSTONE_CACHE_TTL.PRICE);
+        return priceData;
+      }
     }
 
     let attemptCount = 0;
@@ -321,6 +346,7 @@ export class RedStoneClient extends BaseOracleClient {
     options?: { signal?: AbortSignal }
   ): Promise<PriceData> {
     this.validateGetPriceParams(symbol, options);
+    const pushFeed = findReviewedRedstonePushFeedBySymbol(symbol);
 
     try {
       const realPrice = await this.fetchRealPrice(symbol, options?.signal);
@@ -335,9 +361,13 @@ export class RedStoneClient extends BaseOracleClient {
             ...realPrice,
             chain,
             verification: buildApiVerification(
-              buildRedStonePriceUrl(symbol),
+              realPrice.source === 'redstone-push-onchain'
+                ? `redstone-push://evm/${pushFeed?.chainId ?? 0}/${pushFeed?.address ?? symbol}`
+                : buildRedStonePriceUrl(symbol),
               'getPrice',
-              'RedStone authenticated gateway; signer-verified'
+              realPrice.source === 'redstone-push-onchain'
+                ? 'RedStone Push on-chain AggregatorV3; identity and freshness verified'
+                : 'RedStone authenticated gateway; signer-verified'
             ),
           },
           'getPrice'

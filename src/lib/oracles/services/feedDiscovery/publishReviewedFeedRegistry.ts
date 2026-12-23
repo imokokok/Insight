@@ -28,6 +28,7 @@ import {
   collectPythForwardOnlyFeedRegistryEvidence,
   resolveReviewedPythActiveMarketFeedKeys,
 } from './pythForwardOnlyFeedRegistrySource';
+import { collectRedstonePushForwardOnlyFeedRegistrySnapshot } from './redstonePushForwardOnlyFeedRegistrySource';
 import { collectReflectorForwardOnlyFeedRegistrySnapshot } from './reflectorForwardOnlyFeedRegistrySource';
 import { collectSupraForwardOnlyFeedRegistrySnapshot } from './supraForwardOnlyFeedRegistrySource';
 import { collectWinklinkForwardOnlyFeedRegistrySnapshot } from './winklinkForwardOnlyFeedRegistrySource';
@@ -64,6 +65,7 @@ export async function publishReviewedFeedRegistry(
       collectBandForwardOnlyFeedRegistrySnapshot({ nowMs: startedAtMs }),
       collectDiaForwardOnlyFeedRegistrySnapshot({ nowMs: startedAtMs }),
       collectSupraForwardOnlyFeedRegistrySnapshot({ nowMs: startedAtMs }),
+      collectRedstonePushForwardOnlyFeedRegistrySnapshot({ nowMs: startedAtMs }),
       collectFlareForwardOnlyFeedRegistrySnapshot({ nowMs: startedAtMs }),
       collectApi3ForwardOnlyFeedRegistrySnapshot({ nowMs: startedAtMs }),
       collectWinklinkForwardOnlyFeedRegistrySnapshot({ nowMs: startedAtMs }),
