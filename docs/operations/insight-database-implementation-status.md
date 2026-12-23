@@ -382,3 +382,22 @@ Focused node workflow tests (`reputation-cron-workflow.test.mts`,
 `coverage-slo-dispatcher.test.mjs`) passed. Actual GitHub Actions minutes,
 Workers/D1/provider savings are not measured in this change; only workflow
 schedule counts and per-run dependency installs are reduced.
+
+## Continuation update — 2026-12-24 deeper runtime cleanup
+
+- **Hourly feed publisher bundled:** added `publish-feed-registry` to the
+  committed `.github/cron-dist` esbuild entries and switched
+  `d1-feed-registry-publish.yml` from `npm ci` + `tsx` to the bundle. This
+  removes dependency installation from the hourly job that also writes the
+  Pyth hourly snapshot observations; publication behaviour and schedule are
+  unchanged.
+- **Dead legacy runtime code removed:** deleted the retired Turso ops
+  repositories (`feedHealthRepository`, `hourlyPriceProjectionRepository`,
+  `manipCostRepository`, `marketReferenceRepository`), dead Turso price
+  history/records/cadence modules and `slotAlignedPage`, with their tests.
+  No runtime, workflow, or retained archive script imported them. Also removed
+  the tombstoned `/api/cron/sync-feeds` route that only returned HTTP 410.
+- **Left intentionally unchanged:** hourly feed-registry publish cadence
+  (writes hourly snapshots), coverage SLO cadence, Supabase DB health probe
+  (Telegram account/credit path), and the archived Turso client/schema files
+  still used by manual archive tooling.
