@@ -121,7 +121,7 @@ const ENDPOINT_RULES: Array<[RegExp, MeteringClass]> = [
   [/\/(?:risk|consensus|history|batch|coverage|incidents)(?:\/|$)/, 'C2'],
   [/\/(?:feed-health|feeds\/freshness|oracles\/health|stablecoins|wrapped-assets)(?:\/|$)/, 'C2'],
   [/\/protocol-health(?:\/|$)/, 'C2'],
-  [/\/price-snapshots(?:\/|$)/, 'C2'],
+  [/\/hourly-snapshots(?:\/|$)/, 'C2'],
   // Protocol-level deep analysis (matches the MCP C2 tool pricing for the
   // same data): risk params, oracle exposure, cross-chain spreads.
   [/(?:risk-params|oracle-exposure|spreads)(?:\/|$)/, 'C2'],
