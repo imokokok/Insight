@@ -84,17 +84,17 @@
   endpoint, the duplicated `/api/v1/price-records/export` route, and the
   2-hourly `safety-outcome` cron were all removed — do not resurrect them or
   add new reads of the frozen stores. New hourly history is written by the
-  daily-report pipeline; pre-cutover history comes from the one-time Turso
-  backfill (`backfill-hourly-snapshots-d1.yml`, gated by
-  `vars.HOURLY_SNAPSHOTS_BACKFILL_ENABLED`).
+  daily-report pipeline; the owner cancelled the one-time pre-cutover Turso
+  backfill on 2026-12-23, so pre-cutover hourly history is intentionally not
+  retained and the `backfill-hourly-snapshots-d1.yml` path must stay disabled.
 - **Operational runtime stores are D1-only (since 2026-12-23):** API-key hourly
   usage aggregates (`api_key_usage_hourly`, `api_key_usage_capacity_drops`),
   provider reputation scores/history (`reputation_d1_scores`,
   `reputation_d1_history`), and coverage SLO targets/samples/rollout markers
   live in the insight-timeseries D1 database. Their Turso/Supabase runtime
   paths were removed — do not add fallback reads or writes to those stores.
-  Offline Turso access is limited to the one-time hourly-history backfill and
-  archive maintenance tooling.
+  Offline Turso access is limited to archive maintenance tooling; historical
+  backfill is cancelled.
 - **Adding a feed is an owner-gated review flow, never a code change:** the
   candidate feed is first written into the reviewed Feed document (scope,
   provider, verification method), the owner approves it, and only then is it

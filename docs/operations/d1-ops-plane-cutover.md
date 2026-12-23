@@ -132,3 +132,14 @@ one-time backfill cannot run without an owner change to that database's read
 capability (or a previously exported copy). No Turso rows were read and no
 D1 rows were written by that run. Historical hourly analysis remains limited
 to the post-2026-12-22 D1 pipeline window until the owner resolves this;
+
+## Change record — 2026-12-23 historical backfill cancelled
+
+The owner decided historical data is not needed: the one-time hourly-history
+backfill is cancelled and pre-2026-12-22 historical rows are intentionally
+abandoned. Repository variable `HOURLY_SNAPSHOTS_BACKFILL_ENABLED` was deleted
+on 2026-12-23, leaving the backfill workflow inert. This supersedes the
+pending owner decision described above; no Turso ops credentials are required
+for any pending work. Analysis history intentionally starts from D1 data
+produced on or after 2026-12-22. Offline `src/lib/turso` scripts remain only
+for archive maintenance, not runtime or backfill.
