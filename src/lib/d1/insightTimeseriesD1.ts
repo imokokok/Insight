@@ -60,6 +60,21 @@ class InsightTimeseriesD1Http implements Database {
   async executeBatch(queries: D1Query[]): Promise<Array<Result<unknown>>> {
     return this.query(queries);
   }
+  /** D1-session-compatible adapter for the schema-v2 feed registry reader. */
+  withSession(_bookmark?: string): {
+    prepare(sql: string): InsightTimeseriesHttpStatement;
+    batch(statements: InsightTimeseriesHttpStatement[]): Promise<Array<Result<unknown>>>;
+  } {
+    return {
+      prepare: (sql) => this.prepare(sql),
+      batch: (statements) => this.batch(statements),
+    };
+  }
+  async batch(statements: InsightTimeseriesHttpStatement[]): Promise<Array<Result<unknown>>> {
+    return this.query<unknown>(
+      statements.map((statement) => ({ sql: statement.sql, params: statement.params }))
+    );
+  }
   async query<T>(queries: D1Query[]): Promise<Array<Result<T>>> {
     if (
       queries.length < 1 ||
