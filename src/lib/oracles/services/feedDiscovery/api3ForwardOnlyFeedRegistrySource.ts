@@ -53,10 +53,85 @@ const API3_CHAIN_KEYS: ReadonlyArray<readonly [string, number]> = [
 
 interface ReviewedApi3Feed {
   chainId: number;
-  symbol: string;
+  base: string;
+  quote: string;
+  quoteType: 'price' | 'reference-rate';
   dapiName: string;
   proxyAddress: `0x${string}`;
+  projectionSymbol: string;
+  category: string;
+  source: string;
 }
+
+/**
+ * API3 exchange-rate dAPIs reviewed as non-USD reference-rate crosses. Pinned
+ * from the API3 market catalog on 2026-12-24 and verified by communal-proxy
+ * `read()` on Base/Arbitrum; stale rows are still excluded by the shared 48h
+ * data-age gate.
+ */
+interface ReviewedApi3RateDapi {
+  chainId: 8453 | 42161;
+  dapiName: string;
+  base: string;
+  quote: string;
+}
+
+const API3_REVIEWED_RATE_DAPIS: readonly ReviewedApi3RateDapi[] = [
+  {
+    chainId: 8453,
+    dapiName: 'cbETH/ETH Exchange Rate',
+    base: 'CBETH',
+    quote: 'ETH',
+  },
+  {
+    chainId: 8453,
+    dapiName: 'ezETH/ETH Exchange Rate',
+    base: 'EZETH',
+    quote: 'ETH',
+  },
+  {
+    chainId: 8453,
+    dapiName: 'rETH/ETH Exchange Rate',
+    base: 'RETH',
+    quote: 'ETH',
+  },
+  {
+    chainId: 8453,
+    dapiName: 'weETH/ETH Exchange Rate',
+    base: 'WEETH',
+    quote: 'ETH',
+  },
+  {
+    chainId: 8453,
+    dapiName: 'wstETH/stETH Exchange Rate',
+    base: 'WSTETH',
+    quote: 'STETH',
+  },
+  {
+    chainId: 42161,
+    dapiName: 'ezETH/ETH Exchange Rate',
+    base: 'EZETH',
+    quote: 'ETH',
+  },
+  {
+    chainId: 42161,
+    dapiName: 'rETH/ETH Exchange Rate',
+    base: 'RETH',
+    quote: 'ETH',
+  },
+  {
+    chainId: 42161,
+    dapiName: 'rsETH/ETH Exchange Rate',
+    base: 'RSETH',
+    quote: 'ETH',
+  },
+  {
+    chainId: 42161,
+    dapiName: 'weETH/ETH Exchange Rate',
+    base: 'WEETH',
+    quote: 'ETH',
+  },
+];
 
 function resolveReviewedFeeds(): readonly ReviewedApi3Feed[] {
   const reviewedSymbols = new Set<string>(REVIEWED_CHAINLINK_BASE_SYMBOLS);
@@ -72,17 +147,50 @@ function resolveReviewedFeeds(): readonly ReviewedApi3Feed[] {
           chainId,
           dapiName
         ) as `0x${string}`;
-        feeds.push({ chainId, symbol, dapiName, proxyAddress });
+        feeds.push({
+          chainId,
+          base: symbol,
+          quote: 'USD',
+          quoteType: 'price',
+          dapiName,
+          proxyAddress,
+          projectionSymbol: `${symbol}/USD`,
+          category: 'crypto',
+          source: 'api3-reviewed-dapi',
+        });
       } catch {
         // A dAPI without a communal proxy deployment on this chain is not a
         // verifiable feed and is excluded by construction.
       }
     }
   }
+  for (const rate of API3_REVIEWED_RATE_DAPIS) {
+    if (!CHAINLINK_RPC_CONFIG[rate.chainId]) continue;
+    if (!reviewedSymbols.has(rate.base)) continue;
+    try {
+      const proxyAddress = computeCommunalApi3ReaderProxyV1Address(
+        rate.chainId,
+        rate.dapiName
+      ) as `0x${string}`;
+      feeds.push({
+        chainId: rate.chainId,
+        base: rate.base,
+        quote: rate.quote,
+        quoteType: 'reference-rate',
+        dapiName: rate.dapiName,
+        proxyAddress,
+        projectionSymbol: `${rate.base}/${rate.quote}`,
+        category: 'reference-rate',
+        source: 'api3-reviewed-rate-dapi',
+      });
+    } catch {
+      // A rate dAPI without a communal proxy deployment is excluded.
+    }
+  }
   return feeds.sort(
     (left, right) =>
       left.chainId - right.chainId ||
-      left.symbol.localeCompare(right.symbol) ||
+      left.projectionSymbol.localeCompare(right.projectionSymbol) ||
       left.proxyAddress.localeCompare(right.proxyAddress)
   );
 }
@@ -206,7 +314,7 @@ export async function collectApi3ForwardOnlyFeedRegistrySnapshot(
       });
       continue;
     }
-    const symbol = `${feed.symbol}/USD`;
+    const symbol = feed.projectionSymbol;
     activeRows.push({
       providerId: 'api3',
       networkId: `evm:${feed.chainId}`,
@@ -216,14 +324,15 @@ export async function collectApi3ForwardOnlyFeedRegistrySnapshot(
         symbol,
         chain_id: feed.chainId,
         address: feed.proxyAddress,
-        name: `API3 ${symbol} dAPI (EVM ${feed.chainId})`,
+        name: `API3 ${feed.dapiName} (EVM ${feed.chainId})`,
         decimals: 8,
-        category: 'crypto',
+        category: feed.category,
         is_active: true,
-        source: 'api3-reviewed-dapi',
+        source: feed.source,
         metadata: {
-          base: feed.symbol,
-          quote: 'USD',
+          base: feed.base,
+          quote: feed.quote,
+          quoteType: feed.quoteType,
           dapiName: feed.dapiName,
           maxAgeSeconds: API3_MAX_DATA_AGE_SECONDS,
           updatedAtUtc: new Date(reading.timestamp * 1000).toISOString(),
@@ -236,7 +345,7 @@ export async function collectApi3ForwardOnlyFeedRegistrySnapshot(
       networkId: `evm:${feed.chainId}`,
       naturalKey,
       symbol,
-      source: 'api3-reviewed-dapi',
+      source: feed.source,
       priceE8: reading.priceE8,
       sourceTimestampMs: reading.timestamp * 1000,
       observedAtMs: startedAtMs,
