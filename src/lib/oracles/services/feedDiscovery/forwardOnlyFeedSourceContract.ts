@@ -13,6 +13,8 @@
  * a trusted parser; do not pass arbitrary caller objects or proxies.
  */
 
+import type { FeedPriceObservation } from '@/lib/d1/feedCadence';
+
 // Mirrors the 13-provider runtime discovery list on current main. Band is
 // included here because runtime discovery lists it, while the scheduled
 // feed-discovery matrix currently omits it. This is a conservative contract set,
@@ -125,6 +127,16 @@ export interface ForwardOnlyFeedSnapshot {
   canonicalPayloadBytes: number;
   /** Hash of this source manifest/projection, not a D1 target readback hash. */
   sourceSnapshotSha256: string;
+}
+
+/** Complete evidence and projections from one reviewed provider source. */
+export interface ForwardOnlyFeedSourceResult {
+  providerId: ForwardOnlyFeedProviderId;
+  /** Complete provider evidence, including exact response bytes. */
+  evidence: ForwardOnlyProviderEvidence;
+  activeRows: ForwardOnlyFeedRow[];
+  excludedCandidates: ForwardOnlyExcludedCandidate[];
+  observations: readonly Omit<FeedPriceObservation, 'registryVersion'>[];
 }
 
 export type ForwardOnlyFeedSourceErrorCode =
