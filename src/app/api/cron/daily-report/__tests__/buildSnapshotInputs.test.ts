@@ -48,11 +48,6 @@ jest.mock('@/lib/reports/constants', () => ({
   REPORT_PROVIDERS: ['chainlink', 'redstone'] as const,
 }));
 
-jest.mock('@/lib/supabase/server', () => ({
-  createServiceRoleClient: jest.fn(),
-  getAdminQueries: jest.fn(),
-}));
-
 jest.mock('@/lib/utils/concurrency', () => ({ mapWithConcurrency: jest.fn() }));
 
 // --- Fixtures ----------------------------------------------------------------

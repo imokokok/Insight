@@ -1,6 +1,6 @@
 import { createClient, type Client } from '@libsql/client';
 
-import type { HourlySnapshotRow } from '@/lib/supabase/adaptiveSnapshotPersistence';
+import type { HourlySnapshotRow } from '../hourlyPriceProjectionRepository';
 import { expectedRecentSlotMs } from '@/lib/supabase/captureContinuity';
 import {
   readTursoOracleHistoryBaseline,

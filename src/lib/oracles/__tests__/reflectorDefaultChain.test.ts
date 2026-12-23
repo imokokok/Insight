@@ -5,7 +5,6 @@ import { ReflectorClient } from '../clients/reflector';
 import { getBlockchainByChainId } from '../constants/chainMapping';
 
 const mockFetchLatestPrice = jest.fn();
-const mockSavePriceToDatabase = jest.fn();
 
 jest.mock('../services/reflectorDataService', () => ({
   getReflectorDataService: () => ({ fetchLatestPrice: mockFetchLatestPrice }),
@@ -23,17 +22,8 @@ jest.mock('../utils/dynamicFeedResolver', () => ({
     feed.chain_id === 0 || feed.chain_id === chainId,
 }));
 
-jest.mock('../utils/storage', () => ({
-  supportsPricePersistence: (provider: string) => !['chainlink', 'api3'].includes(provider),
-  savePricesToDatabase: async () => 0,
-  savePriceToDatabase: (...args: unknown[]) => mockSavePriceToDatabase(...args),
-}));
-
-jest.mock('@/lib/supabase/server', () => ({ getAdminQueries: jest.fn() }));
-
 describe('Reflector default chain in snapshot collection', () => {
   beforeEach(() => {
-    mockSavePriceToDatabase.mockResolvedValue(true);
     mockFetchLatestPrice.mockResolvedValue({
       provider: OracleProvider.REFLECTOR,
       symbol: 'BTC',
@@ -45,12 +35,11 @@ describe('Reflector default chain in snapshot collection', () => {
     });
   });
 
-  it('fetches a chain_id=0 registry feed on Stellar without request-path persistence', async () => {
+  it('fetches a chain_id=0 registry feed on Stellar without any legacy-store persistence', async () => {
     const price = await fetchPriceWithDatabase(
       OracleProvider.REFLECTOR,
       'BTC',
       getBlockchainByChainId(0),
-      true,
       true,
       undefined,
       'BTC'
@@ -63,7 +52,6 @@ describe('Reflector default chain in snapshot collection', () => {
       chain: Blockchain.STELLAR,
       price: 75000,
     });
-    expect(mockSavePriceToDatabase).not.toHaveBeenCalled();
   });
 
   it('still rejects an explicitly unsupported chain before querying the oracle', async () => {

@@ -73,9 +73,7 @@ async function fetchWrappedPrices(config: {
         const priceData = await fetchPriceWithDatabase(
           source.provider,
           source.symbol,
-          source.chain,
-          true,
-          false
+          source.chain
         );
         return {
           source,
@@ -103,7 +101,7 @@ async function fetchUnderlyingReferencePrice(underlyingSymbol: string): Promise<
   const provider = OracleProvider.CHAINLINK;
 
   try {
-    const priceData = await fetchPriceWithDatabase(provider, symbol, chain, true, false);
+    const priceData = await fetchPriceWithDatabase(provider, symbol, chain);
     if (priceData && priceData.price > 0 && Number.isFinite(priceData.price)) {
       return priceData.price;
     }

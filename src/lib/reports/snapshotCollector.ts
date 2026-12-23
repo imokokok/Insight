@@ -22,7 +22,6 @@ import { getAllActiveFeedsByProviderWithStatus } from '@/lib/oracles/utils/dynam
 import { resolveOracleFeedBlockchain } from '@/lib/oracles/utils/feedChain';
 import { extractBaseSymbol, isUsdDenominatedFeedSymbol } from '@/lib/oracles/utils/oracleDataUtils';
 import { getRpcUsage, rpcUsageSince } from '@/lib/oracles/utils/rpcClientWithFallback';
-import { flushRpcMetadataCache, primeRpcMetadataCache } from '@/lib/oracles/utils/rpcMetadataCache';
 import {
   type SnapshotBatchPriceClient,
   type SnapshotBatchPriceRequest,
@@ -140,8 +139,7 @@ export interface BatchResultItem {
 }
 
 async function fetchBatchPrices(
-  includeAdditionalHealthChecks: boolean,
-  reuseRpcMetadata: boolean
+  includeAdditionalHealthChecks: boolean
 ): Promise<{ results: BatchResultItem[]; registryErrored: boolean }> {
   const factory = getDefaultFactory();
   const queries: {
@@ -279,8 +277,6 @@ async function fetchBatchPrices(
   );
 
   const rpcBefore = getRpcUsage();
-  const preloaded = reuseRpcMetadata ? await primeRpcMetadataCache() : 0;
-
   type SnapshotQuery = (typeof queries)[number];
   const fetchOne = async ({
     provider,
@@ -299,7 +295,6 @@ async function fetchBatchPrices(
         provider,
         symbol,
         chain,
-        true,
         true,
         healthOnly ? AbortSignal.timeout(ADDITIONAL_HEALTH_TIMEOUT_MS) : undefined,
         feedSymbol
@@ -513,10 +508,7 @@ async function fetchBatchPrices(
     .sort((a, b) => a.index - b.index)
     .map(({ result }) => result);
 
-  const persisted = reuseRpcMetadata ? await flushRpcMetadataCache() : 0;
   logger.info('Snapshot RPC resource usage', {
-    metadataPreloaded: preloaded,
-    metadataPersisted: persisted,
     rpc: rpcUsageSince(rpcBefore),
   });
   return { results: [...fetched, ...skipped], registryErrored: feedRegistry.errored };
@@ -891,7 +883,6 @@ export async function collectSnapshot(
   snapshotTs: Date = resolveSnapshotSlot(),
   options: {
     includeAdditionalHealthChecks?: boolean;
-    reuseRpcMetadata?: boolean;
     /**
      * Let a trusted caller atomically commit hourly + fine-grained evidence
      * before applying the non-critical feed-health lifecycle. This removes a
@@ -916,8 +907,7 @@ export async function collectSnapshot(
   );
 
   const { results, registryErrored } = await fetchBatchPrices(
-    options.includeAdditionalHealthChecks ?? true,
-    options.reuseRpcMetadata ?? false
+    options.includeAdditionalHealthChecks ?? true
   );
   const prices = results.flatMap((result) => (result.price ? [result.price] : []));
   const priceRecords = selectPriceRecordsForPersistence(prices, snapshotTs);

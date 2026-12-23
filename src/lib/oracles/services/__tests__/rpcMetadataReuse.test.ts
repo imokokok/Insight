@@ -1,19 +1,13 @@
 /** @jest-environment node */
 import { decodeFunctionData, encodeAbiParameters, encodeFunctionResult } from 'viem';
 
-import {
-  clearRpcMetadataCache,
-  flushRpcMetadataCache,
-  primeRpcMetadataCache,
-} from '@/lib/oracles/utils/rpcMetadataCache';
-import { createServiceRoleClient } from '@/lib/supabase/server';
+import { rememberRpcMetadata } from '@/lib/oracles/utils/rpcMetadataCache';
 import { Blockchain } from '@/types/oracle';
 
 import { MULTICALL3_ABI, MULTICALL3_ADDRESS } from '../../utils/multicall3';
 import { api3NetworkService } from '../api3NetworkService';
 import { chainlinkOnChainService } from '../chainlinkOnChainService';
 
-jest.mock('@/lib/supabase/server');
 jest.mock('@api3/contracts', () => ({
   computeCommunalApi3ReaderProxyV1Address: () => '0x' + 'cd'.repeat(20),
 }));
@@ -22,7 +16,6 @@ jest.mock('../chainlinkDataSources', () => ({
   getChainlinkRPCConfig: () => ({ endpoints: ['https://rpc.invalid'], chainId: 1, name: 'test' }),
 }));
 
-let saved: unknown[];
 let round: bigint;
 let decimals: bigint;
 const uint = (value: bigint) => encodeAbiParameters([{ type: 'uint256' }], [value]);
@@ -32,24 +25,6 @@ beforeEach(() => {
   decimals = 8n;
   chainlinkOnChainService.clearCache();
   chainlinkOnChainService.resetEndpointHealth();
-  const query = {
-    select: jest.fn(),
-    gte: jest.fn(),
-    order: jest.fn(),
-    limit: jest.fn(),
-    abortSignal: jest.fn(),
-  };
-  for (const fn of [query.select, query.gte, query.order, query.limit]) fn.mockReturnValue(query);
-  query.abortSignal.mockImplementation(async () => ({ data: saved, error: null }));
-  (createServiceRoleClient as jest.Mock).mockReturnValue({
-    from: () => query,
-    rpc: (_: string, params: { p_rows: unknown[] }) => ({
-      abortSignal: async () => {
-        saved = params.p_rows;
-        return { data: saved.length, error: null };
-      },
-    }),
-  });
   global.fetch = jest.fn(async (_: unknown, options?: RequestInit) => {
     const request = JSON.parse(String(options?.body));
     const selector = request.params[0].data;
@@ -87,9 +62,16 @@ test('Chainlink cold read uses four calls, fresh-process reuse uses one and stil
   const first = await chainlinkOnChainService.getPrice('ETH', 1, undefined, address);
   expect(first?.price).toBe(3000);
   expect(global.fetch).toHaveBeenCalledTimes(4);
-  expect(await flushRpcMetadataCache()).toBe(1);
+  // clearCache() also drops the process-local metadata cache, so simulate the
+  // warm cache a long-lived process would have (the former Supabase preload is
+  // retired; rememberRpcMetadata is the same writer the live path uses).
   chainlinkOnChainService.clearCache();
-  expect(await primeRpcMetadataCache()).toBe(1);
+  rememberRpcMetadata(
+    'chainlink',
+    1,
+    '0x' + 'ab'.repeat(20),
+    { decimals: 8, description: 'ETH / USD', version: '4', phase: 0 }
+  );
   (global.fetch as jest.Mock).mockClear();
   round = 101n;
   const second = await chainlinkOnChainService.getPrice('ETH', 1, undefined, address);
@@ -102,7 +84,6 @@ test('Chainlink cold read uses four calls, fresh-process reuse uses one and stil
     roundId: 101n,
     decimalsIsFallback: false,
   });
-  expect(await flushRpcMetadataCache()).toBe(0);
 });
 
 test('Chainlink snapshot Multicall combines independent feeds into one outer RPC call', async () => {
@@ -170,9 +151,6 @@ test('API3 fresh-process reuse eliminates decimals calls and preserves live pric
   const first = await api3NetworkService.getPrice('ETH', Blockchain.ETHEREUM, undefined, 'ETH/USD');
   expect(first).toMatchObject({ price: 3000, confidence: 0.98, decimals: 8 });
   expect(global.fetch).toHaveBeenCalledTimes(2);
-  expect(await flushRpcMetadataCache()).toBe(1);
-  clearRpcMetadataCache();
-  expect(await primeRpcMetadataCache()).toBe(1);
   (global.fetch as jest.Mock).mockClear();
   const second = await api3NetworkService.getPrice(
     'ETH',
@@ -182,22 +160,24 @@ test('API3 fresh-process reuse eliminates decimals calls and preserves live pric
   );
   expect(second).toMatchObject({ price: 3000, confidence: 0.98, decimals: 8 });
   expect(global.fetch).toHaveBeenCalledTimes(1);
-  expect(await flushRpcMetadataCache()).toBe(0);
 });
 
 test('Chainlink aggregator phase change refreshes decimals before scaling the new round', async () => {
   const address = ('0x' + 'ab'.repeat(20)) as `0x${string}`;
   await chainlinkOnChainService.getPrice('ETH', 1, undefined, address);
-  await flushRpcMetadataCache();
   chainlinkOnChainService.clearCache();
-  await primeRpcMetadataCache();
+  rememberRpcMetadata(
+    'chainlink',
+    1,
+    '0x' + 'ab'.repeat(20),
+    { decimals: 8, description: 'ETH / USD', version: '4', phase: 0 }
+  );
   (global.fetch as jest.Mock).mockClear();
   round = (2n << 64n) | 101n;
   decimals = 18n;
   const result = await chainlinkOnChainService.getPrice('ETH', 1, undefined, address);
   expect(result).toMatchObject({ price: 3000, decimals: 18, roundId: round });
   expect(global.fetch).toHaveBeenCalledTimes(4);
-  expect(await flushRpcMetadataCache()).toBe(1);
 });
 
 test('malformed decimals never become trusted cross-process metadata', async () => {
@@ -219,5 +199,4 @@ test('malformed decimals never become trusted cross-process metadata', async () 
     'ETH/USD'
   );
   expect(result?.confidence).toBe(0.45);
-  expect(await flushRpcMetadataCache()).toBe(0);
 });

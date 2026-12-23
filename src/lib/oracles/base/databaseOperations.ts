@@ -1,95 +1,12 @@
 import { PriceFetchError, OracleClientError, UnsupportedSymbolError } from '@/lib/errors';
 import { getDefaultFactory } from '@/lib/oracles/factory';
 import { type OracleFeed } from '@/lib/supabase/queries';
-import { getAdminQueries } from '@/lib/supabase/server';
-import { createLogger } from '@/lib/utils/logger';
 import { OracleProvider } from '@/types/oracle';
-import { Blockchain, type PriceData } from '@/types/oracle';
+import { type Blockchain, type PriceData } from '@/types/oracle';
 
 import { BLOCKCHAIN_TO_CHAIN_ID } from '../constants/chainMapping';
 import { getActiveFeedsMap, matchesChainId } from '../utils/dynamicFeedResolver';
 import { extractBaseSymbol, isUsdDenominatedFeedSymbol } from '../utils/oracleDataUtils';
-import {
-  shouldUseDatabase,
-  getPriceFromDatabase,
-  getLatestPriceSnapshotFromDatabase,
-  getHistoricalPricesFromDatabase,
-  supportsPricePersistence,
-} from '../utils/storage';
-
-const logger = createLogger('databaseOperations');
-
-/**
- * DB cache freshness TTL per provider, in milliseconds. When a cached DB
- * record is older than this, we attempt a live fetch and only fall back to the
- * stale record if the live fetch fails.
- *
- * Chainlink & API3 skip DB cache lookup and persistence entirely, so they
- * always go live and are not listed here. The providers explicitly listed are
- * the ones previously serving stale data in the pre-trade safety check
- * (DIA/Supra/TWAP) because their cached rows were returned
- * unconditionally with no freshness gate.
- *
- * 30s matches the in-memory price cache TTL (ORACLE_CACHE_TTL.PRICE) so the
- * pre-trade safety check reads near-realtime data while the DB cache still
- * absorbs bursts of identical reads. Any DB-cached provider not listed uses the
- * default, which applies the same freshness gate across the board.
- */
-const DB_CACHE_TTL_MS: Partial<Record<OracleProvider, number>> = {
-  [OracleProvider.DIA]: 30_000,
-  [OracleProvider.SUPRA]: 30_000,
-  [OracleProvider.TWAP]: 30_000,
-};
-const DEFAULT_DB_CACHE_TTL_MS = 30_000;
-
-function getDbCacheTtlMs(provider: OracleProvider): number {
-  return DB_CACHE_TTL_MS[provider] ?? DEFAULT_DB_CACHE_TTL_MS;
-}
-
-/**
- * Age of a cached price record, in ms, using the same reference time the
- * consensus service uses to compute dataAgeSeconds (ingestionTimestamp when
- * available, else the oracle's own timestamp). Returns Infinity when no
- * reference time is available so such records are always treated as stale.
- */
-function getPriceDataAgeMs(priceData: PriceData): number {
-  const refTime = priceData.ingestionTimestamp ?? priceData.timestamp;
-  if (!refTime || refTime <= 0) return Number.POSITIVE_INFINITY;
-  return Math.max(0, Date.now() - refTime);
-}
-
-function requiresStrictDirectFreshness(provider: OracleProvider, chain: Blockchain): boolean {
-  return provider === OracleProvider.SUPRA && chain === Blockchain.MONAD;
-}
-
-function isDbPriceStale(
-  priceData: PriceData,
-  provider: OracleProvider,
-  chain: Blockchain
-): boolean {
-  if (getPriceDataAgeMs(priceData) > getDbCacheTtlMs(provider)) return true;
-
-  // Retain the source-timestamp gate for historical Supra Monad observations.
-  // A recent database ingestion alone must not make a stale Push read usable.
-  if (requiresStrictDirectFreshness(provider, chain)) {
-    const sourceAgeMs = Date.now() - priceData.timestamp;
-    return !Number.isFinite(sourceAgeMs) || sourceAgeMs > 30 * 60 * 1000;
-  }
-
-  return false;
-}
-
-function selectNewestFallbackPrice(
-  staleRecord: PriceData | null,
-  latestSnapshot: PriceData | null
-): PriceData | null {
-  if (!staleRecord) return latestSnapshot;
-  if (!latestSnapshot) return staleRecord;
-
-  const recordTime = staleRecord.ingestionTimestamp ?? staleRecord.timestamp;
-  const snapshotTime = latestSnapshot.ingestionTimestamp ?? latestSnapshot.timestamp;
-  return snapshotTime > recordTime ? latestSnapshot : staleRecord;
-}
 
 function getOracleClient(provider: OracleProvider) {
   return getDefaultFactory().getClient(provider);
@@ -257,59 +174,31 @@ function getSupportedSymbolsForError(
   return clientFallback();
 }
 
-/** Record live outcomes before returning; cached responses are not new probes. */
-async function recordFeedHealthResult(
-  provider: OracleProvider,
-  baseSymbol: string,
-  chain: Blockchain | undefined,
-  isSuccess: boolean
-): Promise<void> {
-  try {
-    const queries = getAdminQueries();
-    const chainId = getTargetChainId(chain, getOracleClient(provider).getDefaultChain());
-    const feedsMap = await getActiveFeedsMap(provider);
-    const matchedFeed = findUsdDenominatedFeed(feedsMap, baseSymbol, chainId);
-    if (!matchedFeed) return;
-    await queries.updateFeedHealth(provider, matchedFeed.symbol, matchedFeed.chain_id, isSuccess);
-  } catch (err) {
-    logger.warn('Failed to record feed health result', err instanceof Error ? err : undefined);
-  }
-}
-
 export async function fetchPriceWithDatabase(
   provider: OracleProvider,
   symbol: string,
   chain: Blockchain | undefined,
-  useDatabase: boolean,
   forceRefresh: boolean = false,
   signal?: AbortSignal,
-  exactFeedSymbol?: string,
-  storageOptions: {
-    allowSnapshotFallback?: boolean;
-    recordFeedHealth?: boolean;
-  } = {}
+  exactFeedSymbol?: string
 ): Promise<PriceData> {
   // Oracle services expect the base asset symbol (e.g. "BTC"), while some UI
   // and API callers pass the full pair (e.g. "btc/usd"). Normalize once: derive
-  // the base symbol and uppercase it so all downstream consumers (DB lookup,
-  // feed-registry match, feed-health update) use a single canonical form.
-  // Callers forward the raw user-supplied pair, which may arrive lowercase; the
-  // feed registry stores uppercase symbols, so an un-normalized base symbol
-  // would be rejected as unsupported and its feed-health update would silently
-  // no-op.
+  // the base symbol and uppercase it so all downstream consumers (feed-registry
+  // match) use a single canonical form. Callers forward the raw user-supplied
+  // pair, which may arrive lowercase; the feed registry stores uppercase
+  // symbols, so an un-normalized base symbol would be rejected as unsupported.
   const baseSymbol = extractBaseSymbol(symbol).toUpperCase();
-  const shouldRecordFeedHealth = storageOptions.recordFeedHealth !== false;
 
   try {
     const client = await getOracleClient(provider);
     const targetChain = chain ?? client.getDefaultChain();
     const chainId = getTargetChainId(targetChain, client.getDefaultChain());
 
-    // Reject unsupported symbols before serving stale database entries or
-    // attempting a live fetch. The active feed list comes from the weekly
-    // GitHub Action discovery, so price APIs follow the same supported-symbol
-    // set as the symbol list. Hard-coded constants are used as a fallback when
-    // the database is unreachable.
+    // Reject unsupported symbols before attempting a live fetch. The active
+    // feed list comes from the D1 feed registry (forward-only), so price APIs
+    // follow the same supported-symbol set as the symbol list. Hard-coded
+    // constants are used as a fallback when the registry is unreachable.
     const { supported, activeFeeds, matchedSymbol } = await checkSymbolActive(
       provider,
       baseSymbol,
@@ -332,26 +221,6 @@ export async function fetchPriceWithDatabase(
       fetchSymbol = matchedSymbol;
     }
 
-    // DB cache lookup. A fresh cached row is returned as-is; a stale row is
-    // retained as a fallback while we attempt a live refresh, so the pre-trade
-    // safety check sees near-realtime data instead of a row last written by the
-    // hourly cron. Without this freshness gate, every DB-cached provider
-    // (DIA/Supra/TWAP/...) served whatever the cron last wrote,
-    // producing 265s+ staleness while Chainlink/API3 (which skip DB save) stayed
-    // fresh. Chainlink/API3 have no DB row here, so they fall straight through
-    // to the live fetch below unchanged.
-    let staleDbPrice: PriceData | null = null;
-    if (!forceRefresh && useDatabase && shouldUseDatabase() && supportsPricePersistence(provider)) {
-      const dbPrice = await getPriceFromDatabase(provider, fetchSymbol, targetChain);
-      if (dbPrice) {
-        if (!isDbPriceStale(dbPrice, provider, targetChain)) {
-          return dbPrice;
-        }
-        staleDbPrice = dbPrice;
-        // fall through to live refresh; staleDbPrice is the fallback on failure.
-      }
-    }
-
     if (
       forceRefresh &&
       'clearCache' in client &&
@@ -360,55 +229,13 @@ export async function fetchPriceWithDatabase(
       (client as { clearCache: () => void }).clearCache();
     }
 
-    try {
-      const livePrice = await client.getPrice(fetchSymbol, targetChain, { signal });
-      if (!forceRefresh && shouldRecordFeedHealth) {
-        await recordFeedHealthResult(provider, baseSymbol, chain, true);
-      }
-      return livePrice;
-    } catch (liveError) {
-      // Check the canonical snapshot stream only after a failed live refresh,
-      // so normal requests do not add a second Turso read.
-      const canUseSnapshotFallback =
-        !requiresStrictDirectFreshness(provider, targetChain) &&
-        (supportsPricePersistence(provider) || storageOptions.allowSnapshotFallback === true);
-      const latestSnapshot =
-        !forceRefresh && useDatabase && shouldUseDatabase() && canUseSnapshotFallback
-          ? await getLatestPriceSnapshotFromDatabase(provider, fetchSymbol, targetChain)
-          : null;
-      const fallbackPrice = selectNewestFallbackPrice(staleDbPrice, latestSnapshot);
-
-      // The staleness is still surfaced to consumers via dataAgeSeconds in the
-      // consensus response. Record the feed health failure so feeds that only
-      // fail under live traffic are still tracked (matching the outer catcher's
-      // behavior for the no-fallback path).
-      if (fallbackPrice && !requiresStrictDirectFreshness(provider, targetChain)) {
-        if (shouldRecordFeedHealth) {
-          await recordFeedHealthResult(provider, baseSymbol, chain, false);
-        }
-        logger.warn('Live price refresh failed; serving latest durable fallback', {
-          provider,
-          symbol: baseSymbol,
-          source: fallbackPrice.source ?? 'price_snapshots',
-          error: liveError instanceof Error ? liveError.message : String(liveError),
-        });
-        return fallbackPrice;
-      }
-      throw liveError;
-    }
+    // Legacy Turso price-cache reads and Supabase feed-health writes are
+    // retired: the canonical observation stream lives in D1 hourly snapshots,
+    // and freshness/liveness are derived from the registry. A failed live
+    // fetch now surfaces as an error instead of silently serving a frozen
+    // legacy-store row.
+    return await client.getPrice(fetchSymbol, targetChain, { signal });
   } catch (error) {
-    // Record feed health failure for real fetch errors (network, upstream,
-    // timeout). UnsupportedSymbolError means the feed itself is fine, just
-    // not supported for this symbol — don't count it as a health failure.
-    //
-    // Only record on the realtime query path (!forceRefresh). The snapshot
-    // collector calls with forceRefresh=true and subsequently invokes
-    // batchUpdateFeedHealth() for the same batch — recording here too would
-    // double-increment consecutive_failures, causing feeds to hit the
-    // deactivation threshold (3) in only 2 cycles instead of 3.
-    if (!(error instanceof UnsupportedSymbolError) && !forceRefresh && shouldRecordFeedHealth) {
-      await recordFeedHealthResult(provider, baseSymbol, chain, false);
-    }
     if (
       error instanceof PriceFetchError ||
       error instanceof OracleClientError ||
@@ -434,7 +261,6 @@ export async function fetchHistoricalPricesWithDatabase(
   symbol: string,
   chain: Blockchain | undefined,
   period: number,
-  useDatabase: boolean,
   forceRefresh: boolean = false,
   signal?: AbortSignal
 ): Promise<PriceData[]> {
@@ -476,18 +302,7 @@ export async function fetchHistoricalPricesWithDatabase(
       fetchSymbol = matchedSymbol;
     }
 
-    if (useDatabase && shouldUseDatabase()) {
-      const dbPrices = await getHistoricalPricesFromDatabase(
-        provider,
-        fetchSymbol,
-        targetChain,
-        period
-      );
-      if (dbPrices && dbPrices.length > 0) {
-        return dbPrices;
-      }
-    }
-
+    // Legacy Turso price-history reads are retired; history is served live.
     const livePrices = await client.getHistoricalPrices(fetchSymbol, targetChain, period, {
       signal,
     });

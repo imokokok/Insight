@@ -100,10 +100,11 @@ jobs:
       # GitHub heavily throttles scheduled workflows on public repos: the
       # :08/:23/:38/:53 slots above can be skipped for hours (measured: the
       # 15-min Coverage SLO workflow fired only ~every 4-8h). A momentary
-      # probe can therefore miss an outage entirely. The Supabase-owned
-      # pg_cron clock dispatches Snapshot Collect every 15 min reliably; when
-      # the DB hangs those dispatches stop, so a stale last-run is a durable
-      # signal of the same incident (detectable even hours later).
+      # probe can therefore miss an outage entirely. The Cloudflare-owned
+      # cron clock dispatches the Daily Report Hourly Snapshot collection
+      # every hour; when the app or the D1 store hangs those dispatches
+      # fail/stop, so a stale or failing last-run is a durable signal of the
+      # same incident (detectable even hours later).
       - name: Check collector heartbeat
         id: freshness
         env:
@@ -111,7 +112,7 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -eu
-          last="$(gh run list --repo "$REPO" --workflow snapshot-collect.yml --limit 1 --json createdAt --jq '.[0].createdAt' || true)"
+          last="$(gh run list --repo "$REPO" --workflow daily-report-cron.yml --limit 1 --json createdAt --jq '.[0].createdAt' || true)"
           if [ -z "$last" ]; then
             echo "no collector run found"
             echo "stale=true" >> "$GITHUB_OUTPUT"
@@ -121,7 +122,7 @@ jobs:
           age=$(( ( $(date -u +%s) - $(date -u -d "$last" +%s) ) / 60 ))
           echo "last collector run: $last (${age}m ago)"
           echo "last_run=$last" >> "$GITHUB_OUTPUT"
-          if [ "$age" -gt 75 ]; then
+          if [ "$age" -gt 150 ]; then
             echo "stale=true" >> "$GITHUB_OUTPUT"
           else
             echo "stale=false" >> "$GITHUB_OUTPUT"
@@ -143,7 +144,7 @@ jobs:
           existing="$(gh issue list --repo "$REPO" --state open --search "in:title \"$marker\"" --json number --jq '.[0].number' || true)"
           body="🚨 Data-plane incident detected at ${stamp}.
           - Authenticated REST probe: ${PROBE_HEALTHY:-unknown} (false = failed 3x at 20s); known signature is db+rest UNHEALTHY with queries hanging while unauthenticated 401s stay fast.
-          - Collector heartbeat: stale=${STALE:-unknown}, last Snapshot Collect run ${LAST_RUN:-unknown} (threshold 75m; the scheduler dispatches every 30m).
+          - Collector heartbeat: stale=${STALE:-unknown}, last Daily Report Snapshot run ${LAST_RUN:-unknown} (threshold 150m; the scheduler dispatches hourly).
           The watch will attempt an automatic restart (45-min cooldown between attempts)."
           if [ -n "${existing:-}" ]; then
             gh issue comment "$existing" --repo "$REPO" --body "$body"

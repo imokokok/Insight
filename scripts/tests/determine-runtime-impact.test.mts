@@ -12,7 +12,7 @@ test('skips the runtime build only for declared non-runtime paths', () => {
     requiresRuntimeBuild([
       'docs/research/release-notes.md',
       '.github/workflows/daily-report-cron.yml',
-      '.github/cron-dist/collect-snapshot.mjs',
+      '.github/cron-dist/billing.mjs',
       'README.md',
     ]),
     false

@@ -237,6 +237,6 @@ export abstract class BaseOracleClient {
     period: number
   ): Promise<PriceData[]> {
     const { fetchHistoricalPricesWithDatabase } = await import('./base/databaseOperations');
-    return fetchHistoricalPricesWithDatabase(this.name, symbol, chain, period, true);
+    return fetchHistoricalPricesWithDatabase(this.name, symbol, chain, period);
   }
 }

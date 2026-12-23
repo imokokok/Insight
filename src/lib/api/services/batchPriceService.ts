@@ -64,7 +64,6 @@ export async function fetchBatchPrices(
                 query.provider as OracleProvider,
                 query.symbol,
                 query.chain as Blockchain | undefined,
-                true,
                 forceRefresh,
                 controllers[index].signal
               )
@@ -72,7 +71,6 @@ export async function fetchBatchPrices(
                 query.provider as OracleProvider,
                 query.symbol,
                 query.chain as Blockchain | undefined,
-                true,
                 forceRefresh
               );
           return {

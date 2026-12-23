@@ -29,7 +29,6 @@ describe('fetchPricesForPosition — chain passthrough (bug fix)', () => {
       OracleProvider.API3,
       'USDC',
       Blockchain.BNB_CHAIN,
-      true,
       false
     );
   });
@@ -43,7 +42,6 @@ describe('fetchPricesForPosition — chain passthrough (bug fix)', () => {
       OracleProvider.API3,
       'ETH',
       Blockchain.ARBITRUM,
-      true,
       false
     );
   });
@@ -51,13 +49,7 @@ describe('fetchPricesForPosition — chain passthrough (bug fix)', () => {
   it('passes undefined when chain is omitted (backward compatible)', async () => {
     await fetchPricesForPosition([{ provider: OracleProvider.API3, symbol: 'USDC' }]);
 
-    expect(mockedFetchPrice).toHaveBeenCalledWith(
-      OracleProvider.API3,
-      'USDC',
-      undefined,
-      true,
-      false
-    );
+    expect(mockedFetchPrice).toHaveBeenCalledWith(OracleProvider.API3, 'USDC', undefined, false);
   });
 
   it('throws when a price cannot be fetched, surfacing provider/symbol', async () => {

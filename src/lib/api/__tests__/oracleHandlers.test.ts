@@ -28,7 +28,6 @@ describe('handleGetHistoricalPrices', () => {
       'ETH',
       Blockchain.ETHEREUM,
       24,
-      false,
       true,
       undefined
     );
@@ -49,7 +48,6 @@ describe('handleGetHistoricalPrices', () => {
       'ETH',
       undefined,
       24,
-      true,
       undefined,
       undefined
     );
