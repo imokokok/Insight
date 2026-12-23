@@ -5,7 +5,7 @@ import { collectChainlinkForwardOnlyFeedRegistrySnapshot } from '../chainlinkFor
 const mockReviewedFeeds = jest.fn();
 jest.mock('@/lib/oracles/constants/reviewedFeedCatalog', () => ({
   REVIEWED_CHAINLINK_CHAIN_IDS: [1],
-  resolveReviewedChainlinkFeeds: () => mockReviewedFeeds(),
+  resolveReviewedChainlinkFeedSet: () => mockReviewedFeeds(),
 }));
 jest.mock('@/lib/oracles/services/chainlinkDataSources/rpcConfig', () => ({
   CHAINLINK_RPC_CONFIG: {
@@ -151,5 +151,103 @@ describe('collectChainlinkForwardOnlyFeedRegistrySnapshot', () => {
       sourceTimestampIsOracleUpdate: true,
     });
     expect(result.evidence.responseBytes?.byteLength).toBeGreaterThan(0);
+  });
+
+  it('projects pinned exchange-rate feeds as reference rates, never USD', async () => {
+    mockReviewedFeeds.mockReturnValue([
+      {
+        chainId: 1,
+        symbol: 'RSETH',
+        quote: 'ETH',
+        proxyAddress: '0x0000000000000000000000000000000000000003' as const,
+        decimals: 8,
+        category: 'reference-rate',
+        heartbeat: 86400,
+        quoteType: 'exchange-rate',
+        expectedDescription: 'rsETH / ETH Exchange Rate',
+        attributeType: 'exchange_rate',
+      },
+    ]);
+    const fetchMock = jest.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      if (body.method === 'eth_chainId') {
+        return jsonResponse({ jsonrpc: '2.0', id: body.id, result: '0x1' });
+      }
+      return jsonResponse(batchResponse(body, 'rsETH / ETH Exchange Rate', nowSeconds - 10));
+    });
+    Object.defineProperty(globalThis, 'fetch', { value: fetchMock, configurable: true });
+
+    const result = await collectChainlinkForwardOnlyFeedRegistrySnapshot({ nowMs });
+    expect(result.activeRows).toHaveLength(1);
+    expect(result.activeRows[0].projection).toMatchObject({
+      provider: 'chainlink',
+      symbol: 'RSETH/ETH',
+      category: 'reference-rate',
+      source: 'chainlink-reviewed-rate-aggregator',
+      is_active: true,
+      metadata: {
+        base: 'RSETH',
+        quote: 'ETH',
+        quoteType: 'exchange-rate',
+        attributeType: 'exchange_rate',
+        description: 'rsETH / ETH Exchange Rate',
+      },
+    });
+    expect(result.observations[0]).toMatchObject({
+      providerId: 'chainlink',
+      symbol: 'RSETH/ETH',
+      source: 'chainlink-reviewed-rate-aggregator',
+      sourceTimestampIsOracleUpdate: true,
+    });
+  });
+
+  it('excludes rate feeds whose on-chain description does not match the pinned identity', async () => {
+    mockReviewedFeeds.mockReturnValue([
+      {
+        chainId: 1,
+        symbol: 'CBBTC',
+        quote: 'USD',
+        proxyAddress: '0x0000000000000000000000000000000000000001' as const,
+        decimals: 8,
+        category: 'crypto',
+        heartbeat: 3600,
+        quoteType: 'price',
+      },
+      {
+        chainId: 1,
+        symbol: 'RSETH',
+        quote: 'ETH',
+        proxyAddress: '0x0000000000000000000000000000000000000004' as const,
+        decimals: 8,
+        category: 'reference-rate',
+        heartbeat: 86400,
+        quoteType: 'exchange-rate',
+        expectedDescription: 'rsETH / ETH Exchange Rate',
+        attributeType: 'exchange_rate',
+      },
+    ]);
+    const fetchMock = jest.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      if (body.method === 'eth_chainId') {
+        return jsonResponse({ jsonrpc: '2.0', id: body.id, result: '0x1' });
+      }
+      const isUsd = body[0].id.includes('0000000000000000000000000000000000000001');
+      return jsonResponse(
+        batchResponse(body, isUsd ? 'cbBTC / USD' : 'RSETH / USD', nowSeconds - 10)
+      );
+    });
+    Object.defineProperty(globalThis, 'fetch', { value: fetchMock, configurable: true });
+
+    const result = await collectChainlinkForwardOnlyFeedRegistrySnapshot({ nowMs });
+    expect(result.activeRows).toHaveLength(1);
+    expect(result.activeRows[0].projection.symbol).toBe('CBBTC/USD');
+    expect(result.excludedCandidates).toEqual([
+      {
+        providerId: 'chainlink',
+        networkId: 'evm:1',
+        naturalKey: '0x0000000000000000000000000000000000000004',
+        reasonCode: 'stale_or_unusable',
+      },
+    ]);
   });
 });
