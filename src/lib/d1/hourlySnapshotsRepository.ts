@@ -158,7 +158,9 @@ export async function upsertHourlySnapshotsToD1(
     };
     const key = `${normalized.snapshot_hour}|${normalized.provider}|${normalized.symbol}|${normalized.chain_id}`;
     const existing = dedup.get(key);
-    if (!existing || normalized.is_success !== existing.is_success || normalized.is_success) {
+    // Match upsert_hourly_price_snapshots: ORDER BY is_success DESC, ordinality DESC.
+    // A later failure must never displace an earlier success in the same batch.
+    if (!existing || normalized.is_success || !existing.is_success) {
       dedup.set(key, normalized);
     }
   }

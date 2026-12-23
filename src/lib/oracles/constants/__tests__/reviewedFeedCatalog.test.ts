@@ -19,14 +19,14 @@ describe('resolveReviewedChainlinkFeeds', () => {
     }
   });
 
-  it('excludes out-of-plan tickers and non-reviewed chains', () => {
+  it('excludes out-of-plan tickers while allowing reviewed cross-chain USD feeds', () => {
     const feeds = resolveReviewedChainlinkFeeds();
     const symbols = new Set(feeds.map((feed) => feed.symbol));
     for (const outOfPlan of ['ADA', 'AVAX', 'BCH', 'COMP', 'CRV', 'MKR', 'SNX']) {
       expect(symbols.has(outOfPlan)).toBe(false);
     }
-    for (const feed of feeds) {
-      expect([10, 43114]).not.toContain(feed.chainId);
+    for (const chainId of [10, 43114]) {
+      expect(feeds.some((feed) => feed.chainId === chainId && feed.symbol === 'BTC')).toBe(true);
     }
   });
 

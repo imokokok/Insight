@@ -11,17 +11,21 @@ import {
 import { CHAINLINK_RPC_CONFIG } from '@/lib/oracles/services/chainlinkDataSources/rpcConfig';
 import { mapWithConcurrency } from '@/lib/utils/concurrency';
 
+import {
+  EvidenceBundle,
+  fetchBoundedJson,
+  parseRpcEnvelope,
+  priceE8FromInteger,
+  type RpcEnvelope,
+} from './forwardOnlyEvidenceBundle';
+
 import type {
   ForwardOnlyExcludedCandidate,
   ForwardOnlyFeedRow,
   ForwardOnlyFeedSourceResult,
 } from './forwardOnlyFeedSourceContract';
 
-const REQUEST_TIMEOUT_MS = 10_000;
-const MAX_RPC_BYTES = 512 * 1_024;
-const MAX_EVIDENCE_BYTES = 32 * 1_024 * 1_024;
 const FEED_CONCURRENCY = 3;
-const MAX_429_RETRY_MS = 1_500;
 /** Feeds without an official heartbeat still get a bounded 24h * 2 window. */
 const DEFAULT_HEARTBEAT_SECONDS = 86_400;
 const SOURCE_IDENTITY = 'chainlink.chain-rpc/reviewed-reserve-plan-feedset/aggregator-v3';
@@ -56,138 +60,6 @@ const AGGREGATOR_V3_ABI = [
   },
 ] as const;
 
-interface EvidenceArtifact {
-  identity: string;
-  status: number;
-  bytes: Uint8Array;
-}
-
-class EvidenceBundle {
-  private readonly artifacts: EvidenceArtifact[] = [];
-  private totalBytes = 0;
-
-  add(identity: string, status: number, bytes: Uint8Array): void {
-    this.totalBytes += bytes.byteLength;
-    if (!Number.isSafeInteger(this.totalBytes) || this.totalBytes > MAX_EVIDENCE_BYTES) {
-      throw new Error('Chainlink evidence bundle exceeds its byte limit');
-    }
-    this.artifacts.push({ identity, status, bytes: Uint8Array.from(bytes) });
-  }
-
-  encode(): Uint8Array {
-    const chunks: Uint8Array[] = [new TextEncoder().encode('insight-forward-only-evidence-v1\n')];
-    let length = chunks[0].byteLength;
-    for (const artifact of this.artifacts) {
-      const header = new TextEncoder().encode(
-        `${artifact.identity}\t${artifact.status}\t${artifact.bytes.byteLength}\n`
-      );
-      const terminator = new Uint8Array([0x0a]);
-      chunks.push(header, artifact.bytes, terminator);
-      length += header.byteLength + artifact.bytes.byteLength + terminator.byteLength;
-    }
-    if (length > MAX_EVIDENCE_BYTES) {
-      throw new Error('Chainlink evidence bundle exceeds its byte limit');
-    }
-    const output = new Uint8Array(length);
-    let offset = 0;
-    for (const chunk of chunks) {
-      output.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
-    return output;
-  }
-}
-
-async function readBoundedBody(response: Response, maxBytes: number): Promise<Uint8Array> {
-  const reader = response.body?.getReader();
-  if (!reader) throw new Error('Chainlink RPC returned an empty response body');
-  const chunks: Uint8Array[] = [];
-  let totalBytes = 0;
-  for (;;) {
-    const part = await reader.read();
-    if (part.done) break;
-    totalBytes += part.value.byteLength;
-    if (totalBytes > maxBytes) {
-      await reader.cancel();
-      throw new Error('Chainlink RPC response exceeds its byte limit');
-    }
-    chunks.push(part.value);
-  }
-  const output = new Uint8Array(totalBytes);
-  let offset = 0;
-  for (const chunk of chunks) {
-    output.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return output;
-}
-
-function requestSignal(): AbortSignal {
-  return AbortSignal.timeout(REQUEST_TIMEOUT_MS);
-}
-
-interface RpcEnvelope {
-  id: string;
-  result?: unknown;
-  error?: unknown;
-}
-
-function parseEnvelope(parsed: unknown, expectedId: string): unknown {
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error('Chainlink RPC returned an invalid JSON-RPC envelope');
-  }
-  const envelope = parsed as Record<string, unknown>;
-  if (envelope.jsonrpc !== '2.0' || envelope.id !== expectedId || envelope.error != null) {
-    throw new Error('Chainlink RPC rejected the feed query');
-  }
-  if (!Object.hasOwn(envelope, 'result')) throw new Error('Chainlink RPC result is missing');
-  return envelope.result;
-}
-
-function boundedRetryDelayMs(response: Response): number {
-  const retryAfter = Number(response.headers.get('retry-after'));
-  if (Number.isFinite(retryAfter) && retryAfter > 0) {
-    return Math.min(Math.ceil(retryAfter * 1000), MAX_429_RETRY_MS);
-  }
-  return 400;
-}
-
-async function postJsonRpc(
-  evidence: EvidenceBundle,
-  identity: string,
-  endpoint: string,
-  body: unknown,
-  expectedId: string
-): Promise<unknown> {
-  let response = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-    signal: requestSignal(),
-  });
-  if (response.status === 429) {
-    const delayMs = boundedRetryDelayMs(response);
-    evidence.add(`${identity}:429`, response.status, new Uint8Array());
-    await new Promise((resolve) => setTimeout(resolve, delayMs));
-    response = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: requestSignal(),
-    });
-  }
-  const bytes = await readBoundedBody(response, MAX_RPC_BYTES);
-  evidence.add(identity, response.status, bytes);
-  if (!response.ok) throw new Error('Chainlink RPC returned a non-success response');
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(new TextDecoder().decode(bytes));
-  } catch {
-    throw new Error('Chainlink RPC returned invalid JSON');
-  }
-  return parseEnvelope(parsed, expectedId);
-}
-
 function endpointsForChain(chainId: number): readonly string[] {
   return CHAINLINK_RPC_CONFIG[chainId]?.endpoints ?? [];
 }
@@ -203,11 +75,12 @@ async function callSingleWithFailover(
   let lastError: unknown;
   for (const endpoint of endpointsForChain(chainId)) {
     try {
-      return await postJsonRpc(
-        evidence,
-        identity,
-        endpoint,
-        { jsonrpc: '2.0', id, method, params },
+      return await parseRpcEnvelope(
+        await fetchBoundedJson(evidence, {
+          identity,
+          endpoint,
+          body: { jsonrpc: '2.0', id, method, params },
+        }),
         id
       );
     } catch (error) {
@@ -235,44 +108,27 @@ async function readFeedCallsWithFailover(
     method: 'eth_call',
     params: [{ to, data: encodeFunctionData({ abi: AGGREGATOR_V3_ABI, functionName }) }, 'latest'],
   }));
-  let lastError: unknown;
   for (const endpoint of endpointsForChain(chainId)) {
     try {
-      let response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(calls),
-        signal: requestSignal(),
+      const parsed = await fetchBoundedJson(evidence, {
+        identity: `${identity}:batch`,
+        endpoint,
+        body: calls,
       });
-      if (response.status === 429) {
-        const delayMs = boundedRetryDelayMs(response);
-        evidence.add(`${identity}:batch:429`, response.status, new Uint8Array());
-        await new Promise((resolve) => setTimeout(resolve, delayMs));
-        response = await fetch(endpoint, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(calls),
-          signal: requestSignal(),
-        });
-      }
-      const bytes = await readBoundedBody(response, MAX_RPC_BYTES);
-      evidence.add(`${identity}:batch`, response.status, bytes);
-      if (!response.ok) throw new Error('Chainlink RPC batch returned a non-success response');
-      const parsed: unknown = JSON.parse(new TextDecoder().decode(bytes));
       if (!Array.isArray(parsed) || parsed.length !== calls.length) {
         throw new Error('Chainlink RPC rejected the JSON-RPC batch');
       }
       const byId = new Map<string, unknown>();
       for (const item of parsed as RpcEnvelope[]) {
-        byId.set(item.id, parseEnvelope(item, item.id));
+        byId.set(item.id, parseRpcEnvelope(item, item.id));
       }
       return {
         description: byId.get(calls[0].id),
         decimals: byId.get(calls[1].id),
         round: byId.get(calls[2].id),
       };
-    } catch (error) {
-      lastError = error;
+    } catch {
+      // Try the next reviewed endpoint; individual calls are used if all reject batching.
     }
   }
   const [description, decimals, round] = await Promise.all([
@@ -292,18 +148,7 @@ async function readFeedCallsWithFailover(
       calls[2].params
     ),
   ]);
-  if (lastError) {
-    // Individual fallback succeeded after batch rejection; keep going.
-  }
   return { description, decimals, round };
-}
-
-function priceE8FromAnswer(answer: bigint, decimals: number): string | null {
-  if (answer <= 0n || !Number.isInteger(decimals) || decimals < 0 || decimals > 36) return null;
-  const shift = decimals - 8;
-  const scaled = shift >= 0 ? answer / 10n ** BigInt(shift) : answer * 10n ** BigInt(-shift);
-  const text = scaled.toString();
-  return /^[1-9][0-9]{0,77}$/.test(text) ? text : null;
 }
 
 interface FeedReadResult {
@@ -370,7 +215,7 @@ async function readFeed(
     }
     const updatedAt = Number(updatedAtBig);
     const ageSeconds = nowSeconds - updatedAt;
-    const priceE8 = priceE8FromAnswer(answer, decimals);
+    const priceE8 = priceE8FromInteger(answer, decimals);
     if (!priceE8 || ageSeconds < 0 || ageSeconds > maxAgeSeconds) return null;
     return {
       feed,

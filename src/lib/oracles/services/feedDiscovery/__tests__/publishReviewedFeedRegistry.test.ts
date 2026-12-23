@@ -7,10 +7,16 @@ import {
   type ForwardOnlyD1Database,
 } from '@/lib/d1/forwardOnlyFeedRegistryPublisher';
 
+import { collectApi3ForwardOnlyFeedRegistrySnapshot } from '../api3ForwardOnlyFeedRegistrySource';
+import { collectBandForwardOnlyFeedRegistrySnapshot } from '../bandForwardOnlyFeedRegistrySource';
 import { collectChainlinkForwardOnlyFeedRegistrySnapshot } from '../chainlinkForwardOnlyFeedRegistrySource';
+import { collectChainlinkSolanaForwardOnlyFeedRegistrySnapshot } from '../chainlinkSolanaForwardOnlyFeedRegistrySource';
+import { collectDiaForwardOnlyFeedRegistrySnapshot } from '../diaForwardOnlyFeedRegistrySource';
+import { collectFlareForwardOnlyFeedRegistrySnapshot } from '../flareForwardOnlyFeedRegistrySource';
 import { writeHourlySnapshotsFromObservations } from '../hourlySnapshotsFromObservations';
 import { publishReviewedFeedRegistry } from '../publishReviewedFeedRegistry';
 import { collectPythForwardOnlyFeedRegistryEvidence } from '../pythForwardOnlyFeedRegistrySource';
+import { collectSupraForwardOnlyFeedRegistrySnapshot } from '../supraForwardOnlyFeedRegistrySource';
 
 jest.mock('@/lib/d1/forwardOnlyFeedRegistryPublisher', () => ({
   beginFeedRegistryRun: jest.fn(),
@@ -23,28 +29,61 @@ jest.mock('../hourlySnapshotsFromObservations', () => ({
 jest.mock('../chainlinkForwardOnlyFeedRegistrySource', () => ({
   collectChainlinkForwardOnlyFeedRegistrySnapshot: jest.fn(),
 }));
+jest.mock('../chainlinkSolanaForwardOnlyFeedRegistrySource', () => ({
+  collectChainlinkSolanaForwardOnlyFeedRegistrySnapshot: jest.fn(),
+}));
 jest.mock('../pythForwardOnlyFeedRegistrySource', () => ({
   collectPythForwardOnlyFeedRegistryEvidence: jest.fn(),
   resolveReviewedPythActiveMarketFeedKeys: () => ['pyth:solana:mainnet-beta:' + 'a'.repeat(64)],
+}));
+jest.mock('../bandForwardOnlyFeedRegistrySource', () => ({
+  collectBandForwardOnlyFeedRegistrySnapshot: jest.fn(),
+}));
+jest.mock('../diaForwardOnlyFeedRegistrySource', () => ({
+  collectDiaForwardOnlyFeedRegistrySnapshot: jest.fn(),
+}));
+jest.mock('../supraForwardOnlyFeedRegistrySource', () => ({
+  collectSupraForwardOnlyFeedRegistrySnapshot: jest.fn(),
+}));
+jest.mock('../flareForwardOnlyFeedRegistrySource', () => ({
+  collectFlareForwardOnlyFeedRegistrySnapshot: jest.fn(),
+}));
+jest.mock('../api3ForwardOnlyFeedRegistrySource', () => ({
+  collectApi3ForwardOnlyFeedRegistrySnapshot: jest.fn(),
 }));
 
 const fakeDb = { prepare: jest.fn() } as unknown as ForwardOnlyD1Database;
 const fakeReceipt = { version: 'v1-1-' + 'b'.repeat(64), activated: true };
 
-function sourceFixture(provider: 'chainlink' | 'pyth') {
+type ProviderId = 'chainlink' | 'pyth' | 'band' | 'dia' | 'supra' | 'flare' | 'api3';
+
+function sourceFixture(provider: ProviderId, suffix = '') {
   const observedAtMs = Date.now() - 2_000;
   const observedAtUtc = new Date(observedAtMs).toISOString();
   const sourceCutoffUtc = new Date(observedAtMs - 10_000).toISOString();
-  const naturalKey = provider === 'chainlink' ? '0x' + 'c'.repeat(40) : 'a'.repeat(64);
-  const networkId = provider === 'chainlink' ? 'evm:1' : 'solana:mainnet-beta';
-  const symbol = provider === 'chainlink' ? 'ETH/USD' : 'SOL/USD';
+  const networkId =
+    provider === 'chainlink' && suffix === 'solana'
+      ? 'solana:mainnet-beta'
+      : provider === 'pyth'
+        ? 'solana:mainnet-beta'
+        : provider === 'band'
+          ? 'bandchain:laozi-1'
+          : provider === 'dia'
+            ? 'dia:api'
+            : provider === 'supra'
+              ? 'supra:mainnet-dora-2'
+              : provider === 'flare'
+                ? 'flare:mainnet'
+                : 'evm:1';
+  const naturalKey = `${provider}${suffix}:${'c'.repeat(32)}`;
+  const symbol = `${provider.toUpperCase()}/USD`;
   return {
     providerId: provider,
     evidence: {
       providerId: provider,
       state: 'complete',
-      sourceIdentity: `${provider}.chain-rpc/reviewed-test`,
-      sourceRevision: 'feedset-test',
+      sourceIdentity: `${provider}${suffix}.chain-rpc/reviewed-test`,
+      sourceRevision: `feedset-test${suffix}`,
       observedAtUtc,
       sourceCutoffUtc,
       candidateCount: 1,
@@ -58,7 +97,7 @@ function sourceFixture(provider: 'chainlink' | 'pyth') {
         projection: {
           provider,
           symbol,
-          chain_id: provider === 'chainlink' ? 1 : 0,
+          chain_id: networkId.startsWith('evm:') ? 1 : 0,
           address: naturalKey,
           name: `${provider} ${symbol}`,
           decimals: 8,
@@ -99,16 +138,34 @@ describe('publishReviewedFeedRegistry', () => {
       .mocked(collectChainlinkForwardOnlyFeedRegistrySnapshot)
       .mockImplementation(async () => sourceFixture('chainlink') as never);
     jest
+      .mocked(collectChainlinkSolanaForwardOnlyFeedRegistrySnapshot)
+      .mockImplementation(async () => sourceFixture('chainlink', '-solana') as never);
+    jest
       .mocked(collectPythForwardOnlyFeedRegistryEvidence)
       .mockImplementation(async () => sourceFixture('pyth') as never);
+    jest
+      .mocked(collectBandForwardOnlyFeedRegistrySnapshot)
+      .mockImplementation(async () => sourceFixture('band') as never);
+    jest
+      .mocked(collectDiaForwardOnlyFeedRegistrySnapshot)
+      .mockImplementation(async () => sourceFixture('dia') as never);
+    jest
+      .mocked(collectSupraForwardOnlyFeedRegistrySnapshot)
+      .mockImplementation(async () => sourceFixture('supra') as never);
+    jest
+      .mocked(collectFlareForwardOnlyFeedRegistrySnapshot)
+      .mockImplementation(async () => sourceFixture('flare') as never);
+    jest
+      .mocked(collectApi3ForwardOnlyFeedRegistrySnapshot)
+      .mockImplementation(async () => sourceFixture('api3') as never);
     jest.mocked(publishForwardOnlyFeedRegistrySnapshot).mockResolvedValue(fakeReceipt as never);
-    jest.mocked(writeHourlySnapshotsFromObservations).mockResolvedValue(2);
+    jest.mocked(writeHourlySnapshotsFromObservations).mockResolvedValue(8);
   });
 
-  it('publishes Chainlink + Pyth and writes both verified observation sets', async () => {
+  it('publishes all verified providers and writes their observation sets', async () => {
     const receipt = await publishReviewedFeedRegistry(fakeDb);
 
-    expect(receipt).toMatchObject({ ...fakeReceipt, hourlyWritten: 2 });
+    expect(receipt).toMatchObject({ ...fakeReceipt, hourlyWritten: 8 });
     expect(beginFeedRegistryRun).toHaveBeenCalledWith(
       fakeDb,
       expect.objectContaining({ taskName: 'forward-only-feed-registry' }),
@@ -117,29 +174,44 @@ describe('publishReviewedFeedRegistry', () => {
     expect(collectChainlinkForwardOnlyFeedRegistrySnapshot).toHaveBeenCalledWith({
       nowMs: expect.any(Number),
     });
+    expect(collectChainlinkSolanaForwardOnlyFeedRegistrySnapshot).toHaveBeenCalledWith({
+      nowMs: expect.any(Number),
+    });
     expect(collectPythForwardOnlyFeedRegistryEvidence).toHaveBeenCalledWith({
       activeMarketFeedKeys: ['pyth:solana:mainnet-beta:' + 'a'.repeat(64)],
       nowMs: expect.any(Number),
     });
     const published = jest.mocked(publishForwardOnlyFeedRegistrySnapshot).mock.calls[0][1];
-    expect(published.snapshot.rowCount).toBe(2);
-    expect(
-      published.snapshot.providerManifest
-        .filter((entry) => entry.includedCount > 0)
-        .map((entry) => entry.providerId)
-    ).toEqual(['chainlink', 'pyth']);
+    expect(published.snapshot.rowCount).toBe(8);
+    const includedProviders = published.snapshot.providerManifest
+      .filter((entry) => entry.includedCount > 0)
+      .map((entry) => entry.providerId);
+    expect(includedProviders).toHaveLength(7);
+    expect(includedProviders).toEqual(
+      expect.arrayContaining(['chainlink', 'pyth', 'band', 'dia', 'supra', 'flare', 'api3'])
+    );
+    const chainlinkManifest = published.snapshot.providerManifest.find(
+      (entry) => entry.providerId === 'chainlink'
+    );
+    expect(chainlinkManifest?.candidateCount).toBe(2);
+    expect(chainlinkManifest?.includedCount).toBe(2);
+    expect(chainlinkManifest?.sourceResponseSha256).toMatch(/^[0-9a-f]{64}$/);
     expect(
       published.snapshot.providerManifest.filter(
         (entry) => entry.sourceIdentity === 'omitted:source_not_verified'
       )
-    ).toHaveLength(11);
-    expect(writeHourlySnapshotsFromObservations).toHaveBeenCalledWith(fakeDb, [
-      expect.objectContaining({ providerId: 'chainlink' }),
-      expect.objectContaining({ providerId: 'pyth' }),
-    ]);
+    ).toHaveLength(6);
+    expect(writeHourlySnapshotsFromObservations).toHaveBeenCalledWith(
+      fakeDb,
+      expect.arrayContaining([
+        expect.objectContaining({ providerId: 'chainlink' }),
+        expect.objectContaining({ providerId: 'pyth' }),
+        expect.objectContaining({ providerId: 'band' }),
+      ])
+    );
   });
 
-  it('records a source_unavailable failure and rethrows when either collection fails', async () => {
+  it('records a source_unavailable failure and rethrows when any collection fails', async () => {
     jest
       .mocked(collectChainlinkForwardOnlyFeedRegistrySnapshot)
       .mockRejectedValue(new Error('rpc unavailable'));
