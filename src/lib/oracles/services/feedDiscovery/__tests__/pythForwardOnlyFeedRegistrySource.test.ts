@@ -58,7 +58,7 @@ describe('resolveReviewedPythActiveMarketFeedKeys', () => {
     const keys = resolveReviewedPythActiveMarketFeedKeys();
     const unique = new Set(keys);
     expect(unique.size).toBe(keys.length);
-    expect(keys).toHaveLength(24);
+    expect(keys).toHaveLength(25);
     for (const key of keys) {
       expect(key).toMatch(
         /^pyth:(solana:mainnet-beta|hyperevm:999|ethereum:1|optimism:10|arbitrum:42161):(0x)?[a-f0-9]{64}$/
@@ -85,6 +85,9 @@ describe('resolveReviewedPythActiveMarketFeedKeys', () => {
     ).toBe(true);
     expect(
       keys.has('pyth:optimism:10:9db37f4d5654aad3e37e2e14ffd8d53265fb3026d1d8f91146539eebaa2ef45f')
+    ).toBe(true);
+    expect(
+      keys.has('pyth:optimism:10:0f150eddafc98344c37f6ebe90fe303c12136436baf242f3c5ab412dbf91312c')
     ).toBe(true);
     expect(
       keys.has('pyth:optimism:10:4279e31cc369bbcc2faf022b382b080e32a8e689ff20fbc530d2a603eb6cd98b')
@@ -136,21 +139,29 @@ describe('collectPythForwardOnlyFeedRegistryEvidence', () => {
     const publishTime = Math.floor(Date.now() / 1000);
     const originalFetch = globalThis.fetch;
     const fetchMock = jest.fn(async (_url: string, init?: RequestInit) => {
-      const body = JSON.parse(String(init?.body)) as { id: string; method: string };
-      if (body.method === 'eth_chainId') {
-        return jsonResponse({ jsonrpc: '2.0', id: body.id, result: '0x1' });
-      }
-      const result = encodeFunctionResult({
-        abi: GET_PRICE_UNSAFE_ABI,
-        functionName: 'getPriceUnsafe',
-        result: {
-          price: 100_000_000n,
-          conf: 1_000_000n,
-          expo: -8,
-          publishTime: BigInt(publishTime),
-        },
-      });
-      return jsonResponse({ jsonrpc: '2.0', id: body.id, result });
+      const body = JSON.parse(String(init?.body)) as Array<{
+        id: string;
+        method: string;
+        params?: unknown[];
+      }>;
+      return jsonResponse(
+        body.map((call) => {
+          if (call.method === 'eth_chainId') {
+            return { jsonrpc: '2.0', id: call.id, result: '0x1' };
+          }
+          const result = encodeFunctionResult({
+            abi: GET_PRICE_UNSAFE_ABI,
+            functionName: 'getPriceUnsafe',
+            result: {
+              price: 100_000_000n,
+              conf: 1_000_000n,
+              expo: -8,
+              publishTime: BigInt(publishTime),
+            },
+          });
+          return { jsonrpc: '2.0', id: call.id, result };
+        })
+      );
     });
     Object.defineProperty(globalThis, 'fetch', { value: fetchMock, configurable: true });
     try {
@@ -160,6 +171,7 @@ describe('collectPythForwardOnlyFeedRegistryEvidence', () => {
         ],
         nowMs: publishTime * 1000,
       });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(result.activeRows).toHaveLength(1);
       expect(result.excludedCandidates).toHaveLength(0);
       expect(result.activeRows[0]?.projection).toMatchObject({

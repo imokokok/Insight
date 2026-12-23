@@ -26,6 +26,8 @@ import type {
 } from './forwardOnlyFeedSourceContract';
 
 const FEED_CONCURRENCY = 3;
+/** Feeds per JSON-RPC batch request (3 calls per feed = 15 calls per batch). */
+const FEED_BATCH_SIZE = 5;
 /** Feeds without an official heartbeat still get a bounded 24h * 2 window. */
 const DEFAULT_HEARTBEAT_SECONDS = 86_400;
 const SOURCE_IDENTITY = 'chainlink.chain-rpc/reviewed-reserve-plan-feedset/aggregator-v3';
@@ -177,19 +179,25 @@ interface FeedReadResult {
   priceE8: string;
 }
 
-async function readFeed(
-  evidence: EvidenceBundle,
+interface RawFeedCalls {
+  description: unknown;
+  decimals: unknown;
+  round: unknown;
+}
+
+function maxAgeSecondsForFeed(feed: ReviewedChainlinkFeed): number {
+  const heartbeat = feed.heartbeat ?? DEFAULT_HEARTBEAT_SECONDS;
+  return Math.max(heartbeat * 2, 120);
+}
+
+function parseFeedReading(
   feed: ReviewedChainlinkFeed,
+  calls: RawFeedCalls,
   nowSeconds: number,
   maxAgeSeconds: number
-): Promise<FeedReadResult | null> {
-  const identity = `chainlink:${feed.chainId}:${feed.proxyAddress.toLowerCase()}`;
+): FeedReadResult | null {
   try {
-    const {
-      description: descriptionHex,
-      decimals: decimalsHex,
-      round: roundHex,
-    } = await readFeedCallsWithFailover(evidence, identity, feed.chainId, feed.proxyAddress);
+    const { description: descriptionHex, decimals: decimalsHex, round: roundHex } = calls;
     if (
       typeof descriptionHex !== 'string' ||
       !/^0x[0-9a-f]+$/i.test(descriptionHex) ||
@@ -248,6 +256,79 @@ async function readFeed(
   } catch {
     return null;
   }
+}
+
+async function readFeedSingle(
+  evidence: EvidenceBundle,
+  feed: ReviewedChainlinkFeed,
+  nowSeconds: number,
+  maxAgeSeconds: number
+): Promise<FeedReadResult | null> {
+  const identity = `chainlink:${feed.chainId}:${feed.proxyAddress.toLowerCase()}`;
+  try {
+    const calls = await readFeedCallsWithFailover(
+      evidence,
+      identity,
+      feed.chainId,
+      feed.proxyAddress
+    );
+    return parseFeedReading(feed, calls, nowSeconds, maxAgeSeconds);
+  } catch {
+    return null;
+  }
+}
+
+async function readFeedBatchWithFailover(
+  evidence: EvidenceBundle,
+  chainId: number,
+  feeds: readonly ReviewedChainlinkFeed[],
+  batchIndex: number
+): Promise<Map<string, RawFeedCalls> | null> {
+  const methods = ['description', 'decimals', 'latestRoundData'] as const;
+  const calls = feeds.flatMap((feed) => {
+    const identity = `chainlink:${chainId}:${feed.proxyAddress.toLowerCase()}`;
+    return methods.map((functionName) => ({
+      id: `${identity}:${functionName}`,
+      jsonrpc: '2.0',
+      method: 'eth_call',
+      params: [
+        {
+          to: feed.proxyAddress,
+          data: encodeFunctionData({ abi: AGGREGATOR_V3_ABI, functionName }),
+        },
+        'latest',
+      ],
+    }));
+  });
+  for (const endpoint of endpointsForChain(chainId)) {
+    try {
+      const parsed = await fetchBoundedJson(evidence, {
+        identity: `chainlink:${chainId}:feeds:${batchIndex}`,
+        endpoint,
+        body: calls,
+      });
+      if (!Array.isArray(parsed) || parsed.length !== calls.length) {
+        throw new Error('Chainlink RPC rejected the grouped JSON-RPC batch');
+      }
+      const byId = new Map<string, unknown>();
+      for (const item of parsed as RpcEnvelope[]) {
+        byId.set(item.id, parseRpcEnvelope(item, item.id));
+      }
+      const results = new Map<string, RawFeedCalls>();
+      for (const feed of feeds) {
+        const identity = `chainlink:${chainId}:${feed.proxyAddress.toLowerCase()}`;
+        results.set(feed.proxyAddress.toLowerCase(), {
+          description: byId.get(`${identity}:description`),
+          decimals: byId.get(`${identity}:decimals`),
+          round: byId.get(`${identity}:latestRoundData`),
+        });
+      }
+      return results;
+    } catch {
+      // Try the next reviewed endpoint; per-feed calls are the fallback.
+    }
+  }
+  return null;
 }
 
 function chainlinkRow(reading: FeedReadResult, observedAtMs: number): ForwardOnlyFeedRow {
@@ -353,11 +434,28 @@ export async function collectChainlinkForwardOnlyFeedRegistrySnapshot(
       continue;
     }
 
-    const readings = await mapWithConcurrency(chainFeeds, FEED_CONCURRENCY, (feed) => {
-      const heartbeat = feed.heartbeat ?? DEFAULT_HEARTBEAT_SECONDS;
-      const maxAgeSeconds = Math.max(heartbeat * 2, 120);
-      return readFeed(evidence, feed, nowSeconds, maxAgeSeconds);
-    });
+    const feedGroups: ReviewedChainlinkFeed[][] = [];
+    for (let start = 0; start < chainFeeds.length; start += FEED_BATCH_SIZE) {
+      feedGroups.push(chainFeeds.slice(start, start + FEED_BATCH_SIZE));
+    }
+    const groupedReadings = await mapWithConcurrency(
+      feedGroups,
+      FEED_CONCURRENCY,
+      async (group, groupIndex) => {
+        const batch = await readFeedBatchWithFailover(evidence, chainId, group, groupIndex);
+        if (!batch) {
+          return mapWithConcurrency(group, FEED_CONCURRENCY, (feed) =>
+            readFeedSingle(evidence, feed, nowSeconds, maxAgeSecondsForFeed(feed))
+          );
+        }
+        return group.map((feed) => {
+          const raw = batch.get(feed.proxyAddress.toLowerCase());
+          if (!raw) return null;
+          return parseFeedReading(feed, raw, nowSeconds, maxAgeSecondsForFeed(feed));
+        });
+      }
+    );
+    const readings = groupedReadings.flat();
 
     for (let i = 0; i < chainFeeds.length; i++) {
       const feed = chainFeeds[i];

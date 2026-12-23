@@ -130,6 +130,7 @@ export interface BoundedFetchOptions {
   timeoutMs?: number;
   maxBytes?: number;
   retry429?: boolean;
+  signal?: AbortSignal;
 }
 
 /** Fetch one HTTP response, retain its exact bytes, and return the parsed JSON. */
@@ -144,10 +145,12 @@ export async function fetchBoundedJson(
     timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
     maxBytes = DEFAULT_MAX_RESPONSE_BYTES,
     retry429 = true,
+    signal,
   } = options;
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
   const requestInit: RequestInit = {
     method: body === undefined ? 'GET' : 'POST',
-    signal: AbortSignal.timeout(timeoutMs),
+    signal: signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal,
   };
   if (body !== undefined) {
     requestInit.headers = { 'content-type': 'application/json' };

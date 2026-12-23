@@ -44,7 +44,7 @@ const DAPI_ABI = [
 const API3_CHAIN_KEYS: ReadonlyArray<readonly [string, number]> = [
   ['ethereum', 1],
   ['optimism', 10],
-  ['bnb', 56],
+  ['bnb-chain', 56],
   ['polygon', 137],
   ['base', 8453],
   ['arbitrum', 42161],

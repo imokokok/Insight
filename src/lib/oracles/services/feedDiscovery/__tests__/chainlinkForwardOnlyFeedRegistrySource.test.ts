@@ -33,28 +33,29 @@ const ABI_ROUND = [
   },
 ] as const;
 
+function singleCallResponse(call: { id: string }, description: string, updatedAt: number) {
+  const method = call.id.split(':').at(-1);
+  let result: `0x${string}`;
+  if (method === 'description') {
+    result = encodeFunctionResult({
+      abi: ABI_DESCRIPTION,
+      functionName: 'description',
+      result: description,
+    });
+  } else if (method === 'decimals') {
+    result = encodeFunctionResult({ abi: ABI_DECIMALS, functionName: 'decimals', result: 8 });
+  } else {
+    result = encodeFunctionResult({
+      abi: ABI_ROUND,
+      functionName: 'latestRoundData',
+      result: [1n, 50_000_000_000n, BigInt(updatedAt - 10), BigInt(updatedAt), 1n],
+    });
+  }
+  return { jsonrpc: '2.0', id: call.id, result };
+}
+
 function batchResponse(calls: Array<{ id: string }>, description: string, updatedAt: number) {
-  const byMethod = (id: string) => id.split(':').at(-1);
-  return calls.map((call) => {
-    const method = byMethod(call.id);
-    let result: `0x${string}`;
-    if (method === 'description') {
-      result = encodeFunctionResult({
-        abi: ABI_DESCRIPTION,
-        functionName: 'description',
-        result: description,
-      });
-    } else if (method === 'decimals') {
-      result = encodeFunctionResult({ abi: ABI_DECIMALS, functionName: 'decimals', result: 8 });
-    } else {
-      result = encodeFunctionResult({
-        abi: ABI_ROUND,
-        functionName: 'latestRoundData',
-        result: [1n, 50_000_000_000n, BigInt(updatedAt - 10), BigInt(updatedAt), 1n],
-      });
-    }
-    return { jsonrpc: '2.0', id: call.id, result };
-  });
+  return calls.map((call) => singleCallResponse(call, description, updatedAt));
 }
 
 function jsonResponse(payload: unknown) {
@@ -111,21 +112,25 @@ describe('collectChainlinkForwardOnlyFeedRegistrySnapshot', () => {
   it('verifies description casing, decimals and freshness, and records exact evidence', async () => {
     const fetchMock = jest.fn(async (_url: string, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body));
-      if (body.method === 'eth_chainId') {
+      if (!Array.isArray(body) && body.method === 'eth_chainId') {
         return jsonResponse({ jsonrpc: '2.0', id: body.id, result: '0x1' });
       }
-      const isFresh = body[0].id.includes('0000000000000000000000000000000000000001');
       return jsonResponse(
-        batchResponse(
-          body,
-          isFresh ? 'cbBTC / USD' : 'STALE / USD',
-          nowSeconds - (isFresh ? 10 : 10_000)
-        )
+        body.map((call: { id: string }) => {
+          const isFresh = call.id.includes('0000000000000000000000000000000000000001');
+          return singleCallResponse(
+            call,
+            isFresh ? 'cbBTC / USD' : 'STALE / USD',
+            nowSeconds - (isFresh ? 10 : 10_000)
+          );
+        })
       );
     });
     Object.defineProperty(globalThis, 'fetch', { value: fetchMock, configurable: true });
 
     const result = await collectChainlinkForwardOnlyFeedRegistrySnapshot({ nowMs });
+    // One eth_chainId call plus one grouped JSON-RPC batch for both feeds.
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(result.activeRows).toHaveLength(1);
     expect(result.excludedCandidates).toEqual([
       {
@@ -228,12 +233,14 @@ describe('collectChainlinkForwardOnlyFeedRegistrySnapshot', () => {
     ]);
     const fetchMock = jest.fn(async (_url: string, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body));
-      if (body.method === 'eth_chainId') {
+      if (!Array.isArray(body) && body.method === 'eth_chainId') {
         return jsonResponse({ jsonrpc: '2.0', id: body.id, result: '0x1' });
       }
-      const isUsd = body[0].id.includes('0000000000000000000000000000000000000001');
       return jsonResponse(
-        batchResponse(body, isUsd ? 'cbBTC / USD' : 'RSETH / USD', nowSeconds - 10)
+        body.map((call: { id: string }) => {
+          const isUsd = call.id.includes('0000000000000000000000000000000000000001');
+          return singleCallResponse(call, isUsd ? 'cbBTC / USD' : 'RSETH / USD', nowSeconds - 10);
+        })
       );
     });
     Object.defineProperty(globalThis, 'fetch', { value: fetchMock, configurable: true });
