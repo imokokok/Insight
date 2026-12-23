@@ -6,6 +6,7 @@ import { fetchRedStoneFeedSnapshot } from '@/lib/oracles/services/redstoneGatewa
 import {
   REDSTONE_PUSH_AGGREGATOR_ABI,
   REDSTONE_PUSH_AGGREGATOR_SELECTORS,
+  clearRedstonePushIdentityCache,
   parseRedstonePushRawReading,
   readRedstonePushAggregator,
 } from '@/lib/oracles/services/redstonePushOnChain';
@@ -60,42 +61,62 @@ function jsonResponse(payload: unknown, status = 200) {
   } as unknown as Response;
 }
 
-function buildBatchResponse(feed: typeof solvBtcUsdFeed, updatedAt: number) {
-  return [
-    { jsonrpc: '2.0', id: 'chainId', result: `0x${feed.chainId.toString(16)}` },
-    {
-      jsonrpc: '2.0',
-      id: 'description',
-      result: encodeFunctionResult({
-        abi: REDSTONE_PUSH_AGGREGATOR_ABI,
-        functionName: 'description',
-        result: feed.expectedDescription,
-      }),
-    },
-    {
-      jsonrpc: '2.0',
-      id: 'decimals',
-      result: encodeFunctionResult({
-        abi: REDSTONE_PUSH_AGGREGATOR_ABI,
-        functionName: 'decimals',
-        result: feed.decimals,
-      }),
-    },
-    {
-      jsonrpc: '2.0',
-      id: 'latestRoundData',
-      result: encodeFunctionResult({
-        abi: REDSTONE_PUSH_AGGREGATOR_ABI,
-        functionName: 'latestRoundData',
-        result: [1n, 4_695_399_918_230n, BigInt(updatedAt - 10), BigInt(updatedAt), 1n],
-      }),
-    },
-  ];
+interface BatchCall {
+  id: string;
+  method?: string;
+  params?: [{ data?: string }];
+}
+
+function buildBatchResponseForCalls(
+  calls: BatchCall[],
+  feed: typeof solvBtcUsdFeed,
+  updatedAt: number
+) {
+  return calls.map((call) => {
+    if (call.id === 'chainId') {
+      return { jsonrpc: '2.0', id: call.id, result: `0x${feed.chainId.toString(16)}` };
+    }
+    if (call.id === 'description') {
+      return {
+        jsonrpc: '2.0',
+        id: call.id,
+        result: encodeFunctionResult({
+          abi: REDSTONE_PUSH_AGGREGATOR_ABI,
+          functionName: 'description',
+          result: feed.expectedDescription,
+        }),
+      };
+    }
+    if (call.id === 'decimals') {
+      return {
+        jsonrpc: '2.0',
+        id: call.id,
+        result: encodeFunctionResult({
+          abi: REDSTONE_PUSH_AGGREGATOR_ABI,
+          functionName: 'decimals',
+          result: feed.decimals,
+        }),
+      };
+    }
+    if (call.id === 'latestRoundData') {
+      return {
+        jsonrpc: '2.0',
+        id: call.id,
+        result: encodeFunctionResult({
+          abi: REDSTONE_PUSH_AGGREGATOR_ABI,
+          functionName: 'latestRoundData',
+          result: [1n, 4_695_399_918_230n, BigInt(updatedAt - 10), BigInt(updatedAt), 1n],
+        }),
+      };
+    }
+    return { jsonrpc: '2.0', id: call.id, error: { code: -32601 } };
+  });
 }
 
 describe('RedStone Push on-chain reader', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    clearRedstonePushIdentityCache();
     jest.useFakeTimers();
     jest.setSystemTime(new Date('2026-12-23T18:00:00.000Z'));
   });
@@ -164,18 +185,22 @@ describe('RedStone Push on-chain reader', () => {
     ).toBeNull();
   });
 
-  it('reads the pinned on-chain aggregator and serves it through the RedStone client without the gateway', async () => {
+  it('verifies identity on cold reads, then uses chainId + latestRoundData with caching', async () => {
     const nowSeconds = Math.floor(Date.now() / 1000);
+    const fetchBodies: BatchCall[][] = [];
     const fetchMock = jest.fn(async (_url: string, init?: RequestInit) => {
-      const calls = JSON.parse(String(init?.body)) as Array<{ params?: [{ data?: string }] }>;
-      expect(calls).toHaveLength(4);
-      expect(calls[1]?.params?.[0]?.data).toBe(REDSTONE_PUSH_AGGREGATOR_SELECTORS.description);
-      return jsonResponse(buildBatchResponse(solvBtcUsdFeed, nowSeconds - 300));
+      const calls = JSON.parse(String(init?.body)) as BatchCall[];
+      fetchBodies.push(calls);
+      return jsonResponse(buildBatchResponseForCalls(calls, solvBtcUsdFeed, nowSeconds - 300));
     });
     Object.defineProperty(globalThis, 'fetch', { value: fetchMock, configurable: true });
 
     const reading = await readRedstonePushAggregator(solvBtcUsdFeed);
     expect(reading).toMatchObject({ price: 46953.9991823, maxAgeSeconds: 43_200 });
+    expect(fetchBodies[0]).toHaveLength(4);
+    expect(fetchBodies[0]?.[1]?.params?.[0]?.data).toBe(
+      REDSTONE_PUSH_AGGREGATOR_SELECTORS.description
+    );
 
     const client = new RedStoneClient();
     const price = await client.getPrice('SOLVBTC/USD', Blockchain.BNB_CHAIN);
@@ -186,10 +211,41 @@ describe('RedStone Push on-chain reader', () => {
       decimals: 8,
       source: 'redstone-push-onchain',
     });
+    expect(fetchBodies[1]?.map((call) => call.id)).toEqual(['chainId', 'latestRoundData']);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    const cachedPrice = await client.getPrice('SOLVBTC/USD', Blockchain.BNB_CHAIN);
+    expect(cachedPrice.price).toBe(price.price);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    jest.advanceTimersByTime(30_001);
+    const refreshedPrice = await client.getPrice('SOLVBTC/USD', Blockchain.BNB_CHAIN);
+    expect(refreshedPrice.price).toBe(price.price);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchBodies[2]?.map((call) => call.id)).toEqual(['chainId', 'latestRoundData']);
+
     expect(mockFetchSnapshot).not.toHaveBeenCalled();
     expect(price.verification?.contractAddress).toBe(
       'RedStone Push on-chain AggregatorV3; identity and freshness verified'
     );
+    client.clearCache();
+  });
+
+  it('coalesces concurrent on-chain reads for the same symbol', async () => {
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    const fetchMock = jest.fn(async (_url: string, init?: RequestInit) => {
+      const calls = JSON.parse(String(init?.body)) as BatchCall[];
+      return jsonResponse(buildBatchResponseForCalls(calls, solvBtcUsdFeed, nowSeconds - 300));
+    });
+    Object.defineProperty(globalThis, 'fetch', { value: fetchMock, configurable: true });
+
+    const client = new RedStoneClient();
+    const [first, second] = await Promise.all([
+      client.getPrice('SOLVBTC/USD', Blockchain.BNB_CHAIN),
+      client.getPrice('SOLVBTC/USD', Blockchain.BNB_CHAIN),
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(first.price).toBe(second.price);
     client.clearCache();
   });
 });

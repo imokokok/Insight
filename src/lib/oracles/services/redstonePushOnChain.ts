@@ -53,6 +53,20 @@ const REDSTONE_PUSH_EXTRA_RPC_ENDPOINTS: Record<number, readonly string[]> = {
 
 const MAX_FUTURE_SKEW_SECONDS = 300;
 const RUNTIME_READ_TIMEOUT_MS = 6_000;
+// description()/decimals() are immutable identity metadata for a pinned
+// aggregator. Verify them on cold reads and refresh hourly instead of sending
+// them on every runtime read, while still checking chainId and latestRoundData
+// freshness on every read.
+const RUNTIME_IDENTITY_CACHE_TTL_MS = 60 * 60 * 1000;
+const identityVerifiedUntilMs = new Map<string, number>();
+
+export function clearRedstonePushIdentityCache(): void {
+  identityVerifiedUntilMs.clear();
+}
+
+function identityCacheKey(feed: ReviewedRedstonePushFeed): string {
+  return `${feed.chainId}:${feed.address.toLowerCase()}`;
+}
 
 export function redstonePushRpcEndpoints(chainId: number): readonly string[] {
   const base = CHAINLINK_RPC_CONFIG[chainId]?.endpoints ?? [];
@@ -73,37 +87,17 @@ export interface RedstonePushReading {
   maxAgeSeconds: number;
 }
 
-export function parseRedstonePushRawReading(
+export function parseRedstonePushLatestRoundData(
   feed: ReviewedRedstonePushFeed,
-  raw: RedstonePushRawReading,
+  latestRoundDataResult: string,
   nowSeconds: number
 ): RedstonePushReading | null {
-  if (
-    !raw.descriptionResult.startsWith('0x') ||
-    !raw.decimalsResult.startsWith('0x') ||
-    !raw.latestRoundDataResult.startsWith('0x')
-  ) {
-    return null;
-  }
+  if (!latestRoundDataResult.startsWith('0x')) return null;
   try {
-    const description = decodeFunctionResult({
-      abi: REDSTONE_PUSH_AGGREGATOR_ABI,
-      functionName: 'description',
-      data: raw.descriptionResult as `0x${string}`,
-    });
-    if (description.trim() !== feed.expectedDescription) return null;
-
-    const decimals = decodeFunctionResult({
-      abi: REDSTONE_PUSH_AGGREGATOR_ABI,
-      functionName: 'decimals',
-      data: raw.decimalsResult as `0x${string}`,
-    });
-    if (Number(decimals) !== feed.decimals) return null;
-
     const [roundId, answer, , updatedAt] = decodeFunctionResult({
       abi: REDSTONE_PUSH_AGGREGATOR_ABI,
       functionName: 'latestRoundData',
-      data: raw.latestRoundDataResult as `0x${string}`,
+      data: latestRoundDataResult as `0x${string}`,
     });
     if (roundId <= 0n || answer <= 0n || updatedAt <= 0n) return null;
 
@@ -133,6 +127,39 @@ export function parseRedstonePushRawReading(
   }
 }
 
+export function parseRedstonePushRawReading(
+  feed: ReviewedRedstonePushFeed,
+  raw: RedstonePushRawReading,
+  nowSeconds: number
+): RedstonePushReading | null {
+  if (
+    !raw.descriptionResult.startsWith('0x') ||
+    !raw.decimalsResult.startsWith('0x') ||
+    !raw.latestRoundDataResult.startsWith('0x')
+  ) {
+    return null;
+  }
+  try {
+    const description = decodeFunctionResult({
+      abi: REDSTONE_PUSH_AGGREGATOR_ABI,
+      functionName: 'description',
+      data: raw.descriptionResult as `0x${string}`,
+    });
+    if (description.trim() !== feed.expectedDescription) return null;
+
+    const decimals = decodeFunctionResult({
+      abi: REDSTONE_PUSH_AGGREGATOR_ABI,
+      functionName: 'decimals',
+      data: raw.decimalsResult as `0x${string}`,
+    });
+    if (Number(decimals) !== feed.decimals) return null;
+
+    return parseRedstonePushLatestRoundData(feed, raw.latestRoundDataResult, nowSeconds);
+  } catch {
+    return null;
+  }
+}
+
 interface JsonRpcResponse {
   id?: unknown;
   result?: unknown;
@@ -150,32 +177,44 @@ function chainIdMatches(result: unknown, chainId: number): boolean {
 
 /**
  * Read a reviewed RedStone Push aggregator directly from its deployment chain.
- * One batched JSON-RPC request per endpoint (eth_chainId + description +
- * decimals + latestRoundData); returns null on any identity or freshness
- * failure so callers fail closed.
+ * One batched JSON-RPC request per endpoint. Cold reads (and hourly refreshes
+ * of the process-local identity cache) verify eth_chainId + description +
+ * decimals + latestRoundData; warm reads only verify eth_chainId +
+ * latestRoundData. Returns null on any identity or freshness failure so
+ * callers fail closed.
  */
 export async function readRedstonePushAggregator(
   feed: ReviewedRedstonePushFeed,
   options: { nowMs?: number; signal?: AbortSignal } = {}
 ): Promise<RedstonePushReading | null> {
-  const nowSeconds = Math.floor((options.nowMs ?? Date.now()) / 1000);
+  const nowMs = options.nowMs ?? Date.now();
+  const nowSeconds = Math.floor(nowMs / 1000);
+  const identityKey = identityCacheKey(feed);
+  const verifyIdentity = (identityVerifiedUntilMs.get(identityKey) ?? 0) <= nowMs;
   const calls = [
     { jsonrpc: '2.0', id: 'chainId', method: 'eth_chainId', params: [] },
-    {
-      jsonrpc: '2.0',
-      id: 'description',
-      method: 'eth_call',
-      params: [
-        { to: feed.address, data: REDSTONE_PUSH_AGGREGATOR_SELECTORS.description },
-        'latest',
-      ],
-    },
-    {
-      jsonrpc: '2.0',
-      id: 'decimals',
-      method: 'eth_call',
-      params: [{ to: feed.address, data: REDSTONE_PUSH_AGGREGATOR_SELECTORS.decimals }, 'latest'],
-    },
+    ...(verifyIdentity
+      ? [
+          {
+            jsonrpc: '2.0',
+            id: 'description',
+            method: 'eth_call',
+            params: [
+              { to: feed.address, data: REDSTONE_PUSH_AGGREGATOR_SELECTORS.description },
+              'latest',
+            ],
+          },
+          {
+            jsonrpc: '2.0',
+            id: 'decimals',
+            method: 'eth_call',
+            params: [
+              { to: feed.address, data: REDSTONE_PUSH_AGGREGATOR_SELECTORS.decimals },
+              'latest',
+            ],
+          },
+        ]
+      : []),
     {
       jsonrpc: '2.0',
       id: 'latestRoundData',
@@ -205,27 +244,30 @@ export async function readRedstonePushAggregator(
       }
       if (byId.get('chainId')?.error != null) continue;
       if (!chainIdMatches(byId.get('chainId')?.result, feed.chainId)) continue;
-      const description = byId.get('description');
-      const decimals = byId.get('decimals');
       const latest = byId.get('latestRoundData');
-      if (!description || !decimals || !latest) continue;
-      if (description.error != null || decimals.error != null || latest.error != null) continue;
-      if (
-        typeof description.result !== 'string' ||
-        typeof decimals.result !== 'string' ||
-        typeof latest.result !== 'string'
-      ) {
+      if (!latest || latest.error != null || typeof latest.result !== 'string') continue;
+      if (verifyIdentity) {
+        const description = byId.get('description');
+        const decimals = byId.get('decimals');
+        if (!description || !decimals) continue;
+        if (description.error != null || decimals.error != null) continue;
+        if (typeof description.result !== 'string' || typeof decimals.result !== 'string') continue;
+        const reading = parseRedstonePushRawReading(
+          feed,
+          {
+            descriptionResult: description.result,
+            decimalsResult: decimals.result,
+            latestRoundDataResult: latest.result,
+          },
+          nowSeconds
+        );
+        if (reading) {
+          identityVerifiedUntilMs.set(identityKey, nowMs + RUNTIME_IDENTITY_CACHE_TTL_MS);
+          return reading;
+        }
         continue;
       }
-      const reading = parseRedstonePushRawReading(
-        feed,
-        {
-          descriptionResult: description.result,
-          decimalsResult: decimals.result,
-          latestRoundDataResult: latest.result,
-        },
-        nowSeconds
-      );
+      const reading = parseRedstonePushLatestRoundData(feed, latest.result, nowSeconds);
       if (reading) return reading;
     } catch {
       // Try the next reviewed endpoint; caller fails closed if none succeeds.
