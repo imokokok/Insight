@@ -5,6 +5,7 @@ import {
   recordFeedPriceObservation,
 } from '@/lib/d1/feedCadence';
 import type { FeedPriceObservation } from '@/lib/d1/feedCadence';
+import { installInsightTimeseriesWorkerBindingResolver } from '@/lib/d1/insightTimeseriesD1';
 import { installFeedRegistryWorkerBindingResolver } from '@/lib/d1/feedRegistry';
 import {
   beginFeedRegistryRun,
@@ -29,6 +30,7 @@ const ACTIVE_MARKET_FEED_KEYS: readonly string[] = [];
 installFeedRegistryWorkerBindingResolver(() => env.INSIGHT_TIMESERIES);
 installProtocolRiskWorkerBindingResolver(() => env.INSIGHT_TIMESERIES);
 installFeedCadenceWorkerBindingResolver(() => env.INSIGHT_TIMESERIES);
+installInsightTimeseriesWorkerBindingResolver(() => env.INSIGHT_TIMESERIES);
 installManipCostBindingResolver(() => env.INSIGHT_TIMESERIES);
 installMarketReferenceWorkerBindingResolver(() => env.INSIGHT_TIMESERIES);
 installReputationD1BindingResolver(() => env.INSIGHT_TIMESERIES);
