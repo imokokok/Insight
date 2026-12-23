@@ -5,9 +5,9 @@
  * Every entry pins the exact 32-byte Pyth Core price-feed ID, read through
  * `getPriceUnsafe(bytes32)` on the chain's Pyth contract. Feed IDs were
  * resolved from Pyth's public price-feed directory and each feed was verified
- * fresh on-chain on the listed chain before inclusion (2026-12-23). No ticker
- * is ever inferred into a Pyth read: an alias only resolves through the pinned
- * `(chainId, feedId)` entries below.
+ * fresh on-chain on the listed chain before inclusion (2026-12-24, Asia/Shanghai).
+ * No ticker is ever inferred into a Pyth read: an alias only resolves through
+ * the pinned `(chainId, feedId)` entries below.
  */
 export type PythEvmCoreChainId = 1 | 10 | 42161;
 
@@ -50,12 +50,20 @@ export const PYTH_EVM_CORE_CHAINS: Record<PythEvmCoreChainId, PythEvmCoreChainCo
 export type PythEvmCoreAlias =
   | 'AERO/USD'
   | 'BEHYPE/HYPE.RR'
+  | 'BTC/USD'
+  | 'ETH/USD'
+  | 'EURC/USD'
   | 'GHO/USD'
   | 'HYPE/USD'
   | 'PYUSD/USD'
+  | 'SOL/USD'
+  | 'USDC/USD'
   | 'USDE/USD'
   | 'USDG/USD'
-  | 'USDS/USD';
+  | 'USDS/USD'
+  | 'USDT/USD'
+  | 'WBTC/USD'
+  | 'XRP/USD';
 
 export interface PythEvmCoreFeed {
   alias: PythEvmCoreAlias;
@@ -102,9 +110,25 @@ export const PYTH_EVM_CORE_REVIEWED_FEEDS: readonly PythEvmCoreFeed[] = [
     quoteType: 'price',
   },
   {
+    alias: 'USDC/USD',
+    chainId: 1,
+    feedId: '0xeaa020c61cc479712813461ce153894a96a6c00b21ed0cfc2798d1f9a9e9c94a',
+    timeDifferenceSeconds: 3600,
+    priceDeviationPercent: 0.2,
+    quoteType: 'price',
+  },
+  {
     alias: 'USDS/USD',
     chainId: 1,
     feedId: '0x77f0971af11cc8bac224917275c1bf55f2319ed5c654a1ca955c82fa2d297ea1',
+    timeDifferenceSeconds: 3600,
+    priceDeviationPercent: 0.2,
+    quoteType: 'price',
+  },
+  {
+    alias: 'USDT/USD',
+    chainId: 1,
+    feedId: '0x2b89b9dc8fdf9f34709a5b106b472f0f39bb6ca9ce04b0fd7f2e971688e2e53b',
     timeDifferenceSeconds: 3600,
     priceDeviationPercent: 0.2,
     quoteType: 'price',
@@ -126,6 +150,14 @@ export const PYTH_EVM_CORE_REVIEWED_FEEDS: readonly PythEvmCoreFeed[] = [
     quoteType: 'reference-rate',
   },
   {
+    alias: 'EURC/USD',
+    chainId: 10,
+    feedId: '0x76fa85158bf14ede77087fe3ae472f66213f6ea2f5b411cb2de472794990fa5c',
+    timeDifferenceSeconds: 3600,
+    priceDeviationPercent: 0.2,
+    quoteType: 'price',
+  },
+  {
     alias: 'HYPE/USD',
     chainId: 10,
     feedId: '0x4279e31cc369bbcc2faf022b382b080e32a8e689ff20fbc530d2a603eb6cd98b',
@@ -134,9 +166,49 @@ export const PYTH_EVM_CORE_REVIEWED_FEEDS: readonly PythEvmCoreFeed[] = [
     quoteType: 'price',
   },
   {
+    alias: 'BTC/USD',
+    chainId: 42161,
+    feedId: '0xe62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43',
+    timeDifferenceSeconds: 3600,
+    priceDeviationPercent: 0.2,
+    quoteType: 'price',
+  },
+  {
+    alias: 'ETH/USD',
+    chainId: 42161,
+    feedId: '0xff61491a931112ddf1bd8147cd1b641375f79f5825126d665480874634fd0ace',
+    timeDifferenceSeconds: 3600,
+    priceDeviationPercent: 0.2,
+    quoteType: 'price',
+  },
+  {
     alias: 'HYPE/USD',
     chainId: 42161,
     feedId: '0x4279e31cc369bbcc2faf022b382b080e32a8e689ff20fbc530d2a603eb6cd98b',
+    timeDifferenceSeconds: 3600,
+    priceDeviationPercent: 0.2,
+    quoteType: 'price',
+  },
+  {
+    alias: 'SOL/USD',
+    chainId: 42161,
+    feedId: '0xef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d',
+    timeDifferenceSeconds: 3600,
+    priceDeviationPercent: 0.2,
+    quoteType: 'price',
+  },
+  {
+    alias: 'WBTC/USD',
+    chainId: 42161,
+    feedId: '0xc9d8b075a5c69303365ae23633d4e085199bf5c520a3b90fed1322a0342ffc33',
+    timeDifferenceSeconds: 3600,
+    priceDeviationPercent: 0.2,
+    quoteType: 'price',
+  },
+  {
+    alias: 'XRP/USD',
+    chainId: 42161,
+    feedId: '0xec5d399846a9209f3fe5881d70aae9268c94339ff9817e8d18ff19fa05eea1c8',
     timeDifferenceSeconds: 3600,
     priceDeviationPercent: 0.2,
     quoteType: 'price',

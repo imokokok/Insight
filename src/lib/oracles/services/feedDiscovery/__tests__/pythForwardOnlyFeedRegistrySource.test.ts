@@ -58,7 +58,7 @@ describe('resolveReviewedPythActiveMarketFeedKeys', () => {
     const keys = resolveReviewedPythActiveMarketFeedKeys();
     const unique = new Set(keys);
     expect(unique.size).toBe(keys.length);
-    expect(keys).toHaveLength(25);
+    expect(keys).toHaveLength(33);
     for (const key of keys) {
       expect(key).toMatch(
         /^pyth:(solana:mainnet-beta|hyperevm:999|ethereum:1|optimism:10|arbitrum:42161):(0x)?[a-f0-9]{64}$/
@@ -93,8 +93,42 @@ describe('resolveReviewedPythActiveMarketFeedKeys', () => {
       keys.has('pyth:optimism:10:4279e31cc369bbcc2faf022b382b080e32a8e689ff20fbc530d2a603eb6cd98b')
     ).toBe(true);
     expect(
+      keys.has('pyth:ethereum:1:eaa020c61cc479712813461ce153894a96a6c00b21ed0cfc2798d1f9a9e9c94a')
+    ).toBe(true);
+    expect(
+      keys.has('pyth:ethereum:1:2b89b9dc8fdf9f34709a5b106b472f0f39bb6ca9ce04b0fd7f2e971688e2e53b')
+    ).toBe(true);
+    expect(
+      keys.has('pyth:optimism:10:76fa85158bf14ede77087fe3ae472f66213f6ea2f5b411cb2de472794990fa5c')
+    ).toBe(true);
+    expect(
+      keys.has(
+        'pyth:arbitrum:42161:e62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43'
+      )
+    ).toBe(true);
+    expect(
+      keys.has(
+        'pyth:arbitrum:42161:ff61491a931112ddf1bd8147cd1b641375f79f5825126d665480874634fd0ace'
+      )
+    ).toBe(true);
+    expect(
       keys.has(
         'pyth:arbitrum:42161:4279e31cc369bbcc2faf022b382b080e32a8e689ff20fbc530d2a603eb6cd98b'
+      )
+    ).toBe(true);
+    expect(
+      keys.has(
+        'pyth:arbitrum:42161:ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d'
+      )
+    ).toBe(true);
+    expect(
+      keys.has(
+        'pyth:arbitrum:42161:c9d8b075a5c69303365ae23633d4e085199bf5c520a3b90fed1322a0342ffc33'
+      )
+    ).toBe(true);
+    expect(
+      keys.has(
+        'pyth:arbitrum:42161:ec5d399846a9209f3fe5881d70aae9268c94339ff9817e8d18ff19fa05eea1c8'
       )
     ).toBe(true);
   });
@@ -185,6 +219,59 @@ describe('collectPythForwardOnlyFeedRegistryEvidence', () => {
       expect(result.evidence.sourceIdentity).toContain('evm-core-1-10-42161');
       expect(result.evidence.candidateCount).toBe(1);
       expect(result.evidence.responseBytes?.byteLength).toBeGreaterThan(0);
+    } finally {
+      Object.defineProperty(globalThis, 'fetch', { value: originalFetch, configurable: true });
+    }
+  });
+
+  it('reads Arbitrum cross-provider feeds in one bounded JSON-RPC batch', async () => {
+    const publishTime = Math.floor(Date.now() / 1000);
+    const originalFetch = globalThis.fetch;
+    const fetchMock = jest.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as Array<{
+        id: string;
+        method: string;
+        params?: unknown[];
+      }>;
+      return jsonResponse(
+        body.map((call) => {
+          if (call.method === 'eth_chainId') {
+            return { jsonrpc: '2.0', id: call.id, result: '0xa4b1' };
+          }
+          const result = encodeFunctionResult({
+            abi: GET_PRICE_UNSAFE_ABI,
+            functionName: 'getPriceUnsafe',
+            result: {
+              price: 50_000_000_000n,
+              conf: 10_000_000n,
+              expo: -8,
+              publishTime: BigInt(publishTime),
+            },
+          });
+          return { jsonrpc: '2.0', id: call.id, result };
+        })
+      );
+    });
+    Object.defineProperty(globalThis, 'fetch', { value: fetchMock, configurable: true });
+    try {
+      const result = await collectPythForwardOnlyFeedRegistryEvidence({
+        activeMarketFeedKeys: [
+          'pyth:arbitrum:42161:e62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43',
+          'pyth:arbitrum:42161:ff61491a931112ddf1bd8147cd1b641375f79f5825126d665480874634fd0ace',
+          'pyth:arbitrum:42161:ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d',
+          'pyth:arbitrum:42161:c9d8b075a5c69303365ae23633d4e085199bf5c520a3b90fed1322a0342ffc33',
+          'pyth:arbitrum:42161:ec5d399846a9209f3fe5881d70aae9268c94339ff9817e8d18ff19fa05eea1c8',
+        ],
+        nowMs: publishTime * 1000,
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const requestBody = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)) as unknown[];
+      expect(requestBody).toHaveLength(6);
+      expect(result.activeRows).toHaveLength(5);
+      expect(new Set(result.activeRows.map((row) => row.projection.symbol))).toEqual(
+        new Set(['BTC/USD', 'ETH/USD', 'SOL/USD', 'WBTC/USD', 'XRP/USD'])
+      );
+      expect(result.excludedCandidates).toHaveLength(0);
     } finally {
       Object.defineProperty(globalThis, 'fetch', { value: originalFetch, configurable: true });
     }
