@@ -10,6 +10,7 @@
  */
 
 import { getAllCatalogFeeds, type CatalogFeed } from './chainlinkCatalogLoader';
+import { resolveReviewedChainlinkRateFeeds } from './reviewedChainlinkRateFeedCatalog';
 
 /**
  * EVM chains with reviewed Chainlink AggregatorV3 deployments for the reserve
@@ -114,8 +115,14 @@ export interface ReviewedChainlinkFeed {
   quote: string;
   proxyAddress: `0x${string}`;
   decimals: number;
-  category: CatalogFeed['category'];
+  category: CatalogFeed['category'] | 'reference-rate';
   heartbeat: number | null;
+  /** `price` = USD price projection; `exchange-rate` = non-USD `${base}/${quote}` reference rate. */
+  quoteType?: 'price' | 'exchange-rate';
+  /** Exact on-chain `description()` pinned for reviewed rate feeds. */
+  expectedDescription?: string;
+  /** Chainlink RDD attribute type for reviewed rate feeds. */
+  attributeType?: string;
 }
 
 /**
@@ -136,12 +143,28 @@ export function resolveReviewedChainlinkFeeds(): readonly ReviewedChainlinkFeed[
       decimals: candidate.entry.decimals,
       category: candidate.entry.category,
       heartbeat: candidate.entry.heartbeat ?? null,
+      quoteType: 'price',
     });
   }
   return feeds.sort(
     (left, right) =>
       left.chainId - right.chainId ||
       left.symbol.localeCompare(right.symbol) ||
+      left.proxyAddress.localeCompare(right.proxyAddress)
+  );
+}
+
+/**
+ * Complete reviewed Chainlink feed set: the committed USD price allowlist plus
+ * the pinned non-USD exchange-rate allowlist for wrapped/LST assets. Each row
+ * keeps its own quote type so a reference rate can never be projected as USD.
+ */
+export function resolveReviewedChainlinkFeedSet(): readonly ReviewedChainlinkFeed[] {
+  return [...resolveReviewedChainlinkFeeds(), ...resolveReviewedChainlinkRateFeeds()].sort(
+    (left, right) =>
+      left.chainId - right.chainId ||
+      left.symbol.localeCompare(right.symbol) ||
+      left.quote.localeCompare(right.quote) ||
       left.proxyAddress.localeCompare(right.proxyAddress)
   );
 }

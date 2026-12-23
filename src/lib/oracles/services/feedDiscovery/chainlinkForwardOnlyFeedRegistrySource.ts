@@ -5,7 +5,7 @@ import { decodeFunctionResult, encodeFunctionData } from 'viem';
 import type { FeedPriceObservation } from '@/lib/d1/feedCadence';
 import {
   REVIEWED_CHAINLINK_CHAIN_IDS,
-  resolveReviewedChainlinkFeeds,
+  resolveReviewedChainlinkFeedSet,
   type ReviewedChainlinkFeed,
 } from '@/lib/oracles/constants/reviewedFeedCatalog';
 import { CHAINLINK_RPC_CONFIG } from '@/lib/oracles/services/chainlinkDataSources/rpcConfig';
@@ -29,6 +29,21 @@ const FEED_CONCURRENCY = 3;
 /** Feeds without an official heartbeat still get a bounded 24h * 2 window. */
 const DEFAULT_HEARTBEAT_SECONDS = 86_400;
 const SOURCE_IDENTITY = 'chainlink.chain-rpc/reviewed-reserve-plan-feedset/aggregator-v3';
+const USD_SOURCE = 'chainlink-reviewed-aggregator';
+const RATE_SOURCE = 'chainlink-reviewed-rate-aggregator';
+
+function isRateFeed(feed: ReviewedChainlinkFeed): boolean {
+  return feed.quoteType === 'exchange-rate';
+}
+
+/** USD price feeds project `${base}/USD`; rate feeds project `${base}/${quote}`. */
+function projectedSymbol(feed: ReviewedChainlinkFeed): string {
+  return isRateFeed(feed) ? `${feed.symbol}/${feed.quote}` : `${feed.symbol}/USD`;
+}
+
+function sourceForFeed(feed: ReviewedChainlinkFeed): string {
+  return isRateFeed(feed) ? RATE_SOURCE : USD_SOURCE;
+}
 
 const AGGREGATOR_V3_ABI = [
   {
@@ -192,7 +207,10 @@ async function readFeed(
     });
     // On-chain descriptions preserve canonical casing (e.g. `cbBTC / USD`,
     // `USDe / USD`) while the catalog uppercases base symbols for indexing.
-    if (description.toUpperCase() !== `${feed.symbol} / ${feed.quote}`.toUpperCase()) {
+    // Rate feeds pin their exact observed description (e.g. `wstETH-stETH
+    // Exchange Rate`) so a differently-denominated aggregator cannot match.
+    const expectedDescription = feed.expectedDescription ?? `${feed.symbol} / ${feed.quote}`;
+    if (description.toUpperCase() !== expectedDescription.toUpperCase()) {
       throw new Error('Chainlink description does not match reviewed catalog identity');
     }
     const decimals = Number(
@@ -240,17 +258,19 @@ function chainlinkRow(reading: FeedReadResult, observedAtMs: number): ForwardOnl
     naturalKey: feed.proxyAddress.toLowerCase(),
     projection: {
       provider: 'chainlink',
-      symbol: `${feed.symbol}/USD`,
+      symbol: projectedSymbol(feed),
       chain_id: feed.chainId,
       address: feed.proxyAddress,
       name: `Chainlink ${feed.symbol} / ${feed.quote} (EVM ${feed.chainId})`,
       decimals: reading.decimals,
       category: feed.category,
       is_active: true,
-      source: 'chainlink-reviewed-aggregator',
+      source: sourceForFeed(feed),
       metadata: {
         base: feed.symbol,
         quote: feed.quote,
+        quoteType: feed.quoteType ?? 'price',
+        attributeType: feed.attributeType ?? null,
         description: reading.description,
         heartbeatSeconds: feed.heartbeat,
         maxAgeSeconds: reading.maxAgeSeconds,
@@ -285,7 +305,7 @@ export interface CollectChainlinkForwardOnlyFeedRegistryOptions {
 export async function collectChainlinkForwardOnlyFeedRegistrySnapshot(
   options: CollectChainlinkForwardOnlyFeedRegistryOptions = {}
 ): Promise<ForwardOnlyFeedSourceResult> {
-  const feeds = resolveReviewedChainlinkFeeds();
+  const feeds = resolveReviewedChainlinkFeedSet();
   if (feeds.length === 0) {
     throw new Error('No reviewed Chainlink feed is bound to the reserve plan');
   }
@@ -354,8 +374,8 @@ export async function collectChainlinkForwardOnlyFeedRegistrySnapshot(
         providerId: 'chainlink',
         networkId: row.networkId,
         naturalKey: row.naturalKey,
-        symbol: `${feed.symbol}/USD`,
-        source: 'chainlink-reviewed-aggregator',
+        symbol: projectedSymbol(feed),
+        source: sourceForFeed(feed),
         priceE8: reading.priceE8,
         sourceTimestampMs: reading.updatedAt * 1000,
         observedAtMs: startedAtMs,

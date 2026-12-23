@@ -12,6 +12,8 @@
 
 **2026-12-23 第四轮：剩余缺项收尾核对（无新增 source，只更新文档与审核状态）：** 按当前 `resolveReviewedChainlinkFeeds()` 与各 provider collector 的实测输出，把 §三 中已由 D1 registry 覆盖的资产状态更新为 `REGISTERED`（注明 provider / 链），并核对仍不可获取的项：`RSETH/USD`、`WSTHYPE/STHYPE.RR` 在 Pyth HyperEVM 上已过期（2025-02 / 2026-10 后无更新），`BEHYPE/HYPE.RR`、`SOLVBTC/BTC.RR` 在 HyperEVM `getPriceUnsafe` revert；Pyth Hermes 无 `EZETH/USD`、`asBNB/USD`、`kBTC/USD`、`BTCB/USD`、`WMATIC/USD`、`WPOL/USD`、`WBNB/USD`、`WHYPE/USD` 条目；CNBC 报价端点本机仍返回 `Access Denied`（Akamai）。以上保持 `CANDIDATE_DOCUMENTED` / fail-closed，不按 ticker 猜地址或新增未审源。
 
+**2026-12-23 第五轮（owner 授权「feed 数据想尽办法，pyth 不行就找别的预言机数据去补齐，不要被限制」）：** 新增 55 条 Chainlink 兑换率/包装资产参考率聚合器（`reviewedChainlinkRateFeedCatalog.ts`，8 条 EVM 链上精确 `(chainId, proxyAddress)`，`quote` 为 ETH/BTC/STETH/EETH/HYPE/STHYPE/SOL 而非 USD），覆盖 `RSETH/ETH`、`EZETH/ETH`、`SOLVBTC/BTC`、`LBTC/BTC`、`WBTC/BTC`、`TBTC/BTC`、`CBETH/ETH`、`WSTETH/ETH`、`WSTETH/STETH`、`STETH/ETH`、`WEETH/ETH`、`WEETH/EETH`、`RETH/ETH`、`WSTHYPE/STHYPE`、`BEHYPE/HYPE`、`KHYPE/HYPE`、`JITOSOL/SOL`。每条均按 RDD 2026-12-23 快照固定代理地址并**逐字固定链上 `description()`**（如 `wstETH-stETH Exchange Rate`），`decimals()` 与 `latestRoundData()` 时效门控与 USD 行一致；行投影为 `${base}/${quote}`、`category=reference-rate`、`source=chainlink-reviewed-rate-aggregator`，**绝不冒充 USD 价**。已排除描述与计价不一致的 Optimism `BEHYPE / USD Exchange Rate`（答案实为 HYPE 比率）、不同资产的 Arbitrum `StaFi Staked ETH rETH`、以及答案实为 wstETH/stETH 的 Base `wstETH-ETH Exchange Rate`。本地 dry-run 实测 55/55 条 rate feed 全部活跃（231 active = 176 USD + 55 rate）。
+
 > **重要边界：** 登记在本清单 ≠ 已启用、≠ 已进入 verdict、≠ 已进入 Telegram allowlist。当前 D1 publisher 实现 10 个 forward-only source（Chainlink EVM、Chainlink Solana、Pyth Solana/HyperEVM、Band、DIA、Supra、Flare、API3、WINkLink Tron、Reflector Stellar pubnet），其余 4 家 provider（`stork`：官方 registry 的 USD 现货 feed 未推送到任何已审链；`redstone`：认证网关需要 `REDSTONE_GATEWAY_API_KEY`，未配置；`twap` / `twap-token`：Uniswap V3 池 TWAP 属派生价且依赖其他 provider 的 USD 价换算，非独立基准）在快照中均为 `omitted:source_not_verified`。任何未收录 feed 按 `AGENTS.md` fail-closed。不得按 ticker 猜合约、market ID、pool ID 或 provider；不得为消费方开代码级旁路。按 2026-12-21 00:43 CST 决定，无法获取或缺少精确身份证据的条目记 `UNAVAILABLE / DEFERRED`，保留文档说明，不进入本阶段采集。
 
 ---
@@ -24,7 +26,7 @@
 
 | 状态                     | 含义                                                                                                                                                    | 是否进入 D1 registry |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- |
-| `REGISTERED`             | 已在 `resolveReviewedPythActiveMarketFeedKeys()` 的精确 allowlist 中，具备 canonical Pyth Core feed ID；运行时是否活跃仍取决于 publisher 当次抓取新鲜度 | 是（Pyth）           |
+| `REGISTERED`             | 已在 reviewed allowlist（Pyth feed ID / Chainlink 精确代理 / 其他 provider pinned 身份）中；运行时是否活跃仍取决于 publisher 当次抓取新鲜度 | 是 |
 | `CANDIDATE_DOCUMENTED`   | 储备计划要求、消费场景明确，但缺精确身份 / provider 源 / 消费绑定或 owner 审核                                                                          | 否，待审核与源实现   |
 | `EVIDENCE_ONLY`          | 目录发现、池报价、协议状态、审计证据类；不是 D1 价格 registry 的采集对象                                                                                | 否，按场景证据链管理 |
 | `UNAVAILABLE / DEFERRED` | 已核实不可获取、商用授权未批或按 2026-12-21 决定退出本阶段；保留文档说明                                                                                | 否                   |
@@ -76,6 +78,23 @@
 | 16  | `pyth:hyperevm:999:4279e31cc369bbcc2faf022b382b080e32a8e689ff20fbc530d2a603eb6cd98b`        | `HYPE/USD`       | USD 价         | 加密资产 HYPE                      | HyperEVM、Hyperliquid/Aster 独立参考；1h heartbeat 时效门控                              | `REGISTERED` |
 
 其中 12 条为 USD 价格 feed，4 条为 `.RR` reference-rate（USD-consensus 路由按正常谓词排除）。**校准说明：** 上述 16 条是储备计划里 Pyth Solana/HyperEVM sponsored 目录能够覆盖的全部条目，`PYTH_SOLANA_SPONSORED_FEEDS` 剩余 25 条（BSOL/USD、JUP/USD、PYTH/USD、CASH/USD、Equity.US.GLXY/USD 等）不在储备计划范围，不收录。
+
+### 2.3 Chainlink 兑换率/包装资产参考率（55 个精确 `(chainId, proxyAddress)`）
+
+`reviewedChainlinkRateFeedCatalog.ts` 固定 55 条非 USD 报价的 AggregatorV3 代理，用于储备计划中包装/流动性质押资产的兑换率证据。每条代理来自 Chainlink RDD 2026-12-23 快照，经 `description()`（逐字匹配固定的链上描述）、`decimals()`、`latestRoundData()` 新鲜度（`max(heartbeat * 2, 120s)`）逐条验证；`exchange_rate` 优先于 `dex_state_price` / `cex_price`，同一 `(chainId, base, quote)` 只保留一条。
+
+| 链（chainId）      | 条目数 | 覆盖的 rate 对                                                                                                                                                                                                 |
+| ------------------ | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Ethereum（1）      | 9      | CBETH/ETH、EZETH/ETH、LBTC/BTC、RETH/ETH、RSETH/ETH、SOLVBTC/BTC、STETH/ETH、WBTC/BTC、WEETH/ETH                                                                                                               |
+| Optimism（10）     | 8      | CBETH/ETH、EZETH/ETH、RETH/ETH、STETH/ETH、WEETH/EETH、WEETH/ETH、WSTETH/ETH、WSTETH/STETH                                                                                                                    |
+| BNB Chain（56）    | 5      | EZETH/ETH、LBTC/BTC、SOLVBTC/BTC、WEETH/EETH、WSTETH/STETH                                                                                                                                                     |
+| Polygon（137）     | 3      | CBETH/ETH、WSTETH/ETH、WSTETH/STETH                                                                                                                                                                           |
+| HyperEVM（999）    | 3      | BEHYPE/HYPE、KHYPE/HYPE、WSTHYPE/STHYPE                                                                                                                                                                       |
+| Base（8453）       | 11     | CBETH/ETH、EZETH/ETH、JITOSOL/SOL、LBTC/BTC、RETH/ETH、RSETH/ETH、STETH/ETH、WEETH/EETH、WEETH/ETH、WSTETH/ETH、WSTETH/STETH                                                                                  |
+| Arbitrum（42161）  | 13     | CBETH/ETH、EZETH/ETH、LBTC/BTC、RETH/ETH、RSETH/ETH、SOLVBTC/BTC、STETH/ETH、TBTC/BTC、WBTC/BTC、WEETH/EETH、WEETH/ETH、WSTETH/ETH、WSTETH/STETH                                                              |
+| Avalanche（43114） | 3      | SOLVBTC/BTC、WSTETH/ETH、WSTETH/STETH                                                                                                                                                                         |
+
+行投影：`symbol = ${base}/${quote}`（如 `RSETH/ETH`）、`category = reference-rate`、`source = chainlink-reviewed-rate-aggregator`、`metadata.quoteType = exchange-rate`、`metadata.attributeType` 记录 RDD 属性类型；`sourceTimestampIsOracleUpdate = true`。USD 价路由按既有谓词排除非 `/USD` 符号，`reference-rate` 行不得作为 USD 价消费；USD 估值需由场景按「底层 USD 价 × 兑换率」显式推导并保留两个来源。
 
 ---
 
@@ -131,31 +150,33 @@
 
 | 基准                                                     | 确切映射 / 时段                                                                                                                                                                      | 已验证线索                                                                                                                                                                     | 状态                   |
 | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------- |
-| `SP500`、`XYZ100`                                        | venue market ID → 确切指数基准、报价币、交易时段；CNBC 1D 分钟 bar 最后收盘价 + 交易所时间戳，120s 时效                                                                              | 2026-12-20 23:36 公共 xyz 目录实测 `SP500` 挂牌未下架；2026-12-23 本机复测 CNBC 两个报价端点仍返回 `Access Denied`（Akamai），生产可用性未确认                                 | `CANDIDATE_DOCUMENTED` |
-| `GOLD`→`XAU`、`SILVER`→`XAG`、`CL`→WTI、`BRENTOIL`→Brent | CNBC 前月期货公开报价，60s 时效；带日期的 CME/ICE 休市日历（2026–2027 完整休市日，提前收盘按休市处理，未覆盖年份 unknown 失败关闭）；偏离 >200bps 失败关闭；商品需明确合约与展期规则 | `XAU/USD` 已作为 Pyth Solana 现货参考收录（§二 #12），不可直接充当 HIP-3 `GOLD` 基准；2026-12-20 23:36 公共目录 `BRENTOIL` 挂牌未下架；CNBC 端点 2026-12-23 仍 `Access Denied` | `CANDIDATE_DOCUMENTED` |
+| `SP500`、`XYZ100`                                        | venue market ID → 确切指数基准、报价币、交易时段；CNBC 1D 分钟 bar 最后收盘价 + 交易所时间戳，120s 时效                                                                              | 2026-12-20 23:36 公共 xyz 目录实测 `SP500` 挂牌未下架；2026-12-23 本机复测 CNBC 两个报价端点仍返回 `Access Denied`（Akamai）；Pyth Hermes 目录有 `US500/USD`、`US100/USD`，但 8 条 EVM 链上 `getPriceUnsafe` 均无数据且 Hermes latest 需鉴权（401）；无已审独立源 | `CANDIDATE_DOCUMENTED` |
+| `GOLD`→`XAU`、`SILVER`→`XAG`、`CL`→WTI、`BRENTOIL`→Brent | CNBC 前月期货公开报价，60s 时效；带日期的 CME/ICE 休市日历（2026–2027 完整休市日，提前收盘按休市处理，未覆盖年份 unknown 失败关闭）；偏离 >200bps 失败关闭；商品需明确合约与展期规则 | Chainlink USD 已收录 `XAU/USD`（1/10/56/137/8453/42161/43114）、`XAG/USD`（1/10/56/137/8453/42161/43114）、`WTI/USD`（56/42161），但属现货参考，不可直接充当 HIP-3 `GOLD` 基准；Pyth Hermes 目录有 `GOLD/USD`、`SILVER/USD`、`WTI1M/USD`、`BRENT/USD`，EVM 链上 `getPriceUnsafe` 无数据/过期且 Hermes latest 401；CNBC 端点 2026-12-23 仍 `Access Denied` | `CANDIDATE_DOCUMENTED` |
 
 ### 3.5 BTC 包装/托管资产兑换（缺 3 / 共 7）
 
 | 代币                      | 额外数据要求（底层价 + 兑换率/直接市场价 + 发行/桥接风险）                                                                                                       | 状态                                      |
 | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
-| `WBTC`、`cbBTC`、`tBTC`   | 每个 token 的链/合约地址、桥接或储备/赎回关系、兑换率/折溢价；不得仅按 ticker 视为同一 token；不可只映射成 BTC                                                   | `REGISTERED`（USD 价；兑换/储备证据待补） |
-| `LBTC`                    | USD 参考价已收录 Pyth Solana `LBTC/USD` + Chainlink Base `LBTC/USD`；兑换率/桥接证据仍待补                                                                       | `REGISTERED`（USD 价）                    |
-| `BTCB`、`SolvBTC`、`kBTC` | 无已审独立 USD 源：Pyth Hermes 仅 `SOLVBTC/BTC.RR`（兑换率），`SOLVBTC/BTC.RR` 在 HyperEVM `getPriceUnsafe` revert；`BTCB`/`kBTC` 无 Pyth 条目；保持 fail-closed | `CANDIDATE_DOCUMENTED`                    |
+| `WBTC`、`cbBTC`、`tBTC`   | 每个 token 的链/合约地址、桥接或储备/赎回关系、兑换率/折溢价；不得仅按 ticker 视为同一 token；不可只映射成 BTC                                                   | `REGISTERED`（USD 价；WBTC/BTC 见 Ethereum/Arbitrum、TBTC/BTC 见 Arbitrum，cbBTC 无 rate 源） |
+| `LBTC`                    | USD 参考价已收录 Pyth Solana `LBTC/USD` + Chainlink Base `LBTC/USD`；兑换率 `LBTC/BTC` 见 Ethereum/BNB/Base/Arbitrum                                                  | `REGISTERED`（USD 价 + 兑换率）            |
+| `SolvBTC`                 | 兑换率 `SOLVBTC/BTC` 已收录 Chainlink Ethereum/BNB/Arbitrum（`exchange_rate`）+ Avalanche（`dex_state_price`）；无独立 USD 源，USD 需由 `BTC/USD × SOLVBTC/BTC` 显式推导 | `REGISTERED`（兑换率；USD 价缺）           |
+| `BTCB`                    | 无已审独立 USD/兑换率源：Chainlink RDD 仅 Arbitrum Streams/DexPrice（无 proxy）；DIA BSC `BTCB` 报价 2026-12-03 后过期；Pyth/Supra/Band/API3 无条目                  | `CANDIDATE_DOCUMENTED`                    |
+| `kBTC`                    | 无已审独立 USD 源：DIA Ethereum `0x73E0…Db98` 偶有更新但常超出 900s 时效门控，不稳定；Chainlink/Pyth/Supra/Band/API3 无条目                                            | `CANDIDATE_DOCUMENTED`                    |
 
 ### 3.6 ETH 包装/LST/再质押兑换（缺 2 / 共 8）
 
 | 代币                                        | 额外数据要求                                                                                                                                                                                                                  | 状态                   |
 | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
 | `WETH`                                      | 已有 DIA + Supra `WETH/USD`；运行时另按共识别名映射 ETH（零轮询）；合约/赎回证据仍待补                                                                                                                                        | `REGISTERED`（USD 价） |
-| `cbETH`、`wstETH`、`stETH`、`weETH`、`rETH` | 已有精确 USD 价：Chainlink `CBETH/USD`（Base）、`WSTETH/USD`（Ethereum/Optimism/BNB/Avalanche）、`STETH/USD`（Ethereum/Optimism/Arbitrum + DIA/Supra/API3）、`weETH/USD`（Optimism）、Supra `RETH/USD`；兑换率/退出限制仍待补 | `REGISTERED`（USD 价） |
-| `rsETH`、`ezETH`                            | 无已审独立 USD 源：Pyth HyperEVM `RSETH/USD` 自 2025-02 后无更新（过期）；Pyth Hermes 无 `EZETH/USD` 条目；保持 fail-closed                                                                                                   | `CANDIDATE_DOCUMENTED` |
+| `cbETH`、`wstETH`、`stETH`、`weETH`、`rETH` | 已有精确 USD 价：Chainlink `CBETH/USD`（Base）、`WSTETH/USD`（Ethereum/Optimism/BNB/Avalanche）、`STETH/USD`（Ethereum/Optimism/Arbitrum + DIA/Supra/API3）、`weETH/USD`（Optimism）、Supra `RETH/USD`；兑换率已收录 Chainlink rate：`CBETH/ETH`（1/10/137/8453/42161）、`WSTETH/ETH`（10/137/8453/42161/43114）、`WSTETH/STETH`（10/56/137/8453/42161/43114）、`STETH/ETH`（1/10/8453/42161）、`WEETH/ETH`（1/10/8453/42161）、`WEETH/EETH`（10/56/8453/42161）、`RETH/ETH`（1/10/8453/42161）；退出限制证据仍待补 | `REGISTERED`（USD 价 + 兑换率） |
+| `rsETH`、`ezETH`                            | 兑换率已收录 Chainlink rate：`RSETH/ETH`（Ethereum/Base/Arbitrum）、`EZETH/ETH`（Ethereum/Optimism/BNB/Base/Arbitrum）；Pyth HyperEVM `RSETH/USD` 仍过期、无 `EZETH/USD` 条目；无独立 USD 源，USD 需由 `ETH/USD × 兑换率` 显式推导                                                                 | `REGISTERED`（兑换率；USD 价缺） |
 
 ### 3.7 HYPE 包装/质押兑换（缺 2 / 共 4）
 
 | 代币                | 额外数据要求                                                                                                                                               | 状态                       |
 | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
 | `WHYPE`             | 运行时按共识别名复用 `HYPE` 价（零轮询），不单开采集                                                                                                       | `REGISTERED`（运行时别名） |
-| `wstHYPE`、`beHYPE` | 无新鲜已审源：Pyth Hermes 有 `WSTHYPE/STHYPE.RR`、`BEHYPE/HYPE.RR`，但 HyperEVM `getPriceUnsafe` 前者自 2026-10-16 后无更新、后者 revert；保持 fail-closed | `CANDIDATE_DOCUMENTED`     |
+| `wstHYPE`、`beHYPE` | 兑换率已收录 Chainlink HyperEVM `WSTHYPE/STHYPE`、`BEHYPE/HYPE`（`exchange_rate`，两条均为新鲜聚合器）；Pyth HyperEVM 的 `.RR` 仍过期/revert，不作为来源；USD 需由 `HYPE/USD × 兑换率` 显式推导（`STHYPE/USD` 暂无已审源） | `REGISTERED`（兑换率；USD 价缺） |
 | `kHYPE`             | 已收录 `KHYPE/USD` 与 `KHYPE/HYPE.RR`（Pyth HyperEVM + Chainlink HyperEVM）；`.RR` 不可当作 USD 价                                                         | `REGISTERED`               |
 
 ### 3.8 BNB/XRP/SOL 包装资产兑换（缺 2 / 共 7）
@@ -163,10 +184,10 @@
 | 代币              | 额外数据要求                                                                                                                                                                        | 状态                       |
 | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
 | `WBNB`            | 运行时按共识别名复用 `BNB` 价（零轮询），不单开采集                                                                                                                                 | `REGISTERED`（运行时别名） |
-| `asBNB`           | 无已审源（Pyth Hermes 无 `asBNB` 条目；Chainlink catalog 无该符号）；保持 fail-closed                                                                                               | `CANDIDATE_DOCUMENTED`     |
+| `asBNB`           | 无已审源（Pyth Hermes 无 `asBNB` 条目；Chainlink RDD 无 proxy/rate；DIA `BinanceSmartChain/0x7773…12b6` 无报价；Supra/Band/API3 无条目）；保持 fail-closed                                                | `CANDIDATE_DOCUMENTED`     |
 | `cbXRP`           | Chainlink Base `CBXRP/USD` 已收录                                                                                                                                                   | `REGISTERED`               |
 | `JitoSOL`、`mSOL` | USD 价已收录（JitoSOL：Pyth Solana + Chainlink Solana + Chainlink Base；mSOL：Pyth Solana），兑换率 `.RR` 已收录（`JITOSOL/SOL.RR`、`MSOL/SOL.RR`）；合约/mint 身份与赎回约束仍待补 | `REGISTERED`               |
-| `jupSOL`          | 兑换率 `JUPSOL/SOL.RR` 已收录（Pyth Solana）；USD 价证据待补                                                                                                                        | `REGISTERED`（率）         |
+| `jupSOL`          | 兑换率 `JUPSOL/SOL.RR` 已收录（Pyth Solana）；Chainlink RDD 无 JUPSOL rate；无独立 USD 源，USD 需由 `SOL/USD × JUPSOL/SOL.RR` 显式推导                                               | `REGISTERED`（率）         |
 | `JLP`             | USD 价已收录（Pyth Solana + Chainlink Solana + Chainlink Arbitrum `JLP/USD`）；NAV、池内底层资产与赎回约束仍待补                                                                    | `REGISTERED`（USD 价）     |
 
 ### 3.9 Polygon 迁移/LST（缺 0 / 共 4）
