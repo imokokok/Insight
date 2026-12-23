@@ -36,7 +36,6 @@ import { upsertHourlySnapshots } from '@/lib/reports/hourlySnapshotPersistence';
 import { oracleSourceMetadataSchema } from '@/lib/reports/types';
 import type { HourlySnapshotInput } from '@/lib/reports/types';
 import { type OracleFeed } from '@/lib/supabase/queries';
-import { getAdminQueries } from '@/lib/supabase/server';
 import { mapWithConcurrency } from '@/lib/utils/concurrency';
 import { createLogger } from '@/lib/utils/logger';
 import { calculateMedian } from '@/lib/utils/statistics';
@@ -776,8 +775,7 @@ export function buildSnapshotInputs(
  * failed row is still kept when no success exists, so the hourly table still
  * records the failure signal for that (provider, asset, chain).
  *
- * Feed health (`buildFeedHealthUpdates`) is computed from the RAW `results`
- * array, so every sampled feed is still updated. Consensus first collapses the
+ * Consensus first collapses the
  * raw rows to one median vote per provider, preventing multi-chain providers
  * from receiving extra weight.
  *
@@ -795,36 +793,6 @@ export function dedupeHourlySnapshotInputs(inputs: HourlySnapshotInput[]): Hourl
     }
   }
   return [...best.values()];
-}
-
-/**
- * Map raw batch-fetch results into the feed-health update payload consumed by
- * `batchUpdateFeedHealth`.
- *
- * Extracted from the route handler so the symbol-matching logic is unit-
- * testable. Each result carries the `feedChainId` and `feedSymbol` of the DB
- * feed it was sampled from (populated in `fetchBatchPrices`), so health is
- * updated against the correct DB row.
- *
- * CRITICAL: `feedSymbol` (the feed's actual stored symbol, e.g. api3's
- * "BTC/USD") must be used — not the base `symbol` from REPORT_ASSETS — because
- * `batch_update_feed_health` matches the oracle_feeds row by exact symbol.
- * Passing the base symbol ("BTC") for a provider that stores "BTC/USD" would
- * match no row, leaving consecutive_failures stuck at 0 so broken feeds can
- * never auto-deactivate. Falls back to `symbol` only for results that did not
- * come from a matched DB feed (unseeded-provider fallback path).
- */
-export function buildFeedHealthUpdates(
-  results: BatchResultItem[]
-): Array<{ provider: string; symbol: string; chainId: number; isSuccess: boolean }> {
-  return results
-    .filter((r) => !r.skipped)
-    .map((r) => ({
-      provider: r.provider,
-      symbol: r.feedSymbol ?? r.symbol,
-      chainId: r.feedChainId ?? 0,
-      isSuccess: r.error === null && r.price !== null,
-    }));
 }
 
 /** Error carrying the pipeline stage that failed, for structured logging. */
@@ -846,15 +814,7 @@ export interface SnapshotCollectionResult {
   inputs: HourlySnapshotInput[];
   /** Selected rich observations, held for post-capture best-effort persistence when requested. */
   priceRecords: PriceData[];
-  /**
-   * One normalized health observation per probed feed. The Actions collector
-   * passes these to the post-commit lifecycle step; normal API callers keep
-   * the existing immediate path.
-   */
-  healthUpdates: Array<{ provider: string; symbol: string; chainId: number; isSuccess: boolean }>;
   insertedHourly: number;
-  updatedHealth: number;
-  deactivated: number;
 }
 
 export const DEFAULT_SNAPSHOT_SLOT_INTERVAL_MS = 30 * 60 * 1000;
@@ -977,7 +937,6 @@ export async function collectSnapshot(
   // "ETH" + "ETH/USDC") can't violate hourly_price_snapshots' unique key and
   // crash the whole run. See dedupeHourlySnapshotInputs for the full rationale.
   const hourlyInputs = dedupeHourlySnapshotInputs(inputs);
-  const healthUpdates = buildFeedHealthUpdates(results);
 
   const successCount = inputs.filter((i) => i.isSuccess).length;
   const failedCount = inputs.length - successCount;
@@ -999,7 +958,6 @@ export async function collectSnapshot(
   if (options.deferDurableSnapshotWrites) {
     logger.info('Deferred durable snapshot writes for atomic collection-slot commit', {
       hourlyRows: hourlyInputs.length,
-      healthRows: healthUpdates.length,
     });
     return {
       snapshotDate,
@@ -1008,10 +966,7 @@ export async function collectSnapshot(
       results,
       inputs: hourlyInputs,
       priceRecords,
-      healthUpdates,
       insertedHourly: 0,
-      updatedHealth: 0,
-      deactivated: 0,
     };
   }
 
@@ -1034,8 +989,6 @@ export async function collectSnapshot(
     throw new SnapshotCollectionError('upsert_snapshots', error.message);
   }
 
-  const { updatedHealth, deactivated } = await applyFeedHealthLifecycle(healthUpdates);
-
   return {
     snapshotDate,
     snapshotHour,
@@ -1043,10 +996,7 @@ export async function collectSnapshot(
     results,
     inputs: hourlyInputs,
     priceRecords,
-    healthUpdates,
     insertedHourly,
-    updatedHealth,
-    deactivated,
   };
 }
 
@@ -1062,82 +1012,4 @@ export async function persistSelectedPriceRecords(
     canonicalSnapshotTime: snapshotTs.toISOString(),
   });
   return 0;
-}
-
-/**
- * Apply the intentionally non-critical feed-health side effects after the
- * snapshot evidence transaction has committed. Failures remain isolated from
- * snapshot collection exactly as they were before the slot-commit path.
- */
-export async function applyFeedHealthLifecycle(
-  healthUpdates: Array<{ provider: string; symbol: string; chainId: number; isSuccess: boolean }>
-): Promise<{ updatedHealth: number; deactivated: number }> {
-  const adminQueries = getAdminQueries();
-
-  // This lifecycle is deliberately a non-critical side effect. Preserve that
-  // contract even when an incomplete rolling deployment (or an unavailable
-  // service-role query facade) cannot supply the admin query implementation.
-  if (!adminQueries) {
-    logger.warn('Feed-health lifecycle unavailable (non-critical)');
-    return { updatedHealth: 0, deactivated: 0 };
-  }
-
-  // Newer deployments complete health mutation and threshold deactivation in
-  // one RPC transaction. Keep the compatibility path below for a rolling
-  // deploy or a partial database rollout: health remains non-critical and a
-  // failure here must never make the evidence collector fail.
-  if (typeof adminQueries.applyFeedHealthAndDeactivate === 'function') {
-    try {
-      const { updated, deactivated } = await adminQueries.applyFeedHealthAndDeactivate(
-        healthUpdates,
-        3
-      );
-      logger.info(`Updated feed health for ${updated} feeds`);
-      if (deactivated > 0) {
-        logger.info(`Auto-deactivated ${deactivated} feeds with persistent failures`);
-      }
-      return { updatedHealth: updated, deactivated };
-    } catch (healthLifecycleError) {
-      logger.warn(
-        'Failed atomic feed-health lifecycle; using compatibility path',
-        healthLifecycleError instanceof Error ? healthLifecycleError : undefined
-      );
-    }
-  }
-
-  // Update feed health based on this batch's results. Each result carries
-  // the chain_id of the feed it was sampled from (one result per feed).
-  let updatedHealth = 0;
-  try {
-    const { updated } = await adminQueries.batchUpdateFeedHealth(healthUpdates);
-    updatedHealth = updated;
-    logger.info(`Updated feed health for ${updatedHealth} feeds`);
-  } catch (healthError) {
-    // Feed health tracking is non-critical; don't fail the cron on error.
-    // NOTE: deactivation (below) is in a separate try block so a failure
-    // here cannot prevent stale feeds from being taken offline — that was
-    // the historical cause of cf climbing to 20+ before deactivation.
-    logger.warn(
-      'Failed to update feed health (non-critical)',
-      healthError instanceof Error ? healthError : undefined
-    );
-  }
-
-  // Auto-deactivate feeds with 3+ consecutive failures. Isolated from the
-  // health-update try above so it still runs even if batchUpdateFeedHealth
-  // threw, ensuring persistently-broken feeds are taken offline promptly.
-  let deactivated = 0;
-  try {
-    deactivated = await adminQueries.deactivateStaleFeeds(3);
-    if (deactivated > 0) {
-      logger.info(`Auto-deactivated ${deactivated} feeds with persistent failures`);
-    }
-  } catch (deactivateError) {
-    logger.warn(
-      'Failed to deactivate stale feeds (non-critical)',
-      deactivateError instanceof Error ? deactivateError : undefined
-    );
-  }
-
-  return { updatedHealth, deactivated };
 }

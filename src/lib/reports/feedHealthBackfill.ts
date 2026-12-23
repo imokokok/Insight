@@ -181,7 +181,7 @@ export async function backfillFeedHealthHistory(
 
   const supabase = createServiceRoleClient();
 
-  const source = await loadHourlySnapshotsForRange(supabase, cutoff, new Date().toISOString());
+  const source = await loadHourlySnapshotsForRange(cutoff, new Date().toISOString());
   const rows: BackfillSourceRow[] = source.filter(
     (row) => row.is_success && row.price > 0 && (!symbols?.length || symbols.includes(row.symbol))
   );

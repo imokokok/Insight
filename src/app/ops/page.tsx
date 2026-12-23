@@ -55,10 +55,9 @@ export default async function OpsOverviewPage({
       />
       <div className="ops-signal-grid grid gap-3 md:grid-cols-3">
         <Stat
-          label="Active feeds"
+          label="Registered feeds"
           value={stats.feedsActive}
-          href="/ops/feeds"
-          hint={`${stats.feedsInactive} inactive · ${stats.providers} providers`}
+          hint={`${stats.providers} providers · D1 registry`}
           index="01"
         />
         <Stat
@@ -87,13 +86,6 @@ export default async function OpsOverviewPage({
           index="04"
         />
         <Stat
-          label="Incidents (7d)"
-          value={stats.incidents7d}
-          href="/ops/incidents"
-          hint="from incident aggregation"
-          index="05"
-        />
-        <Stat
           label="Cron stale"
           value={stats.cronStale}
           tone={stats.cronStale > 0 ? 'warn' : 'good'}
@@ -120,11 +112,6 @@ export default async function OpsOverviewPage({
         </Card>
         <Card title="Quick links">
           <ul className="space-y-2 text-sm text-gray-600">
-            <li>
-              <Link href="/ops/feeds" className="underline">
-                Feed health &amp; deactivation audit
-              </Link>
-            </li>
             <li>
               <Link href="/ops/usage" className="underline">
                 API usage &amp; latency

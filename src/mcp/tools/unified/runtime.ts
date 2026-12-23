@@ -36,12 +36,7 @@ import {
 } from '../dexMarketTools';
 import { executionPreflightTool } from '../executionPreflightTools';
 import { executionReceiptTool } from '../executionReceiptTools';
-import {
-  getFeedFreshnessTool,
-  getFeedHealthTool,
-  getFeedUptimeTool,
-  getFeedsTool,
-} from '../feedTools';
+import { getFeedFreshnessTool, getFeedUptimeTool, getFeedsTool } from '../feedTools';
 import {
   hyperEvmLendingGuardExactCallTool,
   hyperEvmLendingGuardTool,
@@ -74,7 +69,6 @@ import {
 } from '../positionLifecycleTools';
 import { preTradeSafetyCheckTool } from '../preTradeSafetyTools';
 import { getProtocolOracleExposureTool, getProtocolsTool } from '../protocolTools';
-import { getIncidentsTool } from '../reportTools';
 import { getProviderReputationTool, getReputationRankingsTool } from '../reputationTools';
 import { getProtocolRiskParamsTool, getRiskSummaryTool } from '../riskTools';
 import { checkPositionSafetyTool } from '../safetyTools';
@@ -121,11 +115,9 @@ const LEGACY_IMPLEMENTATION_TOOLS: McpToolDefinition[] = [
   getProtocolOracleExposureTool,
   getFeedFreshnessTool,
   getFeedsTool,
-  getFeedHealthTool,
   getFeedUptimeTool,
   getReputationRankingsTool,
   getProviderReputationTool,
-  getIncidentsTool,
   getSettlementEvidenceTool,
   getLatencyTool,
   getCorrelationTool,
@@ -179,6 +171,8 @@ const LEGACY_IMPLEMENTATION_TOOLS: McpToolDefinition[] = [
 const REMOVED_ALIAS_TOOL_NAMES = new Set([
   'get_oracle_price',
   'get_oracle_health',
+  'get_feed_health',
+  'get_incidents',
   'position_lifecycle_begin',
 ]);
 

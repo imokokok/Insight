@@ -1,75 +1,107 @@
-import { createServiceRoleClient } from '@/lib/supabase/server';
+import {
+  readActiveFeedRegistryFromWorkerIfBound,
+  FeedRegistryUnavailableError,
+} from '@/lib/d1/feedRegistry';
+import { resolveHourlySnapshotsD1Database } from '@/lib/d1/hourlySnapshotsRepository';
 
-import { listOracleFeeds } from '../feedListingService';
+import { listOracleFeeds, getRegistryFeedFreshness } from '../feedListingService';
 
-jest.mock('@/lib/supabase/server');
+jest.mock('@/lib/d1/feedRegistry', () => {
+  const actual = jest.requireActual('@/lib/d1/feedRegistry');
+  return {
+    ...actual,
+    readActiveFeedRegistryFromWorkerIfBound: jest.fn(),
+  };
+});
+jest.mock('@/lib/d1/hourlySnapshotsRepository');
 
-const mockedCreateServiceRoleClient = createServiceRoleClient as jest.MockedFunction<
-  typeof createServiceRoleClient
+const mockedReadRegistry = readActiveFeedRegistryFromWorkerIfBound as jest.MockedFunction<
+  typeof readActiveFeedRegistryFromWorkerIfBound
+>;
+const mockedResolveSnapshots = resolveHourlySnapshotsD1Database as jest.MockedFunction<
+  typeof resolveHourlySnapshotsD1Database
 >;
 
-function makeQuery(result: { data: unknown[] | null; count: number | null; error: unknown }) {
-  const query = {
-    eq: jest.fn(),
-    order: jest.fn(),
-    range: jest.fn().mockResolvedValue(result),
-  };
-  query.eq.mockReturnValue(query);
-  query.order.mockReturnValue(query);
-  const select = jest.fn().mockReturnValue(query);
-  const from = jest.fn().mockReturnValue({ select });
-  mockedCreateServiceRoleClient.mockReturnValue({ from } as never);
-  return { query, select, from };
+function registryFeed(overrides: Partial<Record<string, unknown>> = {}) {
+  return {
+    id: 'one',
+    provider: 'pyth',
+    symbol: 'ETH/USD',
+    chain_id: 1,
+    address: '0xabc',
+    name: 'ETH/USD (pyth)',
+    decimals: 8,
+    category: 'crypto',
+    is_active: true,
+    source: 'pyth',
+    metadata: { quoteType: 'direct' },
+    ...overrides,
+  } as never;
 }
 
-describe('listOracleFeeds', () => {
-  it('pushes all filters, ordering and pagination into one database query', async () => {
-    const feed = { id: 'one', symbol: 'ETH', is_active: false };
-    const { query, select, from } = makeQuery({ data: [feed], count: 47, error: null });
+describe('listOracleFeeds (D1 registry)', () => {
+  it('lists registry feeds with neutral health defaults and applies filters/pagination', async () => {
+    mockedReadRegistry.mockResolvedValue({
+      feeds: [
+        registryFeed(),
+        registryFeed({ id: 'two', symbol: 'SOL/USD', chain_id: 101, is_active: false }),
+        registryFeed({ id: 'three', symbol: 'USDC/USD', category: 'stablecoin' }),
+      ],
+      version: 'v1-test',
+      versionHash: 'hash',
+      publishedAtMs: Date.now(),
+      freshnessDeadlineMs: Date.now() + 1000,
+      sourceCutoffUtc: new Date().toISOString(),
+      targetSchemaVersion: 2,
+    } as never);
 
     const result = await listOracleFeeds({
-      provider: 'chainlink',
-      symbol: 'ETH',
+      provider: 'pyth',
       category: 'crypto',
-      chainId: 1,
-      isActive: false,
+      isActive: true,
       limit: 25,
-      offset: 25,
+      offset: 0,
     });
 
-    expect(result).toEqual({
-      feeds: [{ ...feed, source: null, network: null, quote_type: null }],
-      total: 47,
+    expect(result.total).toBe(1);
+    expect(result.feeds).toHaveLength(1);
+    expect(result.feeds[0]).toMatchObject({
+      id: 'one',
+      provider: 'pyth',
+      symbol: 'ETH/USD',
+      quote_type: 'direct',
+      consecutive_failures: 0,
+      last_success_at: null,
+      last_failure_at: null,
     });
-    expect(from).toHaveBeenCalledWith('oracle_feeds');
-    expect(select).toHaveBeenCalledWith(expect.not.stringContaining('*'), { count: 'exact' });
-    expect(query.eq.mock.calls).toEqual([
-      ['provider', 'chainlink'],
-      ['symbol', 'ETH'],
-      ['category', 'crypto'],
-      ['chain_id', 1],
-      ['is_active', false],
-    ]);
-    expect(query.order.mock.calls).toEqual([
-      ['symbol', { ascending: true }],
-      ['chain_id', { ascending: true }],
-      ['id', { ascending: true }],
-    ]);
-    expect(query.range).toHaveBeenCalledTimes(1);
-    expect(query.range).toHaveBeenCalledWith(25, 49);
   });
 
-  it('allows an empty page while preserving the exact total', async () => {
-    const { query } = makeQuery({ data: [], count: 2776, error: null });
-    await expect(listOracleFeeds({ limit: 100, offset: 3000 })).resolves.toEqual({
-      feeds: [],
-      total: 2776,
-    });
-    expect(query.eq).not.toHaveBeenCalled();
+  it('paginates in memory over the registry snapshot', async () => {
+    const many = Array.from({ length: 5 }, (_, i) =>
+      registryFeed({ id: `f${i}`, symbol: `S${i}/USD` })
+    );
+    mockedReadRegistry.mockResolvedValue({
+      feeds: many,
+      version: 'v1-test',
+      versionHash: 'hash',
+      publishedAtMs: Date.now(),
+      freshnessDeadlineMs: Date.now() + 1000,
+      sourceCutoffUtc: new Date().toISOString(),
+      targetSchemaVersion: 2,
+    } as never);
+
+    const page = await listOracleFeeds({ limit: 2, offset: 2 });
+    expect(page.total).toBe(5);
+    expect(page.feeds.map((f) => f.id)).toEqual(['f2', 'f3']);
   });
 
-  it('does not mistake a database error for an empty registry', async () => {
-    makeQuery({ data: null, count: null, error: { message: 'timeout' } });
-    await expect(listOracleFeeds({ limit: 100, offset: 0 })).rejects.toThrow('timeout');
+  it('fails closed when the registry binding is absent', async () => {
+    mockedReadRegistry.mockResolvedValue(null);
+    await expect(listOracleFeeds({ limit: 100, offset: 0 })).rejects.toThrow(
+      'registry binding absent or unloaded'
+    );
+    await expect(listOracleFeeds({ limit: 100, offset: 0 })).rejects.toBeInstanceOf(
+      FeedRegistryUnavailableError
+    );
   });
 });

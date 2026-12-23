@@ -43,9 +43,7 @@ import {
   AgentBeginTradeJsonSchema,
   VerifyExecutionPairJsonSchema,
   FeedFreshnessJsonSchema,
-  FeedHealthJsonSchema,
   FeedsJsonSchema,
-  IncidentsJsonSchema,
   SettlementEvidenceJsonSchema,
   LatencyJsonSchema,
   MetricsJsonSchema,
@@ -190,11 +188,6 @@ const JSON_SCHEMA_MAP: Record<
     properties?: Record<string, unknown>;
     required?: string[];
   },
-  get_feed_health: FeedHealthJsonSchema.toJSONSchema() as {
-    type: 'object';
-    properties?: Record<string, unknown>;
-    required?: string[];
-  },
   get_feed_uptime: LatencyJsonSchema.toJSONSchema() as {
     type: 'object';
     properties?: Record<string, unknown>;
@@ -206,11 +199,6 @@ const JSON_SCHEMA_MAP: Record<
     required?: string[];
   },
   get_provider_reputation: ProviderReputationJsonSchema.toJSONSchema() as {
-    type: 'object';
-    properties?: Record<string, unknown>;
-    required?: string[];
-  },
-  get_incidents: IncidentsJsonSchema.toJSONSchema() as {
     type: 'object';
     properties?: Record<string, unknown>;
     required?: string[];

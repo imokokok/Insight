@@ -1,81 +1,28 @@
-import { listOracleFeeds } from '@/lib/oracles/services/feedListingService';
-import { createServiceRoleClient } from '@/lib/supabase/server';
-import { loadSnapshotUptime } from '@/lib/supabase/snapshotHistory';
+import {
+  resolveHourlySnapshotsD1Database,
+  readHourlySnapshotsFromD1,
+} from '@/lib/d1/hourlySnapshotsRepository';
+import {
+  getRegistryFeedFreshness,
+  listOracleFeeds,
+} from '@/lib/oracles/services/feedListingService';
 import { get7dAgoUtc, getTodayUtc, addDay } from '@/lib/utils/date';
 import { roundTo } from '@/lib/utils/format';
 
-import {
-  FeedFreshnessInputSchema,
-  FeedsInputSchema,
-  FeedHealthInputSchema,
-  LatencyInputSchema,
-} from './schemas';
+import { FeedFreshnessInputSchema, FeedsInputSchema, LatencyInputSchema } from './schemas';
 
 import type { McpToolDefinition } from './types';
 
 export const getFeedFreshnessTool: McpToolDefinition<typeof FeedFreshnessInputSchema> = {
   name: 'get_feed_freshness',
   description:
-    'Scan current freshness/staleness across many active feeds, filterable by provider, symbol, or category. Use this to find feeds needing attention right now. For a single feed by UUID use get_feed_health; for a dated ecosystem-wide report use get_oracle_health.',
+    'Scan current freshness/staleness across all registered D1 feed-registry feeds, filterable by provider, symbol, or category. Use this to find feeds needing attention right now. Freshness is computed from the D1 registry plus D1 hourly snapshots; the legacy oracle_feeds health store is retired.',
   parameters: FeedFreshnessInputSchema,
   handler: async (args) => {
-    const supabase = createServiceRoleClient();
-
-    let query = supabase
-      .from('oracle_feeds')
-      .select(
-        'id, provider, symbol, chain_id, address, name, category, is_active, consecutive_failures, last_success_at, last_failure_at'
-      )
-      .eq('is_active', true);
-
-    if (args.provider) {
-      query = query.eq('provider', args.provider);
-    }
-    if (args.symbol) {
-      query = query.eq('symbol', args.symbol);
-    }
-    if (args.category) {
-      query = query.eq('category', args.category);
-    }
-
-    const { data, error } = await query;
-
-    if (error) {
-      throw new Error(`Failed to fetch feed freshness: ${error.message}`);
-    }
-
-    const feeds = data ?? [];
-    const now = Date.now();
-
-    const entries = feeds.map((feed) => {
-      const lastSuccessAt = feed.last_success_at ? new Date(feed.last_success_at).getTime() : null;
-      const lastFailureAt = feed.last_failure_at ? new Date(feed.last_failure_at).getTime() : null;
-      const secondsSinceLastSuccess = lastSuccessAt
-        ? Math.round((now - lastSuccessAt) / 1000)
-        : null;
-      const secondsSinceLastFailure = lastFailureAt
-        ? Math.round((now - lastFailureAt) / 1000)
-        : null;
-
-      let status: 'fresh' | 'stale' | 'outdated' | 'never' = 'never';
-      if (secondsSinceLastSuccess !== null) {
-        if (secondsSinceLastSuccess < 3600) status = 'fresh';
-        else if (secondsSinceLastSuccess < 86400) status = 'stale';
-        else status = 'outdated';
-      }
-
-      return {
-        feedId: feed.id,
-        provider: feed.provider,
-        symbol: feed.symbol,
-        chainId: feed.chain_id,
-        name: feed.name,
-        category: feed.category,
-        consecutiveFailures: feed.consecutive_failures,
-        secondsSinceLastSuccess,
-        secondsSinceLastFailure,
-        status,
-      };
+    const entries = await getRegistryFeedFreshness({
+      provider: args.provider,
+      symbol: args.symbol,
+      category: args.category,
     });
 
     const byStatus = {
@@ -91,7 +38,7 @@ export const getFeedFreshnessTool: McpToolDefinition<typeof FeedFreshnessInputSc
 
     const lines = [
       `**Feed freshness report**`,
-      `- Total active feeds: ${entries.length}`,
+      `- Total registered feeds: ${entries.length}`,
       `- Fresh: ${byStatus.fresh}, Stale: ${byStatus.stale}, Outdated: ${byStatus.outdated}, Never: ${byStatus.never}`,
       '',
     ];
@@ -99,9 +46,7 @@ export const getFeedFreshnessTool: McpToolDefinition<typeof FeedFreshnessInputSc
     if (staleOrWorse.length > 0) {
       lines.push('**Feeds needing attention:**');
       for (const e of staleOrWorse.slice(0, 20)) {
-        lines.push(
-          `- ${e.provider.toUpperCase()} ${e.symbol} (chain ${e.chainId}): ${e.status}${e.consecutiveFailures > 0 ? `, ${e.consecutiveFailures} consecutive failures` : ''}`
-        );
+        lines.push(`- ${e.provider.toUpperCase()} ${e.symbol} (chain ${e.chainId}): ${e.status}`);
       }
       if (staleOrWorse.length > 20) {
         lines.push('', `... and ${staleOrWorse.length - 20} more.`);
@@ -138,86 +83,52 @@ export const getFeedsTool: McpToolDefinition<typeof FeedsInputSchema> = {
   },
 };
 
-export const getFeedHealthTool: McpToolDefinition<typeof FeedHealthInputSchema> = {
-  name: 'get_feed_health',
-  description:
-    'Get detailed point-in-time health status for ONE specific oracle feed by its UUID (consecutive failures, last success/failure, status). For ecosystem-wide health by date use get_oracle_health; to scan freshness across many feeds use get_feed_freshness.',
-  parameters: FeedHealthInputSchema,
-  handler: async (args) => {
-    const supabase = createServiceRoleClient();
-    const { data, error } = await supabase
-      .from('oracle_feeds')
-      .select('*')
-      .eq('id', args.feedId)
-      .single();
-
-    if (error || !data) {
-      throw new Error(`Feed not found: ${args.feedId}`);
-    }
-
-    const consecutiveFailures = data.consecutive_failures ?? 0;
-    const timeSinceLastSuccess = data.last_success_at
-      ? Math.round((Date.now() - new Date(data.last_success_at).getTime()) / 1000)
-      : null;
-
-    let status: 'healthy' | 'degraded' | 'critical' = 'healthy';
-    if (consecutiveFailures >= 4) status = 'critical';
-    else if (consecutiveFailures >= 1) status = 'degraded';
-
-    const lines = [
-      `**Feed health: ${data.name}**`,
-      `- ID: ${data.id}`,
-      `- Provider: ${data.provider.toUpperCase()}`,
-      `- Symbol: ${data.symbol}`,
-      `- Chain: ${data.chain_id}`,
-      `- Category: ${data.category}`,
-      `- Active: ${data.is_active ? 'Yes' : 'No'}`,
-      `- Status: ${status}`,
-      `- Consecutive failures: ${consecutiveFailures}`,
-      timeSinceLastSuccess !== null
-        ? `- Seconds since last success: ${timeSinceLastSuccess}`
-        : '- Last success: never',
-      data.last_failure_at ? `- Last failure: ${data.last_failure_at}` : '',
-    ];
-
-    return lines.filter(Boolean).join('\n');
-  },
-};
-
 export const getFeedUptimeTool: McpToolDefinition<typeof LatencyInputSchema> = {
   name: 'get_feed_uptime',
   description:
-    'Analyze feed data-delivery reliability over a date range: success rate, hours with data, coverage %, and average snapshots per day per provider+symbol. Use this to assess how completely a feed delivered data over time — distinct from get_feed_health (point-in-time status) and get_latency (speed).',
+    'Analyze feed data-delivery reliability over a date range: success rate, hours with data, coverage %, and average snapshots per day per provider+symbol. Data comes from the D1 hourly snapshot store; the legacy Supabase snapshot store is retired.',
   parameters: LatencyInputSchema,
   handler: async (args) => {
     const fromOrDefault = args.from ?? get7dAgoUtc();
     const toOrDefault = args.to ?? getTodayUtc();
+    const beforeExclusive = addDay(toOrDefault);
 
-    const supabase = createServiceRoleClient();
-    const groups = await loadSnapshotUptime(
-      supabase,
-      fromOrDefault,
-      addDay(toOrDefault),
-      args.provider,
-      args.symbol
-    );
+    const db = await resolveHourlySnapshotsD1Database();
+    const rows = await readHourlySnapshotsFromD1(db, fromOrDefault, beforeExclusive);
+
+    const filtered = rows.filter((row) => {
+      if (args.provider && row.provider !== args.provider) return false;
+      if (args.symbol && row.symbol !== args.symbol) return false;
+      return true;
+    });
+
+    const groups = new Map<string, { snapshots: number; successes: number; hours: Set<string> }>();
+    for (const row of filtered) {
+      const key = `${row.provider}|${row.symbol}`;
+      const bucket = groups.get(key) ?? { snapshots: 0, successes: 0, hours: new Set<string>() };
+      bucket.snapshots += 1;
+      if (row.is_success) bucket.successes += 1;
+      bucket.hours.add(row.snapshot_hour);
+      groups.set(key, bucket);
+    }
 
     const fromTime = new Date(fromOrDefault).getTime();
-    const toTime = new Date(addDay(toOrDefault)).getTime();
+    const toTime = new Date(beforeExclusive).getTime();
     const totalHours = Math.max(1, Math.round((toTime - fromTime) / (60 * 60 * 1000)));
 
-    const entries = groups.map((group) => {
-      const coveragePct = (group.hours / totalHours) * 100;
+    const entries = Array.from(groups.entries()).map(([key, group]) => {
+      const [provider, symbol] = key.split('|');
+      const coveragePct = (group.hours.size / totalHours) * 100;
       const successRate = group.snapshots > 0 ? (group.successes / group.snapshots) * 100 : 0;
       const avgPerDay = group.snapshots / Math.max(1, totalHours / 24);
 
       return {
-        provider: group.provider,
-        symbol: group.symbol,
+        provider,
+        symbol,
         totalSnapshots: group.snapshots,
         successfulSnapshots: group.successes,
         successRate: roundTo(successRate, 1),
-        hoursWithData: group.hours,
+        hoursWithData: group.hours.size,
         totalHours,
         coveragePct: roundTo(Math.min(coveragePct, 100), 1),
         avgSnapshotsPerDay: roundTo(avgPerDay, 1),

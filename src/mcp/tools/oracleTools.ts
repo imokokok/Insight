@@ -141,7 +141,7 @@ export const compareOracleDeviationTool: McpToolDefinition<typeof DeviationInput
 export const getOracleHealthTool: McpToolDefinition<typeof DateQueryInputSchema> = {
   name: 'get_oracle_health',
   description:
-    'Get the ecosystem-wide oracle health report for a specific date (uptime, staleness, and success rates across all providers). Use this for a dated snapshot of overall health. For a single feed by UUID use get_feed_health; to scan current freshness across many feeds use get_feed_freshness.',
+    'Get the ecosystem-wide oracle health report for a specific date (uptime, staleness, and success rates across all providers). Use this for a dated snapshot of overall health. Use scope=feed with metric=uptime for per-feed delivery reliability, or scan current freshness across registered feeds with the freshness surface.',
   parameters: DateQueryInputSchema,
   handler: async (args) => {
     const { getOracleHealthReport } = await import('@/lib/oracles/services/oracleHealthService');

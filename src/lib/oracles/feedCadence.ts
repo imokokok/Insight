@@ -1,32 +1,6 @@
-import {
-  readTursoFeedCadenceLookbackHours,
-  refreshTursoFeedCadenceBaselines,
-} from '@/lib/turso/price/cadenceRepository';
-import { getTursoPriceClient } from '@/lib/turso/price/client';
+import { FEED_REGISTRY_KEY } from '@/lib/d1/feedRegistry';
+import { resolveInsightTimeseriesD1Database } from '@/lib/d1/insightTimeseriesD1';
 import { TTLCache } from '@/lib/utils/cache';
-import { createLogger } from '@/lib/utils/logger';
-
-import type { SupabaseClient } from '@supabase/supabase-js';
-
-const logger = createLogger('feed-cadence');
-
-export type TursoFeedCadenceMode = 'supabase' | 'turso';
-
-/**
- * Egress retirement (2026-11): the baseline refresh reads the raw stream and
- * the mirrored feed registry from Turso and writes `feed_cadence_baselines`
- * there, because the Supabase RPC path 402s under the restricted project.
- * Code default stays `supabase` so local/tooling behaviour is unchanged; the
- * cron workflow defaults the variable to `turso`. Set
- * TURSO_FEED_CADENCE_MODE=supabase to force the legacy path back on.
- */
-export function readTursoFeedCadenceMode(
-  value: string | undefined = process.env.TURSO_FEED_CADENCE_MODE
-): TursoFeedCadenceMode {
-  if (value === undefined || value === '' || value === 'supabase') return 'supabase';
-  if (value === 'turso') return value;
-  throw new Error('TURSO_FEED_CADENCE_MODE must be supabase or turso');
-}
 
 /**
  * Cadence baselines are a collector-produced, non-price input to the pre-trade
@@ -114,62 +88,6 @@ export function isCadenceStale(
 }
 
 /**
- * Refresh baselines for every active feed with one set-based database call.
- * The SQL function scans the snapshot window once and updates all matching
- * oracle_feeds rows without PostgREST pagination or per-feed round trips.
- *
- * Returns the number of active feeds written by the database operation.
- */
-export async function updateAllFeedStalenessBaselines(supabase: SupabaseClient): Promise<number> {
-  if (readTursoFeedCadenceMode() === 'turso') {
-    const result = await refreshTursoFeedCadenceBaselines(
-      getTursoPriceClient(),
-      { lookbackHours: readTursoFeedCadenceLookbackHours() },
-      undefined,
-      supabase
-    );
-    logger.info('updateAllFeedStalenessBaselines complete (turso)', {
-      updated: result.updated,
-      scanned: result.scanned,
-    });
-    return result.updated;
-  }
-
-  const lookbackHours = readTursoFeedCadenceLookbackHours();
-  const { data, error } = await supabase.rpc('refresh_oracle_feed_cadence_baselines', {
-    p_lookback_hours: lookbackHours,
-    p_min_samples: 12,
-  });
-
-  if (error) {
-    throw new Error(`Feed-cadence baseline RPC failed: ${error.message}`);
-  }
-
-  const rawRow = Array.isArray(data) ? data[0] : data;
-  const row = rawRow as {
-    updated_count?: number | string | null;
-    scanned_count?: number | string | null;
-  } | null;
-
-  if (!row) {
-    throw new Error('Feed-cadence baseline RPC returned no result');
-  }
-
-  const updated = Number(row?.updated_count ?? 0);
-  const scanned = Number(row?.scanned_count ?? 0);
-
-  if (!Number.isSafeInteger(updated) || updated < 0) {
-    throw new Error('Feed-cadence baseline RPC returned an invalid updated count');
-  }
-  if (!Number.isSafeInteger(scanned) || scanned < 0 || updated > scanned) {
-    throw new Error('Feed-cadence baseline RPC returned an invalid scanned count');
-  }
-
-  logger.info('updateAllFeedStalenessBaselines complete', { updated, scanned });
-  return updated;
-}
-
-/**
  * Read precomputed baselines for a symbol into a provider -> p90 map for the
  * pre-trade hot path. Queries by symbol only (chain-agnostic) and takes the MAX
  * p90 per provider, because cadence is roughly chain-independent for the same
@@ -180,7 +98,6 @@ export async function updateAllFeedStalenessBaselines(supabase: SupabaseClient):
  * via HARD_STALE_BLOCK_SECONDS.
  */
 export async function getFeedStalenessBaselineMap(
-  supabase: SupabaseClient,
   symbol: string
 ): Promise<Map<string, number | null>> {
   const cached = baselineCache.get<Map<string, number | null>>(symbol);
@@ -188,7 +105,7 @@ export async function getFeedStalenessBaselineMap(
 
   let request = baselinesInFlight.get(symbol);
   if (!request) {
-    request = loadFeedStalenessBaselineMap(supabase, symbol);
+    request = loadFeedStalenessBaselineMap(symbol);
     baselinesInFlight.set(symbol, request);
     void request.then(
       () => {
@@ -210,32 +127,42 @@ export async function getFeedStalenessBaselineMap(
   return new Map(result);
 }
 
-async function loadFeedStalenessBaselineMap(
-  supabase: SupabaseClient,
-  symbol: string
-): Promise<Map<string, number | null>> {
-  const { data, error } = await supabase
-    .from('oracle_feeds')
-    .select('provider, observed_data_age_p90_s')
-    .eq('symbol', symbol)
-    .eq('is_active', true);
-
-  if (error || !data) {
-    logger.warn('getFeedStalenessBaselineMap failed; staleness will use absolute backstop only', {
-      symbol,
-      error: error?.message,
-    });
-    return new Map();
+async function loadFeedStalenessBaselineMap(symbol: string): Promise<Map<string, number | null>> {
+  const db = await resolveInsightTimeseriesD1Database();
+  const result = await db
+    .prepare(
+      [
+        'SELECT r.provider_id AS provider_id, b.p90_seconds AS p90_seconds, b.calculated_at_ms AS calculated_at_ms',
+        'FROM feed_registry_rows r',
+        'JOIN feed_registry_state s ON s.registry_key = ? AND s.active_version = r.version',
+        'LEFT JOIN feed_cadence_baselines b ON b.provider_id = r.provider_id',
+        '  AND b.network_id = r.network_id AND b.natural_key = r.natural_key',
+        "  AND b.registry_version = r.version AND CAST(json_extract(r.projection_json, '$.symbol') AS TEXT) = ?",
+      ].join(' ')
+    )
+    .bind(FEED_REGISTRY_KEY, symbol)
+    .all<{ provider_id: string; p90_seconds: number | null; calculated_at_ms: number }>();
+  if (!result.success || !Array.isArray(result.results)) {
+    throw new Error('Feed cadence baseline read failed');
   }
 
+  const maxBaselineAgeMs = 26 * 60 * 60 * 1000;
+  const nowMs = Date.now();
   const map = new Map<string, number | null>();
-  for (const r of data) {
-    const row = r as { provider: string; observed_data_age_p90_s: number | null };
-    const existing = map.get(row.provider);
-    const value = row.observed_data_age_p90_s ?? null;
+  for (const row of result.results) {
+    const provider = String(row.provider_id ?? '');
+    if (!provider) continue;
+    const value =
+      row.p90_seconds != null &&
+      row.p90_seconds > 0 &&
+      Number.isFinite(row.calculated_at_ms) &&
+      nowMs - row.calculated_at_ms <= maxBaselineAgeMs
+        ? row.p90_seconds
+        : null;
+    const existing = map.get(provider);
     // Keep the most lenient (largest) baseline per provider.
     if (existing == null || (value != null && value > existing)) {
-      map.set(row.provider, value);
+      map.set(provider, value);
     }
   }
   return map;

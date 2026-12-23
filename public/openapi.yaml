@@ -1648,60 +1648,6 @@ paths:
               schema:
                 $ref: '#/components/schemas/FeedsFreshnessResponse'
 
-  /feeds/heartbeat-stats:
-    get:
-      operationId: getFeedsHeartbeatStats
-      tags: [Feeds]
-      summary: Feed heartbeat statistics
-      description: Heartbeat statistics (success rate, coverage, daily snapshot count) for oracle feeds over a date range.
-      security:
-        - apiKey: []
-      parameters:
-        - name: provider
-          in: query
-          schema:
-            $ref: '#/components/schemas/OracleProvider'
-        - name: symbol
-          in: query
-          schema:
-            type: string
-        - $ref: '#/components/parameters/dateFrom'
-        - $ref: '#/components/parameters/dateTo'
-      responses:
-        '200':
-          description: Heartbeat stats
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HeartbeatStatsResponse'
-
-  /feeds/{feedId}/health:
-    get:
-      operationId: getFeedHealth
-      tags: [Feeds]
-      summary: Feed health status
-      description: Health status for a single oracle feed (healthy/degraded/critical).
-      security:
-        - apiKey: []
-      parameters:
-        - name: feedId
-          in: path
-          required: true
-          description: Feed UUID
-          schema:
-            type: string
-            format: uuid
-      responses:
-        '200':
-          description: Feed health
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/FeedHealthResponse'
-        '404':
-          $ref: '#/components/responses/NotFound'
-
-  # ── Reputation ──────────────────────────────────────────
   /reputation:
     get:
       operationId: getReputation
@@ -1916,62 +1862,6 @@ paths:
               schema:
                 $ref: '#/components/schemas/LatencyResponse'
 
-  /incidents:
-    get:
-      operationId: getIncidents
-      tags: [Risk Signals]
-      summary: Incident list
-      description: |
-        Feed failure incidents and deviation events with severity classification.
-
-        Public tier: anonymous callers may query a window of up to 30 days,
-        up to 50 results and offset 200. Full-depth queries (any window,
-        pages up to 200, deep paging) require an API key. The response
-        carries a machine-readable `evidence` block pointing at the signed
-        incident corpus and the verifiable settlement/attestation surfaces;
-        aggregates describe what was observed, not why it happened.
-      security:
-        - {}
-        - apiKey: []
-      parameters:
-        - name: provider
-          in: query
-          schema:
-            $ref: '#/components/schemas/OracleProvider'
-        - name: minSeverity
-          in: query
-          description: Minimum severity filter
-          schema:
-            type: string
-            enum: [low, medium, high, critical]
-        - $ref: '#/components/parameters/dateFrom'
-        - $ref: '#/components/parameters/dateTo'
-        - name: limit
-          in: query
-          schema:
-            type: integer
-            minimum: 1
-            maximum: 200
-            default: 50
-        - name: offset
-          in: query
-          schema:
-            type: integer
-            minimum: 0
-            default: 0
-      responses:
-        '200':
-          description: Incident list
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/IncidentsResponse'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '402':
-          $ref: '#/components/responses/CreditExhausted'
-
-  # ── Risk 🔒 ─────────────────────────────────────────────
   /risk/summary:
     get:
       operationId: getRiskSummary

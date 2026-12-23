@@ -31,7 +31,6 @@ export default async function HealthStrip() {
       tone: s.unsignedBlocks > 0 ? 'bad' : 'good',
     },
     { label: '陈旧 Cron', value: String(s.cronStale), tone: s.cronStale > 0 ? 'warn' : 'good' },
-    { label: '事件 7d', value: String(s.incidents7d), tone: s.incidents7d > 0 ? 'bad' : 'default' },
   ];
 
   return (

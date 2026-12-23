@@ -1,3 +1,4 @@
+import { resolveInsightTimeseriesD1Database } from '@/lib/d1/insightTimeseriesD1';
 import {
   isCadenceStale,
   isCadenceCautionEnabled,
@@ -7,6 +8,18 @@ import {
   getFeedStalenessBaselineMap,
   resetFeedStalenessBaselineCacheForTests,
 } from '@/lib/oracles/feedCadence';
+
+jest.mock('@/lib/d1/insightTimeseriesD1');
+
+const mockedResolve = resolveInsightTimeseriesD1Database as jest.MockedFunction<
+  typeof resolveInsightTimeseriesD1Database
+>;
+
+afterEach(() => {
+  resetFeedStalenessBaselineCacheForTests();
+  mockedResolve.mockReset();
+  jest.restoreAllMocks();
+});
 
 afterEach(() => {
   resetFeedStalenessBaselineCacheForTests();
@@ -109,60 +122,77 @@ describe('HARD_STALE_BLOCK_SECONDS', () => {
   });
 });
 
-describe('getFeedStalenessBaselineMap', () => {
-  function baselineClient(
-    result:
-      | Promise<{ data: unknown; error: { message: string } | null }>
-      | {
-          data: unknown;
-          error: { message: string } | null;
-        }
+describe('getFeedStalenessBaselineMap (D1 registry baselines)', () => {
+  function baselineDb(
+    results: Array<{ provider_id: string; p90_seconds: number | null; calculated_at_ms: number }>,
+    success = true
   ) {
-    const query = {
-      eq: jest.fn(),
-    };
-    query.eq.mockReturnValueOnce(query).mockReturnValueOnce(result);
-    const select = jest.fn(() => query);
-    const from = jest.fn(() => ({ select }));
-    return { client: { from } as never, from };
+    return {
+      prepare: jest.fn().mockReturnValue({
+        bind: jest.fn().mockReturnValue({
+          all: jest.fn().mockResolvedValue({ success, results }),
+        }),
+      }),
+    } as never;
   }
 
+  it('keeps the most lenient fresh baseline per provider', async () => {
+    const now = Date.now();
+    mockedResolve.mockResolvedValue(
+      baselineDb([
+        { provider_id: 'pyth', p90_seconds: 900, calculated_at_ms: now },
+        { provider_id: 'pyth', p90_seconds: 1200, calculated_at_ms: now },
+        { provider_id: 'chainlink', p90_seconds: 300, calculated_at_ms: now },
+      ])
+    );
+
+    const map = await getFeedStalenessBaselineMap('ETH');
+    expect(map.get('pyth')).toBe(1200);
+    expect(map.get('chainlink')).toBe(300);
+  });
+
+  it('treats stale baselines as absent so the absolute backstop still applies', async () => {
+    const now = Date.now();
+    mockedResolve.mockResolvedValue(
+      baselineDb([
+        { provider_id: 'pyth', p90_seconds: 900, calculated_at_ms: now - 27 * 3600 * 1000 },
+      ])
+    );
+    const map = await getFeedStalenessBaselineMap('ETH');
+    expect(map.get('pyth')).toBeNull();
+  });
+
   it('caches a non-empty baseline briefly and returns defensive maps', async () => {
-    const { client, from } = baselineClient({
-      data: [
-        { provider: 'chainlink', observed_data_age_p90_s: 900 },
-        { provider: 'chainlink', observed_data_age_p90_s: 1200 },
-      ],
-      error: null,
-    });
+    const now = Date.now();
+    const db = baselineDb([{ provider_id: 'pyth', p90_seconds: 900, calculated_at_ms: now }]);
+    mockedResolve.mockResolvedValue(db);
 
-    const first = await getFeedStalenessBaselineMap(client, 'ETH');
-    first.set('chainlink', 1);
-    const second = await getFeedStalenessBaselineMap(client, 'ETH');
+    const first = await getFeedStalenessBaselineMap('ETH');
+    first.set('pyth', 1);
+    const second = await getFeedStalenessBaselineMap('ETH');
 
-    expect(from).toHaveBeenCalledTimes(1);
-    expect(second.get('chainlink')).toBe(1200);
+    expect(mockedResolve).toHaveBeenCalledTimes(1);
+    expect(second.get('pyth')).toBe(900);
   });
 
   it('coalesces concurrent reads for the same symbol', async () => {
-    let resolveQuery!: (value: { data: unknown; error: null }) => void;
-    const pending = new Promise<{ data: unknown; error: null }>((resolve) => {
-      resolveQuery = resolve;
-    });
-    const { client, from } = baselineClient(pending);
+    const now = Date.now();
+    let resolveDb!: (value: unknown) => void;
+    mockedResolve.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveDb = resolve;
+        })
+    );
 
-    const first = getFeedStalenessBaselineMap(client, 'ETH');
-    const second = getFeedStalenessBaselineMap(client, 'ETH');
+    const first = getFeedStalenessBaselineMap('ETH');
+    const second = getFeedStalenessBaselineMap('ETH');
 
-    expect(from).toHaveBeenCalledTimes(1);
-    resolveQuery({
-      data: [{ provider: 'chainlink', observed_data_age_p90_s: 900 }],
-      error: null,
-    });
+    resolveDb(baselineDb([{ provider_id: 'pyth', p90_seconds: 900, calculated_at_ms: now }]));
 
     await expect(Promise.all([first, second])).resolves.toEqual([
-      new Map([['chainlink', 900]]),
-      new Map([['chainlink', 900]]),
+      new Map([['pyth', 900]]),
+      new Map([['pyth', 900]]),
     ]);
   });
 });
