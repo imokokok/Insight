@@ -18,7 +18,6 @@ import {
   generateRiskImpacts,
 } from '@/lib/reports/reportCalculations';
 import { type SnapshotRow } from '@/lib/reports/types';
-import { createServiceRoleClient } from '@/lib/supabase/server';
 import { TTLCache } from '@/lib/utils/cache';
 import { getTodayUtc } from '@/lib/utils/date';
 import { roundTo } from '@/lib/utils/format';
@@ -407,9 +406,8 @@ async function buildOracleHealthReport(
   reportDate: string
 ): Promise<OracleHealthApiResponse | null> {
   const { startAt, endAt, evaluationTime } = getDateRange(reportDate);
-  const supabase = createServiceRoleClient();
 
-  const snapshots = (await loadHourlySnapshotsForRange(supabase, startAt, endAt)).filter(
+  const snapshots = (await loadHourlySnapshotsForRange(startAt, endAt)).filter(
     (row) => row.provider
   );
   if (snapshots.length === 0) {

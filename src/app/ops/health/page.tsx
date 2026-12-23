@@ -1,4 +1,3 @@
-import Link from 'next/link';
 
 import { getOracleHealthReport } from '@/lib/oracles/services/oracleHealthService';
 import { reputationService } from '@/lib/oracles/services/reputationService';
@@ -65,12 +64,9 @@ export default async function OpsHealthPage() {
       />
 
       <OpsScopeNote label="Reading this record">
-        Provider-level reputation aggregates history. The{' '}
-        <Link href="/ops/feeds" className="underline">
-          feed ledger
-        </Link>{' '}
-        shows each individual feed’s lifecycle and failures. Select a provider below to inspect its
-        feeds or incidents.
+        Provider-level reputation aggregates history. The D1 feed registry now owns the feed
+        inventory; the legacy per-feed ledger and incident pages were retired with the legacy feed
+        stores.
       </OpsScopeNote>
 
       <OpsSectionHeading
@@ -132,20 +128,7 @@ export default async function OpsHealthPage() {
                   {reputations.map((r) => (
                     <tr key={r.provider} className={trCls}>
                       <td className="py-2 pr-3 font-medium text-gray-800">
-                        <Link
-                          href={`/ops/feeds?provider=${encodeURIComponent(r.provider)}`}
-                          className="text-primary-700 hover:underline"
-                        >
-                          {r.provider}
-                        </Link>
-                        <span className="ml-2 text-xs">
-                          <Link
-                            href={`/ops/incidents?provider=${encodeURIComponent(r.provider)}`}
-                            className="text-gray-400 hover:text-gray-600 hover:underline"
-                          >
-                            incidents ↗
-                          </Link>
-                        </span>
+                        <span className="font-medium text-gray-800">{r.provider}</span>
                       </td>
                       <td className="py-2 pr-3 text-right tabular-nums text-gray-700">
                         {r.overall_score.toFixed(1)}

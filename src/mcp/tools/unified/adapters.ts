@@ -529,7 +529,7 @@ export async function routeOracleHealth(
           context
         );
       }
-      return callLegacy('get_feed_health', { feedId: subject }, context);
+      return 'Per-feed point-in-time health was retired together with the legacy oracle_feeds store (2026-12-23). Use scope=feed without a subject to scan the registered D1 feeds, or metric=uptime for delivery reliability.';
     case 'providers':
       return callLegacy('get_reputation_rankings', { days: args.days ?? 7 }, context);
     case 'provider':
@@ -549,17 +549,7 @@ export async function routeOracleHealth(
         context
       );
     case 'incidents':
-      return callLegacy(
-        'get_incidents',
-        {
-          provider: args.provider ?? subject,
-          minSeverity: args.min_severity,
-          from: args.from,
-          to: args.to,
-          limit: args.limit,
-        },
-        context
-      );
+      return 'Oracle incident aggregation was retired together with the legacy oracle_feeds/reputation_history stores (2026-12-23). Use scope=feed with metric=uptime for feed delivery reliability.';
     default:
       return callLegacy('get_oracle_health', { date: args.date }, context);
   }

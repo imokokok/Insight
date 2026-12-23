@@ -1,5 +1,4 @@
 import {
-  applyFeedHealthLifecycle,
   collectSnapshot,
   persistSelectedPriceRecords,
   resolveRequiredSnapshotSlot,
@@ -151,13 +150,10 @@ export async function runSnapshotIngest(
       // Both writes are deliberately after the durable slot commit. They retain
       // their analytical/lifecycle value while no longer consume the intake
       // critical-path budget or make raw evidence dependent on Supabase.
-      await Promise.all([
-        settleNonCritical(
-          'rich price-record persistence',
-          persistSelectedPriceRecords(result.priceRecords, result.results.length, result.snapshotTs)
-        ),
-        settleNonCritical('feed-health lifecycle', applyFeedHealthLifecycle(result.healthUpdates)),
-      ]);
+      await settleNonCritical(
+        'rich price-record persistence',
+        persistSelectedPriceRecords(result.priceRecords, result.results.length, result.snapshotTs)
+      );
     }
 
     return {

@@ -1,8 +1,6 @@
-import { getIncidentAggregation } from '@/lib/api/services/incidentService';
 import { getAllActiveFeedsByProviderWithStatus } from '@/lib/oracles/utils/dynamicFeedResolver';
 import { createServiceRoleClient } from '@/lib/supabase/server';
 import { TTLCache } from '@/lib/utils/cache';
-import { get7dAgoUtc, getTodayUtc } from '@/lib/utils/date';
 import { roundTo } from '@/lib/utils/format';
 import { createLogger } from '@/lib/utils/logger';
 
@@ -308,121 +306,6 @@ async function getUnsignedBlocks(limit = 100): Promise<UnsignedBlockRow[]> {
 
   if (error || !data) return [];
   return data as UnsignedBlockRow[];
-}
-
-// ---------------------------------------------------------------------------
-// Feed health (oracle_feeds + 0025 observability columns)
-// ---------------------------------------------------------------------------
-
-export interface FeedHealthSummary {
-  total: number;
-  active: number;
-  inactive: number;
-  byReason: Record<string, number>;
-  failingFeeds: number;
-  staleFeeds: number;
-  rediscoverQueue: number;
-  /** True when the underlying query failed — counts above are incomplete/unreliable. */
-  errored?: boolean;
-}
-
-export interface FeedRow {
-  provider: string;
-  symbol: string;
-  chain_id: number;
-  consecutive_failures: number;
-  last_success_at: string | null;
-  last_failure_at: string | null;
-  deactivated_reason: string | null;
-  absent_discovery_runs: number;
-  is_active: boolean;
-}
-
-export interface FeedHealth {
-  summary: FeedHealthSummary;
-  problemFeeds: FeedRow[];
-}
-
-const STALE_FEED_MINUTES = 120;
-
-export async function getFeedHealth(limit = 200): Promise<FeedHealth> {
-  const supabase = createServiceRoleClient();
-  const { data, error } = await pagedSelect<FeedRow>((from, to) =>
-    supabase
-      .from('oracle_feeds')
-      .select(
-        'provider, symbol, chain_id, is_active, consecutive_failures, last_success_at, last_failure_at, deactivated_reason, absent_discovery_runs'
-      )
-      .order('provider', { ascending: true })
-      .range(from, to)
-  );
-
-  if (error || !data) {
-    return {
-      summary: {
-        total: 0,
-        active: 0,
-        inactive: 0,
-        byReason: {},
-        failingFeeds: 0,
-        staleFeeds: 0,
-        rediscoverQueue: 0,
-        errored: true,
-      },
-      problemFeeds: [],
-    };
-  }
-
-  const byReason: Record<string, number> = {};
-  let active = 0;
-  let inactive = 0;
-  let failingFeeds = 0;
-  let staleFeeds = 0;
-  let rediscoverQueue = 0;
-  const problemFeeds: FeedRow[] = [];
-
-  for (const f of data) {
-    if (f.is_active) active++;
-    else {
-      inactive++;
-      const reason = f.deactivated_reason ?? 'unknown';
-      byReason[reason] = (byReason[reason] ?? 0) + 1;
-    }
-    if (f.absent_discovery_runs > 0) rediscoverQueue++;
-    const isFailing = f.consecutive_failures > 0;
-    const isStale =
-      f.is_active &&
-      f.last_success_at != null &&
-      ageMinutes(f.last_success_at) != null &&
-      ageMinutes(f.last_success_at)! > STALE_FEED_MINUTES;
-    if (isFailing) failingFeeds++;
-    if (isStale) staleFeeds++;
-    if (!f.is_active || isFailing || isStale) {
-      problemFeeds.push({
-        provider: f.provider,
-        symbol: f.symbol,
-        chain_id: f.chain_id,
-        consecutive_failures: f.consecutive_failures,
-        last_success_at: f.last_success_at,
-        last_failure_at: f.last_failure_at,
-        deactivated_reason: f.deactivated_reason,
-        absent_discovery_runs: f.absent_discovery_runs,
-        is_active: f.is_active,
-      });
-    }
-  }
-
-  problemFeeds.sort((a, b) => b.consecutive_failures - a.consecutive_failures);
-  const summary: FeedHealthSummary = {
-    total: data.length,
-    active,
-    inactive,
-    byReason,
-    failingFeeds,
-    staleFeeds,
-    rediscoverQueue,
-  };
-  return { summary, problemFeeds: problemFeeds.slice(0, limit) };
 }
 
 // ---------------------------------------------------------------------------
@@ -1225,13 +1108,11 @@ async function computeX402Ops(windowHours = 24): Promise<X402Ops> {
 
 export interface OverviewStats {
   feedsActive: number;
-  feedsInactive: number;
   providers: number;
   symbols: number;
   chains: number;
   signedRatePct: number | null;
   unsignedBlocks: number;
-  incidents7d: number;
   cronStale: number;
   /** True when one of the composed sub-queries failed — at least one stat is unreliable. */
   partial?: boolean;
@@ -1247,18 +1128,10 @@ export function getOverviewStats(windowHours = 24): Promise<OverviewStats> {
 }
 
 async function computeOverviewStats(windowHours = 24): Promise<OverviewStats> {
-  const supabase = createServiceRoleClient();
-  const [feedResult, signing, incidentResult, cron, inactiveResult] = await Promise.all([
+  const [feedResult, signing, cron] = await Promise.all([
     getAllActiveFeedsByProviderWithStatus(),
     getSigningIntegrity(windowHours),
-    getIncidentAggregation({ from: get7dAgoUtc(), to: getTodayUtc(), limit: 1, offset: 0 })
-      .then((value) => ({ value, errored: false }))
-      .catch(() => ({ value: null, errored: true })),
     getCronHealth(),
-    supabase
-      .from('oracle_feeds')
-      .select('*', { count: 'exact', head: true })
-      .eq('is_active', false),
   ]);
 
   const feeds = feedResult.feeds;
@@ -1266,23 +1139,15 @@ async function computeOverviewStats(windowHours = 24): Promise<OverviewStats> {
   const symbols = new Set(all.map((f) => f.symbol)).size;
   const chains = new Set(all.map((f) => f.chain_id)).size;
 
-  const partial = Boolean(
-    feedResult.errored ||
-    signing.summary.errored ||
-    incidentResult.errored ||
-    cron.errored ||
-    inactiveResult.error
-  );
+  const partial = Boolean(feedResult.errored || signing.summary.errored || cron.errored);
 
   return {
     feedsActive: all.length,
-    feedsInactive: inactiveResult.count ?? 0,
     providers: feeds.size,
     symbols,
     chains,
     signedRatePct: signing.summary.signedRatePct,
     unsignedBlocks: signing.summary.unsignedBlocks,
-    incidents7d: incidentResult.value?.total ?? 0,
     cronStale: cron.jobs.filter((j) => j.stale).length,
     partial,
   };

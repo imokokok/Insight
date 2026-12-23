@@ -9,7 +9,6 @@ jest.mock('@/lib/d1/hourlySnapshotsRepository', () => ({
   readHourlySnapshotsFromD1: jest.fn(),
   resolveHourlySnapshotsD1Database: jest.fn(),
 }));
-jest.mock('@/lib/supabase/server', () => ({ createArchiveServiceRoleClient: () => ({}) }));
 
 describe('loadHourlySnapshotsForRange D1 mode', () => {
   const startAt = '2026-12-22T00:00:00.000Z';
@@ -46,16 +45,31 @@ describe('loadHourlySnapshotsForRange D1 mode', () => {
       .mockResolvedValue({ prepare: jest.fn() } as never);
     jest.mocked(readHourlySnapshotsFromD1).mockResolvedValue(snapshots);
 
-    const result = await loadHourlySnapshotsForRange({} as never, startAt, endAt);
+    const result = await loadHourlySnapshotsForRange(startAt, endAt);
     expect(result).toEqual(snapshots);
     expect(readHourlySnapshotsFromD1).toHaveBeenCalledTimes(1);
     expect(readHourlySnapshotsFromD1.mock.calls[0]?.slice(1)).toEqual([startAt, endAt]);
   });
 
-  it('rejects an invalid storage mode', async () => {
+  it('treats the legacy value as D1 (retired stores never come back)', async () => {
+    process.env.HOURLY_SNAPSHOTS_STORAGE = 'legacy';
+    jest
+      .mocked(resolveHourlySnapshotsD1Database)
+      .mockResolvedValue({ prepare: jest.fn() } as never);
+    jest.mocked(readHourlySnapshotsFromD1).mockResolvedValue([]);
+    const rows = await loadHourlySnapshotsForRange(startAt, endAt);
+    expect(rows).toEqual([]);
+    expect(readHourlySnapshotsFromD1).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores the storage-mode value entirely: D1 is the only store', async () => {
     process.env.HOURLY_SNAPSHOTS_STORAGE = 'turso';
-    await expect(loadHourlySnapshotsForRange({} as never, startAt, endAt)).rejects.toThrow(
-      'HOURLY_SNAPSHOTS_STORAGE must be legacy or d1'
-    );
+    jest
+      .mocked(resolveHourlySnapshotsD1Database)
+      .mockResolvedValue({ prepare: jest.fn() } as never);
+    jest.mocked(readHourlySnapshotsFromD1).mockResolvedValue([]);
+    const rows = await loadHourlySnapshotsForRange(startAt, endAt);
+    expect(rows).toEqual([]);
+    expect(readHourlySnapshotsFromD1).toHaveBeenCalledTimes(1);
   });
 });

@@ -1,18 +1,14 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { access, constants, readFile } from 'node:fs/promises';
 import test from 'node:test';
 
-test('Supabase is the authoritative Turso clock and keeps receipt probes recovery-only', async () => {
+test('Supabase is the authoritative Turso clock; the projection workflow is retired', async () => {
   const migration = await readFile(
     new URL('../../supabase/migrations/0121_supabase_primary_turso_scheduler.sql', import.meta.url),
     'utf8'
   );
   const snapshotWorkflow = await readFile(
     new URL('../../.github/workflows/snapshot-collect.yml', import.meta.url),
-    'utf8'
-  );
-  const projectionWorkflow = await readFile(
-    new URL('../../.github/workflows/turso-price-project.yml', import.meta.url),
     'utf8'
   );
 
@@ -27,9 +23,16 @@ test('Supabase is the authoritative Turso clock and keeps receipt probes recover
     /'github-dispatch-snapshot-collect',\s+'github-dispatch-turso-price-project',\s+'github-dispatch-turso-snapshot-fallback'/
   );
   assert.match(snapshotWorkflow, /workflow_dispatch:[\s\S]*dispatch_id:[\s\S]*scheduled_for:/);
-  assert.match(projectionWorkflow, /workflow_dispatch:[\s\S]*dispatch_id:[\s\S]*scheduled_for:/);
   assert.doesNotMatch(snapshotWorkflow, /\n\s*schedule:/);
-  assert.doesNotMatch(projectionWorkflow, /\n\s*schedule:/);
+  // The Turso price projection workflow was retired with the legacy feed
+  // stores (2026-12-23); the historical migration cron rows stay untouched
+  // (forward-only), but the workflow file must not come back.
+  await assert.rejects(
+    access(
+      new URL('../../.github/workflows/turso-price-project.yml', import.meta.url),
+      constants.F_OK
+    )
+  );
 });
 
 test('manual Turso-only snapshot validation skips Supabase side effects and evidence job', async () => {

@@ -1,12 +1,10 @@
 import {
   Activity,
-  AlertTriangle,
   BarChart3,
   Clock,
   CreditCard,
   LayoutDashboard,
   Link2,
-  Rss,
   ShieldAlert,
   ShieldCheck,
   Wallet,
@@ -41,9 +39,7 @@ export const OPS_NAV: OpNavGroup[] = [
   {
     title: 'Operations',
     items: [
-      { href: '/ops/feeds', label: 'Feeds', icon: Rss },
       { href: '/ops/usage', label: 'API Usage', icon: BarChart3 },
-      { href: '/ops/incidents', label: 'Incidents', icon: AlertTriangle },
       { href: '/ops/cron', label: 'Cron & Pipelines', icon: Clock },
       { href: '/ops/issuance', label: 'Issuance control', icon: ShieldAlert },
     ],

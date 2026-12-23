@@ -1569,9 +1569,7 @@ function startTokenSecurityFetch(
  */
 async function loadStalenessBaselines(asset: string): Promise<Map<string, number | null>> {
   try {
-    const { createServiceRoleClient } = await import('@/lib/supabase/server');
-    const supabase = createServiceRoleClient();
-    const fetched = await getFeedStalenessBaselineMap(supabase, asset);
+    const fetched = await getFeedStalenessBaselineMap(asset);
     return fetched instanceof Map ? fetched : new Map();
   } catch (e) {
     logger.warn('Failed to load staleness baselines; staleness will use absolute backstop only', {
