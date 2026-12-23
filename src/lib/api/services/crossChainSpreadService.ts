@@ -119,7 +119,7 @@ async function fetchPricesForChains(
 ): Promise<FetchPriceResult[]> {
   return mapWithConcurrency(chains, FETCH_CONCURRENCY, async (chain) => {
     try {
-      const priceData = await fetchPriceWithDatabase(provider, symbol, chain, true);
+      const priceData = await fetchPriceWithDatabase(provider, symbol, chain);
       return { chain, priceData };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

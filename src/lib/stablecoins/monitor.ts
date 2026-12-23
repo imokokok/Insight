@@ -316,7 +316,6 @@ async function loadStablecoinDepegSnapshot(
           source.provider,
           source.symbol,
           source.chain,
-          true,
           false,
           options.signal
         );

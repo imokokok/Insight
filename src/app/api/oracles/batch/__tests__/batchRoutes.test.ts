@@ -73,7 +73,6 @@ it('legacy POST keeps success:false and item order on partial upstream failure',
     'ETH',
     'ethereum',
     true,
-    true,
     expect.any(AbortSignal)
   );
 });
@@ -82,7 +81,7 @@ it('legacy POST fans request cancellation out to per-query signals', async () =>
   const parent = new AbortController();
   const observed: AbortSignal[] = [];
   mockFetch.mockImplementation(
-    async (_provider, _symbol, _chain, _database, _refresh, signal) =>
+    async (_provider, _symbol, _chain, _refresh, signal) =>
       new Promise((_, reject) => {
         observed.push(signal!);
         signal!.addEventListener('abort', () => reject(new Error('cancelled')), { once: true });
@@ -134,7 +133,7 @@ it('v1 POST keeps success:true, request metadata, and partialErrors without a si
     queryCount: 2,
     partialErrors: [{ ...queries[1], error: 'RPC unavailable' }],
   });
-  expect(mockFetch).toHaveBeenNthCalledWith(1, 'chainlink', 'ETH', 'ethereum', true, false);
-  expect(mockFetch.mock.calls[0]).toHaveLength(5);
-  expect(mockFetch.mock.calls[1]).toHaveLength(5);
+  expect(mockFetch).toHaveBeenNthCalledWith(1, 'chainlink', 'ETH', 'ethereum', false);
+  expect(mockFetch.mock.calls[0]).toHaveLength(4);
+  expect(mockFetch.mock.calls[1]).toHaveLength(4);
 });

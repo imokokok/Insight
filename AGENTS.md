@@ -68,6 +68,12 @@
   in PR #1181. Their data in the old Turso/Supabase projects is frozen and MUST
   NOT be read, migrated, or re-linked at runtime. Do not re-add any fallback
   path that reads a second feed store.
+- **The price API path is live-only (since 2026-12-23):** `fetchPriceWithDatabase`
+  no longer reads the frozen Turso price cache or writes Supabase feed health,
+  and `rpcMetadataCache` is process-local only. A failed live fetch surfaces as
+  an error instead of silently serving a frozen legacy-store row. Do not
+  reintroduce legacy-store cache reads, feed-health writes, or the retired
+  Supabase RPC metadata persistence.
 - **Adding a feed is an owner-gated review flow, never a code change:** the
   candidate feed is first written into the reviewed Feed document (scope,
   provider, verification method), the owner approves it, and only then is it

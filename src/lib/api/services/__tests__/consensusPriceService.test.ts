@@ -316,7 +316,6 @@ describe('getConsensusPrice provider scoping', () => {
       OracleProvider.API3,
       'ETH',
       Blockchain.ETHEREUM,
-      true,
       false
     );
     expect(result.consensusPrice).toBe(2000);
