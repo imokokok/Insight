@@ -294,3 +294,36 @@ This document does not mark P1, P3, or P4 cutovers complete. P2's observation wi
   has zero rows. No database or credential was accessed in this local
   documentation/code change. No GitHub configuration, variable, secret,
   database, or deployment state was changed.
+
+## Continuation update — 2026-12-23 D1 ops-plane cutover
+
+- **Shipped:** PR #1204 (rebase-merged as `52e2cdbe`, deploy run `51321312367`
+  succeeded, release endpoint returns that SHA) moves API-key hourly usage,
+  provider reputation and coverage SLO to D1, removes the `REPUTATION_STORAGE`
+  mode flag and placeholder reputation seeding, and strips Turso build
+  variables/Worker secrets from the production release path. Worker and
+  Next.js routes no longer import the retired Turso modules. See
+  `docs/operations/d1-ops-plane-cutover.md`.
+- **Migrations:** `d1-feed-registry-migration.yml` run `51321377753` applied
+  `0174_api_key_usage.sql` and `0175_coverage_slo_d1_rollout.sql` and verified
+  the schema readback. `0176_coverage_slo_d1_start_slot.sql` corrects the
+  provisional 12:00Z start slot to 11:00Z so the first post-deploy coverage slot
+  is accepted.
+- **Reputation production check:** manual `reputation-cron.yml` run
+  `51322037484` succeeded and persisted D1 scores.
+- **Coverage production check:** `coverage-slo.yml` was `disabled_manually`;
+  after enabling it, manual run `51322031005` failed closed at the D1 rollout
+  gate with `COVERAGE_SLOT_BEFORE_ROLLOUT` (the expected 11:30Z slot predated
+  the provisional 12:00Z marker). The slot fix is in `0176`; collection
+  verification follows.
+- **Historical hourly backfill blocked:** enabled `backfill-hourly-snapshots-d1`
+  dry-run `51318147158` failed with `BLOCKED: Operation was blocked: SQL read
+operations are forbidden (reads are blocked, do you need to upgrade your
+plan?)`. No Turso rows were read and no D1 rows were written; history remains
+  limited to the post-2026-12-22 D1 pipeline window pending an owner decision
+  on Turso read capability or an exported copy.
+- **Local verification:** full Jest `4124 passed, 1 skipped`; typecheck clean;
+  `test:reliability` on this host had two pinned stale-admissibility failures
+  that also occur on `main` here, while GitHub CI Reliability passed after the
+  bundle-marker fix. The stale dependabot PR #1162 blocking the cron-bundle
+  artifact gate was closed with owner approval.
