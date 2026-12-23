@@ -314,8 +314,15 @@ This document does not mark P1, P3, or P4 cutovers complete. P2's observation wi
 - **Coverage production check:** `coverage-slo.yml` was `disabled_manually`;
   after enabling it, manual run `51322031005` failed closed at the D1 rollout
   gate with `COVERAGE_SLOT_BEFORE_ROLLOUT` (the expected 11:30Z slot predated
-  the provisional 12:00Z marker). The slot fix is in `0176`; collection
-  verification follows.
+  the provisional 12:00Z marker). Migration `0176` moved the start slot to
+  11:00Z (applied by migration run `51323529530`). PR #1207 added D1 HTTP
+  session batch support for the Node feed-registry read and was squash-merged
+  as `ced863d9` (deploy run `51369344619` succeeded). Manual coverage run
+  `51369480703` then succeeded end to end on slot `2026-12-23T15:30:00Z`,
+  evaluating and persisting all five targets including HYPE:999. Results are
+  `INSUFFICIENT_COVERAGE` / rolling `MEASUREMENT_GAP` because providers are
+  stale or chain-mismatched (`SOURCE_TOO_OLD`, `CHAIN_MISMATCH`,
+  `PROVIDER_UNAVAILABLE`), not because of D1 collection failure.
 - **Historical hourly backfill blocked:** enabled `backfill-hourly-snapshots-d1`
   dry-run `51318147158` failed with `BLOCKED: Operation was blocked: SQL read
 operations are forbidden (reads are blocked, do you need to upgrade your
