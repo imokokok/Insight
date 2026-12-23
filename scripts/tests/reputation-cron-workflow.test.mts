@@ -72,8 +72,8 @@ test('workflow-executed bundle includes stable scheduled slots and idempotent hi
     'actions/runs/',
     'created_at',
     'GitHub workflow run metadata does not match the scheduled run',
-    'idempotency_key',
-    'ON CONFLICT(idempotency_key) DO NOTHING',
+    'reputation_d1_history',
+    'ON CONFLICT(snapshot_time, provider, symbol) DO NOTHING',
   ]) {
     assert.ok(workflowBundle.includes(marker), `workflow bundle is missing ${marker}`);
   }
