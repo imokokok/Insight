@@ -4,6 +4,13 @@ import { decodeFunctionResult, encodeFunctionData } from 'viem';
 
 import type { FeedPriceObservation } from '@/lib/d1/feedCadence';
 import {
+  PYTH_EVM_CORE_CHAINS,
+  PYTH_EVM_CORE_REVIEWED_FEEDS,
+  type PythEvmCoreChainConfig,
+  type PythEvmCoreChainId,
+  type PythEvmCoreFeed,
+} from '@/lib/oracles/constants/pythEvmCore';
+import {
   PYTH_HYPEREVM_CHAIN_ID,
   PYTH_HYPEREVM_CORE_ADDRESS,
   PYTH_HYPEREVM_SPONSORED_FEEDS,
@@ -38,7 +45,7 @@ const MAX_EVIDENCE_BYTES = 32 * 1_024 * 1_024;
 const MAX_CONFIDENCE_RATIO = 0.2;
 const REQUEST_TIMEOUT_MS = 10_000;
 const SOURCE_IDENTITY =
-  'pyth.chain-rpc/reviewed-active-market-feedset/solana-mainnet-beta/hyperevm-999';
+  'pyth.chain-rpc/reviewed-active-market-feedset/solana-mainnet-beta/hyperevm-999/evm-core-1-10-42161';
 const DOCUMENTED_PYTH_SOLANA_ALIASES = new Set([
   'SOL/USD',
   'MSOL/USD',
@@ -187,13 +194,27 @@ function pinnedHyperEvmFeedId(feed: (typeof PYTH_HYPEREVM_SPONSORED_FEEDS)[numbe
 
 function pythFeedSetRevision(
   solanaFeeds: readonly (typeof PYTH_SOLANA_SPONSORED_FEEDS)[number][],
-  hyperEvmFeeds: readonly (typeof PYTH_HYPEREVM_SPONSORED_FEEDS)[number][]
+  hyperEvmFeeds: readonly (typeof PYTH_HYPEREVM_SPONSORED_FEEDS)[number][],
+  evmCoreFeeds: readonly PythEvmCoreFeed[]
 ): string {
   const reviewedFeedSet = [
     ...solanaFeeds.map((feed) => `solana:${feed.id.toLowerCase()}`),
     ...hyperEvmFeeds.map((feed) => `hyperevm:${pinnedHyperEvmFeedId(feed)}`),
+    ...evmCoreFeeds.map((feed) => {
+      const chain = PYTH_EVM_CORE_CHAINS[feed.chainId];
+      return `${chain.networkId}:${feed.feedId.slice(2).toLowerCase()}`;
+    }),
   ].sort();
   return `feedset-${sha256Hex(new TextEncoder().encode(JSON.stringify(reviewedFeedSet)))}`;
+}
+
+function evmCoreFeedId(feed: PythEvmCoreFeed): string {
+  return feed.feedId.slice(2).toLowerCase();
+}
+
+function evmCoreFeedKey(feed: PythEvmCoreFeed): string {
+  const chain = PYTH_EVM_CORE_CHAINS[feed.chainId];
+  return `pyth:${chain.networkId}:${evmCoreFeedId(feed)}`;
 }
 
 function exclusion(
@@ -322,41 +343,79 @@ function hyperevmRow(
   };
 }
 
+function evmCoreRow(
+  chain: PythEvmCoreChainConfig,
+  feed: PythEvmCoreFeed,
+  feedId: string,
+  price: { exponent: number; publishTime: number; confidenceRatio: number }
+): ForwardOnlyFeedRow {
+  return {
+    providerId: 'pyth',
+    networkId: chain.networkId,
+    naturalKey: feedId,
+    projection: {
+      provider: 'pyth',
+      symbol: feed.alias,
+      chain_id: chain.chainId,
+      address: chain.coreAddress,
+      name: `Pyth EVM ${chain.networkId} ${feed.alias}`,
+      decimals: Math.max(0, -price.exponent),
+      category: quoteCategory(feed.alias),
+      is_active: true,
+      source: 'pyth-evm-core-reviewed-registry',
+      metadata: {
+        confidenceRatio: price.confidenceRatio,
+        feedId: `0x${feedId}`,
+        networkId: chain.networkId,
+        pythContract: chain.coreAddress,
+        publishTimeUtc: new Date(price.publishTime * 1000).toISOString(),
+        quoteType: feed.quoteType,
+        timeDifferenceSeconds: feed.timeDifferenceSeconds,
+      },
+    },
+  };
+}
+
 async function fetchJsonRpc(
   evidence: EvidenceBundle,
+  rpcUrl: string,
+  rpcLabel: string,
   method: string,
   params: unknown[],
   signal?: AbortSignal
 ): Promise<unknown> {
   const id = `insight-feed-${method}`;
-  const response = await fetch(HYPEREVM_MAINNET_RPC_URL, {
+  const response = await fetch(rpcUrl, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ jsonrpc: '2.0', id, method, params }),
     signal: requestSignal(signal),
   });
   const bytes = await readBoundedBody(response, MAX_RPC_BYTES);
-  evidence.add('hyperevm-mainnet-rpc', response.status, bytes);
-  if (!response.ok) throw new Error('HyperEVM public RPC returned a non-success response');
+  evidence.add(rpcLabel, response.status, bytes);
+  if (!response.ok) throw new Error(`${rpcLabel} returned a non-success response`);
   let parsed: unknown;
   try {
     parsed = JSON.parse(new TextDecoder().decode(bytes));
   } catch {
-    throw new Error('HyperEVM public RPC returned invalid JSON');
+    throw new Error(`${rpcLabel} returned invalid JSON`);
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error('HyperEVM public RPC returned an invalid JSON-RPC envelope');
+    throw new Error(`${rpcLabel} returned an invalid JSON-RPC envelope`);
   }
   const envelope = parsed as Record<string, unknown>;
   if (envelope.jsonrpc !== '2.0' || envelope.id !== id || envelope.error != null) {
-    throw new Error('HyperEVM public RPC rejected the feed query');
+    throw new Error(`${rpcLabel} rejected the feed query`);
   }
-  if (!Object.hasOwn(envelope, 'result')) throw new Error('HyperEVM RPC result is missing');
+  if (!Object.hasOwn(envelope, 'result')) throw new Error(`${rpcLabel} result is missing`);
   return envelope.result;
 }
 
-async function readHyperEvmPrice(
+async function readPythCorePrice(
   evidence: EvidenceBundle,
+  rpcUrl: string,
+  rpcLabel: string,
+  coreAddress: `0x${string}`,
   alias: string,
   feedId: string,
   nowSeconds: number,
@@ -371,10 +430,12 @@ async function readHyperEvmPrice(
   try {
     const raw = await fetchJsonRpc(
       evidence,
+      rpcUrl,
+      rpcLabel,
       'eth_call',
       [
         {
-          to: PYTH_HYPEREVM_CORE_ADDRESS,
+          to: coreAddress,
           data: encodeFunctionData({
             abi: PYTH_CORE_ABI,
             functionName: 'getPriceUnsafe',
@@ -386,7 +447,7 @@ async function readHyperEvmPrice(
       signal
     );
     if (typeof raw !== 'string' || !/^0x[0-9a-f]+$/i.test(raw)) {
-      throw new Error('HyperEVM returned malformed Pyth Core bytes');
+      throw new Error(`${rpcLabel} returned malformed Pyth Core bytes`);
     }
     const decoded = decodeFunctionResult({
       abi: PYTH_CORE_ABI,
@@ -398,7 +459,7 @@ async function readHyperEvmPrice(
       decoded.publishTime <= 0n ||
       decoded.publishTime > BigInt(Number.MAX_SAFE_INTEGER)
     ) {
-      throw new Error('Pyth HyperEVM price or publish time is invalid');
+      throw new Error(`Pyth ${rpcLabel} price or publish time is invalid`);
     }
     const price = scalePythValue(decoded.price, decoded.expo);
     const confidence = scalePythValue(decoded.conf, decoded.expo);
@@ -424,7 +485,7 @@ async function readHyperEvmPrice(
       rawPrice: decoded.price.toString(),
     };
   } catch {
-    evidence.addLocalResult(`hyperevm-${alias}-unavailable`, 'source_unavailable');
+    evidence.addLocalResult(`${rpcLabel}-${alias}-unavailable`, 'source_unavailable');
     return null;
   }
 }
@@ -467,7 +528,10 @@ export async function collectPythForwardOnlyFeedRegistryEvidence(
       DOCUMENTED_PYTH_HYPEREVM_ALIASES.has(feed.alias.toUpperCase()) &&
       activeMarketFeedKeys.has(`pyth:${hyperNetworkId}:${pinnedHyperEvmFeedId(feed)}`)
   );
-  const pythCandidateCount = solanaFeeds.length + hyperEvmFeeds.length;
+  const evmCoreFeeds = PYTH_EVM_CORE_REVIEWED_FEEDS.filter((feed) =>
+    activeMarketFeedKeys.has(evmCoreFeedKey(feed))
+  );
+  const pythCandidateCount = solanaFeeds.length + hyperEvmFeeds.length + evmCoreFeeds.length;
   if (pythCandidateCount === 0) {
     throw new Error('No documented Pyth feed is bound to an active market and consumer');
   }
@@ -530,7 +594,14 @@ export async function collectPythForwardOnlyFeedRegistryEvidence(
   let hyperEvmAvailable = false;
   if (hyperEvmFeeds.length > 0) {
     try {
-      const chainId = await fetchJsonRpc(evidence, 'eth_chainId', [], options.signal);
+      const chainId = await fetchJsonRpc(
+        evidence,
+        HYPEREVM_MAINNET_RPC_URL,
+        'hyperevm-mainnet-rpc',
+        'eth_chainId',
+        [],
+        options.signal
+      );
       hyperEvmAvailable =
         typeof chainId === 'string' && BigInt(chainId) === BigInt(PYTH_HYPEREVM_CHAIN_ID);
       if (!hyperEvmAvailable) evidence.addLocalResult('hyperevm-wrong-chain', 'source_unavailable');
@@ -544,8 +615,11 @@ export async function collectPythForwardOnlyFeedRegistryEvidence(
       excludedCandidates.push(exclusion('pyth', hyperNetworkId, feedId, 'source_unavailable'));
       continue;
     }
-    const reading = await readHyperEvmPrice(
+    const reading = await readPythCorePrice(
       evidence,
+      HYPEREVM_MAINNET_RPC_URL,
+      'hyperevm-mainnet-rpc',
+      PYTH_HYPEREVM_CORE_ADDRESS,
       feed.alias,
       feedId,
       Math.floor(Date.now() / 1000),
@@ -571,6 +645,65 @@ export async function collectPythForwardOnlyFeedRegistryEvidence(
     }
   }
 
+  for (const chainId of Object.keys(PYTH_EVM_CORE_CHAINS).map(Number) as PythEvmCoreChainId[]) {
+    const chain = PYTH_EVM_CORE_CHAINS[chainId];
+    const chainFeeds = evmCoreFeeds.filter((feed) => feed.chainId === chainId);
+    if (chainFeeds.length === 0) continue;
+    let chainAvailable = false;
+    try {
+      const reportedChainId = await fetchJsonRpc(
+        evidence,
+        chain.rpcUrl,
+        chain.rpcLabel,
+        'eth_chainId',
+        [],
+        options.signal
+      );
+      chainAvailable =
+        typeof reportedChainId === 'string' && BigInt(reportedChainId) === BigInt(chain.chainId);
+      if (!chainAvailable) {
+        evidence.addLocalResult(`${chain.rpcLabel}-wrong-chain`, 'source_unavailable');
+      }
+    } catch {
+      evidence.addLocalResult(`${chain.rpcLabel}-unavailable`, 'source_unavailable');
+    }
+    for (const feed of chainFeeds) {
+      const feedId = evmCoreFeedId(feed);
+      if (!chainAvailable) {
+        excludedCandidates.push(exclusion('pyth', chain.networkId, feedId, 'source_unavailable'));
+        continue;
+      }
+      const reading = await readPythCorePrice(
+        evidence,
+        chain.rpcUrl,
+        chain.rpcLabel,
+        chain.coreAddress,
+        feed.alias,
+        feedId,
+        Math.floor(Date.now() / 1000),
+        feed.timeDifferenceSeconds * 2,
+        options.signal
+      );
+      if (!reading) {
+        excludedCandidates.push(exclusion('pyth', chain.networkId, feedId, 'stale_or_unusable'));
+        continue;
+      }
+      const row = evmCoreRow(chain, feed, feedId, reading);
+      activeRows.push(row);
+      if (options.onObservations) {
+        observations.push(
+          priceObservation(
+            row,
+            reading.rawPrice,
+            reading.exponent,
+            reading.publishTime,
+            feed.timeDifferenceSeconds * 2
+          )
+        );
+      }
+    }
+  }
+
   if (excludedCandidates.length + activeRows.length !== pythCandidateCount) {
     throw new Error('Pyth candidate accounting does not match the reviewed feed list');
   }
@@ -591,7 +724,7 @@ export async function collectPythForwardOnlyFeedRegistryEvidence(
     providerId: 'pyth',
     state: 'complete',
     sourceIdentity: SOURCE_IDENTITY,
-    sourceRevision: pythFeedSetRevision(solanaFeeds, hyperEvmFeeds),
+    sourceRevision: pythFeedSetRevision(solanaFeeds, hyperEvmFeeds, evmCoreFeeds),
     observedAtUtc: asOfUtc,
     sourceCutoffUtc,
     candidateCount: pythCandidateCount,
@@ -646,6 +779,9 @@ export function resolveReviewedPythActiveMarketFeedKeys(): readonly string[] {
   for (const feed of PYTH_HYPEREVM_SPONSORED_FEEDS) {
     if (!DOCUMENTED_PYTH_HYPEREVM_ALIASES.has(feed.alias.toUpperCase())) continue;
     keys.push(`pyth:${hyperNetworkId}:${pinnedHyperEvmFeedId(feed)}`);
+  }
+  for (const feed of PYTH_EVM_CORE_REVIEWED_FEEDS) {
+    keys.push(evmCoreFeedKey(feed));
   }
   return keys;
 }

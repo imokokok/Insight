@@ -127,6 +127,49 @@ describe('collectDiaForwardOnlyFeedRegistrySnapshot', () => {
     expect(result.excludedCandidates.length).toBeGreaterThan(0);
     expect(result.evidence.responseBytes?.byteLength).toBeGreaterThan(0);
   });
+
+  it('maps newly pinned DIA quotations to their own chain ids', async () => {
+    const nowMs = Date.parse('2026-12-23T06:00:00.000Z');
+    const cases: Record<string, { symbol: string; blockchain: string; chainId: number }> = {
+      '0x940181a94A35A4569E4529A3CDfB74e38FD98631': {
+        symbol: 'AERO',
+        blockchain: 'Base',
+        chainId: 8453,
+      },
+      '0x000Ae314E2A2172a039B26378814C252734f556A': {
+        symbol: 'ASTER',
+        blockchain: 'BinanceSmartChain',
+        chainId: 56,
+      },
+      J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn: {
+        symbol: 'JitoSOL',
+        blockchain: 'Solana',
+        chainId: 0,
+      },
+    };
+    installFetch((url) => {
+      const address = url.split('/').pop() ?? '';
+      const matched = Object.entries(cases).find(
+        ([key]) => key.toLowerCase() === address.toLowerCase()
+      )?.[1];
+      return jsonResponse({
+        Symbol: matched?.symbol ?? 'UNEXPECTED',
+        Address: address,
+        Blockchain: matched?.blockchain ?? 'Ethereum',
+        Price: 100.12345678,
+        Time: '2026-12-23T05:59:55.000Z',
+        Signature: '0x' + 'a'.repeat(130),
+      });
+    });
+
+    const result = await collectDiaForwardOnlyFeedRegistrySnapshot({ nowMs });
+    const bySymbol = new Map(
+      result.activeRows.map((row) => [row.projection.symbol, row.projection])
+    );
+    expect(bySymbol.get('AERO/USD')).toMatchObject({ chain_id: 8453 });
+    expect(bySymbol.get('ASTER/USD')).toMatchObject({ chain_id: 56 });
+    expect(bySymbol.get('JITOSOL/USD')).toMatchObject({ chain_id: 0 });
+  });
 });
 
 describe('collectSupraForwardOnlyFeedRegistrySnapshot', () => {
