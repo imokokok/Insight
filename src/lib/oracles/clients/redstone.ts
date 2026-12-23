@@ -32,6 +32,11 @@ const REDSTONE_CACHE_TTL = {
   PRICE: 10000,
 };
 
+// Push feeds update on 6h/12h/24h heartbeats and carry their on-chain
+// updatedAt as timestamp, so a 30s local cache (aligned with Chainlink on-chain
+// reads) keeps freshness checks unchanged while cutting repeated RPC reads.
+const REDSTONE_PUSH_CACHE_TTL_MS = 30_000;
+
 const REDSTONE_API_CHAINS: readonly Blockchain[] = [
   Blockchain.ETHEREUM,
   Blockchain.ARBITRUM,
@@ -78,6 +83,7 @@ export class RedStoneClient extends BaseOracleClient {
 
   defaultUpdateIntervalMinutes = 10;
   private cache = new OracleCache();
+  private pushInFlight = new Map<string, Promise<PriceData | null>>();
 
   constructor() {
     super();
@@ -167,25 +173,34 @@ export class RedStoneClient extends BaseOracleClient {
 
     const pushFeed = findReviewedRedstonePushFeedBySymbol(symbol);
     if (pushFeed) {
-      const reading = await readRedstonePushAggregator(pushFeed, { signal });
-      if (reading) {
-        const priceData: PriceData = {
-          provider: this.name,
-          symbol,
-          price: reading.price,
-          timestamp: reading.timestampMs,
-          decimals: 8,
-          confidence: 0.97,
-          confidenceSource: 'estimated',
-          confidenceInterval: this.generateConfidenceInterval(reading.price, symbol),
-          change24h: 0,
-          change24hPercent: 0,
-          source: 'redstone-push-onchain',
-          ingestionTimestamp: Date.now(),
-        };
-        this.cache.set(cacheKey, priceData, REDSTONE_CACHE_TTL.PRICE);
-        return priceData;
+      let pending = this.pushInFlight.get(symbol);
+      if (!pending) {
+        pending = (async () => {
+          const reading = await readRedstonePushAggregator(pushFeed, { signal });
+          if (!reading) return null;
+          const priceData: PriceData = {
+            provider: this.name,
+            symbol,
+            price: reading.price,
+            timestamp: reading.timestampMs,
+            decimals: 8,
+            confidence: 0.97,
+            confidenceSource: 'estimated',
+            confidenceInterval: this.generateConfidenceInterval(reading.price, symbol),
+            change24h: 0,
+            change24hPercent: 0,
+            source: 'redstone-push-onchain',
+            ingestionTimestamp: Date.now(),
+          };
+          this.cache.set(cacheKey, priceData, REDSTONE_PUSH_CACHE_TTL_MS);
+          return priceData;
+        })().finally(() => {
+          this.pushInFlight.delete(symbol);
+        });
+        this.pushInFlight.set(symbol, pending);
       }
+      const pushPrice = await pending;
+      if (pushPrice) return pushPrice;
     }
 
     let attemptCount = 0;
@@ -421,6 +436,7 @@ export class RedStoneClient extends BaseOracleClient {
   }
 
   override destroy(): void {
+    this.pushInFlight.clear();
     this.cache.destroy();
   }
 
