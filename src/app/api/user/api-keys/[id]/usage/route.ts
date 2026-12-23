@@ -16,12 +16,12 @@ import { NextResponse } from 'next/server';
 
 import { createApiHandler, ApiResponseBuilder } from '@/lib/api/handler';
 import { hashApiKeyUsageId } from '@/lib/api/middleware/rateLimitStore';
-import { createServiceRoleClient } from '@/lib/supabase/server';
 import {
+  getApiKeyUsageD1DatabaseFromWorker,
   readApiKeyUsageForKey,
   summarizeApiKeyUsageRows,
-} from '@/lib/turso/ops/apiKeyUsageRepository';
-import { getTursoOpsClient } from '@/lib/turso/ops/client';
+} from '@/lib/d1/apiKeyUsageRepository';
+import { createServiceRoleClient } from '@/lib/supabase/server';
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -68,7 +68,7 @@ export const GET = createApiHandler(
     try {
       const apiKeyHash = await hashApiKeyUsageId(keyId);
       usageRows = await readApiKeyUsageForKey(
-        getTursoOpsClient(),
+        await getApiKeyUsageD1DatabaseFromWorker(),
         apiKeyHash,
         sinceHour,
         finalizedThrough

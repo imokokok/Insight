@@ -3,9 +3,9 @@
  * Direct Coverage SLO runner for GitHub Actions.
  *
  * Keeps the same response contract as /api/cron/coverage-slo while executing
- * on the scheduled runner instead of holding a Vercel Function open for four
- * sequential coverage probes. Requires SUPABASE_URL and
- * SUPABASE_SERVICE_ROLE_KEY from the workflow environment.
+ * on the scheduled runner instead of holding a Worker request open for the
+ * sequential coverage probes. Reads and writes the D1 coverage SLO ledger;
+ * requires CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN.
  */
 import { createRequestDeadline, RequestDeadlineExceededError } from '@/lib/utils/requestDeadline';
 import { format } from 'node:util';
@@ -62,6 +62,23 @@ async function main(): Promise<void> {
   );
 
   try {
+    const [
+      { installCoverageSloWorkerBindingResolver },
+      { installFeedRegistryWorkerBindingResolver },
+      { resolveInsightTimeseriesD1Database },
+      { CoverageSloD1Http },
+    ] = await Promise.all([
+      import('@/lib/d1/coverageSloRepository'),
+      import('@/lib/d1/feedRegistry'),
+      import('@/lib/d1/insightTimeseriesD1'),
+      import('./lib/coverageSloD1Http.mjs'),
+    ]);
+    const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim() ?? '';
+    const apiToken = process.env.CLOUDFLARE_API_TOKEN?.trim() ?? '';
+    const coverageDb = new CoverageSloD1Http(accountId, apiToken, deadline.signal);
+    installCoverageSloWorkerBindingResolver(() => coverageDb);
+    const timeseriesDb = await resolveInsightTimeseriesD1Database();
+    installFeedRegistryWorkerBindingResolver(() => ({ withSession: () => timeseriesDb }));
     const { collectCoverageSlo, getCoverageAlertChanges, getCoverageSlo } =
       await import('@/lib/coverage/collector');
     const cadenceRaw = process.env.COVERAGE_SLOT_CADENCE_SECONDS ?? '1800';

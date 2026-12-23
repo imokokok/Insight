@@ -1,0 +1,83 @@
+# D1 ops-plane cutover (2026-12-23)
+
+The last three runtime subsystems still on the legacy Turso/Supabase ops plane
+now read and write the insight-timeseries D1 database
+(`393f8622-5292-4709-98f8-300e19502fb2`). With this cutover the Worker runtime
+has no Turso imports or Turso environment bindings.
+
+## What changed
+
+### API-key hourly usage (D1)
+
+- New forward-only migration `0174_api_key_usage.sql`:
+  `api_key_usage_hourly`, `api_key_usage_capacity_drops`, and the one-row
+  `api_key_usage_retention_state` lease table.
+- `src/lib/d1/apiKeyUsageRepository.ts` replaces the deleted Turso repository:
+  the Durable Object flushes closed hours through one atomic D1 batch (at most
+  25 hourly + 25 drop rows), then deletes only the exact local outbox rows that
+  were read (a newer local version is kept for the next alarm).
+- The 90-day retention cleanup runs from the same DO alarm under a D1 lease, so
+  exactly one shard runs a bounded batch (100 rows per table per minute while a
+  backlog exists; one batch per day when idle). Deleted counts are logged as
+  cleanup evidence.
+- `/api/user/api-keys/[id]/usage` and `/ops/usage` read D1. The Turso API-usage
+  repository, client, schema, tests, and staging migration hook were removed.
+
+### Provider reputation (D1-only)
+
+- `reputationService` no longer reads or writes Supabase or Turso. Removed
+  `reputationHistoryPersistence.ts`, the Turso reputation repository and its
+  service branch, the `REPUTATION_STORAGE` mode flag, and the placeholder
+  `seedInitialReputations` writes (75-score placeholder rows are not written
+  into the forward-only D1 scores). Empty D1 means the directory returns an
+  empty list until the next reputation cron slot calculates real scores.
+- Runtime reads use the Worker D1 binding; the cron uses the existing Node D1
+  HTTP adapter. Trend windows are clamped to the D1 30-day maximum and the
+  service still validates the window is a positive integer.
+- `reputation-cron.yml` no longer needs a storage-mode variable.
+
+### Coverage SLO (D1-only)
+
+- Coverage collection, summaries, history, retention (90 days), and incident
+  transitions read/write D1 via `src/lib/d1/coverageSloRepository.ts`.
+- Migration `0175_coverage_slo_d1_rollout.sql` activates the 1800-second
+  ledger for the active `strict-300s.v5` policy
+  (`0x633ca10530e5e042cdb31518afc4e02891adcc22e072011f52891a708cafe54f`) with
+  start slot `1798027200` (2026-12-23T12:00:00Z).
+- All five coverage targets are enrolled, including `HYPE` on chain `999`.
+  The D1 summary/history read guards now allow five targets.
+- The GitHub coverage runner resolves D1 via `CLOUDFLARE_ACCOUNT_ID` /
+  `CLOUDFLARE_API_TOKEN`; it installs the D1 coverage binding and a read-only
+  D1 feed-registry binding so `assessCoverage` reads the same D1 registry and
+  reputation scores. Supabase/Turso coverage branches and env flags were
+  removed from the collector and workflow.
+- The Worker installs the coverage D1 binding resolver at
+  `src/worker.ts`; `/api/cron/coverage-slo`, `/api/v1/coverage/slo`, and
+  `/ops/coverage` use it.
+
+### Retired runtime wiring
+
+- `src/lib/runtime/insightEnvironment.ts`, `deploy-production.yml`, and
+  `scripts/write-cloudflare-worker-secrets.mts` no longer carry `TURSO_*`
+  build variables or Worker secrets. The legacy Turso price/feed/ops clients
+  are still present only for offline maintenance and the one-time hourly
+  backfill script; no Worker or Next.js route imports them.
+- `AGENTS.md` records the D1-only operational-store policy.
+
+## Applying and verifying
+
+1. Merge the change to `main`.
+2. Dispatch `d1-feed-registry-migration.yml` from `main` with the merged
+   `expected_sha`. It applies pending migrations `0174` and `0175` and verifies
+   the schema readback (including the new API usage, reputation, and coverage
+   tables).
+3. Let `deploy-production.yml` deploy the merged SHA, then verify:
+   - `/api/health/release` reports the merged SHA.
+   - `/api/v1/reputation` returns rows calculated from D1.
+   - `/api/v1/coverage/slo?hours=24` returns five targets (no
+     `COVERAGE_D1_ROLLOUT_UNAVAILABLE`).
+   - The next `coverage-slo.yml` and `reputation-cron.yml` runs succeed from
+     `main`, and `/ops/usage` reads the D1 usage tables.
+4. Run the one-time hourly-history backfill (see
+   `docs/operations/d1-hourly-history-cutover.md`). It remains the only runtime
+   reason for the Turso ops credentials and must be run with explicit approval.

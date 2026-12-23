@@ -2,7 +2,6 @@ import {
   calculateD1ReputationScore,
   insertReputationHistory,
   installReputationD1BindingResolver,
-  isReputationD1Enabled,
   persistReputationD1Batch,
   readReputationWindow,
   resolveReputationD1Binding,
@@ -169,28 +168,6 @@ function policy(overrides: Record<string, unknown> = {}) {
 }
 
 describe('reputation D1 repository', () => {
-  describe('mode flag', () => {
-    const previous = process.env.REPUTATION_STORAGE;
-    afterEach(() => {
-      if (previous === undefined) delete process.env.REPUTATION_STORAGE;
-      else process.env.REPUTATION_STORAGE = previous;
-    });
-
-    it('is disabled unless REPUTATION_STORAGE selects a mode', () => {
-      delete process.env.REPUTATION_STORAGE;
-      expect(isReputationD1Enabled()).toBe(false);
-      process.env.REPUTATION_STORAGE = 'legacy';
-      expect(isReputationD1Enabled()).toBe(false);
-    });
-
-    it('enables only the d1 mode and rejects unknown modes', () => {
-      process.env.REPUTATION_STORAGE = 'd1';
-      expect(isReputationD1Enabled()).toBe(true);
-      process.env.REPUTATION_STORAGE = 'sqlite';
-      expect(() => isReputationD1Enabled()).toThrow('REPUTATION_STORAGE_MODE_INVALID');
-    });
-  });
-
   describe('binding resolver', () => {
     afterEach(() => {
       installReputationD1BindingResolver(() => null);

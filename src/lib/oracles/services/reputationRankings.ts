@@ -16,11 +16,7 @@ export interface ReputationRanking {
 }
 
 export async function getReputationRankings(days: number): Promise<ReputationRanking[]> {
-  let reputations = await reputationService.getReputations();
-  if (reputations.length === 0) {
-    await reputationService.seedInitialReputations();
-    reputations = await reputationService.getReputations();
-  }
+  const reputations = await reputationService.getReputations();
 
   const currentRanking = [...reputations]
     .sort((a, b) => b.overall_score - a.overall_score)

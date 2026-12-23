@@ -87,6 +87,14 @@
   daily-report pipeline; pre-cutover history comes from the one-time Turso
   backfill (`backfill-hourly-snapshots-d1.yml`, gated by
   `vars.HOURLY_SNAPSHOTS_BACKFILL_ENABLED`).
+- **Operational runtime stores are D1-only (since 2026-12-23):** API-key hourly
+  usage aggregates (`api_key_usage_hourly`, `api_key_usage_capacity_drops`),
+  provider reputation scores/history (`reputation_d1_scores`,
+  `reputation_d1_history`), and coverage SLO targets/samples/rollout markers
+  live in the insight-timeseries D1 database. Their Turso/Supabase runtime
+  paths were removed — do not add fallback reads or writes to those stores.
+  Offline Turso access is limited to the one-time hourly-history backfill and
+  archive maintenance tooling.
 - **Adding a feed is an owner-gated review flow, never a code change:** the
   candidate feed is first written into the reviewed Feed document (scope,
   provider, verification method), the owner approves it, and only then is it
