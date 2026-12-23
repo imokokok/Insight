@@ -8,6 +8,8 @@
 
 **2026-12-23 第二轮扩展（owner 授权「参照旧架构补充可获得的数据」）：** 新增 6 个已验证 provider source（Chainlink Solana、Band、DIA、Supra、Flare、API3），全部并入同一 forward-only registry，见下方「当前状态」第 2 条；`chainlinkSolanaOnChainService` 的 legacy 验证目录（RDD OCR2）复用为 Chainlink Solana 精确身份源。
 
+**2026-12-23 第三轮扩展（owner 授权「继续找更多可获得的 oracle 数据」）：** 新增 2 个已验证 provider source——WINkLink Tron（官方 mainnet 聚合器地址，`triggerconstantcontract` `latestRoundData()`，顺序节流 + 有界退避应对 trongrid 信用暂停）与 Reflector Stellar pubnet（SEP-40 `lastprice()`，asset ScVal 取自合约自身 `assets()`，绝不 trap；SDK 解析 + 序列化证据窗口）。生产回执（2026-12-23 09:02 UTC，`d1-feed-registry-publish.yml` run `51293446407`）：**`row_count=288`、`excluded_count=52`、`activated=true`、`hourly_written=5`、`version=v1-1798016751846-06e0f6e2...`；生产 SHA `767916d1`**。manifest 9 个 provider ID 完整（chainlink 覆盖 EVM+Solana 两个 source），其余 4 家（`stork`/`redstone`/`twap`/`twap-token`）按边界段列明原因保持 `omitted:source_not_verified`。
+
 > **重要边界：** 登记在本清单 ≠ 已启用、≠ 已进入 verdict、≠ 已进入 Telegram allowlist。当前 D1 publisher 实现 10 个 forward-only source（Chainlink EVM、Chainlink Solana、Pyth Solana/HyperEVM、Band、DIA、Supra、Flare、API3、WINkLink Tron、Reflector Stellar pubnet），其余 4 家 provider（`stork`：官方 registry 的 USD 现货 feed 未推送到任何已审链；`redstone`：认证网关需要 `REDSTONE_GATEWAY_API_KEY`，未配置；`twap` / `twap-token`：Uniswap V3 池 TWAP 属派生价且依赖其他 provider 的 USD 价换算，非独立基准）在快照中均为 `omitted:source_not_verified`。任何未收录 feed 按 `AGENTS.md` fail-closed。不得按 ticker 猜合约、market ID、pool ID 或 provider；不得为消费方开代码级旁路。按 2026-12-21 00:43 CST 决定，无法获取或缺少精确身份证据的条目记 `UNAVAILABLE / DEFERRED`，保留文档说明，不进入本阶段采集。
 
 ---
@@ -245,7 +247,8 @@
 
 1. **P0 精确 USD 参考价缺口已闭合**：Ethereum / Base / Arbitrum / BNB / Polygon / HyperEVM 的 `BTC`、`ETH`、`USDC`、`USDT`、`WETH`、`WBTC`、`CBBTC`、`SOL`、`BNB`、`HYPE` 等已有精确 Chainlink 代理地址与链上新鲜度校验，按每小时 forward-only 发布进入 D1。此前 Pyth-only 版本为 15 条活跃行。
 2. **2026-12-23 第二轮扩展（owner 授权「参照旧架构补充可获得的数据」）**：新增 6 个已验证 provider source 全部并入同一 forward-only registry——Chainlink Solana（RDD OCR2 Transmissions 原始账户解码）、Band（reviewed-signal 交集）、DIA（pinned `assetQuotation`）、Supra（DORA `get_proof` OracleProofV2 解码）、Flare（FTSOv2 `getFeedById`）、API3（communal `Api3ReaderProxyV1` 批量 `read()`）。全部经 `forwardOnlyEvidenceBundle` 共享有界证据路径：字节上限、429 重试、逐请求原始响应字节留档、safe-ID 校验。生产回执（2026-12-23 08:08 UTC，`d1-feed-registry-publish.yml` run `51282893853`）：**`row_count=274`、`excluded_count=53`、`activated=true`、`hourly_written=5`、`version=v1-1798013287205-ccafccc4...`；生产 SHA `016e8bb3`**。manifest 8 个 provider 完整，其余 5 家保持 `omitted:source_not_verified`。四场景 Telegram 人工回测仍为 NOT RUN，以真实评估为准。
-3. **维持严格白名单**：新增 feed 必须先写入本清单与 `reviewedFeedCatalog.ts` 的储备计划集合，owner 审核后再发布；不按 ticker 推断、不扩 provider。
-4. **剩余场景证据链**：包装/兑换率、协议状态、永续 venue 与 DEX 池级报价仍按各自场景规则消费，不进入 D1 价格 registry。
+3. **2026-12-23 第三轮扩展后**：生产 registry 已含 WINkLink Tron 5 条（BTC/ETH/WBTC/USDT/USDC 官方聚合器）与 Reflector Stellar 9 条（BTC/ETH/SOL/XRP/LINK/UNI/USDT/USDC/EURC），与既有 provider 交叉一致（如 WinkLink BTC ≈ Reflector BTC ≈ $47.3k）。最新生产回执见上方第三轮扩展段。
+4. **维持严格白名单**：新增 feed 必须先写入本清单与 `reviewedFeedCatalog.ts` 的储备计划集合，owner 审核后再发布；不按 ticker 推断、不扩 provider。
+5. **剩余场景证据链**：包装/兑换率、协议状态、永续 venue 与 DEX 池级报价仍按各自场景规则消费，不进入 D1 价格 registry。
 
 **明确不做：** 不按 ticker 扩 `DOCUMENTED_PYTH_*_ALIASES`；不恢复 Turso / 旧 Supabase `oracle_feeds` / `feedDiscovery` 等已退役路径；不把 `.RR` 兑换率当 USD 价；不把 Chainlink/Pyth 个股或 `XAU/USD` 直接当 HIP-3 独立基准；不把池报价扩展到未审查交易对；不为无法获取或商用授权未批的来源开启生产采集。
