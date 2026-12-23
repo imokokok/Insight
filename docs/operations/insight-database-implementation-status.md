@@ -401,3 +401,27 @@ schedule counts and per-run dependency installs are reduced.
   (writes hourly snapshots), coverage SLO cadence, Supabase DB health probe
   (Telegram account/credit path), and the archived Turso client/schema files
   still used by manual archive tooling.
+
+## Continuation update — 2026-12-24 retired cron ledger and cancelled paths
+
+- **Legacy Supabase cron-control ledger retired:** removed
+  `scripts/cron-control.mjs`, its timeout test, and guard/start/finish steps
+  from `coverage-slo.yml`, `reputation-cron.yml`, and `billing-cron.yml`.
+  Coverage and reputation already run directly against D1 and native GitHub
+  slots; coverage repeats in the same 1800s slot are skipped by
+  `hasCoverageSample` before provider probes. Billing retains its Supabase
+  credentials for the billing data path, not for dispatch telemetry. Removed
+  `SUPABASE_*`, `CRON_WORKFLOW`, `CRON_DISPATCH_ID`, and the legacy
+  `dispatch_id` workflow input from the coverage/reputation workflows.
+- **Cancelled backfill removed:** deleted
+  `scripts/backfill-hourly-snapshots-d1.mts`,
+  `.github/workflows/backfill-hourly-snapshots-d1.yml`, and its
+  `tsconfig.scripts.json` entry, matching the owner's decision not to retain
+  pre-cutover history.
+- **Retired scheduler experiment removed:** deleted the never-deployed
+  `workers/collect-scheduler`, `workers/insight-scheduler`, and
+  `src/lib/cloudflareScheduler/__tests__/scheduler.test.ts` after the P1 W2
+  retirement.
+- **Intentionally not changed:** hourly snapshot collection architecture
+  (`daily-report-cron.yml` + Pyth forward-only observations) and Supabase DB
+  health probe; no Telegram API path or freshness budget was changed.

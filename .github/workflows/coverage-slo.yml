@@ -1,15 +1,11 @@
 name: Coverage SLO
 on:
   schedule:
-    # Supabase dispatches the primary run at minutes 9/24/39/54 (migration 0143).
-    # This native schedule is the delayed fallback and skips when the primary ledger is fresh.
+    # D1-only rollout uses 1800-second slots. Native 15-minute ticks give two
+    # attempts per slot; the collector is idempotent for a recorded slot.
     - cron: '12,27,42,57 * * * *'
   workflow_dispatch:
     inputs:
-      dispatch_id:
-        description: 'Supabase cron_dispatch_runs id (empty for manual/fallback runs)'
-        required: false
-        type: string
       scheduled_for:
         description: 'Scheduled timestamp used to calculate the coverage sample slot'
         required: false
@@ -20,15 +16,10 @@ concurrency:
   group: coverage-slo
   cancel-in-progress: false
 env:
-  SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-  SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
   # D1-only (2026-12): coverage SLO samples, rollout gate and retention live in
-  # the forward-only D1 ledger (migrations 0170/0175).
-  CRON_WORKFLOW: coverage-slo.yml
-  CRON_DISPATCH_ID: ${{ inputs.dispatch_id || '' }}
+  # the forward-only D1 ledger (migrations 0170/0175). The legacy Supabase
+  # dispatch ledger is retired.
   CRON_SCHEDULED_FOR: ${{ inputs.scheduled_for || '' }}
-  # Keep the legacy 15-minute dispatch clock for compatibility. Samples use
-  # the isolated 1800-second namespace and fail closed until its rollout gate is active.
   COVERAGE_SLOT_CADENCE_SECONDS: '1800'
 jobs:
   collect:
@@ -51,31 +42,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
-      - name: Check whether native fallback is needed
-        id: guard
-        env:
-          GITHUB_EVENT_NAME: ${{ github.event_name }}
-          FALLBACK_MAX_AGE_MINUTES: '10'
-        run: node scripts/cron-control.mjs guard
-
-      - name: Start run ledger
-        if: steps.guard.outputs.should_run == 'true'
-        env:
-          GITHUB_RUN_ID: ${{ github.run_id }}
-          GITHUB_SERVER_URL: ${{ github.server_url }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          GITHUB_EVENT_NAME: ${{ github.event_name }}
-        run: node scripts/cron-control.mjs start
-
       - name: Set up Node.js
-        if: steps.guard.outputs.should_run == 'true'
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22.23.2
 
       - name: Collect fixed-slot coverage samples
         id: collect
-        if: steps.guard.outputs.should_run == 'true'
         run: |
           if ! node .github/cron-dist/coverage-slo.mjs > coverage-result.json; then
             node -e 'try { const r=require("./coverage-result.json"); if(typeof r.error==="string" && /^COVERAGE_[A-Z_]+$/.test(r.error)) console.error("::error::Coverage runner failed at",r.error); } catch {}'
@@ -95,16 +68,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      # A completed sample is a successful dispatch even when the rolling SLO is
-      # unhealthy. Record collection success before the final alert step so the
-      # delayed fallback does not retry an immutable slot just to repeat an alert.
-      - name: Finish collection ledger
-        if: always() && steps.guard.outputs.should_run == 'true'
-        env:
-          CRON_CONCLUSION: ${{ steps.collect.outcome }}
-        run: node scripts/cron-control.mjs finish
-
       - name: Report new coverage incidents and recoveries
-        if: steps.guard.outputs.should_run == 'true' && steps.collect.outcome == 'success'
+        if: steps.collect.outcome == 'success'
         run: |
           node -e 'const r=require("./coverage-result.json"); if(r.alerts.length) console.warn("::warning::Rolling coverage SLO needs attention; see /ops/coverage", JSON.stringify(r.alerts)); if(r.latestAlerts.length) console.warn("::warning::Latest coverage sample unhealthy", JSON.stringify(r.latestAlerts)); if(r.recoveries.length) console.log("::notice::Coverage recovered", JSON.stringify(r.recoveries)); if(r.newFailures.length) { console.error("::error::New coverage incident", JSON.stringify(r.newFailures)); process.exit(1); }'
