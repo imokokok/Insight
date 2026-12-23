@@ -78,7 +78,7 @@ async function main(): Promise<void> {
     const coverageDb = new CoverageSloD1Http(accountId, apiToken, deadline.signal);
     installCoverageSloWorkerBindingResolver(() => coverageDb);
     const timeseriesDb = await resolveInsightTimeseriesD1Database();
-    installFeedRegistryWorkerBindingResolver(() => ({ withSession: () => timeseriesDb }));
+    installFeedRegistryWorkerBindingResolver(() => timeseriesDb);
     const { collectCoverageSlo, getCoverageAlertChanges, getCoverageSlo } =
       await import('@/lib/coverage/collector');
     const cadenceRaw = process.env.COVERAGE_SLOT_CADENCE_SECONDS ?? '1800';
