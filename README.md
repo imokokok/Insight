@@ -41,7 +41,7 @@ These are four scenario modules on one evidence and assessment foundation, not f
 
 ## Coverage, freshness, and availability
 
-Insight integrates oracle feeds exclusively through its reviewed D1 feed registry — 154 exact Chainlink AggregatorV3 feeds across six EVM deployment chains (Ethereum, BNB Chain, Polygon, HyperEVM, Base, Arbitrum), Chainlink OCR2 Transmissions feeds on Solana mainnet decoded from the reference data directory, 16 reviewed Pyth Core feeds on Solana mainnet and HyperEVM, plus Band, DIA, Supra, Flare FTSOv2, and API3 dAPI sources — 274 active rows published hourly from the reviewed reserve-plan feed catalog (`docs/feed-catalog.md`). Coverage is whitelist-based: a feed must be written into the reviewed Feed document, approved, and registered before any collection, resolution, or storage consumes it, and unregistered feeds fail closed by design. A reviewed Guard profile is narrower still: it names the admitted scenario, protocol, action shape, and evidence checks.
+Insight integrates oracle feeds exclusively through its reviewed D1 feed registry — 154 exact Chainlink AggregatorV3 feeds across six EVM deployment chains (Ethereum, BNB Chain, Polygon, HyperEVM, Base, Arbitrum), Chainlink OCR2 Transmissions feeds on Solana mainnet decoded from the reference data directory, 16 reviewed Pyth Core feeds on Solana mainnet and HyperEVM, WINkLink aggregator feeds on TRON mainnet and Reflector SEP-40 feeds on Stellar pubnet, plus Band, DIA, Supra, Flare FTSOv2, and API3 dAPI sources — 288 active rows published hourly from the reviewed reserve-plan feed catalog (`docs/feed-catalog.md`). Coverage is whitelist-based: a feed must be written into the reviewed Feed document, approved, and registered before any collection, resolution, or storage consumes it, and unregistered feeds fail closed by design. A reviewed Guard profile is narrower still: it names the admitted scenario, protocol, action shape, and evidence checks.
 
 Payment availability is a separate dimension. Do not infer payment support from oracle or Guard coverage. For a particular route, the live `PAYMENT-REQUIRED` response and its `accepts[]` options are authoritative; see the [x402 guide](https://www.oracleinsight.xyz/docs/x402) and [current pricing](https://www.oracleinsight.xyz/pricing).
 
@@ -101,7 +101,7 @@ npm run mcp:stdio
 npm run mcp:http
 ```
 
-The app uses Next.js, React, TypeScript, Tailwind CSS, and Supabase. App routes and API handlers live under `src/app/`; core oracle, risk, attestation, and billing logic lives under `src/lib/`; MCP code lives under `src/mcp/`.
+The app uses Next.js, React, TypeScript, Tailwind CSS, and Supabase. Supabase remains the store for auth, user profiles, and audit/evidence data only. The price API path is live-only (since 2026-12-23): prices come from oracle providers and persist exclusively in Cloudflare D1 (`daily-report-cron.yml`); the legacy Supabase/Turso price stores are retired and must not be resurrected. App routes and API handlers live under `src/app/`; core oracle, risk, attestation, and billing logic lives under `src/lib/`; MCP code lives under `src/mcp/`.
 
 ### Regenerate scheduled cron bundles
 

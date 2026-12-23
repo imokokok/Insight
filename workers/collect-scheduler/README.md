@@ -11,14 +11,13 @@ Dispatch requires the `GITHUB_TOKEN` Worker secret and the repository's `main`
 ref. Production collection also requires the explicit `activate_production`
 input and `P1_COLLECT_PRODUCTION_ACTIVATED=true` repository variable.
 
-This Worker is not a P1 W2 clock and must not dispatch W2 slots. The only W2
-clock is the explicitly activated Staging Supabase `pg_cron` job. Its
-`pg_net` request dispatches `snapshot-collect.yml` on `main` with
-`scheduled_for`, `staging_validation=true`, and
-`turso_only_manual_validation=true`. The SQL installer creates functions but
-no job; activation is explicit. The retired native GitHub schedule must not be
-reintroduced or run alongside Staging `pg_cron`.
+This Worker is not a P1 W2 clock and must never dispatch W2 slots. The P1 W2
+Staging clock — formerly the explicitly activated Staging Supabase `pg_cron`
+job dispatching `snapshot-collect.yml` — is **fully retired (2026-12-23,
+PR #1196)**: that workflow, the collector bundles, and the Staging dispatcher
+script no longer exist on `main`. Price collection runs exclusively through the
+D1-only `daily-report-cron.yml` pipeline. Do not recreate any W2 clock, the
+retired native GitHub schedule, or the Staging `pg_cron` path.
 
 This directory is local implementation only. Do not deploy it or enable its
-triggers as part of the P1 W2 workflow. Follow the canonical
-[Staging pg_cron runbook](../../docs/operations/p1-staging-pg-cron-w2.md).
+triggers.
