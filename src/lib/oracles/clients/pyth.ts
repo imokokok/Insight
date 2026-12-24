@@ -59,11 +59,12 @@ export class PythClient extends BaseOracleClient {
   async getPrice(
     symbol: string,
     chain?: Blockchain,
-    options?: { signal?: AbortSignal }
+    options?: { signal?: AbortSignal; freshObservation?: boolean }
   ): Promise<PriceData> {
     this.validateGetPriceParams(symbol, options);
     const targetChain = chain ?? this.defaultChain;
-    if (targetChain === Blockchain.SOLANA) return this.getSolanaPrice(symbol, options?.signal);
+    if (targetChain === Blockchain.SOLANA)
+      return this.getSolanaPrice(symbol, options?.signal, options?.freshObservation);
     throw this.createUnsupportedSymbolError(symbol, targetChain);
   }
 
@@ -152,12 +153,16 @@ export class PythClient extends BaseOracleClient {
     );
   }
 
-  private async getSolanaPrice(symbol: string, signal?: AbortSignal): Promise<PriceData> {
+  private async getSolanaPrice(
+    symbol: string,
+    signal?: AbortSignal,
+    freshObservation = false
+  ): Promise<PriceData> {
     const feed = resolvePythSolanaFeed(symbol);
     if (!feed) throw this.createUnsupportedSymbolError(symbol, Blockchain.SOLANA);
     try {
       const reading = await withOracleRetry(
-        () => pythSolanaOnChainService.getPrice(feed, signal),
+        () => pythSolanaOnChainService.getPrice(feed, signal, freshObservation),
         'pyth-solana:getPrice',
         ORACLE_RETRY_PRESETS.standard,
         signal
@@ -226,7 +231,7 @@ export class PythMultiChainClient extends PythClient {
   async getPrice(
     symbol: string,
     chain?: Blockchain,
-    options?: { signal?: AbortSignal }
+    options?: { signal?: AbortSignal; freshObservation?: boolean }
   ): Promise<PriceData> {
     if (chain !== Blockchain.HYPEREVM) return super.getPrice(symbol, chain, options);
     this.validateGetPriceParams(symbol, options);
@@ -234,7 +239,7 @@ export class PythMultiChainClient extends PythClient {
     if (!feed) throw this.createUnsupportedSymbolError(symbol, chain);
     try {
       const reading = await withOracleRetry(
-        () => pythHyperEvmOnChainService.getPrice(feed, options?.signal),
+        () => pythHyperEvmOnChainService.getPrice(feed, options?.signal, options?.freshObservation),
         'pyth-hyperevm:getPrice',
         ORACLE_RETRY_PRESETS.standard,
         options?.signal

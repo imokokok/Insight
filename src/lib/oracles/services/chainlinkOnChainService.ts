@@ -527,10 +527,11 @@ class ChainlinkOnChainService {
     symbol: string,
     chainId: number = 1,
     signal?: AbortSignal,
-    feedAddressOverride?: `0x${string}`
+    feedAddressOverride?: `0x${string}`,
+    freshObservation = false
   ): Promise<ChainlinkPriceData | null> {
     const cacheKey = `price-${symbol}-${chainId}-${feedAddressOverride ?? 'resolved'}`;
-    const cached = this.cache.get<ChainlinkPriceData>(cacheKey);
+    const cached = freshObservation ? null : this.cache.get<ChainlinkPriceData>(cacheKey);
     if (cached && this.isValidChainlinkPriceData(cached)) {
       logger.debug('Returning cached Chainlink price data', {
         symbol,
@@ -547,7 +548,7 @@ class ChainlinkOnChainService {
     }
 
     // Abort signals are caller-scoped and cannot be shared safely.
-    if (signal) {
+    if (signal || freshObservation) {
       return this.readPrice(symbol, chainId, cacheKey, signal, feedAddressOverride);
     }
 

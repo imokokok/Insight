@@ -34,7 +34,11 @@ jest.mock('@/lib/oracles/factory', () => ({
 const mockGetActiveFeedsMap = jest.fn();
 const mockMatchesChainId = jest.fn();
 jest.mock('../../utils/dynamicFeedResolver', () => ({
-  getActiveFeedsMap: (...args: unknown[]) => mockGetActiveFeedsMap(...args),
+  getActiveFeedsMapWithVersion: async (...args: unknown[]) => ({
+    feeds: await mockGetActiveFeedsMap(...args),
+    registryVersionHash: null,
+    freshnessDeadlineMs: null,
+  }),
   matchesChainId: (...args: unknown[]) => mockMatchesChainId(...args),
 }));
 

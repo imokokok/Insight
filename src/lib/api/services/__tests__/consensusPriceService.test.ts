@@ -52,7 +52,6 @@ describe('resolveProvidersForSymbol', () => {
     const providers = await resolveProvidersForSymbol('WETH', Blockchain.BASE);
 
     expect(providers).toContain(OracleProvider.CHAINLINK);
-    expect(isSymbolSupported).toHaveBeenCalledWith('ETH', Blockchain.BASE);
   });
 
   it('uses BNB oracle coverage as the price reference for canonical WBNB', async () => {
@@ -66,7 +65,6 @@ describe('resolveProvidersForSymbol', () => {
     const providers = await resolveProvidersForSymbol('WBNB', Blockchain.BNB_SMART_CHAIN);
 
     expect(providers).toContain(OracleProvider.CHAINLINK);
-    expect(isSymbolSupported).toHaveBeenCalledWith('BNB', Blockchain.BNB_SMART_CHAIN);
   });
 
   it('does not treat another quote currency or another chain as registered USD coverage', async () => {
@@ -159,46 +157,26 @@ describe('resolveProvidersForSymbol', () => {
     expect(providers).toEqual([]);
   });
 
-  it('keeps the pinned Solana Pyth Core registry available while the operational feed mirror is empty', async () => {
+  it('does not use a pinned or static source absent from the registry', async () => {
     getAllActiveFeedsByProviderWithStatus.mockResolvedValue({ feeds: new Map(), errored: false });
-    getClient.mockImplementation((provider: OracleProvider) => ({
-      isSymbolSupported: (symbol: string, chain?: Blockchain) =>
-        provider === OracleProvider.PYTH && symbol === 'SOL' && chain === Blockchain.SOLANA,
-    }));
-
-    const providers = await resolveProvidersForSymbol('SOL', Blockchain.SOLANA);
-
-    expect(providers).toEqual([OracleProvider.PYTH]);
+    isSymbolSupported.mockReturnValue(true);
+    expect(await resolveProvidersForSymbol('SOL', Blockchain.SOLANA)).toEqual([]);
   });
 
-  it('uses the curated static list only when the registry read failed', async () => {
+  it('does not fall back to static sources when the registry is unavailable', async () => {
     getAllActiveFeedsByProviderWithStatus.mockResolvedValue({ feeds: new Map(), errored: true });
-    isSymbolSupported.mockImplementation(
-      (symbol: string, chain?: Blockchain) => symbol === 'ETH' && chain === Blockchain.ETHEREUM
-    );
-
-    const providers = await resolveProvidersForSymbol('ETH', Blockchain.ETHEREUM);
-
-    expect(providers).toContain(OracleProvider.API3);
+    isSymbolSupported.mockReturnValue(true);
+    expect(await resolveProvidersForSymbol('ETH', Blockchain.ETHEREUM)).toEqual([]);
   });
 
-  it('falls back to curated support for providers omitted from a forward-only snapshot', async () => {
+  it('excludes providers omitted from the active snapshot', async () => {
     getAllActiveFeedsByProviderWithStatus.mockResolvedValue({
-      feeds: new Map<string, unknown[]>([
-        [OracleProvider.PYTH, [{ symbol: 'SOL/USD', chain_id: 0 }]],
-      ]),
+      feeds: new Map([[OracleProvider.PYTH, [{ symbol: 'SOL/USD', chain_id: 0 }]]]),
       errored: false,
-      includedProviders: new Set<string>([OracleProvider.PYTH]),
+      includedProviders: new Set([OracleProvider.PYTH]),
     });
-    isSymbolSupported.mockImplementation(
-      (symbol: string, chain?: Blockchain) => symbol === 'ETH' && chain === Blockchain.ETHEREUM
-    );
-
-    const providers = await resolveProvidersForSymbol('ETH', Blockchain.ETHEREUM);
-
-    expect(providers).toContain(OracleProvider.CHAINLINK);
-    expect(providers).toContain(OracleProvider.API3);
-    expect(providers).not.toContain(OracleProvider.PYTH);
+    isSymbolSupported.mockReturnValue(true);
+    expect(await resolveProvidersForSymbol('ETH', Blockchain.ETHEREUM)).toEqual([]);
   });
 
   it('keeps an included forward-only provider authoritative when it has no feed for the symbol', async () => {
@@ -213,7 +191,7 @@ describe('resolveProvidersForSymbol', () => {
 
     expect(providers).not.toContain(OracleProvider.PYTH);
     expect(providers).not.toContain(OracleProvider.CHAINLINK);
-    expect(providers).toContain(OracleProvider.API3);
+    expect(providers).toEqual([]);
   });
 });
 
@@ -323,30 +301,22 @@ describe('getConsensusPrice provider scoping', () => {
     expect(result.providers.map((provider) => provider.provider)).toEqual([OracleProvider.API3]);
   });
 
-  it('reads a Pyth-only Solana request directly from the pinned Core client', async () => {
-    const getPrice = jest.fn().mockResolvedValue({
+  it('requires a registered Pyth feed for a Solana request', async () => {
+    getAllActiveFeedsByProviderWithStatus.mockResolvedValue({
+      feeds: new Map([[OracleProvider.PYTH, [{ symbol: 'SOL/USD', chain_id: 0 }]]]),
+      errored: false,
+    });
+    isSymbolSupported.mockReturnValue(true);
+    mockFetchPriceWithDatabase.mockResolvedValue({
       provider: OracleProvider.PYTH,
-      symbol: 'SOL/USD',
-      chain: Blockchain.SOLANA,
+      symbol: 'SOL',
       price: 151.23,
       timestamp: Date.now(),
-      confidence: 0.99,
-      source: 'Pyth Core Solana:SOL/USD',
-      dataAge: 2,
-      ingestionTimestamp: Date.now(),
     });
-    getClient.mockReturnValue({ isSymbolSupported, getPrice });
-
     const result = await getConsensusPrice('SOL', Blockchain.SOLANA, undefined, [
       OracleProvider.PYTH,
     ]);
-
-    expect(getPrice).toHaveBeenCalledWith('SOL', Blockchain.SOLANA);
-    expect(mockFetchPriceWithDatabase).not.toHaveBeenCalled();
-    expect(mockGetReputations).not.toHaveBeenCalled();
+    expect(mockFetchPriceWithDatabase).toHaveBeenCalledTimes(1);
     expect(result.participantCount).toBe(1);
-    expect(result.providers).toMatchObject([
-      { provider: OracleProvider.PYTH, status: 'success', source: 'Pyth Core Solana:SOL/USD' },
-    ]);
   });
 });

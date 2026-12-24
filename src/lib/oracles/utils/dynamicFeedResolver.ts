@@ -334,6 +334,32 @@ export async function resolveFeedAddress(
   return feed?.address || null;
 }
 
+/** Read the provider view and its version from the same authoritative snapshot. */
+export async function getActiveFeedsMapWithVersion(provider: string): Promise<{
+  feeds: Map<string, OracleFeed>;
+  registryVersionHash: string | null;
+  freshnessDeadlineMs: number | null;
+}> {
+  const all = await loadAllActiveFeeds();
+  if (!all || (all.includedProviders && !all.includedProviders.has(provider))) {
+    return { feeds: new Map(), registryVersionHash: null, freshnessDeadlineMs: null };
+  }
+  const cached = providerCaches.get(provider);
+  const entry =
+    cached?.timestamp === all.timestamp
+      ? cached
+      : buildProviderCache(
+          all.feeds.filter((feed) => feed.provider === provider),
+          all.timestamp,
+          all.freshnessDeadlineMs
+        );
+  return {
+    feeds: entry.feeds,
+    registryVersionHash: all.registryVersionHash,
+    freshnessDeadlineMs: all.freshnessDeadlineMs,
+  };
+}
+
 /**
  * Get the active-feeds Map for a provider, backed by the 5-minute cache.
  * Keyed by the exact DB symbol and chain, so feeds differing only by letter
@@ -379,47 +405,6 @@ export function isSymbolActiveInCacheSync(provider: string, symbol: string): boo
   }
 
   return false;
-}
-
-// ─── Cross-provider aggregates (backed by `loadAllActiveFeeds`) ──────
-// These are used by callers that previously hard-coded the full provider
-// list (sync-feeds cron, snapshot collection, dashboard SSR) or the full
-// symbol list (reputation service). Each falls back to `fallback` when
-// the DB is unreachable or empty, preserving the "DB-first, hard-coded
-// fallback" contract documented in project_memory.
-
-/**
- * Get the list of providers that currently have at least one active feed
- * in the database. Returns `fallback` (typically `Object.values(OracleProvider)`)
- * when the DB is unreachable or returns no rows.
- */
-export async function getActiveProviders<T extends string>(fallback: readonly T[]): Promise<T[]> {
-  const entry = await loadAllActiveFeeds();
-  if (!entry || entry.providers.length === 0) return [...fallback];
-  // Preserve fallback ordering: keep only providers that exist in the DB,
-  // in the order they appear in `fallback`. Unknown DB providers (e.g.
-  // 'twap-token' which is a sync-only pseudo-provider) are appended at
-  // the end in sorted order.
-  const seen = new Set<string>(entry.providers);
-  const ordered: T[] = [];
-  const remaining: T[] = [];
-  for (const p of fallback) {
-    if (seen.has(p)) ordered.push(p);
-  }
-  for (const p of entry.providers) {
-    if (!fallback.includes(p as T)) remaining.push(p as T);
-  }
-  return [...ordered, ...remaining.sort()];
-}
-
-/**
- * Get the distinct set of base symbols across all active feeds.
- * Returns `fallback` when the DB is unreachable or returns no rows.
- */
-export async function getAllActiveSymbols(fallback: readonly string[]): Promise<string[]> {
-  const entry = await loadAllActiveFeeds();
-  if (!entry || entry.symbols.length === 0) return [...fallback];
-  return [...entry.symbols];
 }
 
 /**

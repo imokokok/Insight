@@ -132,6 +132,23 @@ describe('ChainlinkClient', () => {
       });
     });
 
+    it('reads the registered address when explicitly supplied', async () => {
+      const address = `0x${'a'.repeat(40)}`;
+      (chainlinkOnChainService.getPrice as jest.Mock).mockResolvedValue(mockChainlinkPriceData);
+      const result = await client.getPrice('ETH', Blockchain.ETHEREUM, {
+        registeredFeedAddress: address,
+        freshObservation: true,
+      });
+      expect(chainlinkOnChainService.getPrice).toHaveBeenCalledWith(
+        'ETH',
+        1,
+        undefined,
+        address,
+        true
+      );
+      expect(result.verification?.contractAddress).toBe(address);
+    });
+
     it('should return price data for valid symbol', async () => {
       (chainlinkOnChainService.getPrice as jest.Mock).mockResolvedValue(mockChainlinkPriceData);
 

@@ -37,10 +37,22 @@ describe('getCrossChainSpreads', () => {
         supportedChains: [Blockchain.ETHEREUM, Blockchain.ARBITRUM],
       }),
     } as unknown as ReturnType<typeof getDefaultFactory>);
-    mockedGetActiveFeedsMap.mockResolvedValue(new Map());
+    mockedGetActiveFeedsMap.mockResolvedValue(
+      new Map([['eth', { symbol: 'ETH', chain_id: 0 }]]) as unknown as Awaited<
+        ReturnType<typeof getActiveFeedsMap>
+      >
+    );
     mockedFetchPrice.mockImplementation(async (_provider, _symbol, chain) =>
       price(chain as Blockchain)
     );
+  });
+
+  it('does not query unregistered chains when the registry is empty', async () => {
+    mockedGetActiveFeedsMap.mockResolvedValue(new Map());
+    await expect(getCrossChainSpreads(OracleProvider.CHAINLINK, 'ETH')).rejects.toThrow(
+      'INSUFFICIENT_DATA'
+    );
+    expect(mockedFetchPrice).not.toHaveBeenCalled();
   });
 
   it('reports the oracle age rather than the ingestion age', async () => {

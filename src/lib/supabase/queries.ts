@@ -9,46 +9,8 @@ import { type SupabaseClient } from '@supabase/supabase-js';
 
 import { createLogger, normalizeError } from '@/lib/utils/logger';
 import { type UserProfile, type UserPreferences } from '@/types/analytics';
-import { type OracleProvider, type Blockchain } from '@/types/oracle';
-import type { OnChainVerification } from '@/types/oracle/price';
 
 const logger = createLogger('supabase-queries');
-
-export interface PriceRecord {
-  id?: string;
-  provider: string;
-  symbol: string;
-  chain?: string | null;
-  price: number;
-  timestamp: string;
-  decimals?: number | null;
-  confidence?: number | null;
-  source?: string | null;
-  verification?: OnChainVerification | null;
-  ingestion_timestamp?: string | null;
-  metadata_fallback?: boolean | null;
-  failure_mode?: string | null;
-  signal_vector?: Record<string, number> | null;
-  created_at?: string;
-  ttl?: string;
-}
-
-export interface PriceRecordInsert {
-  provider: OracleProvider | string;
-  symbol: string;
-  chain?: Blockchain | string | null;
-  price: number;
-  timestamp: number | string;
-  decimals?: number | null;
-  confidence?: number | null;
-  source?: string | null;
-  verification?: OnChainVerification | null;
-  ingestion_timestamp?: number | string | null;
-  metadata_fallback?: boolean | null;
-  failure_mode?: string | null;
-  signal_vector?: Record<string, number> | null;
-  ttl?: string;
-}
 
 export interface OracleFeed {
   id?: string;
@@ -72,16 +34,6 @@ export interface OracleFeed {
   last_discovery_at?: string | null;
   created_at?: string;
   updated_at?: string;
-}
-
-/**
- * A registry read must distinguish an authoritative empty result from an
- * unavailable database. Callers that operate the live price path can safely
- * fall back to their reviewed static catalog only in the latter case.
- */
-export interface OracleFeedsReadResult {
-  feeds: OracleFeed[];
-  errored: boolean;
 }
 
 export interface OracleFeedInsert {

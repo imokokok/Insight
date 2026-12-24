@@ -219,7 +219,7 @@ export class ChainlinkClient extends BaseOracleClient {
   async getPrice(
     symbol: string,
     chain?: Blockchain,
-    options?: { signal?: AbortSignal }
+    options?: { signal?: AbortSignal; registeredFeedAddress?: string; freshObservation?: boolean }
   ): Promise<PriceData> {
     this.validateGetPriceParams(symbol, options);
 
@@ -230,12 +230,29 @@ export class ChainlinkClient extends BaseOracleClient {
 
     const chainId = this.getChainId(chain);
 
-    if (this.useRealData && this.isPriceFeedSupported(symbol, chain)) {
+    const registeredAddress = options?.registeredFeedAddress;
+    if (registeredAddress && !/^0x[0-9a-fA-F]{40}$/.test(registeredAddress)) {
+      throw this.createError(
+        'Invalid registered Chainlink feed address',
+        'REAL_DATA_NOT_AVAILABLE'
+      );
+    }
+    const feedAddress = registeredAddress as `0x${string}` | undefined;
+    if (this.useRealData && (feedAddress || this.isPriceFeedSupported(symbol, chain))) {
       try {
         const realData = await withOracleRetry(
           async () => {
             if (options?.signal?.aborted) {
               throw this.createError('Request was aborted', 'NETWORK_ERROR', { retryable: false });
+            }
+            if (feedAddress || options?.freshObservation) {
+              return chainlinkOnChainService.getPrice(
+                symbol,
+                chainId,
+                options?.signal,
+                feedAddress,
+                options?.freshObservation
+              );
             }
             return chainlinkOnChainService.getPrice(symbol, chainId, options?.signal);
           },
@@ -258,7 +275,10 @@ export class ChainlinkClient extends BaseOracleClient {
         }
         // Central schema validation: Chainlink's on-chain feed is untrusted;
         // reject NaN/negative prices or bad timestamps before caching.
-        return this.validatePriceData(this.convertToPriceData(realData, chain), 'getPrice');
+        return this.validatePriceData(
+          this.convertToPriceData(realData, chain, feedAddress),
+          'getPrice'
+        );
       } catch (error) {
         this.handleGetPriceError(error, 'Chainlink', 'CHAINLINK_PRICE_ERROR');
       }

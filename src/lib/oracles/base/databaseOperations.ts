@@ -5,7 +5,8 @@ import { OracleProvider } from '@/types/oracle';
 import { type Blockchain, type PriceData } from '@/types/oracle';
 
 import { BLOCKCHAIN_TO_CHAIN_ID } from '../constants/chainMapping';
-import { getActiveFeedsMap, matchesChainId } from '../utils/dynamicFeedResolver';
+import { readPublicFeedPrice } from '../readPublicFeedPrice';
+import { getActiveFeedsMapWithVersion, matchesChainId } from '../utils/dynamicFeedResolver';
 import { extractBaseSymbol, isUsdDenominatedFeedSymbol } from '../utils/oracleDataUtils';
 
 function getOracleClient(provider: OracleProvider) {
@@ -93,85 +94,42 @@ async function checkSymbolActive(
   provider: OracleProvider,
   baseSymbol: string,
   chainId: number,
-  targetChain: Blockchain,
   exactFeedSymbol?: string
-): Promise<{ supported: boolean; activeFeeds: OracleFeed[]; matchedSymbol: string | null }> {
-  const feedsMap = await getActiveFeedsMap(provider).catch(() => new Map<string, OracleFeed>());
-
-  if (feedsMap.size === 0) {
-    // Database has no active feeds for this provider.  Instead of blanket-
-    // allowing every symbol (which produces many failed fetches), fall back
-    // to the client-level isSymbolSupported() check which uses a curated
-    // hardcoded list.  This keeps the system usable when the DB is empty
-    // while still rejecting clearly unsupported symbols.
-    const client = getOracleClient(provider);
-    const supported = exactFeedSymbol
-      ? extractBaseSymbol(exactFeedSymbol).toUpperCase() === baseSymbol &&
-        isUsdDenominatedFeedSymbol(exactFeedSymbol)
-      : client.isSymbolSupported(baseSymbol, targetChain);
-    return {
-      supported,
-      activeFeeds: [],
-      matchedSymbol: supported && exactFeedSymbol ? exactFeedSymbol : null,
-    };
-  }
-
-  const activeFeeds = Array.from(feedsMap.values());
-
-  // Snapshot collection already resolved a concrete registry row. Preserve
-  // that identity instead of selecting another feed with the same base symbol;
-  // otherwise one successful canonical feed can incorrectly mark sibling feeds
-  // healthy and be counted more than once in the snapshot consensus.
-  if (exactFeedSymbol) {
-    const exactMatch = activeFeeds.find(
-      (feed) =>
-        feed.symbol === exactFeedSymbol &&
-        matchesChainId(feed, chainId) &&
-        extractBaseSymbol(feed.symbol).toUpperCase() === baseSymbol &&
-        isUsdDenominatedFeedSymbol(feed.symbol)
-    );
-    if (!exactMatch) {
-      return { supported: false, activeFeeds, matchedSymbol: null };
-    }
-    return { supported: true, activeFeeds: [], matchedSymbol: exactMatch.symbol };
-  }
-
-  // Preserve the DB-stored (possibly mixed-case) symbol so providers whose
-  // API is case-sensitive (e.g. RedStone's `etrUSD_FUNDAMENTAL`) can be
-  // fetched in their canonical casing instead of the uppercased base.
-  const matchedSymbol = findUsdDenominatedFeed(feedsMap, baseSymbol, chainId)?.symbol ?? null;
-
-  if (!matchedSymbol) {
-    // No matching DB feed, but the client may still serve this symbol. The
-    // active-feed table can be incomplete while discovery catches up (some
-    // providers intentionally expose a wider curated list), so retain the
-    // established fallback for normal API calls. Snapshot callers pass an
-    // exactFeedSymbol above and therefore cannot bypass registry identity.
-    const client = await getOracleClient(provider);
-    if (client.isSymbolSupported(baseSymbol, targetChain)) {
-      return { supported: true, activeFeeds: [], matchedSymbol: null };
-    }
-    return { supported: false, activeFeeds, matchedSymbol: null };
-  }
-
-  return { supported: true, activeFeeds: [], matchedSymbol };
+): Promise<{
+  supported: boolean;
+  activeFeeds: OracleFeed[];
+  matchedSymbol: string | null;
+  matchedFeed: OracleFeed | null;
+  registryVersionHash: string | null;
+  freshnessDeadlineMs: number | null;
+}> {
+  const registry = await getActiveFeedsMapWithVersion(provider);
+  const activeFeeds = Array.from(registry.feeds.values());
+  const matchedFeed = exactFeedSymbol
+    ? (activeFeeds.find(
+        (feed) =>
+          feed.symbol === exactFeedSymbol &&
+          matchesChainId(feed, chainId) &&
+          extractBaseSymbol(feed.symbol).toUpperCase() === baseSymbol &&
+          isUsdDenominatedFeedSymbol(feed.symbol)
+      ) ?? null)
+    : findUsdDenominatedFeed(registry.feeds, baseSymbol, chainId);
+  return {
+    supported: matchedFeed !== null,
+    activeFeeds,
+    matchedSymbol: matchedFeed?.symbol ?? null,
+    matchedFeed,
+    registryVersionHash: registry.registryVersionHash,
+    freshnessDeadlineMs: registry.freshnessDeadlineMs,
+  };
 }
 
-function getSupportedSymbolsForError(
-  activeFeeds: OracleFeed[],
-  chainId: number,
-  clientFallback: () => string[]
-): string[] {
-  if (activeFeeds.length > 0) {
-    const symbols = new Set<string>();
-    for (const feed of activeFeeds) {
-      if (matchesChainId(feed, chainId)) {
-        symbols.add(extractBaseSymbol(feed.symbol).toUpperCase());
-      }
-    }
-    return Array.from(symbols).sort();
+function getSupportedSymbolsForError(activeFeeds: OracleFeed[], chainId: number): string[] {
+  const symbols = new Set<string>();
+  for (const feed of activeFeeds) {
+    if (matchesChainId(feed, chainId)) symbols.add(extractBaseSymbol(feed.symbol).toUpperCase());
   }
-  return clientFallback();
+  return Array.from(symbols).sort();
 }
 
 export async function fetchPriceWithDatabase(
@@ -197,19 +155,18 @@ export async function fetchPriceWithDatabase(
 
     // Reject unsupported symbols before attempting a live fetch. The active
     // feed list comes from the D1 feed registry (forward-only), so price APIs
-    // follow the same supported-symbol set as the symbol list. Hard-coded
-    // constants are used as a fallback when the registry is unreachable.
-    const { supported, activeFeeds, matchedSymbol } = await checkSymbolActive(
-      provider,
-      baseSymbol,
-      chainId,
-      targetChain,
-      exactFeedSymbol
-    );
+    // follow the same supported-symbol set as the symbol list.
+    // Unregistered sources remain unavailable if the registry cannot be read.
+    const {
+      supported,
+      activeFeeds,
+      matchedSymbol,
+      matchedFeed,
+      registryVersionHash,
+      freshnessDeadlineMs,
+    } = await checkSymbolActive(provider, baseSymbol, chainId, exactFeedSymbol);
     if (!supported) {
-      const supportedSymbols = getSupportedSymbolsForError(activeFeeds, chainId, () =>
-        client.getSupportedSymbols()
-      );
+      const supportedSymbols = getSupportedSymbolsForError(activeFeeds, chainId);
       throw UnsupportedSymbolError.create(baseSymbol, supportedSymbols, provider);
     }
 
@@ -234,7 +191,42 @@ export async function fetchPriceWithDatabase(
     // and freshness/liveness are derived from the registry. A failed live
     // fetch now surfaces as an error instead of silently serving a frozen
     // legacy-store row.
-    return await client.getPrice(fetchSymbol, targetChain, { signal });
+    const price = await readPublicFeedPrice({
+      provider,
+      chain: targetChain,
+      chainId,
+      feedSymbol: matchedSymbol!,
+      feedAddress: matchedFeed!.address,
+      feedDecimals: matchedFeed!.decimals,
+      registeredSourceId:
+        provider === OracleProvider.PYTH && typeof matchedFeed!.metadata?.feedId === 'string'
+          ? matchedFeed!.metadata.feedId
+          : undefined,
+      registryVersionHash,
+      freshnessDeadlineMs,
+      bypass: forceRefresh,
+      signal,
+      load: (loadSignal) =>
+        client.getPrice(fetchSymbol, targetChain, {
+          signal: loadSignal,
+          freshObservation: true,
+          ...(provider === OracleProvider.CHAINLINK && targetChain !== 'solana'
+            ? { registeredFeedAddress: matchedFeed!.address }
+            : {}),
+        }),
+    });
+    // Calculated and reference-rate feeds can describe a protocol valuation
+    // without supplying an independent market-price vote.
+    const metadata = matchedFeed!.metadata;
+    if (
+      metadata?.countsAsIndependentPrice === false ||
+      metadata?.quoteType === 'calculated-price' ||
+      metadata?.quoteType === 'reference-rate' ||
+      metadata?.quoteType === 'exchange-rate'
+    ) {
+      return { ...price, countsTowardOracleQuorum: false };
+    }
+    return price;
   } catch (error) {
     if (
       error instanceof PriceFetchError ||
@@ -278,13 +270,10 @@ export async function fetchHistoricalPricesWithDatabase(
     const { supported, activeFeeds, matchedSymbol } = await checkSymbolActive(
       provider,
       baseSymbol,
-      chainId,
-      targetChain
+      chainId
     );
     if (!supported) {
-      const supportedSymbols = getSupportedSymbolsForError(activeFeeds, chainId, () =>
-        client.getSupportedSymbols()
-      );
+      const supportedSymbols = getSupportedSymbolsForError(activeFeeds, chainId);
       throw UnsupportedSymbolError.create(baseSymbol, supportedSymbols, provider);
     }
 
