@@ -1,5 +1,4 @@
-import { createServiceRoleClient } from '@/lib/supabase/server';
-import { loadSnapshotHistoryRange } from '@/lib/supabase/snapshotHistory';
+import { loadHourlyHistoryRange, resolveHourlyHistoryDatabase } from '@/lib/d1/hourlyHistory';
 import { addDay } from '@/lib/utils/date';
 
 export interface CorrelationServiceInput {
@@ -70,15 +69,13 @@ export async function getCorrelationAnalysis(
 ): Promise<CorrelationServiceResult> {
   const { symbol, from, to } = input;
 
-  const supabase = createServiceRoleClient();
-  const rows = await loadSnapshotHistoryRange(
-    supabase,
-    'hourly',
-    from,
-    addDay(to),
-    ['snapshot_hour', 'provider', 'deviation_pct'],
-    { symbol, ascending: true }
-  );
+  const db = await resolveHourlyHistoryDatabase();
+  const history = await loadHourlyHistoryRange(db, from, addDay(to), { symbol, ascending: true });
+  const rows = history.map((row) => ({
+    snapshot_hour: row.snapshot_hour,
+    provider: row.provider,
+    deviation_pct: row.deviation_pct,
+  }));
 
   const providerSeries = new Map<string, Map<string, number>>();
 

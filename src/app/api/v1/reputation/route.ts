@@ -13,12 +13,7 @@ export const OPTIONS = createOptionsHandler();
 
 export const GET = createApiHandler(
   async (_request: NextRequest, context) => {
-    let reputations = await reputationService.getReputations();
-
-    if (reputations.length === 0) {
-      await reputationService.seedInitialReputations();
-      reputations = await reputationService.getReputations();
-    }
+    const reputations = await reputationService.getReputations();
 
     const data = {
       reputations,

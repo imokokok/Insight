@@ -1,7 +1,10 @@
+import { REVIEWED_CHAINLINK_RATE_FEEDS } from '../reviewedChainlinkRateFeedCatalog';
 import {
   REVIEWED_CHAINLINK_BASE_SYMBOLS,
   REVIEWED_CHAINLINK_CHAIN_IDS,
+  resolveReviewedChainlinkFeedSet,
   resolveReviewedChainlinkFeeds,
+  resolveReviewedChainlinkRateFeeds,
 } from '../reviewedFeedCatalog';
 
 describe('resolveReviewedChainlinkFeeds', () => {
@@ -113,5 +116,56 @@ describe('resolveReviewedChainlinkFeeds', () => {
       }
     }
     expect(feeds.some((feed) => feed.chainId === 999 && feed.symbol === 'HYPE')).toBe(true);
+  });
+
+  it('pins non-USD exchange-rate feeds without projecting them as USD prices', () => {
+    const rates = resolveReviewedChainlinkRateFeeds();
+    expect(rates.length).toBeGreaterThanOrEqual(REVIEWED_CHAINLINK_RATE_FEEDS.length);
+    expect(rates.length).toBeGreaterThan(0);
+    const allowedChains = new Set<number>(REVIEWED_CHAINLINK_CHAIN_IDS);
+    const naturalKeys = new Set<string>();
+    for (const feed of rates) {
+      expect(allowedChains.has(feed.chainId)).toBe(true);
+      expect(feed.quote).not.toBe('USD');
+      expect(feed.quoteType).toBe('exchange-rate');
+      expect(feed.category).toBe('reference-rate');
+      expect(
+        (feed.expectedDescription ?? `${feed.symbol} / ${feed.quote}`).toUpperCase()
+      ).not.toContain('USD');
+      expect(feed.proxyAddress).toMatch(/^0x[0-9a-fA-F]{40}$/);
+      expect(feed.decimals).toBeGreaterThan(0);
+      const naturalKey = `${feed.chainId}:${feed.proxyAddress.toLowerCase()}`;
+      expect(naturalKeys.has(naturalKey)).toBe(false);
+      naturalKeys.add(naturalKey);
+    }
+    for (const entry of REVIEWED_CHAINLINK_RATE_FEEDS) {
+      expect(naturalKeys.has(`${entry.chainId}:${entry.proxyAddress.toLowerCase()}`)).toBe(true);
+    }
+  });
+
+  it('covers the reserve-plan wrapped and LST rate gaps across reviewed chains', () => {
+    const rates = resolveReviewedChainlinkRateFeeds();
+    const has = (chainId: number, pair: string) =>
+      rates.some((feed) => feed.chainId === chainId && `${feed.symbol}/${feed.quote}` === pair);
+    expect(has(1, 'RSETH/ETH')).toBe(true);
+    expect(has(1, 'EZETH/ETH')).toBe(true);
+    expect(has(8453, 'RSETH/ETH')).toBe(true);
+    expect(has(42161, 'SOLVBTC/BTC')).toBe(true);
+    expect(has(1, 'SOLVBTC/BTC')).toBe(true);
+    expect(has(42161, 'TBTC/BTC')).toBe(true);
+    expect(has(1, 'LBTC/BTC')).toBe(true);
+    expect(has(999, 'WSTHYPE/STHYPE')).toBe(true);
+    expect(has(999, 'BEHYPE/HYPE')).toBe(true);
+    expect(has(8453, 'JITOSOL/SOL')).toBe(true);
+    expect(has(10, 'WSTETH/STETH')).toBe(true);
+  });
+
+  it('keeps the complete feed set equal to USD feeds plus rate feeds', () => {
+    const usd = resolveReviewedChainlinkFeeds();
+    const rates = resolveReviewedChainlinkRateFeeds();
+    const all = resolveReviewedChainlinkFeedSet();
+    expect(all).toHaveLength(usd.length + rates.length);
+    expect(all.filter((feed) => feed.quoteType === 'price')).toHaveLength(usd.length);
+    expect(all.filter((feed) => feed.quoteType === 'exchange-rate')).toHaveLength(rates.length);
   });
 });

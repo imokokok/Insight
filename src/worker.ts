@@ -1,5 +1,6 @@
 import { env } from 'cloudflare:workers';
 
+import { installCoverageSloWorkerBindingResolver } from '@/lib/d1/coverageSloRepository';
 import {
   installFeedCadenceWorkerBindingResolver,
   recordFeedPriceObservation,
@@ -34,6 +35,7 @@ installInsightTimeseriesWorkerBindingResolver(() => env.INSIGHT_TIMESERIES);
 installManipCostBindingResolver(() => env.INSIGHT_TIMESERIES);
 installMarketReferenceWorkerBindingResolver(() => env.INSIGHT_TIMESERIES);
 installReputationD1BindingResolver(() => env.INSIGHT_TIMESERIES);
+installCoverageSloWorkerBindingResolver(() => env.INSIGHT_TIMESERIES);
 
 export async function scheduled(
   controller: ScheduledController,

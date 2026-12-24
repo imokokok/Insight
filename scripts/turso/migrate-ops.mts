@@ -3,11 +3,6 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
-  ensureApiKeyUsageSchema,
-  isApiKeyUsageSchemaCurrent,
-  API_KEY_USAGE_SCHEMA_VERSION,
-} from '@/lib/turso/ops/apiKeyUsageSchema';
-import {
   ensureArchiveBStagingSchema,
   ensureTursoOpsSchema,
   isArchiveBStagingSchemaCurrent,
@@ -103,7 +98,7 @@ export async function runOpsStagingMigration(
   try {
     await (dependencies.applyMigrations ?? applyOpsMigrations)(client);
     (dependencies.log ?? console.log)(
-      `Turso Staging ops schema v${TURSO_OPS_SCHEMA_VERSION} and API usage schema v${API_KEY_USAGE_SCHEMA_VERSION} are ready.`
+      `Turso Staging archive schema v${TURSO_OPS_SCHEMA_VERSION} is ready.`
     );
   } finally {
     client.close();
@@ -113,12 +108,8 @@ export async function runOpsStagingMigration(
 async function applyOpsMigrations(client: Client): Promise<void> {
   await ensureTursoOpsSchema(client);
   await ensureArchiveBStagingSchema(client);
-  await ensureApiKeyUsageSchema(client);
   if (!(await isArchiveBStagingSchemaCurrent(client))) {
     throw new Error('Turso Archive B schema version marker was not installed');
-  }
-  if (!(await isApiKeyUsageSchemaCurrent(client))) {
-    throw new Error('Turso API usage schema version marker was not installed');
   }
 }
 

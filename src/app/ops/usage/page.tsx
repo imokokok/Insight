@@ -64,7 +64,7 @@ export default async function OpsUsagePage({
       />
 
       <OpsScopeNote label="Reading this record">
-        Requests and 5xx errors come from hourly Turso aggregates. The current UTC hour is excluded
+        Requests and 5xx errors come from hourly D1 aggregates. The current UTC hour is excluded
         until it closes, and endpoint parameters are omitted to avoid retaining resource IDs. This
         view starts with aggregates recorded by this release; older Supabase request rows are not
         backfilled. Credit movement comes from a separate ledger. Both use the selected {label}

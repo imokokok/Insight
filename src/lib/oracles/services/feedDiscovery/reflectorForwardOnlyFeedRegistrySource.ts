@@ -11,11 +11,12 @@ import {
 
 import type { FeedPriceObservation } from '@/lib/d1/feedCadence';
 import {
+  REFLECTOR_ASSET_CONTRACT_MAP,
   REFLECTOR_CONTRACT_METHODS,
   REFLECTOR_CRYPTO_ASSETS,
   REFLECTOR_CRYPTO_CONTRACT,
   REFLECTOR_DEFAULT_ACCOUNT,
-  REFLECTOR_DEFAULT_DECIMALS,
+  REFLECTOR_FOREX_ASSETS,
   REFLECTOR_TIMEOUT_MS,
   STELLAR_NETWORK_PASSPHRASE,
   STELLAR_RPC_URL,
@@ -23,7 +24,7 @@ import {
 import { REVIEWED_CHAINLINK_BASE_SYMBOLS } from '@/lib/oracles/constants/reviewedFeedCatalog';
 import { mapWithConcurrency } from '@/lib/utils/concurrency';
 
-import { EvidenceBundle } from './forwardOnlyEvidenceBundle';
+import { EvidenceBundle, fetchBoundedJson } from './forwardOnlyEvidenceBundle';
 
 import type {
   ForwardOnlyExcludedCandidate,
@@ -37,7 +38,8 @@ const SOURCE_IDENTITY = 'reflector.soroban/pubnet/reviewed-reserve-plan-assets';
 const MAX_AGE_SECONDS = 3_600;
 const MAX_FUTURE_SKEW_SECONDS = 300;
 const TX_FEE = '100';
-/** Soroban simulations go through one shared fetch wrapper; keep reads serial. */
+const STELLAR_RPC_MAX_BYTES = 2 * 1_024 * 1_024;
+/** Keep Soroban simulation reads serial to avoid burst pressure on the RPC. */
 const READ_CONCURRENCY = 1;
 
 interface ReviewedReflectorAsset {
@@ -46,21 +48,15 @@ interface ReviewedReflectorAsset {
 }
 
 function resolveReviewedAssets(): readonly ReviewedReflectorAsset[] {
-  const assetSet = new Set<string>(REFLECTOR_CRYPTO_ASSETS);
+  const reviewed = new Set<string>(REVIEWED_CHAINLINK_BASE_SYMBOLS);
   const assets: ReviewedReflectorAsset[] = [];
-  for (const symbol of REVIEWED_CHAINLINK_BASE_SYMBOLS) {
-    if (!assetSet.has(symbol)) continue;
-    assets.push({ symbol, contractId: REFLECTOR_CRYPTO_CONTRACT });
+  for (const symbol of [...REFLECTOR_CRYPTO_ASSETS, ...REFLECTOR_FOREX_ASSETS]) {
+    if (!reviewed.has(symbol)) continue;
+    const contractId = REFLECTOR_ASSET_CONTRACT_MAP[symbol];
+    if (!contractId) continue;
+    assets.push({ symbol, contractId });
   }
   return assets.sort((left, right) => left.symbol.localeCompare(right.symbol));
-}
-
-function buildStellarServer(): rpc.Server {
-  ensureStellarRpcBypassesProxy();
-  return new rpc.Server(STELLAR_RPC_URL, {
-    allowHttp: STELLAR_RPC_URL.startsWith('http://'),
-    timeout: REFLECTOR_TIMEOUT_MS,
-  });
 }
 
 /**
@@ -91,7 +87,8 @@ function buildCall(contractId: string, method: string, args: xdr.ScVal[] = []): 
 }
 
 async function simulate(
-  server: rpc.Server,
+  evidence: EvidenceBundle,
+  identity: string,
   contractId: string,
   method: string,
   args: xdr.ScVal[]
@@ -103,7 +100,29 @@ async function simulate(
     .addOperation(buildCall(contractId, method, args))
     .setTimeout(REFLECTOR_TIMEOUT_MS / 1000)
     .build();
-  const simulation = await server.simulateTransaction(transaction);
+  const parsed = await fetchBoundedJson(evidence, {
+    identity: `reflector:${identity}:${method}`,
+    endpoint: STELLAR_RPC_URL,
+    body: {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'simulateTransaction',
+      params: { transaction: transaction.toXDR() },
+    },
+    timeoutMs: REFLECTOR_TIMEOUT_MS,
+    maxBytes: STELLAR_RPC_MAX_BYTES,
+    retry429: false,
+  });
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Reflector RPC returned an invalid JSON-RPC envelope');
+  }
+  const envelope = parsed as { result?: unknown; error?: unknown };
+  if (envelope.error != null || envelope.result === undefined) {
+    throw new Error('Reflector RPC rejected the simulation request');
+  }
+  const simulation = rpc.parseRawSimulation(
+    envelope.result as Parameters<typeof rpc.parseRawSimulation>[0]
+  );
   if (rpc.Api.isSimulationError(simulation)) {
     throw new Error(`Reflector simulation error for ${method}: ${simulation.error}`);
   }
@@ -123,108 +142,113 @@ interface ReflectorReading {
   maxAgeSeconds: number;
 }
 
-interface ReflectorCollectContext {
-  server: rpc.Server;
-  evidence: EvidenceBundle;
-  nowSeconds: number;
+interface ReflectorContractMetadata {
   decimals: number;
-  /** Identity of the read currently in flight (reads are serial). */
-  currentIdentity: string;
+  assetsBySymbol: Map<string, xdr.ScVal>;
 }
 
-/**
- * Route every Soroban RPC response through the shared evidence bundle while
- * the SDK still performs its own (battle-tested) parsing. Reads are serial, so
- * a single in-flight identity tag labels the captured bytes unambiguously.
- */
-async function withEvidenceFetch<T>(
-  context: ReflectorCollectContext,
-  fn: () => Promise<T>
-): Promise<T> {
-  const originalFetch = globalThis.fetch;
-  const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'fetch');
-  const { evidence, currentIdentity } = context;
-  const wrappedFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    const response = await originalFetch(input, init);
+async function readContractMetadata(
+  evidence: EvidenceBundle,
+  contractId: string,
+  requiredSymbols: readonly string[]
+): Promise<ReflectorContractMetadata> {
+  const decimalsScVal = await simulate(
+    evidence,
+    contractId,
+    contractId,
+    REFLECTOR_CONTRACT_METHODS.DECIMALS,
+    []
+  );
+  const decimals = Number(scValToNative(decimalsScVal));
+  if (!Number.isInteger(decimals) || decimals <= 0 || decimals > 36) {
+    throw new Error('Reflector decimals() did not return a supported integer');
+  }
+  const assetsScVal = await simulate(
+    evidence,
+    contractId,
+    contractId,
+    REFLECTOR_CONTRACT_METHODS.ASSETS,
+    []
+  );
+  // The SDK exposes vec access differently across ScVal variants; read it
+  // structurally instead of narrowing the full discriminated union.
+  const vecAccessor = (
+    assetsScVal as unknown as {
+      vec?: (() => xdr.ScVal[]) | xdr.ScVal[];
+    }
+  ).vec;
+  const contractAssets =
+    typeof vecAccessor === 'function'
+      ? vecAccessor()
+      : Array.isArray(vecAccessor)
+        ? vecAccessor
+        : [];
+  if (!Array.isArray(contractAssets) || contractAssets.length === 0) {
+    throw new Error('Reflector assets() did not return a vec');
+  }
+  const assetsBySymbol = new Map<string, xdr.ScVal>();
+  for (const element of contractAssets) {
     try {
-      const bytes = new Uint8Array(await response.clone().arrayBuffer());
-      evidence.add(`reflector:${currentIdentity}`, response.status, bytes);
+      const native = scValToNative(element) as unknown;
+      if (!Array.isArray(native)) continue;
+      const symbol = String(native[1]).toUpperCase();
+      if (!symbol) continue;
+      // Detach each asset ScVal from the response tree; re-serializing a
+      // nested child keeps lastprice from trapping.
+      assetsBySymbol.set(symbol, xdr.ScVal.fromXDR(element.toXDR()));
     } catch {
-      // evidence capture must never break the read itself
-    }
-    return response;
-  };
-  if (originalDescriptor) {
-    Object.defineProperty(globalThis, 'fetch', {
-      ...originalDescriptor,
-      value: wrappedFetch,
-    });
-  } else {
-    Object.defineProperty(globalThis, 'fetch', {
-      value: wrappedFetch,
-      configurable: true,
-      writable: true,
-    });
-  }
-  try {
-    return await fn();
-  } finally {
-    if (originalDescriptor) {
-      Object.defineProperty(globalThis, 'fetch', originalDescriptor);
-    } else {
-      Object.defineProperty(globalThis, 'fetch', {
-        value: originalFetch,
-        configurable: true,
-        writable: true,
-      });
+      // A malformed unrelated asset entry cannot hide reviewed symbols.
     }
   }
+  const missing = requiredSymbols.filter((symbol) => !assetsBySymbol.has(symbol));
+  if (missing.length > 0) {
+    throw new Error(`Reflector assets() does not list reviewed symbols: ${missing.join(',')}`);
+  }
+  return { decimals, assetsBySymbol };
 }
 
 async function readLastPrice(
-  context: ReflectorCollectContext,
+  evidence: EvidenceBundle,
   asset: ReviewedReflectorAsset,
-  assetScVal: xdr.ScVal
+  assetScVal: xdr.ScVal,
+  decimals: number,
+  nowSeconds: number
 ): Promise<ReflectorReading | null> {
-  context.currentIdentity = asset.symbol;
   try {
-    return await withEvidenceFetch(context, async () => {
-      const retval = await simulate(
-        context.server,
-        asset.contractId,
-        REFLECTOR_CONTRACT_METHODS.LAST_PRICE,
-        [assetScVal]
-      );
-      const parsed = scValToNative(retval) as {
-        price?: bigint | string;
-        timestamp?: bigint | string;
-      } | null;
-      if (!parsed || typeof parsed !== 'object') return null;
-      // scValToNative surfaces i128/u64 as strings on this SDK version.
-      const price = BigInt(String(parsed.price ?? '0'));
-      // The contract's lastprice timestamp is in SECONDS.
-      const timestampSeconds = Number(parsed.timestamp ?? 0);
-      if (price <= 0n || !Number.isSafeInteger(timestampSeconds) || timestampSeconds <= 0) {
-        return null;
-      }
-      const timestampMs = timestampSeconds * 1000;
-      const ageSeconds = Math.floor(context.nowSeconds - timestampSeconds);
-      const priceE8 = priceE8FromInteger(price, context.decimals);
-      if (!priceE8 || ageSeconds < -MAX_FUTURE_SKEW_SECONDS || ageSeconds > MAX_AGE_SECONDS) {
-        return null;
-      }
-      return {
-        symbol: asset.symbol,
-        contractId: asset.contractId,
-        priceE8,
-        timestampMs,
-        maxAgeSeconds: MAX_AGE_SECONDS,
-      };
-    });
+    const retval = await simulate(
+      evidence,
+      `${asset.contractId}:${asset.symbol}`,
+      asset.contractId,
+      REFLECTOR_CONTRACT_METHODS.LAST_PRICE,
+      [assetScVal]
+    );
+    const parsed = scValToNative(retval) as {
+      price?: bigint | string;
+      timestamp?: bigint | string;
+    } | null;
+    if (!parsed || typeof parsed !== 'object') return null;
+    // scValToNative surfaces i128/u64 as strings on this SDK version.
+    const price = BigInt(String(parsed.price ?? '0'));
+    // The contract's lastprice timestamp is in SECONDS.
+    const timestampSeconds = Number(parsed.timestamp ?? 0);
+    if (price <= 0n || !Number.isSafeInteger(timestampSeconds) || timestampSeconds <= 0) {
+      return null;
+    }
+    const timestampMs = timestampSeconds * 1000;
+    const ageSeconds = Math.floor(nowSeconds - timestampSeconds);
+    const priceE8 = priceE8FromInteger(price, decimals);
+    if (!priceE8 || ageSeconds < -MAX_FUTURE_SKEW_SECONDS || ageSeconds > MAX_AGE_SECONDS) {
+      return null;
+    }
+    return {
+      symbol: asset.symbol,
+      contractId: asset.contractId,
+      priceE8,
+      timestampMs,
+      maxAgeSeconds: MAX_AGE_SECONDS,
+    };
   } catch {
     return null;
-  } finally {
-    context.currentIdentity = 'idle';
   }
 }
 
@@ -254,117 +278,71 @@ export async function collectReflectorForwardOnlyFeedRegistrySnapshot(
   if (!Number.isSafeInteger(startedAtMs) || startedAtMs < 0) {
     throw new Error('Reflector collection clock is invalid');
   }
+  const nowSeconds = Math.floor(startedAtMs / 1000);
   const evidence = new EvidenceBundle();
-  const context: ReflectorCollectContext = {
-    server: buildStellarServer(),
-    evidence,
-    nowSeconds: Math.floor(startedAtMs / 1000),
-    decimals: REFLECTOR_DEFAULT_DECIMALS,
-    currentIdentity: 'metadata',
-  };
+  ensureStellarRpcBypassesProxy();
   const activeRows: ForwardOnlyFeedRow[] = [];
   const excludedCandidates: ForwardOnlyExcludedCandidate[] = [];
   const observations: Array<Omit<FeedPriceObservation, 'registryVersion'>> = [];
 
-  // Metadata reads (decimals + assets) run under one evidence-captured window;
-  // any failure here is fatal because both pin the exact contract encoding.
-  let assetScVals: xdr.ScVal[];
-  try {
-    await withEvidenceFetch(context, async () => {
-      const decimalsScVal = await simulate(
-        context.server,
-        REFLECTOR_CRYPTO_CONTRACT,
-        REFLECTOR_CONTRACT_METHODS.DECIMALS,
-        []
-      );
-      const decimals = Number(scValToNative(decimalsScVal));
-      if (Number.isInteger(decimals) && decimals > 0 && decimals <= 36) {
-        context.decimals = decimals;
+  const byContract = new Map<string, string[]>();
+  for (const asset of assets) {
+    const symbols = byContract.get(asset.contractId) ?? [];
+    symbols.push(asset.symbol);
+    byContract.set(asset.contractId, symbols);
+  }
+  const metadataByContract = new Map<string, ReflectorContractMetadata>();
+  for (const [contractId, symbols] of byContract) {
+    try {
+      metadataByContract.set(contractId, await readContractMetadata(evidence, contractId, symbols));
+    } catch (error) {
+      if (contractId === REFLECTOR_CRYPTO_CONTRACT) {
+        throw new Error(
+          `Reflector contract metadata is unverifiable; refusing a guessed asset encoding: ${
+            error instanceof Error ? error.message : String(error)
+          }`
+        );
       }
-
-      const assetsScVal = await simulate(
-        context.server,
-        REFLECTOR_CRYPTO_CONTRACT,
-        REFLECTOR_CONTRACT_METHODS.ASSETS,
-        []
-      );
-      // The SDK exposes vec access differently across ScVal variants; read it
-      // structurally instead of narrowing the full discriminated union.
-      const vecAccessor = (
-        assetsScVal as unknown as {
-          vec?: (() => xdr.ScVal[]) | xdr.ScVal[];
-        }
-      ).vec;
-      const contractAssets =
-        typeof vecAccessor === 'function'
-          ? vecAccessor()
-          : Array.isArray(vecAccessor)
-            ? vecAccessor
-            : [];
-      if (!Array.isArray(contractAssets) || contractAssets.length === 0) {
-        throw new Error('Reflector assets() did not return a vec');
-      }
-      // Detach each asset ScVal from the response tree exactly like the legacy
-      // service; re-serializing a nested child keeps lastprice from trapping.
-      assetScVals = contractAssets.map((element: xdr.ScVal) => xdr.ScVal.fromXDR(element.toXDR()));
-      const contractSymbols = new Set(
-        contractAssets
-          .map((element: xdr.ScVal) => {
-            try {
-              const native = scValToNative(element) as unknown[];
-              return Array.isArray(native) ? String(native[1]).toUpperCase() : '';
-            } catch {
-              return '';
-            }
+      evidence.add(
+        `reflector:${contractId}:metadata-unavailable`,
+        0,
+        new TextEncoder().encode(
+          JSON.stringify({
+            kind: 'local-probe-result',
+            reasonCode: 'source_unavailable',
+            schemaVersion: 1,
           })
-          .filter(Boolean)
+        )
       );
-      const missing = assets
-        .map((asset) => asset.symbol)
-        .filter((symbol) => !contractSymbols.has(symbol));
-      if (missing.length > 0) {
-        throw new Error(`Reflector assets() does not list reviewed symbols: ${missing.join(',')}`);
-      }
-    });
-  } catch (error) {
-    throw new Error(
-      `Reflector contract metadata is unverifiable; refusing a guessed asset encoding: ${
-        error instanceof Error ? error.message : String(error)
-      }`
-    );
+    }
   }
 
-  const bySymbol = new Map(assets.map((asset) => [asset.symbol, asset] as const));
-  const reviewedScVals = [...bySymbol.values()].map((asset) => ({
-    asset,
-    assetScVal: assetScVals!.find((scVal) => {
-      try {
-        const native = scValToNative(scVal) as unknown[];
-        return Array.isArray(native) && String(native[1]).toUpperCase() === asset.symbol;
-      } catch {
-        return false;
-      }
-    }),
-  }));
-
+  const reviewedEntries = assets.map((asset) => {
+    const metadata = metadataByContract.get(asset.contractId);
+    return {
+      asset,
+      metadata,
+      assetScVal: metadata?.assetsBySymbol.get(asset.symbol),
+    };
+  });
   const readings = await mapWithConcurrency(
-    reviewedScVals,
+    reviewedEntries,
     READ_CONCURRENCY,
-    async ({ asset, assetScVal }) => {
-      if (!assetScVal) return null;
-      return await readLastPrice(context, asset, assetScVal);
+    async ({ asset, metadata, assetScVal }) => {
+      if (!metadata || !assetScVal) return null;
+      return readLastPrice(evidence, asset, assetScVal, metadata.decimals, nowSeconds);
     }
   );
 
-  for (let i = 0; i < reviewedScVals.length; i++) {
-    const asset = reviewedScVals[i]!.asset;
+  for (let i = 0; i < reviewedEntries.length; i++) {
+    const { asset, metadata } = reviewedEntries[i]!;
     const reading = readings[i];
     if (!reading) {
       excludedCandidates.push({
         providerId: 'reflector',
         networkId: NETWORK_ID,
         naturalKey: `${asset.contractId}:${asset.symbol}`,
-        reasonCode: 'stale_or_unusable',
+        reasonCode: metadata ? 'stale_or_unusable' : 'source_unavailable',
       });
       continue;
     }
@@ -387,7 +365,7 @@ export async function collectReflectorForwardOnlyFeedRegistrySnapshot(
           base: reading.symbol,
           quote: 'USD',
           contractId: asset.contractId,
-          priceDecimals: context.decimals,
+          priceDecimals: metadata!.decimals,
           maxAgeSeconds: reading.maxAgeSeconds,
           updatedAtUtc: new Date(reading.timestampMs).toISOString(),
           observedAtUtc: new Date(startedAtMs).toISOString(),

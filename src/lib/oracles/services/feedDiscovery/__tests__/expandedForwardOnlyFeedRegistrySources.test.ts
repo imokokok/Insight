@@ -1,8 +1,10 @@
 /** @jest-environment node */
+import { computeCommunalApi3ReaderProxyV1Address } from '@api3/contracts';
 import { encodeAbiParameters, encodeFunctionResult } from 'viem';
 
 import {
   CHAINLINK_SOLANA_HEADER_BYTES,
+  CHAINLINK_SOLANA_MAINNET_GENESIS_HASH,
   CHAINLINK_SOLANA_TRANSMISSIONS_DISCRIMINATOR,
 } from '@/lib/oracles/constants/chainlinkSolana';
 import {
@@ -10,6 +12,10 @@ import {
   FTSOV2_ADDRESS,
   FLARE_SYMBOL_TO_FEED_ID,
 } from '@/lib/oracles/constants/flareConstants';
+import {
+  REFLECTOR_CRYPTO_CONTRACT,
+  REFLECTOR_FOREX_CONTRACT,
+} from '@/lib/oracles/constants/reflectorConstants';
 import {
   REVIEWED_CHAINLINK_SOLANA_FEEDS,
   REVIEWED_CHAINLINK_SOLANA_OWNER,
@@ -67,20 +73,23 @@ describe('collectBandForwardOnlyFeedRegistrySnapshot', () => {
   it('pins exact signal IDs and rejects stale responses', async () => {
     const nowMs = Date.parse('2026-12-23T06:00:00.000Z');
     const nowSeconds = Math.floor(nowMs / 1000);
-    installFetch((url) => {
-      const signalId = decodeURIComponent(url.split('/').pop()!);
-      const isBtc = signalId === 'CS:BTC-USD';
+    const fetchMock = installFetch((url) => {
+      const signalIds = new URL(url).searchParams.getAll('signal_ids');
       return jsonResponse({
-        price: {
-          status: 'PRICE_STATUS_AVAILABLE',
-          signal_id: signalId,
-          price: isBtc ? '47000000000000' : '1000000000',
-          timestamp: String(isBtc ? nowSeconds - 5 : nowSeconds - 10_000),
-        },
+        prices: signalIds.map((signalId) => {
+          const isBtc = signalId === 'CS:BTC-USD';
+          return {
+            status: 'PRICE_STATUS_AVAILABLE',
+            signal_id: signalId,
+            price: isBtc ? '47000000000000' : '1000000000',
+            timestamp: String(isBtc ? nowSeconds - 5 : nowSeconds - 10_000),
+          };
+        }),
       });
     });
 
     const result = await collectBandForwardOnlyFeedRegistrySnapshot({ nowMs });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(result.evidence.candidateCount).toBe(
       result.activeRows.length + result.excludedCandidates.length
     );
@@ -127,6 +136,55 @@ describe('collectDiaForwardOnlyFeedRegistrySnapshot', () => {
     expect(result.excludedCandidates.length).toBeGreaterThan(0);
     expect(result.evidence.responseBytes?.byteLength).toBeGreaterThan(0);
   });
+
+  it('maps newly pinned DIA quotations to their own chain ids', async () => {
+    const nowMs = Date.parse('2026-12-23T06:00:00.000Z');
+    const cases: Record<string, { symbol: string; blockchain: string; chainId: number }> = {
+      '0x940181a94A35A4569E4529A3CDfB74e38FD98631': {
+        symbol: 'AERO',
+        blockchain: 'Base',
+        chainId: 8453,
+      },
+      '0x000Ae314E2A2172a039B26378814C252734f556A': {
+        symbol: 'ASTER',
+        blockchain: 'BinanceSmartChain',
+        chainId: 56,
+      },
+      J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn: {
+        symbol: 'JitoSOL',
+        blockchain: 'Solana',
+        chainId: 0,
+      },
+      '0xbf5495Efe5DB9ce00f80364C8B423567e58d2110': {
+        symbol: 'ezETH',
+        blockchain: 'Ethereum',
+        chainId: 1,
+      },
+    };
+    installFetch((url) => {
+      const address = url.split('/').pop() ?? '';
+      const matched = Object.entries(cases).find(
+        ([key]) => key.toLowerCase() === address.toLowerCase()
+      )?.[1];
+      return jsonResponse({
+        Symbol: matched?.symbol ?? 'UNEXPECTED',
+        Address: address,
+        Blockchain: matched?.blockchain ?? 'Ethereum',
+        Price: 100.12345678,
+        Time: '2026-12-23T05:59:55.000Z',
+        Signature: '0x' + 'a'.repeat(130),
+      });
+    });
+
+    const result = await collectDiaForwardOnlyFeedRegistrySnapshot({ nowMs });
+    const bySymbol = new Map(
+      result.activeRows.map((row) => [row.projection.symbol, row.projection])
+    );
+    expect(bySymbol.get('AERO/USD')).toMatchObject({ chain_id: 8453 });
+    expect(bySymbol.get('ASTER/USD')).toMatchObject({ chain_id: 56 });
+    expect(bySymbol.get('JITOSOL/USD')).toMatchObject({ chain_id: 0 });
+    expect(bySymbol.get('EZETH/USD')).toMatchObject({ chain_id: 1 });
+  });
 });
 
 describe('collectSupraForwardOnlyFeedRegistrySnapshot', () => {
@@ -145,14 +203,21 @@ describe('collectSupraForwardOnlyFeedRegistrySnapshot', () => {
               committee_data: {
                 committee_feed: [
                   {
-                    pair: 0,
+                    pair: 18,
                     price: 47_000_000_000_000_000_000_000n,
                     timestamp: BigInt(nowMilliseconds - 5_000),
                     decimals: 18,
                     round: 1n,
                   },
                   {
-                    pair: 41,
+                    pair: 469,
+                    price: 1_084_780_494_000_000_000n,
+                    timestamp: BigInt(nowMilliseconds - 5_000),
+                    decimals: 18,
+                    round: 1n,
+                  },
+                  {
+                    pair: 436,
                     price: 1_000_000_000_000_000_000n,
                     timestamp: 1_000_000_000_000n,
                     decimals: 18,
@@ -170,15 +235,30 @@ describe('collectSupraForwardOnlyFeedRegistrySnapshot', () => {
     installFetch(() => jsonResponse({ proof_bytes: proofHex.slice(2) }));
 
     const result = await collectSupraForwardOnlyFeedRegistrySnapshot({ nowMs });
-    expect(result.activeRows.some((row) => row.naturalKey === 'pair:0')).toBe(true);
-    expect(result.excludedCandidates.some((candidate) => candidate.naturalKey === 'pair:41')).toBe(
+    expect(result.activeRows.some((row) => row.naturalKey === 'pair:18')).toBe(true);
+    expect(result.excludedCandidates.some((candidate) => candidate.naturalKey === 'pair:436')).toBe(
       true
     );
-    expect(result.activeRows.find((row) => row.naturalKey === 'pair:0')?.projection).toMatchObject({
+    expect(result.activeRows.find((row) => row.naturalKey === 'pair:18')?.projection).toMatchObject(
+      {
+        provider: 'supra',
+        symbol: 'BTC/USD',
+        chain_id: 0,
+        is_active: true,
+        category: 'crypto',
+        metadata: { pair: 'BTC_USD', pairQuote: 'USD', quoteType: 'price' },
+      }
+    );
+    expect(
+      result.activeRows.find((row) => row.naturalKey === 'pair:469')?.projection
+    ).toMatchObject({
       provider: 'supra',
-      symbol: 'BTC/USD',
+      symbol: 'EZETH/WETH',
       chain_id: 0,
       is_active: true,
+      category: 'reference-rate',
+      source: 'supra-dora-reviewed-rate-pair',
+      metadata: { base: 'EZETH', quote: 'WETH', quoteType: 'reference-rate' },
     });
     expect(result.evidence.responseBytes?.byteLength).toBeGreaterThan(0);
   });
@@ -247,8 +327,70 @@ describe('collectApi3ForwardOnlyFeedRegistrySnapshot', () => {
       is_active: true,
       source: 'api3-reviewed-dapi',
     });
+    expect(result.activeRows.some((row) => row.networkId === 'evm:56')).toBe(true);
     expect(result.excludedCandidates.length).toBeGreaterThan(0);
     expect(result.evidence.responseBytes?.byteLength).toBeGreaterThan(0);
+  });
+
+  it('projects new reviewed USD dAPIs and exchange-rate dAPIs with exact quote symbols', async () => {
+    const nowMs = Date.parse('2026-12-23T06:00:00.000Z');
+    const nowSeconds = Math.floor(nowMs / 1000);
+    const freshReadings = new Map<string, bigint>([
+      [
+        computeCommunalApi3ReaderProxyV1Address(1, 'USDe/USD').toLowerCase(),
+        1_000_000_000_000_000_000n,
+      ],
+      [
+        computeCommunalApi3ReaderProxyV1Address(8453, 'HYPE/USD').toLowerCase(),
+        66_860_000_000_000_000_000n,
+      ],
+      [
+        computeCommunalApi3ReaderProxyV1Address(8453, 'ezETH/ETH Exchange Rate').toLowerCase(),
+        1_084_780_494_000_000_000n,
+      ],
+    ]);
+    installFetch((_url, init) => {
+      const calls = JSON.parse(String(init?.body)) as Array<{
+        id: string;
+        params: [{ to: string }];
+      }>;
+      return jsonResponse(
+        calls.map((call) => {
+          const freshValue = freshReadings.get(call.params[0].to.toLowerCase());
+          return {
+            jsonrpc: '2.0',
+            id: call.id,
+            result: encodeAbiParameters(
+              [{ type: 'int224' }, { type: 'uint32' }],
+              [freshValue ?? 0n, freshValue === undefined ? 0 : nowSeconds - 60]
+            ),
+          };
+        })
+      );
+    });
+
+    const result = await collectApi3ForwardOnlyFeedRegistrySnapshot({ nowMs });
+    const bySymbol = new Map(
+      result.activeRows.map((row) => [row.projection.symbol, row.projection])
+    );
+    expect(bySymbol.get('USDE/USD')).toMatchObject({
+      provider: 'api3',
+      chain_id: 1,
+      source: 'api3-reviewed-dapi',
+    });
+    expect(bySymbol.get('HYPE/USD')).toMatchObject({
+      provider: 'api3',
+      chain_id: 8453,
+      source: 'api3-reviewed-dapi',
+    });
+    const ezethRates = result.activeRows.filter((row) => row.projection.symbol === 'EZETH/ETH');
+    expect(ezethRates.map((row) => row.projection.chain_id)).toEqual([8453, 42161]);
+    expect(ezethRates[0]?.projection).toMatchObject({
+      provider: 'api3',
+      category: 'reference-rate',
+      source: 'api3-reviewed-rate-dapi',
+      metadata: { base: 'EZETH', quote: 'ETH', quoteType: 'reference-rate' },
+    });
   });
 });
 
@@ -271,17 +413,26 @@ describe('collectChainlinkSolanaForwardOnlyFeedRegistrySnapshot', () => {
       bytes.writeBigUInt64LE(4_700_000_000_000n, 216);
       return { owner, data: [bytes.toString('base64'), 'base64'] };
     };
-    installFetch(() =>
-      jsonResponse({
+    const fetchMock = installFetch((_url, init) => {
+      const body = JSON.parse(String(init?.body)) as { method: string; id: string };
+      if (body.method === 'getGenesisHash') {
+        return jsonResponse({
+          jsonrpc: '2.0',
+          id: body.id,
+          result: CHAINLINK_SOLANA_MAINNET_GENESIS_HASH,
+        });
+      }
+      return jsonResponse({
         result: {
           value: REVIEWED_CHAINLINK_SOLANA_FEEDS.map((feed, index) =>
             buildAccount(`${feed.base} / USD`, index === 0 ? nowSeconds - 5 : nowSeconds - 10_000)
           ),
         },
-      })
-    );
+      });
+    });
 
     const result = await collectChainlinkSolanaForwardOnlyFeedRegistrySnapshot({ nowMs });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(result.activeRows).toHaveLength(1);
     expect(result.activeRows[0]?.projection).toMatchObject({
       provider: 'chainlink',
@@ -352,26 +503,24 @@ describe('collectReflectorForwardOnlyFeedRegistrySnapshot', () => {
     const nowMs = Date.parse('2026-12-23T08:00:00.000Z');
     const nowSeconds = Math.floor(nowMs / 1000);
     const { nativeToScVal, xdr } = await import('@stellar/stellar-sdk');
-    // The collector reads serially: decimals, assets, then one lastprice call
-    // per reviewed asset in sorted-symbol order.
-    const sortedSymbols = ['BTC', 'EURC', 'ETH', 'LINK', 'SOL', 'USDC', 'USDT', 'XRP'];
+    // The collector reads serial metadata per contract (crypto, then forex)
+    // followed by one lastprice call per reviewed asset in sorted-symbol order.
+    const cryptoAssets = ['BTC', 'EURC', 'ETH', 'LINK', 'SOL', 'USDC', 'USDT', 'XRP'];
+    const assetOrder = ['BTC', 'EURC', 'ETH', 'LINK', 'SOL', 'USDC', 'USDT', 'XAU', 'XRP'];
+    const assetScVal = (symbol: string) =>
+      xdr.ScVal.scvVec([xdr.ScVal.scvSymbol('Other'), nativeToScVal(symbol, { type: 'symbol' })]);
     let callIndex = 0;
     installFetch(() => {
-      let retval: ReturnType<typeof xdr.ScVal.scvU32>;
-      if (callIndex === 0) {
+      let retval;
+      if (callIndex === 0 || callIndex === 2) {
         retval = nativeToScVal(14, { type: 'u32' });
       } else if (callIndex === 1) {
-        retval = xdr.ScVal.scvVec(
-          sortedSymbols.map((symbol) =>
-            xdr.ScVal.scvVec([
-              xdr.ScVal.scvSymbol('Other'),
-              nativeToScVal(symbol, { type: 'symbol' }),
-            ])
-          )
-        );
+        retval = xdr.ScVal.scvVec(cryptoAssets.map(assetScVal));
+      } else if (callIndex === 3) {
+        retval = xdr.ScVal.scvVec([assetScVal('XAU')]);
       } else {
-        const symbol = sortedSymbols[callIndex - 2]!;
-        const isBtc = symbol === 'BTC';
+        const symbol = assetOrder[callIndex - 4]!;
+        const isFresh = symbol === 'BTC' || symbol === 'XAU';
         retval = xdr.ScVal.scvMap([
           new xdr.ScMapEntry({
             key: xdr.ScVal.scvSymbol('price'),
@@ -379,7 +528,7 @@ describe('collectReflectorForwardOnlyFeedRegistrySnapshot', () => {
           }),
           new xdr.ScMapEntry({
             key: xdr.ScVal.scvSymbol('timestamp'),
-            val: nativeToScVal(BigInt(isBtc ? nowSeconds - 60 : nowSeconds - 10_000), {
+            val: nativeToScVal(BigInt(isFresh ? nowSeconds - 60 : nowSeconds - 10_000), {
               type: 'u64',
             }),
           }),
@@ -394,24 +543,36 @@ describe('collectReflectorForwardOnlyFeedRegistrySnapshot', () => {
     });
 
     const result = await collectReflectorForwardOnlyFeedRegistrySnapshot({ nowMs });
-    // BTC is fresh; the remaining reviewed assets get a 10_000s-old timestamp.
-    expect(result.activeRows).toHaveLength(1);
-    expect(result.activeRows[0]?.projection).toMatchObject({
+    // BTC (crypto contract) and XAU (forex contract) are fresh; the rest are stale.
+    expect(result.activeRows).toHaveLength(2);
+    const btc = result.activeRows.find((row) => row.projection.symbol === 'BTC/USD');
+    expect(btc?.projection).toMatchObject({
       provider: 'reflector',
       symbol: 'BTC/USD',
       chain_id: 0,
-      address: 'CAFJZQWSED6YAWZU3GWRTOCNPPCGBN32L7QV43XX5LZLFTK6JLN34DLN',
+      address: REFLECTOR_CRYPTO_CONTRACT,
       source: 'reflector-soroban-reviewed-asset',
     });
-    expect(result.activeRows[0]?.naturalKey).toBe(
-      'CAFJZQWSED6YAWZU3GWRTOCNPPCGBN32L7QV43XX5LZLFTK6JLN34DLN:BTC'
-    );
+    expect(btc?.naturalKey).toBe(`${REFLECTOR_CRYPTO_CONTRACT}:BTC`);
+    const xau = result.activeRows.find((row) => row.projection.symbol === 'XAU/USD');
+    expect(xau?.projection).toMatchObject({
+      provider: 'reflector',
+      symbol: 'XAU/USD',
+      chain_id: 0,
+      address: REFLECTOR_FOREX_CONTRACT,
+      source: 'reflector-soroban-reviewed-asset',
+    });
+    expect(xau?.naturalKey).toBe(`${REFLECTOR_FOREX_CONTRACT}:XAU`);
     expect(result.excludedCandidates.length).toBeGreaterThan(0);
     expect(result.evidence.responseBytes?.byteLength).toBeGreaterThan(0);
-    expect(result.observations[0]).toMatchObject({
-      providerId: 'reflector',
-      networkId: 'stellar:pubnet',
-      sourceTimestampIsOracleUpdate: true,
-    });
+    expect(result.observations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          providerId: 'reflector',
+          networkId: 'stellar:pubnet',
+          sourceTimestampIsOracleUpdate: true,
+        }),
+      ])
+    );
   });
 });

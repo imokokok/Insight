@@ -24,7 +24,10 @@ const MAX_ROWS = 10_000;
 const MAX_EXCLUDED = 10_000;
 const MAX_CANONICAL_BYTES = 16 * 1_024 * 1_024;
 const MAX_ROW_BYTES = 256 * 1_024;
-const MAX_INSERT_JSON_BYTES = 512 * 1_024;
+// Stay below the Node D1 HTTP adapter's 262,144-byte bound-parameter cap
+// (insightTimeseriesD1.ts). At 512 KiB a grown snapshot produced a staging
+// payload the adapter rejected before reaching D1.
+const MAX_INSERT_JSON_BYTES = 240 * 1_024;
 const MAX_PAGE_SIZE = 500;
 const MAX_SOURCE_AGE_MS = 24 * 60 * 60 * 1_000;
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$/;

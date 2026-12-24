@@ -16,6 +16,7 @@ import { collectFlareForwardOnlyFeedRegistrySnapshot } from '../flareForwardOnly
 import { writeHourlySnapshotsFromObservations } from '../hourlySnapshotsFromObservations';
 import { publishReviewedFeedRegistry } from '../publishReviewedFeedRegistry';
 import { collectPythForwardOnlyFeedRegistryEvidence } from '../pythForwardOnlyFeedRegistrySource';
+import { collectRedstonePushForwardOnlyFeedRegistrySnapshot } from '../redstonePushForwardOnlyFeedRegistrySource';
 import { collectReflectorForwardOnlyFeedRegistrySnapshot } from '../reflectorForwardOnlyFeedRegistrySource';
 import { collectSupraForwardOnlyFeedRegistrySnapshot } from '../supraForwardOnlyFeedRegistrySource';
 import { collectTwapTokenForwardOnlyFeedRegistrySnapshot } from '../twapTokenForwardOnlyFeedRegistrySource';
@@ -48,6 +49,9 @@ jest.mock('../diaForwardOnlyFeedRegistrySource', () => ({
 jest.mock('../supraForwardOnlyFeedRegistrySource', () => ({
   collectSupraForwardOnlyFeedRegistrySnapshot: jest.fn(),
 }));
+jest.mock('../redstonePushForwardOnlyFeedRegistrySource', () => ({
+  collectRedstonePushForwardOnlyFeedRegistrySnapshot: jest.fn(),
+}));
 jest.mock('../flareForwardOnlyFeedRegistrySource', () => ({
   collectFlareForwardOnlyFeedRegistrySnapshot: jest.fn(),
 }));
@@ -74,6 +78,7 @@ type ProviderId =
   | 'band'
   | 'dia'
   | 'supra'
+  | 'redstone'
   | 'flare'
   | 'api3'
   | 'winklink'
@@ -195,6 +200,9 @@ describe('publishReviewedFeedRegistry', () => {
       .mocked(collectSupraForwardOnlyFeedRegistrySnapshot)
       .mockImplementation(async () => sourceFixture('supra') as never);
     jest
+      .mocked(collectRedstonePushForwardOnlyFeedRegistrySnapshot)
+      .mockImplementation(async () => sourceFixture('redstone') as never);
+    jest
       .mocked(collectFlareForwardOnlyFeedRegistrySnapshot)
       .mockImplementation(async () => sourceFixture('flare') as never);
     jest
@@ -230,11 +238,11 @@ describe('publishReviewedFeedRegistry', () => {
       nowMs: expect.any(Number),
     });
     const published = jest.mocked(publishForwardOnlyFeedRegistrySnapshot).mock.calls[0][1];
-    expect(published.snapshot.rowCount).toBe(10);
+    expect(published.snapshot.rowCount).toBe(11);
     const includedProviders = published.snapshot.providerManifest
       .filter((entry) => entry.includedCount > 0)
       .map((entry) => entry.providerId);
-    expect(includedProviders).toHaveLength(9);
+    expect(includedProviders).toHaveLength(10);
     expect(includedProviders).toEqual(
       expect.arrayContaining([
         'chainlink',
@@ -242,6 +250,7 @@ describe('publishReviewedFeedRegistry', () => {
         'band',
         'dia',
         'supra',
+        'redstone',
         'flare',
         'api3',
         'winklink',
@@ -264,7 +273,7 @@ describe('publishReviewedFeedRegistry', () => {
       published.snapshot.providerManifest.filter(
         (entry) => entry.sourceIdentity === 'omitted:source_not_verified'
       )
-    ).toHaveLength(3);
+    ).toHaveLength(2);
     expect(writeHourlySnapshotsFromObservations).toHaveBeenCalledWith(
       fakeDb,
       expect.arrayContaining([

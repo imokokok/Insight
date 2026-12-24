@@ -11,6 +11,7 @@
  */
 
 import { getAllCatalogFeeds, type CatalogFeed } from './chainlinkCatalogLoader';
+import { resolveReviewedChainlinkRateFeeds as resolveDirectoryRateFeeds } from './reviewedChainlinkRateFeedCatalog';
 
 /**
  * EVM chains with reviewed Chainlink AggregatorV3 deployments for the reserve
@@ -122,7 +123,7 @@ const REVIEWED_CHAINLINK_RATE_FEEDS: readonly ReviewedChainlinkFeed[] = [
     category: 'crypto',
     heartbeat: null,
     expectedDescription: 'wstETH-stETH Exchange Rate',
-    quoteType: 'reference-rate',
+    quoteType: 'exchange-rate',
   },
   {
     chainId: 42161,
@@ -133,7 +134,7 @@ const REVIEWED_CHAINLINK_RATE_FEEDS: readonly ReviewedChainlinkFeed[] = [
     category: 'crypto',
     heartbeat: null,
     expectedDescription: 'wstETH-stETH Exchange Rate',
-    quoteType: 'reference-rate',
+    quoteType: 'exchange-rate',
   },
   {
     chainId: 10,
@@ -144,7 +145,7 @@ const REVIEWED_CHAINLINK_RATE_FEEDS: readonly ReviewedChainlinkFeed[] = [
     category: 'crypto',
     heartbeat: null,
     expectedDescription: 'wstETH-stETH Exchange Rate',
-    quoteType: 'reference-rate',
+    quoteType: 'exchange-rate',
   },
   {
     chainId: 56,
@@ -155,7 +156,7 @@ const REVIEWED_CHAINLINK_RATE_FEEDS: readonly ReviewedChainlinkFeed[] = [
     category: 'crypto',
     heartbeat: null,
     expectedDescription: 'wstETH / stETH Exchange Rate',
-    quoteType: 'reference-rate',
+    quoteType: 'exchange-rate',
   },
   {
     chainId: 42161,
@@ -166,7 +167,7 @@ const REVIEWED_CHAINLINK_RATE_FEEDS: readonly ReviewedChainlinkFeed[] = [
     category: 'crypto',
     heartbeat: 86_400,
     expectedDescription: 'ezETH / ETH Exchange Rate',
-    quoteType: 'reference-rate',
+    quoteType: 'exchange-rate',
   },
   {
     chainId: 8453,
@@ -177,7 +178,7 @@ const REVIEWED_CHAINLINK_RATE_FEEDS: readonly ReviewedChainlinkFeed[] = [
     category: 'crypto',
     heartbeat: null,
     expectedDescription: 'rsETH / ETH Exchange Rate',
-    quoteType: 'reference-rate',
+    quoteType: 'exchange-rate',
   },
   {
     chainId: 1,
@@ -187,7 +188,7 @@ const REVIEWED_CHAINLINK_RATE_FEEDS: readonly ReviewedChainlinkFeed[] = [
     decimals: 8,
     category: 'crypto',
     heartbeat: null,
-    quoteType: 'reference-rate',
+    quoteType: 'exchange-rate',
   },
   {
     chainId: 56,
@@ -197,7 +198,7 @@ const REVIEWED_CHAINLINK_RATE_FEEDS: readonly ReviewedChainlinkFeed[] = [
     decimals: 8,
     category: 'crypto',
     heartbeat: null,
-    quoteType: 'reference-rate',
+    quoteType: 'exchange-rate',
   },
   {
     chainId: 999,
@@ -208,7 +209,7 @@ const REVIEWED_CHAINLINK_RATE_FEEDS: readonly ReviewedChainlinkFeed[] = [
     category: 'crypto',
     heartbeat: 86_400,
     expectedDescription: 'WSTHYPE / STHYPE Exchange Rate',
-    quoteType: 'reference-rate',
+    quoteType: 'exchange-rate',
   },
   {
     chainId: 999,
@@ -219,7 +220,7 @@ const REVIEWED_CHAINLINK_RATE_FEEDS: readonly ReviewedChainlinkFeed[] = [
     category: 'crypto',
     heartbeat: 86_400,
     expectedDescription: 'BEHYPE / HYPE Exchange Rate',
-    quoteType: 'reference-rate',
+    quoteType: 'exchange-rate',
   },
 ];
 
@@ -446,13 +447,15 @@ export interface ReviewedChainlinkFeed {
   quote: string;
   proxyAddress: `0x${string}`;
   decimals: number;
-  category: CatalogFeed['category'];
+  category: CatalogFeed['category'] | 'reference-rate';
   heartbeat: number | null;
   /** Optional stricter freshness limit for a reviewed deployment. */
   maxAgeSeconds?: number;
-  /** Exact on-chain description for custom exchange-rate feeds. */
+  /** Exact on-chain description for custom feeds. */
   expectedDescription?: string;
-  quoteType?: 'reference-rate';
+  quoteType?: 'price' | 'exchange-rate';
+  /** Chainlink RDD attribute type for reviewed rate feeds. */
+  attributeType?: string;
   rateMethod?: 'market-pair' | 'protocol-exchange-rate';
   /** Provider-computed price from a protocol rate and an underlying price. */
   priceMethod?: 'calculated';
@@ -473,6 +476,7 @@ export function resolveReviewedChainlinkFeeds(): readonly ReviewedChainlinkFeed[
         `${candidate.chainId}:${candidate.entry.proxyAddress.toLowerCase()}`
       ];
     feeds.push({
+      quoteType: 'price',
       chainId: candidate.chainId,
       symbol: candidate.symbol,
       quote: candidate.entry.quote,
@@ -497,8 +501,26 @@ export function resolveReviewedChainlinkFeeds(): readonly ReviewedChainlinkFeed[
     category: 'stablecoin',
     heartbeat: 86_400,
     maxAgeSeconds: 86_400,
+    quoteType: 'price',
   });
-  feeds.push(...REVIEWED_CHAINLINK_RATE_FEEDS);
+  return feeds.sort(
+    (left, right) =>
+      left.chainId - right.chainId ||
+      left.symbol.localeCompare(right.symbol) ||
+      left.proxyAddress.localeCompare(right.proxyAddress)
+  );
+}
+
+// Merge the directory and separately reviewed exact deployments by on-chain identity.
+export function resolveReviewedChainlinkRateFeeds(): readonly ReviewedChainlinkFeed[] {
+  const feeds: ReviewedChainlinkFeed[] = [...resolveDirectoryRateFeeds()];
+  feeds.push(
+    ...REVIEWED_CHAINLINK_RATE_FEEDS.map((feed) => ({
+      ...feed,
+      category: 'reference-rate' as const,
+      quoteType: 'exchange-rate' as const,
+    }))
+  );
   for (const [
     chainId,
     symbol,
@@ -516,15 +538,36 @@ export function resolveReviewedChainlinkFeeds(): readonly ReviewedChainlinkFeed[
       decimals,
       expectedDescription,
       rateMethod,
-      category: 'crypto',
+      category: 'reference-rate',
       heartbeat: 86_400,
-      quoteType: 'reference-rate',
+      quoteType: 'exchange-rate',
     });
   }
-  return feeds.sort(
+  const unique = new Map<string, ReviewedChainlinkFeed>();
+  for (const feed of feeds) {
+    const key = `${feed.chainId}:${feed.proxyAddress.toLowerCase()}`;
+    unique.set(key, { ...unique.get(key), ...feed });
+  }
+  return [...unique.values()].sort(
+    (a, b) =>
+      a.chainId - b.chainId ||
+      a.symbol.localeCompare(b.symbol) ||
+      a.quote.localeCompare(b.quote) ||
+      a.proxyAddress.localeCompare(b.proxyAddress)
+  );
+}
+
+/**
+ * Complete reviewed Chainlink feed set: the committed USD price allowlist plus
+ * the pinned non-USD exchange-rate allowlist for wrapped/LST assets. Each row
+ * keeps its own quote type so a reference rate can never be projected as USD.
+ */
+export function resolveReviewedChainlinkFeedSet(): readonly ReviewedChainlinkFeed[] {
+  return [...resolveReviewedChainlinkFeeds(), ...resolveReviewedChainlinkRateFeeds()].sort(
     (left, right) =>
       left.chainId - right.chainId ||
       left.symbol.localeCompare(right.symbol) ||
+      left.quote.localeCompare(right.quote) ||
       left.proxyAddress.localeCompare(right.proxyAddress)
   );
 }

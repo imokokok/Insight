@@ -5,7 +5,7 @@ import { collectChainlinkForwardOnlyFeedRegistrySnapshot } from '../chainlinkFor
 const mockReviewedFeeds = jest.fn();
 jest.mock('@/lib/oracles/constants/reviewedFeedCatalog', () => ({
   REVIEWED_CHAINLINK_CHAIN_IDS: [1],
-  resolveReviewedChainlinkFeeds: () => mockReviewedFeeds(),
+  resolveReviewedChainlinkFeedSet: () => mockReviewedFeeds(),
 }));
 jest.mock('@/lib/oracles/services/chainlinkDataSources/rpcConfig', () => ({
   CHAINLINK_RPC_CONFIG: {
@@ -65,6 +65,10 @@ function batchResponse(
     }
     return { jsonrpc: '2.0', id: call.id, result };
   });
+}
+
+function singleCallResponse(call: { id: string }, description: string, updatedAt: number) {
+  return batchResponse([call], description, updatedAt)[0];
 }
 
 function jsonResponse(payload: unknown) {
@@ -155,7 +159,7 @@ describe('collectChainlinkForwardOnlyFeedRegistrySnapshot', () => {
         category: 'crypto',
         heartbeat: 3600,
         expectedDescription: 'WSTHYPE / STHYPE Exchange Rate',
-        quoteType: 'reference-rate',
+        quoteType: 'exchange-rate',
       },
     ]);
     const fetchMock = jest.fn(async (_url: string, init?: RequestInit) => {
@@ -176,12 +180,12 @@ describe('collectChainlinkForwardOnlyFeedRegistrySnapshot', () => {
     Object.defineProperty(globalThis, 'fetch', { value: fetchMock, configurable: true });
     const result = await collectChainlinkForwardOnlyFeedRegistrySnapshot({ nowMs });
     expect(result.activeRows[0].projection).toMatchObject({
-      symbol: 'WSTHYPE/STHYPE.RR',
-      metadata: { base: 'WSTHYPE', quote: 'STHYPE', quoteType: 'reference-rate' },
+      symbol: 'WSTHYPE/STHYPE',
+      metadata: { base: 'WSTHYPE', quote: 'STHYPE', quoteType: 'exchange-rate' },
     });
     expect(result.activeRows[0].projection.metadata).not.toHaveProperty('derivedUsdReference');
     expect(result.observations[0]).toMatchObject({
-      symbol: 'WSTHYPE/STHYPE.RR',
+      symbol: 'WSTHYPE/STHYPE',
       priceE8: '125000000',
     });
   });
@@ -196,7 +200,7 @@ describe('collectChainlinkForwardOnlyFeedRegistrySnapshot', () => {
         decimals: 8,
         category: 'crypto',
         heartbeat: 3600,
-        quoteType: 'reference-rate',
+        quoteType: 'exchange-rate',
       },
       {
         chainId: 1,
@@ -213,21 +217,23 @@ describe('collectChainlinkForwardOnlyFeedRegistrySnapshot', () => {
       if (body.method === 'eth_chainId') {
         return jsonResponse({ jsonrpc: '2.0', id: body.id, result: '0x1' });
       }
-      const rate = body[0].id.includes('0000000000000000000000000000000000000001');
       return jsonResponse(
-        batchResponse(
-          body,
-          rate ? 'SOLVBTC / BTC' : 'BTC / USD',
-          nowSeconds - 10,
-          8,
-          rate ? 99_000_000n : 5_000_000_000_000n
-        )
+        body.map((call: { id: string }) => {
+          const rate = call.id.includes('0000000000000000000000000000000000000001');
+          return batchResponse(
+            [call],
+            rate ? 'SOLVBTC / BTC' : 'BTC / USD',
+            nowSeconds - 10,
+            8,
+            rate ? 99_000_000n : 5_000_000_000_000n
+          )[0];
+        })
       );
     });
     Object.defineProperty(globalThis, 'fetch', { value: fetchMock, configurable: true });
     const result = await collectChainlinkForwardOnlyFeedRegistrySnapshot({ nowMs });
     expect(result.activeRows[0].projection).toMatchObject({
-      symbol: 'SOLVBTC/BTC.RR',
+      symbol: 'SOLVBTC/BTC',
       metadata: {
         derivedUsdReference: {
           symbol: 'SOLVBTC/USD',
@@ -273,21 +279,25 @@ describe('collectChainlinkForwardOnlyFeedRegistrySnapshot', () => {
   it('verifies description casing, decimals and freshness, and records exact evidence', async () => {
     const fetchMock = jest.fn(async (_url: string, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body));
-      if (body.method === 'eth_chainId') {
+      if (!Array.isArray(body) && body.method === 'eth_chainId') {
         return jsonResponse({ jsonrpc: '2.0', id: body.id, result: '0x1' });
       }
-      const isFresh = body[0].id.includes('0000000000000000000000000000000000000001');
       return jsonResponse(
-        batchResponse(
-          body,
-          isFresh ? 'cbBTC / USD' : 'STALE / USD',
-          nowSeconds - (isFresh ? 10 : 10_000)
-        )
+        body.map((call: { id: string }) => {
+          const isFresh = call.id.includes('0000000000000000000000000000000000000001');
+          return singleCallResponse(
+            call,
+            isFresh ? 'cbBTC / USD' : 'STALE / USD',
+            nowSeconds - (isFresh ? 10 : 10_000)
+          );
+        })
       );
     });
     Object.defineProperty(globalThis, 'fetch', { value: fetchMock, configurable: true });
 
     const result = await collectChainlinkForwardOnlyFeedRegistrySnapshot({ nowMs });
+    // One eth_chainId call plus one grouped JSON-RPC batch for both feeds.
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(result.activeRows).toHaveLength(1);
     expect(result.excludedCandidates).toEqual([
       {
@@ -313,5 +323,105 @@ describe('collectChainlinkForwardOnlyFeedRegistrySnapshot', () => {
       sourceTimestampIsOracleUpdate: true,
     });
     expect(result.evidence.responseBytes?.byteLength).toBeGreaterThan(0);
+  });
+
+  it('projects pinned exchange-rate feeds as reference rates, never USD', async () => {
+    mockReviewedFeeds.mockReturnValue([
+      {
+        chainId: 1,
+        symbol: 'RSETH',
+        quote: 'ETH',
+        proxyAddress: '0x0000000000000000000000000000000000000003' as const,
+        decimals: 8,
+        category: 'reference-rate',
+        heartbeat: 86400,
+        quoteType: 'exchange-rate',
+        expectedDescription: 'rsETH / ETH Exchange Rate',
+        attributeType: 'exchange_rate',
+      },
+    ]);
+    const fetchMock = jest.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      if (body.method === 'eth_chainId') {
+        return jsonResponse({ jsonrpc: '2.0', id: body.id, result: '0x1' });
+      }
+      return jsonResponse(batchResponse(body, 'rsETH / ETH Exchange Rate', nowSeconds - 10));
+    });
+    Object.defineProperty(globalThis, 'fetch', { value: fetchMock, configurable: true });
+
+    const result = await collectChainlinkForwardOnlyFeedRegistrySnapshot({ nowMs });
+    expect(result.activeRows).toHaveLength(1);
+    expect(result.activeRows[0].projection).toMatchObject({
+      provider: 'chainlink',
+      symbol: 'RSETH/ETH',
+      category: 'reference-rate',
+      source: 'chainlink-reviewed-rate-aggregator',
+      is_active: true,
+      metadata: {
+        base: 'RSETH',
+        quote: 'ETH',
+        quoteType: 'exchange-rate',
+        attributeType: 'exchange_rate',
+        description: 'rsETH / ETH Exchange Rate',
+      },
+    });
+    expect(result.observations[0]).toMatchObject({
+      providerId: 'chainlink',
+      symbol: 'RSETH/ETH',
+      source: 'chainlink-reviewed-rate-aggregator',
+      sourceTimestampIsOracleUpdate: true,
+    });
+  });
+
+  it('excludes rate feeds whose on-chain description does not match the pinned identity', async () => {
+    mockReviewedFeeds.mockReturnValue([
+      {
+        chainId: 1,
+        symbol: 'CBBTC',
+        quote: 'USD',
+        proxyAddress: '0x0000000000000000000000000000000000000001' as const,
+        decimals: 8,
+        category: 'crypto',
+        heartbeat: 3600,
+        quoteType: 'price',
+      },
+      {
+        chainId: 1,
+        symbol: 'RSETH',
+        quote: 'ETH',
+        proxyAddress: '0x0000000000000000000000000000000000000004' as const,
+        decimals: 8,
+        category: 'reference-rate',
+        heartbeat: 86400,
+        quoteType: 'exchange-rate',
+        expectedDescription: 'rsETH / ETH Exchange Rate',
+        attributeType: 'exchange_rate',
+      },
+    ]);
+    const fetchMock = jest.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      if (!Array.isArray(body) && body.method === 'eth_chainId') {
+        return jsonResponse({ jsonrpc: '2.0', id: body.id, result: '0x1' });
+      }
+      return jsonResponse(
+        body.map((call: { id: string }) => {
+          const isUsd = call.id.includes('0000000000000000000000000000000000000001');
+          return singleCallResponse(call, isUsd ? 'cbBTC / USD' : 'RSETH / USD', nowSeconds - 10);
+        })
+      );
+    });
+    Object.defineProperty(globalThis, 'fetch', { value: fetchMock, configurable: true });
+
+    const result = await collectChainlinkForwardOnlyFeedRegistrySnapshot({ nowMs });
+    expect(result.activeRows).toHaveLength(1);
+    expect(result.activeRows[0].projection.symbol).toBe('CBBTC/USD');
+    expect(result.excludedCandidates).toEqual([
+      {
+        providerId: 'chainlink',
+        networkId: 'evm:1',
+        naturalKey: '0x0000000000000000000000000000000000000004',
+        reasonCode: 'stale_or_unusable',
+      },
+    ]);
   });
 });

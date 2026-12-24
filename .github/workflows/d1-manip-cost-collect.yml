@@ -2,10 +2,10 @@ name: D1 pool cost collection
 
 on:
   schedule:
+    # Hourly keeps the pre-trade advisory within its 2h freshness and the
+    # market-reference rollup within its 3h freshness while cutting the former
+    # 15-minute attempts.
     - cron: '3 * * * *'
-    - cron: '18 * * * *'
-    - cron: '33 * * * *'
-    - cron: '48 * * * *'
   workflow_dispatch:
     inputs:
       expected_sha:

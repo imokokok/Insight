@@ -6,19 +6,13 @@ name: Reputation Calculation
 
 on:
   schedule:
-    # Native fallback every 2 hours at :07, offset from the primary Supabase
-    # dispatch slot (github-dispatch-reputation, every 2 hours at :13 per migration 0143)
-    # and reduced from hourly to halve write load on the Supabase nano instance.
-    # Remains a guarded fallback.
-    - cron: '7 */2 * * *'
+    # Every 6 hours at :07. Reputation snapshots change slowly; observed
+    # scheduled runs were already ~5-9h apart under GitHub throttling.
+    - cron: '7 */6 * * *'
   workflow_dispatch:
     inputs:
-      dispatch_id:
-        description: 'Supabase cron_dispatch_runs id'
-        required: false
-        type: string
       scheduled_for:
-        description: 'Timezone-qualified ISO 8601 slot for dispatched runs'
+        description: 'Timezone-qualified ISO 8601 slot for manual runs'
         required: true
         type: string
 
@@ -31,17 +25,11 @@ permissions:
   contents: read
 
 env:
-  SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-  SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-  CRON_WORKFLOW: reputation-cron.yml
-  CRON_DISPATCH_ID: ${{ inputs.dispatch_id || '' }}
-  # Dispatch supplies the exact PostgreSQL slot. Native schedules resolve the
+  # Manual dispatch supplies the exact slot. Native schedules resolve the
   # stable workflow-run created_at from the GitHub API using github.run_id.
   CRON_SCHEDULED_FOR: ${{ inputs.scheduled_for || '' }}
-  # Egress retirement (2026-12): reputation data plane is forward-only on D1.
-  # The legacy Turso ops database is read-blocked on its free plan, so this
-  # pipeline writes and reads D1 directly via the Node HTTP adapter.
-  REPUTATION_STORAGE: d1
+  # Reputation data plane is forward-only on D1 and writes/reads it directly
+  # via the Node HTTP adapter.
 
 jobs:
   calculate:
@@ -51,24 +39,7 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
-      - name: Check whether native fallback is needed
-        id: guard
-        env:
-          GITHUB_EVENT_NAME: ${{ github.event_name }}
-          FALLBACK_MAX_AGE_MINUTES: '170'
-        run: node scripts/cron-control.mjs guard
-
-      - name: Start run ledger
-        if: steps.guard.outputs.should_run == 'true'
-        env:
-          GITHUB_RUN_ID: ${{ github.run_id }}
-          GITHUB_SERVER_URL: ${{ github.server_url }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          GITHUB_EVENT_NAME: ${{ github.event_name }}
-        run: node scripts/cron-control.mjs start
-
       - name: Calculate provider reputation
-        if: steps.guard.outputs.should_run == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
@@ -78,9 +49,3 @@ jobs:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           GITHUB_TOKEN: ${{ github.token }}
         run: node .github/cron-dist/reputation.mjs
-
-      - name: Finish run ledger
-        if: always() && steps.guard.outputs.should_run == 'true'
-        env:
-          CRON_CONCLUSION: ${{ job.status }}
-        run: node scripts/cron-control.mjs finish

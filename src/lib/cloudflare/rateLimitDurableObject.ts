@@ -6,20 +6,18 @@ import type {
   RateLimitResult,
 } from '@/lib/api/middleware/rateLimitStore';
 import {
-  createApiKeyUsageTursoClient,
-  type ApiKeyUsageTursoEnvironment,
-} from '@/lib/turso/ops/apiKeyUsageClient';
-import {
   API_USAGE_HISTOGRAM_BIN_COUNT,
   API_USAGE_MAX_SNAPSHOT_BYTES,
   API_USAGE_MAX_ENDPOINTS_PER_KEY_HOUR,
   flushApiKeyUsageHourlySnapshots,
+  getApiKeyUsageD1DatabaseFromEnvironment,
   normalizeApiUsageEndpoint,
   trimApiKeyUsageRetention,
+  type ApiUsageD1Database,
   type ApiKeyUsageHourlySnapshot,
   type ApiKeyUsageMetrics,
   type ApiKeyUsageCapacityDropSnapshot,
-} from '@/lib/turso/ops/apiKeyUsageRepository';
+} from '@/lib/d1/apiKeyUsageRepository';
 
 interface SqlCursor<Row> {
   one(): Row;
@@ -78,7 +76,8 @@ interface NextUsageRow {
   next_hour_start: number | null;
 }
 
-interface RateLimitDurableObjectEnvironment extends ApiKeyUsageTursoEnvironment {
+interface RateLimitDurableObjectEnvironment {
+  INSIGHT_TIMESERIES?: unknown;
   RATE_LIMITER?: unknown;
 }
 
@@ -157,7 +156,7 @@ function parseMetrics(value: string): ApiKeyUsageMetrics {
 export class RateLimitDurableObject extends DurableObject implements RateLimitDurableObjectStub {
   private readonly state: DurableObjectStateLike;
   private readonly environment: RateLimitDurableObjectEnvironment;
-  private tursoOpsClient?: ReturnType<typeof createApiKeyUsageTursoClient>;
+  private d1Database?: ApiUsageD1Database;
 
   constructor(state: DurableObjectStateLike, environment: unknown) {
     super(state, environment);
@@ -410,25 +409,34 @@ export class RateLimitDurableObject extends DurableObject implements RateLimitDu
       }));
       try {
         const writtenRows = await flushApiKeyUsageHourlySnapshots(
-          this.getTursoClient(),
+          this.getD1Database(),
           snapshots,
           dropSnapshots
         );
         if (pending.length > 0) {
-          const placeholders = pending.map(() => '(?, ?)').join(', ');
-          const args = pending.flatMap((row) => [row.api_key_hash, row.hour_start_ms]);
+          const placeholders = pending.map(() => '(?, ?, ?)').join(', ');
+          const args = pending.flatMap((row) => [
+            row.api_key_hash,
+            row.hour_start_ms,
+            row.metrics_json,
+          ]);
           this.state.storage.sql.exec(
             `DELETE FROM api_key_usage_hourly_local
-             WHERE (api_key_hash, hour_start_ms) IN (VALUES ${placeholders})`,
+             WHERE (api_key_hash, hour_start_ms, metrics_json) IN (VALUES ${placeholders})`,
             ...args
           );
         }
         if (pendingDrops.length > 0) {
-          const placeholders = pendingDrops.map(() => '(?, ?)').join(', ');
-          const args = pendingDrops.flatMap((row) => [row.shard_id, row.hour_start_ms]);
+          const placeholders = pendingDrops.map(() => '(?, ?, ?, ?)').join(', ');
+          const args = pendingDrops.flatMap((row) => [
+            row.shard_id,
+            row.hour_start_ms,
+            row.dropped_count,
+            row.warned,
+          ]);
           this.state.storage.sql.exec(
             `DELETE FROM api_key_usage_capacity_drops_local
-             WHERE (shard_id, hour_start_ms) IN (VALUES ${placeholders})`,
+             WHERE (shard_id, hour_start_ms, dropped_count, warned) IN (VALUES ${placeholders})`,
             ...args
           );
         }
@@ -473,7 +481,7 @@ export class RateLimitDurableObject extends DurableObject implements RateLimitDu
     if (retry.enabled === 1) {
       if (retry.retention_check_after <= now) {
         try {
-          const retention = await trimApiKeyUsageRetention(this.getTursoClient(), now);
+          const retention = await trimApiKeyUsageRetention(this.getD1Database(), now);
           retentionRetryAt = retention.nextRunAt;
           // eslint-disable-next-line no-console -- this records real cleanup counts for the ops audit trail.
           console.info('API usage retention batch completed', {
@@ -624,8 +632,10 @@ export class RateLimitDurableObject extends DurableObject implements RateLimitDu
     return { droppedCount, shouldWarn: existing.warned === 0 };
   }
 
-  private getTursoClient(): ReturnType<typeof createApiKeyUsageTursoClient> {
-    if (!this.tursoOpsClient) this.tursoOpsClient = createApiKeyUsageTursoClient(this.environment);
-    return this.tursoOpsClient;
+  private getD1Database(): ApiUsageD1Database {
+    if (!this.d1Database) {
+      this.d1Database = getApiKeyUsageD1DatabaseFromEnvironment(this.environment);
+    }
+    return this.d1Database;
   }
 }

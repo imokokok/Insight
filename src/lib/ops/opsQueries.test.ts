@@ -4,14 +4,20 @@ import { getApiUsage } from './apiUsageQueries';
 import { getCronHealth } from './opsQueries';
 
 const mockReadApiUsageWindow = jest.fn();
+const mockD1Database = {};
+const mockGetApiKeyUsageD1Database = jest.fn();
 
-jest.mock('@/lib/turso/ops/client', () => ({ getTursoOpsClient: () => ({}) }));
-jest.mock('@/lib/turso/ops/apiKeyUsageRepository', () => ({
+jest.mock('@/lib/d1/apiKeyUsageRepository', () => ({
   API_USAGE_HISTOGRAM_BIN_COUNT: 24,
+  getApiKeyUsageD1DatabaseFromWorker: (...args: unknown[]) => mockGetApiKeyUsageD1Database(...args),
   readApiKeyUsageWindowWithDrops: (...args: unknown[]) => mockReadApiUsageWindow(...args),
 }));
 
 jest.mock('@/lib/supabase/server', () => ({ createServiceRoleClient: jest.fn() }));
+
+beforeEach(() => {
+  mockGetApiKeyUsageD1Database.mockReset().mockResolvedValue(mockD1Database);
+});
 
 const mockCreateClient = createServiceRoleClient as jest.MockedFunction<
   typeof createServiceRoleClient
@@ -61,7 +67,7 @@ describe('getCronHealth', () => {
 describe('getApiUsage', () => {
   afterEach(() => jest.useRealTimers());
 
-  it('aggregates closed Turso hour/key snapshots and marks histogram percentiles approximate', async () => {
+  it('aggregates closed D1 hour/key snapshots and marks histogram percentiles approximate', async () => {
     jest.useFakeTimers().setSystemTime(new Date('2026-12-07T13:45:00.000Z'));
     const bucketTwo = Array.from({ length: 24 }, (_, index) => (index === 2 ? 2 : 0));
     const bucketFour = Array.from({ length: 24 }, (_, index) => (index === 4 ? 1 : 0));

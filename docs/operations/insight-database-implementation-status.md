@@ -294,3 +294,152 @@ This document does not mark P1, P3, or P4 cutovers complete. P2's observation wi
   has zero rows. No database or credential was accessed in this local
   documentation/code change. No GitHub configuration, variable, secret,
   database, or deployment state was changed.
+
+## Continuation update — 2026-12-23 D1 ops-plane cutover
+
+- **Shipped:** PR #1204 (rebase-merged as `52e2cdbe`, deploy run `51321312367`
+  succeeded, release endpoint returns that SHA) moves API-key hourly usage,
+  provider reputation and coverage SLO to D1, removes the `REPUTATION_STORAGE`
+  mode flag and placeholder reputation seeding, and strips Turso build
+  variables/Worker secrets from the production release path. Worker and
+  Next.js routes no longer import the retired Turso modules. See
+  `docs/operations/d1-ops-plane-cutover.md`.
+- **Migrations:** `d1-feed-registry-migration.yml` run `51321377753` applied
+  `0174_api_key_usage.sql` and `0175_coverage_slo_d1_rollout.sql` and verified
+  the schema readback. `0176_coverage_slo_d1_start_slot.sql` corrects the
+  provisional 12:00Z start slot to 11:00Z so the first post-deploy coverage slot
+  is accepted.
+- **Reputation production check:** manual `reputation-cron.yml` run
+  `51322037484` succeeded and persisted D1 scores.
+- **Coverage production check:** `coverage-slo.yml` was `disabled_manually`;
+  after enabling it, manual run `51322031005` failed closed at the D1 rollout
+  gate with `COVERAGE_SLOT_BEFORE_ROLLOUT` (the expected 11:30Z slot predated
+  the provisional 12:00Z marker). Migration `0176` moved the start slot to
+  11:00Z (applied by migration run `51323529530`). PR #1207 added D1 HTTP
+  session batch support for the Node feed-registry read and was squash-merged
+  as `ced863d9` (deploy run `51369344619` succeeded). Manual coverage run
+  `51369480703` then succeeded end to end on slot `2026-12-23T15:30:00Z`,
+  evaluating and persisting all five targets including HYPE:999. Results are
+  `INSUFFICIENT_COVERAGE` / rolling `MEASUREMENT_GAP` because providers are
+  stale or chain-mismatched (`SOURCE_TOO_OLD`, `CHAIN_MISMATCH`,
+  `PROVIDER_UNAVAILABLE`), not because of D1 collection failure.
+- **Historical hourly backfill blocked:** enabled `backfill-hourly-snapshots-d1`
+  dry-run `51318147158` failed with `BLOCKED: Operation was blocked: SQL read
+operations are forbidden (reads are blocked, do you need to upgrade your
+plan?)`. No Turso rows were read and no D1 rows were written; history remains
+  limited to the post-2026-12-22 D1 pipeline window pending an owner decision
+  on Turso read capability or an exported copy.
+- **Local verification:** full Jest `4124 passed, 1 skipped`; typecheck clean;
+  `test:reliability` on this host had two pinned stale-admissibility failures
+  that also occur on `main` here, while GitHub CI Reliability passed after the
+  bundle-marker fix. The stale dependabot PR #1162 blocking the cron-bundle
+  artifact gate was closed with owner approval.
+
+## Continuation update — 2026-12-23 historical hourly backfill cancelled
+
+The owner decided historical data is not needed. The repository variable
+`HOURLY_SNAPSHOTS_BACKFILL_ENABLED` was deleted, the one-time Turso hourly
+backfill is cancelled, and pre-cutover historical hourly rows are intentionally
+not retained. Hourly analysis history intentionally begins with the D1 pipeline
+data from 2026-12-22 onward. See the change record in
+`docs/operations/d1-ops-plane-cutover.md`.
+
+## Continuation update — 2026-12-24 runtime task simplification
+
+Reviewed scheduled workflow consumption against Telegram-reachable paths
+(`/api/telegram/*`, `/api/v1/safety/prediction-guard*`) before changing
+cadence. Telegram scenario assessment calls `preTradeSafetyCheck`, which reads
+the D1 manipulation-cost advisory (2h freshness limit) and market reference
+(3h freshness limit), and consensus pricing reads D1 reputation scores. Those
+consumers shaped the safe cuts:
+
+- **`d1-manip-cost-collect.yml`:** four 15-minute schedules reduced to hourly
+  (`3 * * * *`). The existing market-reference runner already accepts this
+  slot and keeps both advisory reads inside their freshness limits.
+- **`reputation-cron.yml`:** native fallback reduced from every 2 hours to
+  every 6 hours (`7 */6 * * *`). Observed scheduled runs were already ~5-9h
+  apart under GitHub throttling, and scores change slowly.
+- **`d1-feed-registry-publish.yml` left hourly:** it is also the hourly
+  `hourly_price_snapshots` writer (`writeHourlySnapshotsFromObservations`), so
+  slowing it would change history freshness.
+- **`coverage-slo.yml`:** kept its 15-minute fallback clock, but now runs the
+  committed `.github/cron-dist/coverage-slo.mjs` bundle instead of `npm ci` +
+  `tsx`, removing per-run dependency installation without changing collection.
+- **`settlement-evidence-neon.yml`:** reduced from every 30 minutes to hourly
+  (`41 * * * *`), and switched from `npm ci` + `tsx` to the committed
+  `.github/cron-dist/collect-settlement-evidence.mjs` bundle. The workflow's
+  own Neon estimate halves from 60 to 30 CU-hours/month at the new cadence.
+- **`production-provenance-audit.yml`:** reduced from every 10 minutes to a
+  daily `17 3 * * *` audit with a 26-hour lookback, preserving coverage of all
+  versions while removing ten-minute Cloudflare API polling.
+- **`db-health-watch.yml`:** removed the obsolete `daily-report-cron.yml`
+  stale-heartbeat check that was filing false incidents while the Supabase
+  REST probe was healthy. The Supabase probe, auto-restart cooldown, incident
+  filing, and healthy auto-recovery remain intact for Telegram's
+  account/credit/assessment dependency.
+
+Focused node workflow tests (`reputation-cron-workflow.test.mts`,
+`coverage-slo-dispatcher.test.mjs`) passed. Actual GitHub Actions minutes,
+Workers/D1/provider savings are not measured in this change; only workflow
+schedule counts and per-run dependency installs are reduced.
+
+## Continuation update — 2026-12-24 deeper runtime cleanup
+
+- **Hourly feed publisher bundled:** added `publish-feed-registry` to the
+  committed `.github/cron-dist` esbuild entries and switched
+  `d1-feed-registry-publish.yml` from `npm ci` + `tsx` to the bundle. This
+  removes dependency installation from the hourly job that also writes the
+  Pyth hourly snapshot observations; publication behaviour and schedule are
+  unchanged.
+- **Dead legacy runtime code removed:** deleted the retired Turso ops
+  repositories (`feedHealthRepository`, `hourlyPriceProjectionRepository`,
+  `manipCostRepository`, `marketReferenceRepository`), dead Turso price
+  history/records/cadence modules and `slotAlignedPage`, with their tests.
+  No runtime, workflow, or retained archive script imported them. Also removed
+  the tombstoned `/api/cron/sync-feeds` route that only returned HTTP 410.
+- **Left intentionally unchanged:** hourly feed-registry publish cadence
+  (writes hourly snapshots), coverage SLO cadence, Supabase DB health probe
+  (Telegram account/credit path), and the archived Turso client/schema files
+  still used by manual archive tooling.
+
+## Continuation update — 2026-12-24 retired cron ledger and cancelled paths
+
+- **Legacy Supabase cron-control ledger retired:** removed
+  `scripts/cron-control.mjs`, its timeout test, and guard/start/finish steps
+  from `coverage-slo.yml`, `reputation-cron.yml`, and `billing-cron.yml`.
+  Coverage and reputation already run directly against D1 and native GitHub
+  slots; coverage repeats in the same 1800s slot are skipped by
+  `hasCoverageSample` before provider probes. Billing retains its Supabase
+  credentials for the billing data path, not for dispatch telemetry. Removed
+  `SUPABASE_*`, `CRON_WORKFLOW`, `CRON_DISPATCH_ID`, and the legacy
+  `dispatch_id` workflow input from the coverage/reputation workflows.
+- **Cancelled backfill removed:** deleted
+  `scripts/backfill-hourly-snapshots-d1.mts`,
+  `.github/workflows/backfill-hourly-snapshots-d1.yml`, and its
+  `tsconfig.scripts.json` entry, matching the owner's decision not to retain
+  pre-cutover history.
+- **Retired scheduler experiment removed:** deleted the never-deployed
+  `workers/collect-scheduler`, `workers/insight-scheduler`, and
+  `src/lib/cloudflareScheduler/__tests__/scheduler.test.ts` after the P1 W2
+  retirement.
+- **Intentionally not changed:** hourly snapshot collection architecture
+  (`daily-report-cron.yml` + Pyth forward-only observations) and Supabase DB
+  health probe; no Telegram API path or freshness budget was changed.
+
+## Delivery record — 2026-12-24 cleanup series
+
+- **PR #1214 (`e9cf6103`):** reduced non-Telegram scheduled load; deploy run
+  `51383947274` succeeded. Manual `db-health-watch.yml` run `51384121538`
+  succeeded and closed the false incident issue `#918`.
+- **PR #1216 (`c4c6d012`):** bundled the hourly feed-registry publisher and
+  removed dead legacy Turso modules plus `/api/cron/sync-feeds`; deploy run
+  `51388439653` succeeded, release endpoint returned `c4c6d012`, and manual
+  publisher run `51388484650` succeeded.
+- **PR #1218 (`e4354e2c`):** retired the Supabase cron-control ledger,
+  removed cancelled backfill and retired scheduler experiment files; deploy run
+  `51393024873` succeeded, release endpoint returned
+  `e4354e2cd84e0ad6590f84e39cc08ebb977f2ee5`, and manual reputation run
+  `51393101710` succeeded (`56/65` providers).
+- **Verification:** focused workflow node tests passed (7 tests), app
+  `tsc --noEmit` passed, `knip` passed in CI, and edited workflow YAML parsed
+  cleanly. No Telegram API code or freshness budget was changed.

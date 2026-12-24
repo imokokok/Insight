@@ -74,6 +74,31 @@
   an error instead of silently serving a frozen legacy-store row. Do not
   reintroduce legacy-store cache reads, feed-health writes, or the retired
   Supabase RPC metadata persistence.
+- **Historical analysis surfaces are D1-only (since 2026-12-23):** the hourly
+  snapshot archive in the insight-timeseries D1 database (`hourly_price_snapshots`)
+  is the only history store for `/api/v1/hourly-snapshots`, the deviation /
+  correlation / latency / risk-summary analysis services, the Oracle Watch 30h
+  baseline (pre-trade ML features), and the user price-history export. The
+  former Supabase/Turso dual-source history layer
+  (`src/lib/supabase/snapshotHistory.ts`), the 15-minute `/api/v1/price-snapshots`
+  endpoint, the duplicated `/api/v1/price-records/export` route, and the
+  2-hourly `safety-outcome` cron were all removed — do not resurrect them or
+  add new reads of the frozen stores. New hourly history is written by the
+  daily-report pipeline; the owner cancelled the one-time pre-cutover Turso
+  backfill on 2026-12-23, so pre-cutover hourly history is intentionally not
+  retained and the cancelled backfill workflow/script were removed — do not
+  recreate them.
+- **Operational runtime stores are D1-only (since 2026-12-23):** API-key hourly
+  usage aggregates (`api_key_usage_hourly`, `api_key_usage_capacity_drops`),
+  provider reputation scores/history (`reputation_d1_scores`,
+  `reputation_d1_history`), and coverage SLO targets/samples/rollout markers
+  live in the insight-timeseries D1 database. Their Turso/Supabase runtime
+  paths were removed — do not add fallback reads or writes to those stores.
+  Offline Turso access is limited to archive maintenance tooling; historical
+  backfill is cancelled. Do not reintroduce the retired Supabase
+  `cron_dispatch_runs` / `scripts/cron-control.mjs` ledger or the retired
+  scheduler Worker experiments into scheduled workflows; native GitHub
+  schedules and direct D1 runners are the supported path.
 - **Adding a feed is an owner-gated review flow, never a code change:** the
   candidate feed is first written into the reviewed Feed document (scope,
   provider, verification method), the owner approves it, and only then is it

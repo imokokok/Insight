@@ -5,7 +5,7 @@ import { decodeFunctionResult, encodeFunctionData } from 'viem';
 import type { FeedPriceObservation } from '@/lib/d1/feedCadence';
 import {
   REVIEWED_CHAINLINK_CHAIN_IDS,
-  resolveReviewedChainlinkFeeds,
+  resolveReviewedChainlinkFeedSet,
   type ReviewedChainlinkFeed,
 } from '@/lib/oracles/constants/reviewedFeedCatalog';
 import { CHAINLINK_RPC_CONFIG } from '@/lib/oracles/services/chainlinkDataSources/rpcConfig';
@@ -26,9 +26,26 @@ import type {
 } from './forwardOnlyFeedSourceContract';
 
 const FEED_CONCURRENCY = 3;
+/** Feeds per JSON-RPC batch request (3 calls per feed = 15 calls per batch). */
+const FEED_BATCH_SIZE = 5;
 /** Feeds without an official heartbeat still get a bounded 24h * 2 window. */
 const DEFAULT_HEARTBEAT_SECONDS = 86_400;
 const SOURCE_IDENTITY = 'chainlink.chain-rpc/reviewed-reserve-plan-feedset/aggregator-v3';
+const USD_SOURCE = 'chainlink-reviewed-aggregator';
+const RATE_SOURCE = 'chainlink-reviewed-rate-aggregator';
+
+function isRateFeed(feed: ReviewedChainlinkFeed): boolean {
+  return feed.quoteType === 'exchange-rate';
+}
+
+/** USD price feeds project `${base}/USD`; rate feeds project `${base}/${quote}`. */
+function projectedSymbol(feed: ReviewedChainlinkFeed): string {
+  return isRateFeed(feed) ? `${feed.symbol}/${feed.quote}` : `${feed.symbol}/USD`;
+}
+
+function sourceForFeed(feed: ReviewedChainlinkFeed): string {
+  return isRateFeed(feed) ? RATE_SOURCE : USD_SOURCE;
+}
 
 const AGGREGATOR_V3_ABI = [
   {
@@ -162,19 +179,25 @@ interface FeedReadResult {
   priceE8: string;
 }
 
-async function readFeed(
-  evidence: EvidenceBundle,
+interface RawFeedCalls {
+  description: unknown;
+  decimals: unknown;
+  round: unknown;
+}
+
+function maxAgeSecondsForFeed(feed: ReviewedChainlinkFeed): number {
+  const heartbeat = feed.heartbeat ?? DEFAULT_HEARTBEAT_SECONDS;
+  return feed.maxAgeSeconds ?? Math.max(heartbeat * 2, 120);
+}
+
+function parseFeedReading(
   feed: ReviewedChainlinkFeed,
+  calls: RawFeedCalls,
   nowSeconds: number,
   maxAgeSeconds: number
-): Promise<FeedReadResult | null> {
-  const identity = `chainlink:${feed.chainId}:${feed.proxyAddress.toLowerCase()}`;
+): FeedReadResult | null {
   try {
-    const {
-      description: descriptionHex,
-      decimals: decimalsHex,
-      round: roundHex,
-    } = await readFeedCallsWithFailover(evidence, identity, feed.chainId, feed.proxyAddress);
+    const { description: descriptionHex, decimals: decimalsHex, round: roundHex } = calls;
     if (
       typeof descriptionHex !== 'string' ||
       !/^0x[0-9a-f]+$/i.test(descriptionHex) ||
@@ -192,6 +215,8 @@ async function readFeed(
     });
     // On-chain descriptions preserve canonical casing (e.g. `cbBTC / USD`,
     // `USDe / USD`) while the catalog uppercases base symbols for indexing.
+    // Rate feeds pin their exact observed description (e.g. `wstETH-stETH
+    // Exchange Rate`) so a differently-denominated aggregator cannot match.
     const expectedDescription = feed.expectedDescription ?? `${feed.symbol} / ${feed.quote}`;
     if (description.toUpperCase() !== expectedDescription.toUpperCase()) {
       throw new Error('Chainlink description does not match reviewed catalog identity');
@@ -233,13 +258,86 @@ async function readFeed(
   }
 }
 
+async function readFeedSingle(
+  evidence: EvidenceBundle,
+  feed: ReviewedChainlinkFeed,
+  nowSeconds: number,
+  maxAgeSeconds: number
+): Promise<FeedReadResult | null> {
+  const identity = `chainlink:${feed.chainId}:${feed.proxyAddress.toLowerCase()}`;
+  try {
+    const calls = await readFeedCallsWithFailover(
+      evidence,
+      identity,
+      feed.chainId,
+      feed.proxyAddress
+    );
+    return parseFeedReading(feed, calls, nowSeconds, maxAgeSeconds);
+  } catch {
+    return null;
+  }
+}
+
+async function readFeedBatchWithFailover(
+  evidence: EvidenceBundle,
+  chainId: number,
+  feeds: readonly ReviewedChainlinkFeed[],
+  batchIndex: number
+): Promise<Map<string, RawFeedCalls> | null> {
+  const methods = ['description', 'decimals', 'latestRoundData'] as const;
+  const calls = feeds.flatMap((feed) => {
+    const identity = `chainlink:${chainId}:${feed.proxyAddress.toLowerCase()}`;
+    return methods.map((functionName) => ({
+      id: `${identity}:${functionName}`,
+      jsonrpc: '2.0',
+      method: 'eth_call',
+      params: [
+        {
+          to: feed.proxyAddress,
+          data: encodeFunctionData({ abi: AGGREGATOR_V3_ABI, functionName }),
+        },
+        'latest',
+      ],
+    }));
+  });
+  for (const endpoint of endpointsForChain(chainId)) {
+    try {
+      const parsed = await fetchBoundedJson(evidence, {
+        identity: `chainlink:${chainId}:feeds:${batchIndex}`,
+        endpoint,
+        body: calls,
+      });
+      if (!Array.isArray(parsed) || parsed.length !== calls.length) {
+        throw new Error('Chainlink RPC rejected the grouped JSON-RPC batch');
+      }
+      const byId = new Map<string, unknown>();
+      for (const item of parsed as RpcEnvelope[]) {
+        byId.set(item.id, parseRpcEnvelope(item, item.id));
+      }
+      const results = new Map<string, RawFeedCalls>();
+      for (const feed of feeds) {
+        const identity = `chainlink:${chainId}:${feed.proxyAddress.toLowerCase()}`;
+        results.set(feed.proxyAddress.toLowerCase(), {
+          description: byId.get(`${identity}:description`),
+          decimals: byId.get(`${identity}:decimals`),
+          round: byId.get(`${identity}:latestRoundData`),
+        });
+      }
+      return results;
+    } catch {
+      // Try the next reviewed endpoint; per-feed calls are the fallback.
+    }
+  }
+  return null;
+}
+
 /**
  * Compute a protocol-rate valuation from two already collected, fresh feeds.
  * It remains evidence on the rate row and cannot cast an independent price vote.
  */
 function derivedUsdReference(reading: FeedReadResult, base: FeedReadResult | undefined) {
   if (
-    reading.feed.quoteType !== 'reference-rate' ||
+    !isRateFeed(reading.feed) ||
     !base ||
     base.feed.chainId !== reading.feed.chainId ||
     base.feed.quote !== 'USD' ||
@@ -277,22 +375,22 @@ function chainlinkRow(
     naturalKey: feed.proxyAddress.toLowerCase(),
     projection: {
       provider: 'chainlink',
-      symbol: `${feed.symbol}/${feed.quote}${feed.quoteType === 'reference-rate' ? '.RR' : ''}`,
+      symbol: projectedSymbol(feed),
       chain_id: feed.chainId,
       address: feed.proxyAddress,
       name: `Chainlink ${feed.symbol} / ${feed.quote} (EVM ${feed.chainId})`,
       decimals: reading.decimals,
       category: feed.category,
       is_active: true,
-      source: 'chainlink-reviewed-aggregator',
+      source: sourceForFeed(feed),
       metadata: {
         base: feed.symbol,
         quote: feed.quote,
-        ...(feed.quoteType ? { quoteType: feed.quoteType } : {}),
+        quoteType:
+          feed.priceMethod === 'calculated' ? 'calculated-price' : (feed.quoteType ?? 'price'),
+        attributeType: feed.attributeType ?? null,
         ...(feed.rateMethod ? { rateMethod: feed.rateMethod } : {}),
-        ...(feed.priceMethod === 'calculated'
-          ? { quoteType: 'calculated-price', countsAsIndependentPrice: false }
-          : {}),
+        ...(feed.priceMethod === 'calculated' ? { countsAsIndependentPrice: false } : {}),
         ...(derived ? { derivedUsdReference: derived } : {}),
         description: reading.description,
         heartbeatSeconds: feed.heartbeat,
@@ -328,7 +426,7 @@ export interface CollectChainlinkForwardOnlyFeedRegistryOptions {
 export async function collectChainlinkForwardOnlyFeedRegistrySnapshot(
   options: CollectChainlinkForwardOnlyFeedRegistryOptions = {}
 ): Promise<ForwardOnlyFeedSourceResult> {
-  const feeds = resolveReviewedChainlinkFeeds();
+  const feeds = resolveReviewedChainlinkFeedSet();
   if (feeds.length === 0) {
     throw new Error('No reviewed Chainlink feed is bound to the reserve plan');
   }
@@ -376,15 +474,37 @@ export async function collectChainlinkForwardOnlyFeedRegistrySnapshot(
       continue;
     }
 
-    const readings = await mapWithConcurrency(chainFeeds, FEED_CONCURRENCY, (feed) => {
-      const heartbeat = feed.heartbeat ?? DEFAULT_HEARTBEAT_SECONDS;
-      const maxAgeSeconds = Math.max(heartbeat * 2, 120);
-      return readFeed(evidence, feed, nowSeconds, feed.maxAgeSeconds ?? maxAgeSeconds);
-    });
+    const feedGroups: ReviewedChainlinkFeed[][] = [];
+    for (let start = 0; start < chainFeeds.length; start += FEED_BATCH_SIZE) {
+      feedGroups.push(chainFeeds.slice(start, start + FEED_BATCH_SIZE));
+    }
+    const groupedReadings = await mapWithConcurrency(
+      feedGroups,
+      FEED_CONCURRENCY,
+      async (group, groupIndex) => {
+        const batch = await readFeedBatchWithFailover(evidence, chainId, group, groupIndex);
+        if (!batch) {
+          return mapWithConcurrency(group, FEED_CONCURRENCY, (feed) =>
+            readFeedSingle(evidence, feed, nowSeconds, maxAgeSecondsForFeed(feed))
+          );
+        }
+        return group.map((feed) => {
+          const raw = batch.get(feed.proxyAddress.toLowerCase());
+          if (!raw) return null;
+          return parseFeedReading(feed, raw, nowSeconds, maxAgeSecondsForFeed(feed));
+        });
+      }
+    );
+    const readings = groupedReadings.flat();
 
     const usdReadings = new Map<string, FeedReadResult>();
     for (const reading of readings) {
-      if (reading && reading.feed.quote === 'USD' && !reading.feed.quoteType) {
+      if (
+        reading &&
+        reading.feed.quote === 'USD' &&
+        !isRateFeed(reading.feed) &&
+        !reading.feed.priceMethod
+      ) {
         usdReadings.set(reading.feed.symbol.toUpperCase(), reading);
       }
     }
@@ -407,8 +527,8 @@ export async function collectChainlinkForwardOnlyFeedRegistrySnapshot(
         providerId: 'chainlink',
         networkId: row.networkId,
         naturalKey: row.naturalKey,
-        symbol: `${feed.symbol}/${feed.quote}${feed.quoteType === 'reference-rate' ? '.RR' : ''}`,
-        source: 'chainlink-reviewed-aggregator',
+        symbol: projectedSymbol(feed),
+        source: sourceForFeed(feed),
         priceE8: reading.priceE8,
         sourceTimestampMs: reading.updatedAt * 1000,
         observedAtMs: startedAtMs,

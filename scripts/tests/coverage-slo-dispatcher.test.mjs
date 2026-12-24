@@ -106,29 +106,24 @@ test('Coverage SLO migration keeps the dispatcher declarations explicit', async 
   assert.match(sql, /PERFORM public\.enable_github_workflow_dispatcher\(\)/);
 });
 
-test('Coverage SLO workflow records dispatched runs and guards its delayed native fallback', async () => {
+test('Coverage SLO workflow runs its direct D1 runner without the retired Supabase ledger', async () => {
   const workflow = await readFile(workflowUrl, 'utf8');
 
   assert.match(workflow, /cron: '12,27,42,57 \* \* \* \*'/);
-  assert.match(workflow, /workflow_dispatch:[\s\S]*dispatch_id:[\s\S]*scheduled_for:/);
-  assert.match(workflow, /CRON_WORKFLOW: coverage-slo\.yml/);
-  assert.match(workflow, /FALLBACK_MAX_AGE_MINUTES: '10'/);
-  assert.match(workflow, /node scripts\/cron-control\.mjs guard/);
-  assert.match(workflow, /node scripts\/cron-control\.mjs start/);
+  assert.match(workflow, /workflow_dispatch:[\s\S]*scheduled_for:/);
+  assert.doesNotMatch(workflow, /dispatch_id:/);
+  assert.doesNotMatch(workflow, /SUPABASE_/);
+  assert.doesNotMatch(workflow, /cron-control\.mjs/);
+  assert.doesNotMatch(workflow, /CRON_WORKFLOW/);
   assert.match(
     workflow,
-    /actions\/setup-node@a0853c24544627f65ddf259abe73b1d18a591444[\s\S]*cache: npm/
+    /actions\/setup-node@a0853c24544627f65ddf259abe73b1d18a591444[\s\S]*node-version: 22\.23\.2/
   );
-  assert.match(workflow, /CRON_CONCLUSION: \$\{\{ steps\.collect\.outcome \}\}/);
-  assert.match(workflow, /node scripts\/cron-control\.mjs finish/);
+  assert.doesNotMatch(workflow, /npm ci/);
+  assert.match(workflow, /node \.github\/cron-dist\/coverage-slo\.mjs/);
   assert.match(workflow, /Rolling coverage SLO needs attention/);
   assert.match(workflow, /r\.newFailures\.length/);
   assert.match(workflow, /Coverage recovered/);
-  assert.ok(
-    workflow.indexOf('node scripts/cron-control.mjs finish') <
-      workflow.indexOf('Report new coverage incidents and recoveries'),
-    'collection must be marked successful before a new incident can fail the job'
-  );
 });
 
 test('Coverage SLO runner reserves stdout for its JSON response', async () => {

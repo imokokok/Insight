@@ -478,6 +478,8 @@ export const API3_AVAILABLE_PAIRS: Record<string, string[]> = {
   // Synchronised from production oracle_feeds (is_active=true) on 2026-07-31.
   // The sync-feeds discover cron verifies each dAPI by reading the communal
   // proxy before upserting, so this list should stay in sync with the DB.
+  // 2026-12-24: added active dAPIs verified in the API3 market catalog and
+  // fresh on-chain (Ethereum USDe/USDS; Base AERO/DOGE/HYPE/XRP).
   ethereum: [
     'ARB',
     'AVAX',
@@ -496,6 +498,8 @@ export const API3_AVAILABLE_PAIRS: Record<string, string[]> = {
     'SEI',
     'SHIB',
     'USDC',
+    'USDe',
+    'USDS',
     'YFI',
   ],
   arbitrum: [
@@ -580,15 +584,18 @@ export const API3_AVAILABLE_PAIRS: Record<string, string[]> = {
     'YFI',
   ],
   base: [
+    'AERO',
     'ARB',
     'AVAX',
     'BAL',
     'BNB',
     'BTC',
     'DAI',
+    'DOGE',
     'DOT',
     'ETH',
     'FRAX',
+    'HYPE',
     'INJ',
     'KAVA',
     'OP',
@@ -601,6 +608,7 @@ export const API3_AVAILABLE_PAIRS: Record<string, string[]> = {
     'USDT',
     'VVV',
     'WBTC',
+    'XRP',
     'YFI',
     'cbBTC',
     'stETH',

@@ -5,6 +5,7 @@ import { ALCHEMY_RPC, HELIUS_RPC } from '@/lib/config/serverEnv';
 import type { FeedPriceObservation } from '@/lib/d1/feedCadence';
 import {
   CHAINLINK_SOLANA_HEADER_BYTES,
+  CHAINLINK_SOLANA_MAINNET_GENESIS_HASH,
   CHAINLINK_SOLANA_TRANSMISSIONS_DISCRIMINATOR,
   CHAINLINK_SOLANA_TRANSMISSION_BYTES,
 } from '@/lib/oracles/constants/chainlinkSolana';
@@ -190,10 +191,29 @@ export async function collectChainlinkSolanaForwardOnlyFeedRegistrySnapshot(
 
   let accounts: SolanaAccount[] | null = null;
   let lastError: unknown;
-  for (const endpoint of endpoints()) {
+  const availableEndpoints = endpoints();
+  for (let endpointIndex = 0; endpointIndex < availableEndpoints.length; endpointIndex += 1) {
+    const endpoint = availableEndpoints[endpointIndex]!;
     try {
+      const genesisParsed = await fetchBoundedJson(evidence, {
+        identity: `chainlink-solana:getGenesisHash:${endpointIndex}`,
+        endpoint,
+        body: {
+          jsonrpc: '2.0',
+          id: 'insight-chainlink-solana-genesis',
+          method: 'getGenesisHash',
+          params: [],
+        },
+      });
+      const genesisEnvelope = genesisParsed as { result?: unknown; error?: unknown };
+      if (
+        genesisEnvelope.error ||
+        genesisEnvelope.result !== CHAINLINK_SOLANA_MAINNET_GENESIS_HASH
+      ) {
+        throw new Error('Chainlink Solana RPC endpoint is not connected to mainnet-beta');
+      }
       const parsed = await fetchBoundedJson(evidence, {
-        identity: `chainlink-solana:getMultipleAccounts:${endpoint.split('/').pop() ?? 'rpc'}`,
+        identity: `chainlink-solana:getMultipleAccounts:${endpointIndex}`,
         endpoint,
         body: {
           jsonrpc: '2.0',
