@@ -7,7 +7,7 @@ import {
   type PerpBenchmarkObservation,
   readJsonWithEvidence,
 } from './perpEvidence.ts';
-import { readXyzChainlinkReference } from './xyzEquityReference';
+import { readXyzChainlinkReference } from './xyzEquityReference.ts';
 
 export type CryptoPerpAsset = 'BTC' | 'ETH' | 'SOL' | 'XRP' | 'DOGE' | 'PEPE' | 'HYPE';
 export type XyzPerpAsset = 'SP500' | 'XYZ100' | Commodity;

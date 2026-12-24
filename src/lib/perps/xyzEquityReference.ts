@@ -1,8 +1,31 @@
 import { decodeFunctionResult, encodeFunctionData, parseAbi } from 'viem';
 
-import { readBoundedBody } from '@/lib/oracles/services/feedDiscovery/forwardOnlyEvidenceBundle';
+import { usEquityCoreSession } from '../marketSessions/usEquityCoreSession.ts';
 
-import { usEquityCoreSession } from '../marketSessions/usEquityCoreSession';
+// Keep the RPC response bounded for both the web runtime and native Node imports.
+async function readReferenceBody(response: Response, maxBytes: number): Promise<Uint8Array> {
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error('Empty reference response');
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const part = await reader.read();
+    if (part.done) break;
+    size += part.value.byteLength;
+    if (size > maxBytes) {
+      await reader.cancel();
+      throw new Error('Reference response exceeds its byte limit');
+    }
+    chunks.push(part.value);
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+}
 
 const ABI = parseAbi([
   'function description() view returns (string)',
@@ -89,7 +112,7 @@ export async function readXyzChainlinkReference(
         cache: 'no-store',
       });
       if (!response.ok) continue;
-      const bytes = await readBoundedBody(response, 4_096);
+      const bytes = await readReferenceBody(response, 4_096);
       const rawPayload = Buffer.from(bytes).toString('utf8');
       const data: unknown = JSON.parse(rawPayload);
       if (BigInt(resultFor(data, 'chain')) !== BigInt(chainId)) continue;
