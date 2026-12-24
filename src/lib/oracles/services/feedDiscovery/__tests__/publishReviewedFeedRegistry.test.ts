@@ -18,6 +18,7 @@ import { publishReviewedFeedRegistry } from '../publishReviewedFeedRegistry';
 import { collectPythForwardOnlyFeedRegistryEvidence } from '../pythForwardOnlyFeedRegistrySource';
 import { collectReflectorForwardOnlyFeedRegistrySnapshot } from '../reflectorForwardOnlyFeedRegistrySource';
 import { collectSupraForwardOnlyFeedRegistrySnapshot } from '../supraForwardOnlyFeedRegistrySource';
+import { collectTwapTokenForwardOnlyFeedRegistrySnapshot } from '../twapTokenForwardOnlyFeedRegistrySource';
 import { collectWinklinkForwardOnlyFeedRegistrySnapshot } from '../winklinkForwardOnlyFeedRegistrySource';
 
 jest.mock('@/lib/d1/forwardOnlyFeedRegistryPublisher', () => ({
@@ -52,6 +53,10 @@ jest.mock('../flareForwardOnlyFeedRegistrySource', () => ({
 }));
 jest.mock('../api3ForwardOnlyFeedRegistrySource', () => ({
   collectApi3ForwardOnlyFeedRegistrySnapshot: jest.fn(),
+}));
+jest.mock('../twapTokenForwardOnlyFeedRegistrySource', () => ({
+  ...jest.requireActual('../twapTokenForwardOnlyFeedRegistrySource'),
+  collectTwapTokenForwardOnlyFeedRegistrySnapshot: jest.fn(),
 }));
 jest.mock('../winklinkForwardOnlyFeedRegistrySource', () => ({
   collectWinklinkForwardOnlyFeedRegistrySnapshot: jest.fn(),
@@ -154,6 +159,22 @@ describe('publishReviewedFeedRegistry', () => {
 
   beforeEach(() => {
     jest.mocked(beginFeedRegistryRun).mockResolvedValue(undefined);
+    jest.mocked(collectTwapTokenForwardOnlyFeedRegistrySnapshot).mockResolvedValue({
+      providerId: 'twap-token',
+      evidence: {
+        providerId: 'twap-token',
+        state: 'complete',
+        sourceIdentity: 'dex.v3-twap/test',
+        sourceRevision: 'test-v1',
+        observedAtUtc: new Date().toISOString(),
+        sourceCutoffUtc: new Date().toISOString(),
+        candidateCount: 0,
+        responseBytes: new Uint8Array([1]),
+      },
+      activeRows: [],
+      excludedCandidates: [],
+      observations: [],
+    });
     jest.mocked(failFeedRegistryRun).mockResolvedValue(undefined);
     jest
       .mocked(collectChainlinkForwardOnlyFeedRegistrySnapshot)
@@ -227,6 +248,12 @@ describe('publishReviewedFeedRegistry', () => {
         'reflector',
       ])
     );
+    expect(collectTwapTokenForwardOnlyFeedRegistrySnapshot).toHaveBeenCalledWith({
+      nowMs: expect.any(Number),
+    });
+    expect(
+      published.snapshot.providerManifest.find((entry) => entry.providerId === 'twap-token')
+    ).toMatchObject({ sourceIdentity: 'dex.v3-twap/test' });
     const chainlinkManifest = published.snapshot.providerManifest.find(
       (entry) => entry.providerId === 'chainlink'
     );
@@ -237,7 +264,7 @@ describe('publishReviewedFeedRegistry', () => {
       published.snapshot.providerManifest.filter(
         (entry) => entry.sourceIdentity === 'omitted:source_not_verified'
       )
-    ).toHaveLength(4);
+    ).toHaveLength(3);
     expect(writeHourlySnapshotsFromObservations).toHaveBeenCalledWith(
       fakeDb,
       expect.arrayContaining([

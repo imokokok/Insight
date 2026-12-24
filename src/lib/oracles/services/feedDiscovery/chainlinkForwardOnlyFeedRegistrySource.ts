@@ -192,7 +192,8 @@ async function readFeed(
     });
     // On-chain descriptions preserve canonical casing (e.g. `cbBTC / USD`,
     // `USDe / USD`) while the catalog uppercases base symbols for indexing.
-    if (description.toUpperCase() !== `${feed.symbol} / ${feed.quote}`.toUpperCase()) {
+    const expectedDescription = feed.expectedDescription ?? `${feed.symbol} / ${feed.quote}`;
+    if (description.toUpperCase() !== expectedDescription.toUpperCase()) {
       throw new Error('Chainlink description does not match reviewed catalog identity');
     }
     const decimals = Number(
@@ -232,15 +233,51 @@ async function readFeed(
   }
 }
 
-function chainlinkRow(reading: FeedReadResult, observedAtMs: number): ForwardOnlyFeedRow {
+/**
+ * Compute a protocol-rate valuation from two already collected, fresh feeds.
+ * It remains evidence on the rate row and cannot cast an independent price vote.
+ */
+function derivedUsdReference(reading: FeedReadResult, base: FeedReadResult | undefined) {
+  if (
+    reading.feed.quoteType !== 'reference-rate' ||
+    !base ||
+    base.feed.chainId !== reading.feed.chainId ||
+    base.feed.quote !== 'USD' ||
+    base.feed.symbol.toUpperCase() !== reading.feed.quote.toUpperCase()
+  ) {
+    return undefined;
+  }
+  const priceE8 = (BigInt(reading.priceE8) * BigInt(base.priceE8)) / 100_000_000n;
+  if (priceE8 <= 0n) return undefined;
+  return {
+    kind: 'rate-derived',
+    symbol: `${reading.feed.symbol}/USD`,
+    priceE8: priceE8.toString(),
+    countsAsIndependentPrice: false,
+    baseFeedAddress: base.feed.proxyAddress,
+    rateUpdatedAtUtc: new Date(reading.updatedAt * 1000).toISOString(),
+    baseUpdatedAtUtc: new Date(base.updatedAt * 1000).toISOString(),
+    validUntilUtc: new Date(
+      Math.min(reading.updatedAt + reading.maxAgeSeconds, base.updatedAt + base.maxAgeSeconds) *
+        1000
+    ).toISOString(),
+  };
+}
+
+function chainlinkRow(
+  reading: FeedReadResult,
+  observedAtMs: number,
+  base?: FeedReadResult
+): ForwardOnlyFeedRow {
   const { feed } = reading;
+  const derived = derivedUsdReference(reading, base);
   return {
     providerId: 'chainlink',
     networkId: `evm:${feed.chainId}`,
     naturalKey: feed.proxyAddress.toLowerCase(),
     projection: {
       provider: 'chainlink',
-      symbol: `${feed.symbol}/USD`,
+      symbol: `${feed.symbol}/${feed.quote}${feed.quoteType === 'reference-rate' ? '.RR' : ''}`,
       chain_id: feed.chainId,
       address: feed.proxyAddress,
       name: `Chainlink ${feed.symbol} / ${feed.quote} (EVM ${feed.chainId})`,
@@ -251,6 +288,12 @@ function chainlinkRow(reading: FeedReadResult, observedAtMs: number): ForwardOnl
       metadata: {
         base: feed.symbol,
         quote: feed.quote,
+        ...(feed.quoteType ? { quoteType: feed.quoteType } : {}),
+        ...(feed.rateMethod ? { rateMethod: feed.rateMethod } : {}),
+        ...(feed.priceMethod === 'calculated'
+          ? { quoteType: 'calculated-price', countsAsIndependentPrice: false }
+          : {}),
+        ...(derived ? { derivedUsdReference: derived } : {}),
         description: reading.description,
         heartbeatSeconds: feed.heartbeat,
         maxAgeSeconds: reading.maxAgeSeconds,
@@ -336,8 +379,15 @@ export async function collectChainlinkForwardOnlyFeedRegistrySnapshot(
     const readings = await mapWithConcurrency(chainFeeds, FEED_CONCURRENCY, (feed) => {
       const heartbeat = feed.heartbeat ?? DEFAULT_HEARTBEAT_SECONDS;
       const maxAgeSeconds = Math.max(heartbeat * 2, 120);
-      return readFeed(evidence, feed, nowSeconds, maxAgeSeconds);
+      return readFeed(evidence, feed, nowSeconds, feed.maxAgeSeconds ?? maxAgeSeconds);
     });
+
+    const usdReadings = new Map<string, FeedReadResult>();
+    for (const reading of readings) {
+      if (reading && reading.feed.quote === 'USD' && !reading.feed.quoteType) {
+        usdReadings.set(reading.feed.symbol.toUpperCase(), reading);
+      }
+    }
 
     for (let i = 0; i < chainFeeds.length; i++) {
       const feed = chainFeeds[i];
@@ -348,13 +398,16 @@ export async function collectChainlinkForwardOnlyFeedRegistrySnapshot(
         );
         continue;
       }
-      const row = chainlinkRow(reading, startedAtMs);
+      const row = chainlinkRow(reading, startedAtMs, usdReadings.get(feed.quote.toUpperCase()));
       activeRows.push(row);
+      // Calculated prices remain visible as protocol valuations and cannot
+      // contribute an independent market-price observation.
+      if (feed.priceMethod === 'calculated') continue;
       observations.push({
         providerId: 'chainlink',
         networkId: row.networkId,
         naturalKey: row.naturalKey,
-        symbol: `${feed.symbol}/USD`,
+        symbol: `${feed.symbol}/${feed.quote}${feed.quoteType === 'reference-rate' ? '.RR' : ''}`,
         source: 'chainlink-reviewed-aggregator',
         priceE8: reading.priceE8,
         sourceTimestampMs: reading.updatedAt * 1000,

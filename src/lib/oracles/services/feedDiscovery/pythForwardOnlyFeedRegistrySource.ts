@@ -255,6 +255,70 @@ function priceObservation(
   };
 }
 
+interface PythReferenceInput {
+  networkId: string;
+  symbol: string;
+  feedId: string;
+  rawPrice?: string;
+  exponent: number;
+  publishTime: number;
+  maxAgeSeconds: number;
+}
+
+/** Combine a rate and its fresh, same-network USD base without creating a price vote. */
+export function derivePythUsdReference(
+  rate: PythReferenceInput,
+  base: PythReferenceInput | undefined,
+  nowMs: number
+) {
+  const pair = /^([A-Z0-9]+)\/([A-Z0-9]+)\.RR$/.exec(rate.symbol.toUpperCase());
+  if (
+    !pair ||
+    !base ||
+    rate.networkId !== base.networkId ||
+    base.symbol.toUpperCase() !== `${pair[2]}/USD` ||
+    !Number.isSafeInteger(nowMs) ||
+    nowMs < 0 ||
+    nowMs > 8_640_000_000_000_000
+  )
+    return undefined;
+
+  for (const input of [rate, base]) {
+    if (
+      !input.rawPrice ||
+      !/^[1-9][0-9]{0,19}$/.test(input.rawPrice) ||
+      !Number.isInteger(input.exponent) ||
+      input.exponent < -30 ||
+      input.exponent > 30 ||
+      !Number.isSafeInteger(input.publishTime) ||
+      input.publishTime <= 0 ||
+      !Number.isSafeInteger(input.maxAgeSeconds) ||
+      input.maxAgeSeconds <= 0 ||
+      input.publishTime + input.maxAgeSeconds > 8_640_000_000_000 ||
+      !/^(0x)?[0-9a-f]{64}$/i.test(input.feedId)
+    )
+      return undefined;
+    const ageMs = nowMs - input.publishTime * 1000;
+    if (ageMs < 0 || ageMs > input.maxAgeSeconds * 1000) return undefined;
+  }
+  const mantissa = BigInt(rate.rawPrice!) * BigInt(base.rawPrice!);
+  const shift = rate.exponent + base.exponent + 8;
+  const priceE8 = shift >= 0 ? mantissa * 10n ** BigInt(shift) : mantissa / 10n ** BigInt(-shift);
+  if (priceE8 <= 0n || priceE8.toString().length > 78) return undefined;
+  return {
+    kind: 'protocol-rate-derived',
+    symbol: `${pair[1]}/USD`,
+    priceE8: priceE8.toString(),
+    countsAsIndependentPrice: false,
+    baseFeedId: base.feedId,
+    rateUpdatedAtUtc: new Date(rate.publishTime * 1000).toISOString(),
+    baseUpdatedAtUtc: new Date(base.publishTime * 1000).toISOString(),
+    validUntilUtc: new Date(
+      Math.min(rate.publishTime + rate.maxAgeSeconds, base.publishTime + base.maxAgeSeconds) * 1000
+    ).toISOString(),
+  };
+}
+
 function solanaRow(
   feed: (typeof PYTH_SOLANA_SPONSORED_FEEDS)[number],
   price: PythSolanaPriceData
@@ -480,6 +544,7 @@ export async function collectPythForwardOnlyFeedRegistryEvidence(
   const activeRows: ForwardOnlyFeedRow[] = [];
   const observations: Omit<FeedPriceObservation, 'registryVersion'>[] = [];
   const excludedCandidates: ForwardOnlyExcludedCandidate[] = [];
+  const referenceInputs = new Map<string, PythReferenceInput>();
 
   const solanaService = new PythSolanaOnChainService({
     endpoints: () => [SOLANA_MAINNET_RPC_URL],
@@ -514,6 +579,15 @@ export async function collectPythForwardOnlyFeedRegistryEvidence(
     }
     const row = solanaRow(feed, reading);
     activeRows.push(row);
+    referenceInputs.set(`${networkId}:${feed.alias.toUpperCase()}`, {
+      networkId,
+      symbol: feed.alias,
+      feedId: reading.feedId,
+      rawPrice: reading.rawPrice,
+      exponent: reading.exponent,
+      publishTime: reading.publishTime,
+      maxAgeSeconds: reading.maxAgeSeconds,
+    });
     if (options.onObservations) {
       observations.push(
         priceObservation(
@@ -558,6 +632,15 @@ export async function collectPythForwardOnlyFeedRegistryEvidence(
     }
     const row = hyperevmRow(feed, feedId, reading);
     activeRows.push(row);
+    referenceInputs.set(`${hyperNetworkId}:${feed.alias.toUpperCase()}`, {
+      networkId: hyperNetworkId,
+      symbol: feed.alias,
+      feedId: `0x${feedId}`,
+      rawPrice: reading.rawPrice,
+      exponent: reading.exponent,
+      publishTime: reading.publishTime,
+      maxAgeSeconds: feed.timeDifferenceSeconds * 2,
+    });
     if (options.onObservations) {
       observations.push(
         priceObservation(
@@ -568,6 +651,27 @@ export async function collectPythForwardOnlyFeedRegistryEvidence(
           feed.timeDifferenceSeconds * 2
         )
       );
+    }
+  }
+
+  // Reuse only readings already collected and accepted in this run.
+  const referenceTimeMs = Date.now();
+  for (const row of activeRows) {
+    const symbol = row.projection.symbol;
+    if (typeof symbol !== 'string') continue;
+    const rate = referenceInputs.get(`${row.networkId}:${symbol.toUpperCase()}`);
+    const quote = /^([A-Z0-9]+)\/([A-Z0-9]+)\.RR$/i.exec(symbol)?.[2];
+    if (!rate || !quote) continue;
+    const base = referenceInputs.get(`${row.networkId}:${quote.toUpperCase()}/USD`);
+    const derived = derivePythUsdReference(rate, base, referenceTimeMs);
+    if (derived) {
+      row.projection = {
+        ...row.projection,
+        metadata: {
+          ...(row.projection.metadata as Record<string, unknown>),
+          derivedUsdReference: derived,
+        },
+      };
     }
   }
 

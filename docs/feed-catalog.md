@@ -10,7 +10,7 @@
 
 **2026-12-23 第三轮扩展（owner 授权「继续找更多可获得的 oracle 数据」）：** 新增 2 个已验证 provider source——WINkLink Tron（官方 mainnet 聚合器地址，`triggerconstantcontract` `latestRoundData()`，顺序节流 + 有界退避应对 trongrid 信用暂停）与 Reflector Stellar pubnet（SEP-40 `lastprice()`，asset ScVal 取自合约自身 `assets()`，绝不 trap；SDK 解析 + 序列化证据窗口）。生产回执（2026-12-23 09:02 UTC，`d1-feed-registry-publish.yml` run `51293446407`）：**`row_count=288`、`excluded_count=52`、`activated=true`、`hourly_written=5`、`version=v1-1798016751846-06e0f6e2...`；生产 SHA `767916d1`**。manifest 9 个 provider ID 完整（chainlink 覆盖 EVM+Solana 两个 source），其余 4 家（`stork`/`redstone`/`twap`/`twap-token`）按边界段列明原因保持 `omitted:source_not_verified`。
 
-> **重要边界：** 登记在本清单 ≠ 已启用、≠ 已进入 verdict、≠ 已进入 Telegram allowlist。当前 D1 publisher 实现 10 个 forward-only source（Chainlink EVM、Chainlink Solana、Pyth Solana/HyperEVM、Band、DIA、Supra、Flare、API3、WINkLink Tron、Reflector Stellar pubnet），其余 4 家 provider（`stork`：官方 registry 的 USD 现货 feed 未推送到任何已审链；`redstone`：认证网关需要 `REDSTONE_GATEWAY_API_KEY`，未配置；`twap` / `twap-token`：Uniswap V3 池 TWAP 属派生价且依赖其他 provider 的 USD 价换算，非独立基准）在快照中均为 `omitted:source_not_verified`。任何未收录 feed 按 `AGENTS.md` fail-closed。不得按 ticker 猜合约、market ID、pool ID 或 provider；不得为消费方开代码级旁路。按 2026-12-21 00:43 CST 决定，无法获取或缺少精确身份证据的条目记 `UNAVAILABLE / DEFERRED`，保留文档说明，不进入本阶段采集。
+> **重要边界：** 登记在本清单 ≠ 已启用、≠ 已进入 verdict、≠ 已进入 Telegram allowlist。2026-12-23 生产版本的 D1 publisher 实现 10 个 forward-only source（Chainlink EVM、Chainlink Solana、Pyth Solana/HyperEVM、Band、DIA、Supra、Flare、API3、WINkLink Tron、Reflector Stellar pubnet）。本地新增 twap-token；尚未发布。生产版本中其余 4 家 provider（`stork`：官方 registry 的 USD 现货 feed 未推送到任何已审链；`redstone`：认证网关需要 `REDSTONE_GATEWAY_API_KEY`，未配置；`twap` / `twap-token`：Uniswap V3 池 TWAP 属派生价且依赖其他 provider 的 USD 价换算，非独立基准）在快照中均为 `omitted:source_not_verified`。任何未收录 feed 按 `AGENTS.md` fail-closed。不得按 ticker 猜合约、market ID、pool ID 或 provider；不得为消费方开代码级旁路。按 2026-12-21 00:43 CST 决定，无法获取或缺少精确身份证据的条目记 `UNAVAILABLE / DEFERRED`，保留文档说明，不进入本阶段采集。
 
 ---
 
@@ -101,19 +101,19 @@
 
 ### 3.2 稳定币 USD 参考价（缺 7 / 共 11）
 
-| 资产    | 场景                              | 精确身份 / 线索                                                                                                                                                                                                                  | 状态                   |
-| ------- | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
-| `USDC`  | 借贷、perps 保证金、DEX           | 已收录 `pyth:solana:mainnet-beta:eaa020c6...`；各链 USDC 需独立映射，不得跨链复用                                                                                                                                                | `REGISTERED`           |
-| `USDT`  | 同上                              | 已收录 `pyth:solana:mainnet-beta:2b89b9dc...`；各链独立映射                                                                                                                                                                      | `REGISTERED`           |
-| `DAI`   | 借贷（Ethereum/Polygon/Arbitrum） | 按链 token 合约登记，含脱锚幅度                                                                                                                                                                                                  | `CANDIDATE_DOCUMENTED` |
-| `USDe`  | 借贷（Base）                      | Base 合约 + 脱锚/赎回风险                                                                                                                                                                                                        | `CANDIDATE_DOCUMENTED` |
-| `USDT0` | HyperEVM、HyperCore Earn          | 已收录 `pyth:hyperevm:999:cfc1303e...`                                                                                                                                                                                           | `REGISTERED`           |
-| `USDS`  | 借贷（Ethereum）                  | Ethereum 合约 + 脱锚幅度                                                                                                                                                                                                         | `CANDIDATE_DOCUMENTED` |
-| `PYUSD` | 借贷（Ethereum）                  | Ethereum 合约 + 发行身份/赎回信息                                                                                                                                                                                                | `CANDIDATE_DOCUMENTED` |
-| `EURC`  | 借贷（Base）、Solana              | 已收录 `pyth:solana:mainnet-beta:76fa8515...`；`EURC/USD` ≠ `EUR/USD`，Base 映射另需登记                                                                                                                                         | `REGISTERED`           |
-| `GHO`   | 借贷（Arbitrum）                  | Arbitrum 合约 + 脱锚幅度                                                                                                                                                                                                         | `CANDIDATE_DOCUMENTED` |
-| `FDUSD` | 借贷                              | 按链合约与发行身份登记                                                                                                                                                                                                           | `CANDIDATE_DOCUMENTED` |
-| `USDG`  | DEX（Robinhood Chain WETH/USDG）  | Robinhood Chain（4663）Chainlink `USDG / USD` 聚合器 `0x61B7e5650328764B076A108EFF5fa7282a1B9aD2`；description/decimals 精确 pin、86400s heartbeat、0.95–1.05 硬边界；已在 Robinhood 路线证据链中使用，尚未进入 D1 价格 registry | `CANDIDATE_DOCUMENTED` |
+| 资产    | 场景                              | 精确身份 / 线索                                                                                                                                                                                                                            | 状态                   |
+| ------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------- |
+| `USDC`  | 借贷、perps 保证金、DEX           | 已收录 `pyth:solana:mainnet-beta:eaa020c6...`；各链 USDC 需独立映射，不得跨链复用                                                                                                                                                          | `REGISTERED`           |
+| `USDT`  | 同上                              | 已收录 `pyth:solana:mainnet-beta:2b89b9dc...`；各链独立映射                                                                                                                                                                                | `REGISTERED`           |
+| `DAI`   | 借贷（Ethereum/Polygon/Arbitrum） | 按链 token 合约登记，含脱锚幅度                                                                                                                                                                                                            | `CANDIDATE_DOCUMENTED` |
+| `USDe`  | 借贷（Base）                      | Base 合约 + 脱锚/赎回风险                                                                                                                                                                                                                  | `CANDIDATE_DOCUMENTED` |
+| `USDT0` | HyperEVM、HyperCore Earn          | 已收录 `pyth:hyperevm:999:cfc1303e...`                                                                                                                                                                                                     | `REGISTERED`           |
+| `USDS`  | 借贷（Ethereum）                  | Ethereum 合约 + 脱锚幅度                                                                                                                                                                                                                   | `CANDIDATE_DOCUMENTED` |
+| `PYUSD` | 借贷（Ethereum）                  | Ethereum 合约 + 发行身份/赎回信息                                                                                                                                                                                                          | `CANDIDATE_DOCUMENTED` |
+| `EURC`  | 借贷（Base）、Solana              | 已收录 `pyth:solana:mainnet-beta:76fa8515...`；`EURC/USD` ≠ `EUR/USD`，Base 映射另需登记                                                                                                                                                   | `REGISTERED`           |
+| `GHO`   | 借贷（Arbitrum）                  | Arbitrum 合约 + 脱锚幅度                                                                                                                                                                                                                   | `CANDIDATE_DOCUMENTED` |
+| `FDUSD` | 借贷                              | 按链合约与发行身份登记                                                                                                                                                                                                                     | `CANDIDATE_DOCUMENTED` |
+| `USDG`  | DEX（Robinhood Chain WETH/USDG）  | Robinhood Chain（4663）Chainlink `USDG / USD` 聚合器 `0x61B7e5650328764B076A108EFF5fa7282a1B9aD2`；description/decimals 精确 pin、86400s heartbeat、0.95–1.05 硬边界；已在 Robinhood 路线证据链中使用；本地新增 D1 registry 绑定，尚未发布 | `CANDIDATE_DOCUMENTED` |
 
 ### 3.3 股票现货参考价（缺 6 / 共 6；xyz HIP-3）
 
@@ -228,20 +228,20 @@
 
 ## 五、汇总与审核队列
 
-| 类别                      | 储备计划要求            | 已收录（D1 allowlist，Chainlink + Pyth）                                                                                          | 仍待审核 / 不可用                                                       |
-| ------------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| 加密资产 USD 参考价       | 15                      | 15 在至少一条已部署链上有精确 USD 价（BTC/ETH/SOL/BNB/HYPE/XRP/DOGE/PEPE/ARB/LINK/AAVE/AERO/CAKE/ASTER/POL；Pyth 另补 SOL、HYPE） | 各链覆盖仍按 active registry，缺失链/venue 不推断                       |
-| 稳定币 USD 参考价         | 11                      | 9（USDC、USDT、DAI、USDe、USDT0、USDS、PYUSD、EURC、FDUSD、USDG 中有 Chainlink 精确源的 9 项；USDT0 仅 Pyth HyperEVM）            | BTCB 包装关系、USDT0 的多链映射                                         |
-| 股票现货参考价（HIP-3）   | 6                       | Chainlink 链上个股参考价（AAPL/AMZN/TSLA/GOOGL/NVDA/COIN）已按链收录；**不等同 HIP-3 独立基准**                                   | 6 个 HIP-3 独立基准仍 `UNAVAILABLE / DEFERRED`（商用授权/独立基准未决） |
-| 指数与商品基准价（HIP-3） | 6 + XAU 映射            | XAU/XAG/WTI 精确 Chainlink 源 + Pyth `XAU/USD` 现货参考                                                                           | SP500、XYZ100、BRENTOIL 的 CNBC 基准仍按 venue 证据链审核               |
-| BTC 包装/托管兑换         | 7                       | WBTC、CBBTC、TBTC、LBTC 已有精确 USD 价                                                                                           | BTCB、SolvBTC、kBTC 与全部兑换/储备关系证据                             |
-| ETH 包装/LST/再质押兑换   | 8                       | CBETH、WSTETH、STETH 已有精确 USD 价；WETH 按共识别名映射 ETH                                                                     | WEETH、RETH、RSETH、EZETH 与全部兑换率/退出限制                         |
-| HYPE 包装/质押兑换        | 4                       | KHYPE（Pyth + Chainlink）、HYPE 系已有精确源                                                                                      | WHYPE、wstHYPE、beHYPE 兑换率                                           |
-| BNB/XRP/SOL 包装资产兑换  | 7                       | JitoSOL、mSOL、jupSOL（率）、JLP、CBXRP、JITOSOL 已有精确源                                                                       | WBNB 按共识别名映射 BNB、asBNB、JLP NAV/赎回约束                        |
-| Polygon 迁移/LST          | 4                       | POL、MATICX 已有精确源                                                                                                            | WMATIC、WPOL 与 MATIC→POL 迁移生效状态                                  |
-| 借贷部署状态              | 27 协议 / 7 链          | 0（非 D1 价格 registry）                                                                                                          | 27（按场景证据链审核）                                                  |
-| 永续 venue                | 4 venue / 12+7+7+2 市场 | 0（非 D1 价格 registry）                                                                                                          | 4 venue                                                                 |
-| DEX 单池路线              | 15                      | 0（非 D1 价格 registry）                                                                                                          | 15（6 条 CAUTION + Robinhood 已开放）                                   |
+| 类别                      | 储备计划要求            | 已收录（D1 allowlist，Chainlink + Pyth）                                                                                          | 仍待审核 / 不可用                                                                   |
+| ------------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| 加密资产 USD 参考价       | 15                      | 15 在至少一条已部署链上有精确 USD 价（BTC/ETH/SOL/BNB/HYPE/XRP/DOGE/PEPE/ARB/LINK/AAVE/AERO/CAKE/ASTER/POL；Pyth 另补 SOL、HYPE） | 各链覆盖仍按 active registry，缺失链/venue 不推断                                   |
+| 稳定币 USD 参考价         | 11                      | 9（USDC、USDT、DAI、USDe、USDT0、USDS、PYUSD、EURC、FDUSD、USDG 中有 Chainlink 精确源的 9 项；USDT0 仅 Pyth HyperEVM）            | BTCB 包装关系、USDT0 的多链映射                                                     |
+| 股票现货参考价（HIP-3）   | 6                       | Chainlink 链上个股参考价（AAPL/AMZN/TSLA/GOOGL/NVDA/COIN）已按链收录；**不等同 HIP-3 独立基准**                                   | 6 个 HIP-3 独立基准仍 `UNAVAILABLE / DEFERRED`（商用授权/独立基准未决）             |
+| 指数与商品基准价（HIP-3） | 6 + XAU 映射            | XAU/XAG/WTI 精确 Chainlink 源 + Pyth `XAU/USD` 现货参考                                                                           | SP500、XYZ100、BRENTOIL 的 CNBC 基准仍按 venue 证据链审核                           |
+| BTC 包装/托管兑换         | 7                       | WBTC、CBBTC、TBTC、LBTC 已有精确 USD 价                                                                                           | BTCB、SolvBTC、kBTC 已有兑换率或池级参考；各资产储备/赎回证据仍需补充               |
+| ETH 包装/LST/再质押兑换   | 8                       | CBETH、WSTETH、STETH 已有精确 USD 价；WETH 按共识别名映射 ETH                                                                     | WEETH、RETH 有池级参考，RSETH、EZETH、WSTETH 有部分链兑换率；其余链与退出限制待核实 |
+| HYPE 包装/质押兑换        | 4                       | KHYPE（Pyth + Chainlink）、HYPE 系已有精确源                                                                                      | wstHYPE、beHYPE 已有部分链兑换率；WHYPE 身份映射与退出限制待核实                    |
+| BNB/XRP/SOL 包装资产兑换  | 7                       | JitoSOL、mSOL、jupSOL（率）、JLP、CBXRP、JITOSOL 已有精确源                                                                       | WBNB 按共识别名映射 BNB、asBNB 已有池级参考；JLP NAV/赎回约束待补                   |
+| Polygon 迁移/LST          | 4                       | POL、MATICX 已有精确源（MATICX 为计算估值）                                                                                       | WMATIC、WPOL 与 MATIC→POL 迁移生效状态                                              |
+| 借贷部署状态              | 27 协议 / 7 链          | 0（非 D1 价格 registry）                                                                                                          | 27（按场景证据链审核）                                                              |
+| 永续 venue                | 4 venue / 12+7+7+2 市场 | 0（非 D1 价格 registry）                                                                                                          | 4 venue                                                                             |
+| DEX 单池路线              | 15                      | 0（非 D1 价格 registry）                                                                                                          | 15（6 条 CAUTION + Robinhood 已开放）                                               |
 
 **当前状态（2026-12-23 实施后）：**
 
@@ -249,6 +249,82 @@
 2. **2026-12-23 第二轮扩展（owner 授权「参照旧架构补充可获得的数据」）**：新增 6 个已验证 provider source 全部并入同一 forward-only registry——Chainlink Solana（RDD OCR2 Transmissions 原始账户解码）、Band（reviewed-signal 交集）、DIA（pinned `assetQuotation`）、Supra（DORA `get_proof` OracleProofV2 解码）、Flare（FTSOv2 `getFeedById`）、API3（communal `Api3ReaderProxyV1` 批量 `read()`）。全部经 `forwardOnlyEvidenceBundle` 共享有界证据路径：字节上限、429 重试、逐请求原始响应字节留档、safe-ID 校验。生产回执（2026-12-23 08:08 UTC，`d1-feed-registry-publish.yml` run `51282893853`）：**`row_count=274`、`excluded_count=53`、`activated=true`、`hourly_written=5`、`version=v1-1798013287205-ccafccc4...`；生产 SHA `016e8bb3`**。manifest 8 个 provider 完整，其余 5 家保持 `omitted:source_not_verified`。四场景 Telegram 人工回测仍为 NOT RUN，以真实评估为准。
 3. **2026-12-23 第三轮扩展后**：生产 registry 已含 WINkLink Tron 5 条（BTC/ETH/WBTC/USDT/USDC 官方聚合器）与 Reflector Stellar 9 条（BTC/ETH/SOL/XRP/LINK/UNI/USDT/USDC/EURC），与既有 provider 交叉一致（如 WinkLink BTC ≈ Reflector BTC ≈ $47.3k）。最新生产回执见上方第三轮扩展段。
 4. **维持严格白名单**：新增 feed 必须先写入本清单与 `reviewedFeedCatalog.ts` 的储备计划集合，owner 审核后再发布；不按 ticker 推断、不扩 provider。
-5. **剩余场景证据链**：包装/兑换率、协议状态、永续 venue 与 DEX 池级报价仍按各自场景规则消费，不进入 D1 价格 registry。
+5. **剩余场景证据链**：协议状态、永续 venue 与 DEX 执行报价仍按各自场景规则消费。当前本地实现将已核验的兑换率和部分池级参考加入 registry，保留单位及非独立价格标记。
 
 **明确不做：** 不按 ticker 扩 `DOCUMENTED_PYTH_*_ALIASES`；不恢复 Turso / 旧 Supabase `oracle_feeds` / `feedDiscovery` 等已退役路径；不把 `.RR` 兑换率当 USD 价；不把 Chainlink/Pyth 个股或 `XAU/USD` 直接当 HIP-3 独立基准；不把池报价扩展到未审查交易对；不为无法获取或商用授权未批的来源开启生产采集。
+
+## 2026-12-24 兑换率候选审核记录
+
+本次按用户补齐可获取 Feed 的授权，登记以下 Chainlink 标准代理。2026-12-24 通过公开 RPC 读取了 description、decimals 和最新轮次。上线后仍按既有发布任务逐次校验时效。
+
+| 网络      | 原始兑换率                     | 代理地址                                     | decimals | 来源与用途                                                                                                                              |
+| --------- | ------------------------------ | -------------------------------------------- | -------: | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Arbitrum  | ezETH / ETH Exchange Rate      | `0x989a480b6054389075CBCdC385C18CfB6FC08186` |       18 | [Chainlink 官方目录](https://docs.chain.link/data-feeds/price-feeds/addresses?network=arbitrum&search=EZETH)，兑换率                    |
+| Base      | rsETH / ETH Exchange Rate      | `0x99DAf760d2CFB770cc17e883dF45454FE421616b` |       18 | [Chainlink 官方目录](https://docs.chain.link/data-feeds/price-feeds/addresses?network=base&search=RSETH)，兑换率                        |
+| Ethereum  | solvBTC / BTC                  | `0x936B31C428C29713343E05D631e69304f5cF5f49` |        8 | [Solv 官方地址](https://docs.solv.finance/developer-guide/other-components/price-oracles)，兑换率                                       |
+| BNB Chain | solvBTC / BTC                  | `0xf93b9B23c46331704EC550c24CB4110975057863` |        8 | 同上                                                                                                                                    |
+| HyperEVM  | WSTHYPE / STHYPE Exchange Rate | `0x693B36686C9296b45789b74De588B7fdF4d3257c` |       18 | [Chainlink 官方目录](https://docs.chain.link/data-feeds/price-feeds/addresses?network=hyperevm&page=1&search=HYPE&showSvr=true)，兑换率 |
+| HyperEVM  | BEHYPE / HYPE Exchange Rate    | `0xcAED794504b747629BE4E96463D61DF7B62D52be` |       18 | 同上                                                                                                                                    |
+
+采集器复用同链本批已验证的 USD 底层价格，在兑换率行的 `derivedUsdReference` 中记录派生估值、两侧更新时间和有效期。该估值标记为非独立价格证据。缺少同链底层价时不生成，例如 wstHYPE 还需要 stHYPE 的 USD 价格。此信息随现有发布任务生成，不增加 RPC 请求。
+
+注册为明确标注单位的 reference-rate。兑换率需与对应底层 USD 价组合，并保留市场折溢价与赎回约束；尚未作为独立 USD 市场价启用。未知的 Solv 与 rsETH heartbeat 使用现有默认窗口，须待官方参数确认。Base 的 SolvBTC 代理本次未读到有效结果，暂不登记。
+
+Pyth 官方目录中 EZETH、RSETH、SOLVBTC、KBTC 及若干兑换率有 ID，2026-12-24 查询 Solana shard 0 未找到对应账户，暂不按已部署 Feed 登记。JUPSOL/SOL.RR 已在原有清单中。指数与 Brent 的 Pyth 产品须与 xyz 实际基准、交易时段及授权核对后再启用。
+
+### 本轮补充（2026-12-24）
+
+Pyth 的 JUPSOL/SOL.RR、JITOSOL/SOL.RR、MSOL/SOL.RR 和 KHYPE/HYPE.RR 在同网络底层 USD 报价同时有效时，随现有采集记录派生 USD 估值、两个更新时间及有效期。派生值不计作独立价格票；缺少或过期的底层报价不会生成派生值。无需增加 RPC 请求。
+
+[Binance Oracle BTCB/USD](https://oracle.binance.com/data-feeds/detail/bsc/BTCB-USD) 与 [asBNB/USD](https://oracle.binance.com/data-feeds/detail/bsc/asBNB-USD) 注册表可读取，实测适配器更新时间分别为 2026-10-14 07:46:07 UTC 和 2026-10-14 05:08:18 UTC。按 2026-12-24 采集时间均已过期，暂未纳入有效报价。该 asBNB 注册表基础地址 `0x5816f1df13d8075D83F7350ad3322B17B15D7e0C` 与计划中的 Aster asBNB `0x77734e70b6E88b4d82fE632a168EDf6e700912b6` 不一致，不能采用。kBTC 未在该注册表查到；需另找可验证的独立报价或明确的协议兑换率证据。
+
+Polygon MaticX 的 Chainlink 目录代理 `0x5d37E4b374E6907de8Fc7fb33EE3b0af403C7403` 在 2026-12-24 06:32:10 UTC 更新，链上描述为 `Calculated MaticX / USD`。已补充该描述的精确匹配，登记为 calculated-price，保留估值证据并排除独立市场价格观察。该计算价不能证明二级市场折溢价。Chainlink 已停止此类报价的定时更新，仍按其 heartbeat 和实际更新时间判定新鲜度。
+
+Ethereum wstETH 的 Chainlink 计算价代理 `0x164b276057258d81941e97B0a900D4C7B358bCe0` 实测于 2026-12-24 05:53:47 UTC 更新，描述为 `wstETH / USD Calculated`。已按精确代理修正匹配，同样仅作为计算估值。Optimism 的 `WEETH / USD Exchange Rate` 代理读数约 1.11，报价单位与目录名称存在疑点，仍不作为 USD 市场价启用。
+
+### 追加来源（2026-12-24）
+
+[Lido 官方部署清单](https://docs.lido.fi/deployed-contracts/#-price-feeds)列出的 Chainlink wstETH/stETH 兑换率已登记至 Base、Arbitrum、Optimism、BNB 四链。分别验证了链上描述、18 位精度和最新时间（2026-12-23 12:22 UTC 左右）。更新时间仍按每次采集校验。Arbitrum、Optimism 同批存在 stETH/USD 时可生成非独立派生估值；Base、BNB 缺少同链底层价时仅保留兑换率。
+
+### 池级市场参考（2026-12-24）
+
+新增 `twap-token` 的 30 分钟 V3 观测，按链批量读取并固定区块，校验工厂、币种顺序、费率及有效流动性。
+
+| 交易对     | 网络     | 池                                                                                                          |
+| ---------- | -------- | ----------------------------------------------------------------------------------------------------------- |
+| BTCB/USDT  | BNB      | [PancakeSwap V3](https://pancakeswap.finance/liquidity/pool/bsc/0x46cf1cf8c69595804ba91dfdd8d6b960c9b0a7c4) |
+| asBNB/WBNB | BNB      | [PancakeSwap V3](https://bscscan.com/address/0xfea53d45d42ece16ad1ec76d93e7e80237c64a55)                    |
+| kBTC/WBTC  | Ethereum | [Uniswap V3](https://www.geckoterminal.com/eth/pools/0x64869c8d4b7c5a6a2f102c9fceea7f7de846b672)            |
+| weETH/WETH | Ethereum | [Uniswap V3](https://etherscan.io/address/0x7A415B19932c0105c82FDB6b720bb01B0CC2CAe3)                       |
+| rETH/WETH  | Ethereum | [Uniswap V3](https://etherscan.io/address/0x553e9C493678d8606d6a5ba284643dB2110Df823)                       |
+
+池价以交易对计价，不直接当作 USD。存在新鲜同链 Chainlink 底层报价时生成派生 USD 参考，WBNB、WETH 分别使用明确的 BNB、ETH 包装映射。所有派生值均不计独立价格票。流动性原始值与窗口调和流动性随证据记录，仍需按用途评估池深及折溢价。kBTC 缺少同链 WBTC/USD 时仅保留池级比率。[Kraken 说明](https://www.kraken.com/kbtc)另提供有条件的 1:1 兑换关系。
+
+2026-12-24 公共数据中 ezETH/WETH 与 rsETH/WETH 的候选 V3 池流动性很低，未选作市场参考；已登记的发行方兑换率另行保留。
+
+本地采集器实测 5 个池均可读取 30 分钟观测。池级数据随现有每小时任务采集，派生 USD 参考有效期最长为区块时间后 120 秒，过期后需重新采集，不能保证整小时可用。上述改动尚未发布。
+
+### Robinhood Chain USDG（2026-12-24）
+
+[Chainlink Robinhood 目录](https://reference-data-directory.vercel.app/feeds-robinhood-mainnet.json)列出的 USDG/USD 代理已加入本地采集清单。链 ID 4663、描述、8 位精度及最新轮次已通过公开 RPC 核实。沿用路线已有的 86400 秒最大年龄；脱锚时仍保留实际报价供分析。
+
+### Chainlink 补充交易对（2026-12-24）
+
+通过各链公开目录与 RPC 核实 25 条额外交易对的描述、精度和更新时间。市场交易对与协议兑换率分开标记，均保留原始报价单位，不计为独立 USD 价格票。存在同链有效底层 USD 价时生成派生估值。
+
+| 网络     | 新增交易对                                                | 目录                                                                                            |
+| -------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Ethereum | rsETH、ezETH、weETH、cbETH、stETH、rETH / ETH；LBTC / BTC | [Chainlink](https://reference-data-directory.vercel.app/feeds-mainnet.json)                     |
+| Optimism | cbETH、rETH、weETH / ETH                                  | [Chainlink](https://reference-data-directory.vercel.app/feeds-ethereum-mainnet-optimism-1.json) |
+| BNB      | ezETH / ETH、LBTC / BTC                                   | [Chainlink](https://reference-data-directory.vercel.app/feeds-bsc-mainnet.json)                 |
+| Polygon  | MaticX / POL、cbETH / ETH                                 | [Chainlink](https://reference-data-directory.vercel.app/feeds-matic-mainnet.json)               |
+| Base     | rETH、ezETH、cbETH、weETH / ETH；LBTC / BTC               | [Chainlink](https://reference-data-directory.vercel.app/feeds-ethereum-mainnet-base-1.json)     |
+| Arbitrum | rETH、cbETH、weETH、rsETH / ETH；LBTC、tBTC / BTC         | [Chainlink](https://reference-data-directory.vercel.app/feeds-ethereum-mainnet-arbitrum-1.json) |
+
+这些交易对不证明资产可立即赎回。实际活跃状态仍取决于每次采集的描述、精度和轮次时效校验。新增项目尚未发布。
+
+### HIP-3 外部参考补充（2026-12-24）
+
+- AAPL、AMZN、TSLA、GOOGL、NVDA、COIN 接入 [Chainlink BNB 目录](https://reference-data-directory.vercel.app/feeds-bsc-mainnet.json)的精确现货 Feed。HIP-3 守卫返回 `externalSpotReference`，保留代理、轮次响应、更新时间和时段状态。仅在美股常规交易时段且报价不超过 300 秒时计算偏差，结果仅供辅助核对，不改变 verdict。链上 Feed 实测能读取，休市或长时间未更新时不会产生有效偏差。
+- GOLD、SILVER 使用 [Chainlink Ethereum 目录](https://reference-data-directory.vercel.app/feeds-mainnet.json)的 XAU/USD、XAG/USD 现货，匹配 [trade[XYZ] 官方规格](https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index/)。参考价必须满足原有 60 秒时效；链上按偏差或 heartbeat 更新，故不保证持续可用。
+- XYZ100 为 trade[XYZ] 自有指数。暂停以 Nasdaq-100 充当其独立基准。CL、BRENTOIL 的连续近月行情无法证明与 [官方展期权重](https://docs.trade.xyz/perpetuals/specifications-and-schedules/roll-schedules/)一致，当前不再将其作为通过核验的基准，待接入逐合约报价与展期计算。

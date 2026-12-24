@@ -30,6 +30,10 @@ import {
 } from './pythForwardOnlyFeedRegistrySource';
 import { collectReflectorForwardOnlyFeedRegistrySnapshot } from './reflectorForwardOnlyFeedRegistrySource';
 import { collectSupraForwardOnlyFeedRegistrySnapshot } from './supraForwardOnlyFeedRegistrySource';
+import {
+  attachTwapUsdReferences,
+  collectTwapTokenForwardOnlyFeedRegistrySnapshot,
+} from './twapTokenForwardOnlyFeedRegistrySource';
 import { collectWinklinkForwardOnlyFeedRegistrySnapshot } from './winklinkForwardOnlyFeedRegistrySource';
 
 /**
@@ -68,6 +72,7 @@ export async function publishReviewedFeedRegistry(
       collectApi3ForwardOnlyFeedRegistrySnapshot({ nowMs: startedAtMs }),
       collectWinklinkForwardOnlyFeedRegistrySnapshot({ nowMs: startedAtMs }),
       collectReflectorForwardOnlyFeedRegistrySnapshot({ nowMs: startedAtMs }),
+      collectTwapTokenForwardOnlyFeedRegistrySnapshot({ nowMs: startedAtMs }),
     ]);
     const activeRows = [];
     const excludedCandidates = [];
@@ -83,6 +88,8 @@ export async function publishReviewedFeedRegistry(
         previous ? mergeProviderEvidence([previous, result.evidence]) : result.evidence
       );
     }
+
+    attachTwapUsdReferences(activeRows, observations, Date.now());
 
     // Use a single monotonic observation instant at or after every source's
     // cutoff, so a few seconds of local-clock skew against on-chain timestamps

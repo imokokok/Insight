@@ -284,11 +284,10 @@ describe('Telegram perp candidate market expansion', () => {
     });
     const xyzReference = descriptor({
       kind: 'oracle_assessment',
-      provider: 'cnbc-quote:@GC.1',
-      marketId: 'cnbc:future:@GC.1',
+      provider: 'chainlink-aggregator:1:0x214ed9da11d2fbe465a6fc601a91e62ebec1a0d6',
+      marketId: 'chainlink:evm:1:XAU/USD',
       assetIds: ['commodity:xau'],
-      endpoint:
-        'https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol?symbols=%40GC.1',
+      endpoint: 'https://ethereum.publicnode.com',
       maxAgeSeconds: 60,
     });
     expandedRead.mockResolvedValue(
