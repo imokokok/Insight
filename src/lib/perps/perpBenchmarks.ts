@@ -7,6 +7,7 @@ import {
   type PerpBenchmarkObservation,
   readJsonWithEvidence,
 } from './perpEvidence.ts';
+import { readXyzChainlinkReference } from './xyzEquityReference.ts';
 
 export type CryptoPerpAsset = 'BTC' | 'ETH' | 'SOL' | 'XRP' | 'DOGE' | 'PEPE' | 'HYPE';
 export type XyzPerpAsset = 'SP500' | 'XYZ100' | Commodity;
@@ -132,27 +133,8 @@ export function cryptoBenchmarkExpectation(
  */
 const CNBC_INDEX_SYMBOLS: Partial<Record<XyzPerpAsset, string>> = {
   SP500: '.SPX',
-  XYZ100: '.NDX',
 };
 
-const CNBC_FUTURES_SYMBOLS: Partial<Record<XyzPerpAsset, string>> = {
-  GOLD: '@GC.1',
-  SILVER: '@SI.1',
-  CL: '@CL.1',
-  BRENTOIL: '@LCO.1',
-};
-
-const cnbcQuote = z.object({
-  FormattedQuoteResult: z.object({
-    FormattedQuote: z.array(z.unknown()).max(20),
-  }),
-});
-const cnbcQuoteRow = z.object({
-  symbol: z.string(),
-  code: z.number().int(),
-  last: z.string().regex(/^\d[\d,]*(?:\.\d+)?$/),
-  last_time: z.string().min(1).max(64),
-});
 const cnbcBars = z.object({
   barData: z.object({
     priceBars: z
@@ -177,42 +159,38 @@ export const XYZ_REFERENCES = {
     assetIds: ['index:sp500'],
   },
   XYZ100: {
-    benchmark: 'Nasdaq-100 Index',
-    source: 'https://ts-api.cnbc.com/harmony/app/charts/1D.json?symbol=.NDX',
-    provider: 'cnbc-chart:index:.NDX',
-    marketId: 'cnbc:index:.NDX',
-    assetIds: ['index:nasdaq100'],
+    benchmark: 'trade[XYZ] XYZ100 proprietary index',
+    source: 'https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index/',
+    provider: 'unavailable:xyz100',
+    marketId: 'xyz:index:xyz100',
+    assetIds: ['index:xyz100'],
   },
   GOLD: {
     benchmark: COMMODITY_BENCHMARKS.GOLD.benchmark,
-    source:
-      'https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol?symbols=%40GC.1',
-    provider: 'cnbc-quote:@GC.1',
-    marketId: 'cnbc:future:@GC.1',
+    source: 'https://ethereum.publicnode.com',
+    provider: 'chainlink-aggregator:1:0x214ed9da11d2fbe465a6fc601a91e62ebec1a0d6',
+    marketId: 'chainlink:evm:1:XAU/USD',
     assetIds: ['commodity:xau'],
   },
   SILVER: {
     benchmark: COMMODITY_BENCHMARKS.SILVER.benchmark,
-    source:
-      'https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol?symbols=%40SI.1',
-    provider: 'cnbc-quote:@SI.1',
-    marketId: 'cnbc:future:@SI.1',
+    source: 'https://ethereum.publicnode.com',
+    provider: 'chainlink-aggregator:1:0x379589227b15f1a12195d3f2d90bBc9F31f95235'.toLowerCase(),
+    marketId: 'chainlink:evm:1:XAG/USD',
     assetIds: ['commodity:xag'],
   },
   CL: {
     benchmark: COMMODITY_BENCHMARKS.CL.benchmark,
-    source:
-      'https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol?symbols=%40CL.1',
-    provider: 'cnbc-quote:@CL.1',
-    marketId: 'cnbc:future:@CL.1',
+    source: 'https://docs.trade.xyz/perpetuals/specifications-and-schedules/roll-schedules/',
+    provider: 'unavailable:wti-roll',
+    marketId: 'xyz:future:wti-roll',
     assetIds: ['commodity:wti'],
   },
   BRENTOIL: {
     benchmark: COMMODITY_BENCHMARKS.BRENTOIL.benchmark,
-    source:
-      'https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol?symbols=%40LCO.1',
-    provider: 'cnbc-quote:@LCO.1',
-    marketId: 'cnbc:future:@LCO.1',
+    source: 'https://docs.trade.xyz/perpetuals/specifications-and-schedules/roll-schedules/',
+    provider: 'unavailable:brent-roll',
+    marketId: 'xyz:future:brent-roll',
     assetIds: ['commodity:brent'],
   },
 } as const satisfies Record<
@@ -234,12 +212,6 @@ const XYZ_BENCHMARK_MAX_AGE_SECONDS: Record<XyzPerpAsset, number> = {
   CL: 60,
   BRENTOIL: 60,
 };
-
-const CNBC_QUOTE_BASE = 'https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol';
-
-function cnbcQuoteUrl(symbol: string): string {
-  return `${CNBC_QUOTE_BASE}?symbols=${encodeURIComponent(symbol)}&requestMethod=itv&noform=1&partnerId=2&fund=1&exthrs=1&output=json&events=1`;
-}
 
 /** Read a bounded JSON body without the inline-evidence size cap. */
 async function readBoundedJsonEvidence(
@@ -285,7 +257,36 @@ export async function fetchXyzBenchmark(
 ): Promise<PerpBenchmarkObservation | null> {
   try {
     const reference = XYZ_REFERENCES[asset];
-    if (!reference) return null;
+    if (!reference || asset === 'XYZ100' || asset === 'CL' || asset === 'BRENTOIL') return null;
+    if (asset === 'GOLD' || asset === 'SILVER') {
+      const spot = await readXyzChainlinkReference(
+        asset === 'GOLD' ? 'XAU' : 'XAG',
+        fetcher,
+        nowMs
+      );
+      if (
+        !spot ||
+        nowMs - Date.parse(spot.observedAt) > XYZ_BENCHMARK_MAX_AGE_SECONDS[asset] * 1000
+      )
+        return null;
+      return {
+        kind: 'oracle_assessment',
+        provider: reference.provider,
+        marketId: reference.marketId,
+        assetIds: [...reference.assetIds],
+        endpoint: spot.endpoint,
+        sourceType: 'evm_rpc',
+        contractAddress: spot.contractAddress,
+        method: 'eth_call description, decimals and latestRoundData',
+        schemaVersion: 'chainlink-aggregator-v3-v1',
+        observedAt: spot.observedAt,
+        retrievedAt: spot.retrievedAt,
+        rawPayload: spot.rawPayload,
+        payloadLocator: spot.endpoint,
+        maxAgeSeconds: XYZ_BENCHMARK_MAX_AGE_SECONDS[asset],
+        price: spot.priceUsd,
+      };
+    }
     const indexSymbol = CNBC_INDEX_SYMBOLS[asset];
     if (indexSymbol) {
       const endpoint = `https://ts-api.cnbc.com/harmony/app/charts/1D.json?symbol=${indexSymbol}`;
@@ -322,44 +323,9 @@ export async function fetchXyzBenchmark(
         price,
       };
     }
-    const futuresSymbol = CNBC_FUTURES_SYMBOLS[asset];
-    if (!futuresSymbol) return null;
-    const endpoint = cnbcQuoteUrl(futuresSymbol);
-    const response = await readJsonWithEvidence(
-      endpoint,
-      fetcher,
-      16_384,
-      'BENCHMARK_UNAVAILABLE',
-      nowMs
-    );
-    const rows = cnbcQuote.parse(response.data).FormattedQuoteResult.FormattedQuote;
-    const matches = rows.filter(
-      (row) =>
-        typeof row === 'object' && row !== null && 'symbol' in row && row.symbol === futuresSymbol
-    );
-    if (matches.length !== 1) return null;
-    const quote = cnbcQuoteRow.parse(matches[0]);
-    if (quote.code !== 0) return null;
-    const price = Number(quote.last.replace(/,/g, ''));
-    const observedMs = Date.parse(quote.last_time);
-    if (!Number.isFinite(price) || price <= 0) return null;
-    if (!Number.isFinite(observedMs) || observedMs > nowMs + 30_000) return null;
-    if (nowMs - observedMs > XYZ_BENCHMARK_MAX_AGE_SECONDS[asset] * 1_000) return null;
-    return {
-      kind: 'oracle_assessment',
-      provider: reference.provider,
-      marketId: reference.marketId,
-      assetIds: [...reference.assetIds],
-      endpoint,
-      method: 'GET restQuote; public front-month futures last price',
-      schemaVersion: 'cnbc-quote-v1',
-      observedAt: new Date(observedMs).toISOString(),
-      retrievedAt: response.retrievedAt,
-      rawPayload: response.rawPayload,
-      payloadLocator: endpoint,
-      maxAgeSeconds: XYZ_BENCHMARK_MAX_AGE_SECONDS[asset],
-      price,
-    };
+    // The venue rolls on its own schedule, including a weighted transition.
+    // A continuous front-month quote cannot establish the matching contract.
+    return null;
   } catch {
     return null;
   }
@@ -376,7 +342,8 @@ export function xyzBenchmarkExpectation(
     provider: reference.provider,
     marketId: reference.marketId,
     assetIds: [...reference.assetIds],
-    forbiddenProviders: venueProviders,
+    forbiddenProviders:
+      asset === 'XYZ100' ? [...venueProviders, 'unavailable:xyz100'] : venueProviders,
     forbiddenMarketIds: venueMarketIds,
     maxAgeSeconds: XYZ_BENCHMARK_MAX_AGE_SECONDS[asset],
     maxDeviationBps: 200,

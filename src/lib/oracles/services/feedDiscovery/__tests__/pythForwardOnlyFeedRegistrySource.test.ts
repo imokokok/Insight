@@ -9,6 +9,7 @@ import { PYTH_SOLANA_SPONSORED_FEEDS } from '@/lib/oracles/constants/pythSolana'
 
 import {
   collectPythForwardOnlyFeedRegistryEvidence,
+  derivePythUsdReference,
   resolveReviewedPythActiveMarketFeedKeys,
 } from '../pythForwardOnlyFeedRegistrySource';
 
@@ -275,5 +276,57 @@ describe('collectPythForwardOnlyFeedRegistryEvidence', () => {
     } finally {
       Object.defineProperty(globalThis, 'fetch', { value: originalFetch, configurable: true });
     }
+  });
+});
+
+describe('derivePythUsdReference', () => {
+  const nowMs = Date.parse('2026-12-24T07:00:00.000Z');
+  const now = nowMs / 1000;
+  const rate = {
+    networkId: 'solana:mainnet-beta',
+    symbol: 'JUPSOL/SOL.RR',
+    feedId: 'a'.repeat(64),
+    rawPrice: '125000000',
+    exponent: -8,
+    publishTime: now - 30,
+    maxAgeSeconds: 120,
+  };
+  const base = {
+    networkId: 'solana:mainnet-beta',
+    symbol: 'SOL/USD',
+    feedId: 'b'.repeat(64),
+    rawPrice: '15012345678',
+    exponent: -8,
+    publishTime: now - 10,
+    maxAgeSeconds: 60,
+  };
+
+  it('multiplies exact mantissas and records the shorter validity window without a price vote', () => {
+    expect(derivePythUsdReference(rate, base, nowMs)).toEqual({
+      kind: 'protocol-rate-derived',
+      symbol: 'JUPSOL/USD',
+      priceE8: '18765432097',
+      countsAsIndependentPrice: false,
+      baseFeedId: base.feedId,
+      rateUpdatedAtUtc: new Date((now - 30) * 1000).toISOString(),
+      baseUpdatedAtUtc: new Date((now - 10) * 1000).toISOString(),
+      validUntilUtc: new Date((now + 50) * 1000).toISOString(),
+    });
+  });
+
+  it('rejects missing, mismatched, stale, future or unrepresentable inputs', () => {
+    expect(derivePythUsdReference(rate, undefined, nowMs)).toBeUndefined();
+    for (const invalid of [
+      { ...base, networkId: 'hyperevm:999' },
+      { ...base, symbol: 'ETH/USD' },
+      { ...base, publishTime: now - 61 },
+      { ...base, publishTime: now + 1 },
+      { ...base, rawPrice: undefined },
+      { ...base, exponent: -100 },
+      { ...base, feedId: 'not-a-feed' },
+    ]) {
+      expect(derivePythUsdReference(rate, invalid, nowMs)).toBeUndefined();
+    }
+    expect(derivePythUsdReference({ ...rate, symbol: 'JUPSOL/USD' }, base, nowMs)).toBeUndefined();
   });
 });

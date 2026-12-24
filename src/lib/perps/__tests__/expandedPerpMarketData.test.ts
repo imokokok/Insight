@@ -62,8 +62,8 @@ function xyzBenchmark(price: number, overrides: Partial<PerpBenchmarkObservation
   const observedAt = new Date(now - 1_000).toISOString();
   return {
     kind: 'oracle_assessment' as const,
-    provider: 'cnbc-quote:@GC.1',
-    marketId: 'cnbc:future:@GC.1',
+    provider: 'chainlink-aggregator:1:0x214ed9da11d2fbe465a6fc601a91e62ebec1a0d6',
+    marketId: 'chainlink:evm:1:XAU/USD',
     assetIds: ['commodity:xau'],
     endpoint:
       'https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol?symbols=%40GC.1',
@@ -251,7 +251,7 @@ test('keeps commodity sessions unknown when a calendar omits the local date and 
     dates: {},
   });
   expect(unknown).toMatchObject({
-    benchmarkSession: { benchmark: 'COMEX GC', effectiveSession: 'unknown' },
+    benchmarkSession: { benchmark: 'XAU/USD spot', effectiveSession: 'unknown' },
     status: 'UNAVAILABLE',
     allowEligible: false,
   });
@@ -336,31 +336,10 @@ test('fetches venue-independent CNBC benchmarks for xyz indices and commodities'
     maxAgeSeconds: 120,
   });
 
-  const quoteNow = Date.parse('2026-12-18T15:30:05Z');
-  const quoteFetcher = (async () =>
-    streamResponse({
-      FormattedQuoteResult: {
-        FormattedQuote: [
-          {
-            symbol: '@GC.1',
-            code: 0,
-            last: '3,675.10',
-            last_time: new Date(quoteNow - 2_000).toISOString(),
-          },
-        ],
-      },
-    })) as unknown as typeof fetch;
-  const gold = await fetchXyzBenchmark('GOLD', quoteFetcher, quoteNow);
-  expect(gold).toMatchObject({
-    provider: 'cnbc-quote:@GC.1',
-    marketId: 'cnbc:future:@GC.1',
-    assetIds: ['commodity:xau'],
-    price: 3675.1,
-    maxAgeSeconds: 60,
-  });
-
-  const stale = await fetchXyzBenchmark('GOLD', quoteFetcher, quoteNow + 120_000);
-  expect(stale).toBeNull();
+  const unused = jest.fn();
+  expect(await fetchXyzBenchmark('CL', unused as typeof fetch, indexNow)).toBeNull();
+  expect(await fetchXyzBenchmark('BRENTOIL', unused as typeof fetch, indexNow)).toBeNull();
+  expect(unused).not.toHaveBeenCalled();
 });
 
 test('provides dated holiday calendars for CME commodities and ICE Brent', () => {

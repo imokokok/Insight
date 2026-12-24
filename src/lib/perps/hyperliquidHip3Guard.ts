@@ -27,6 +27,8 @@ import {
 } from '@/lib/perps/perpGuardKernel';
 import { preTradeSafetyCheck } from '@/lib/safety/preTrade';
 
+import { readXyzEquityReference, type XyzEquityAsset } from './xyzEquityReference';
+
 export const HyperliquidHip3PerpGuardInputSchema = z
   .object({
     protocolId: z.literal(HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID),
@@ -44,6 +46,7 @@ export interface HyperliquidHip3PerpGuardDependencies {
   checkOracle?: typeof preTradeSafetyCheck;
   fetchVenueEvidence?: (dex: string, coin: string) => Promise<HyperliquidHip3MarketEvidence>;
   now?: () => Date;
+  readEquityReference?: typeof readXyzEquityReference;
 }
 
 export interface HyperliquidHip3PerpGuardResult {
@@ -88,6 +91,7 @@ export interface HyperliquidHip3PerpGuardResult {
     conservativeMaxSizeUsd: number;
     visibleSideDepthUsd: number | null;
   };
+  externalSpotReference: Awaited<ReturnType<typeof readXyzEquityReference>>;
   oracleChecks: {
     underlying: PerpGuardOracleCheckSummary;
     margin: PerpGuardOracleCheckSummary;
@@ -273,7 +277,8 @@ export async function assessHyperliquidHip3PerpGuard(
     dependencies.fetchVenueEvidence ??
     ((dex, coin) => getHyperliquidHip3MarketEvidence({ dex, coin }));
   const evaluatedAt = (dependencies.now ?? (() => new Date()))().toISOString();
-  const [underlyingResult, marginResult, venueObservation] = await Promise.all([
+  const readEquity = dependencies.readEquityReference ?? readXyzEquityReference;
+  const [underlyingResult, marginResult, venueObservation, spotReference] = await Promise.all([
     checkOracle({
       asset: profile.coin,
       chainId: HYPERLIQUID_HIP3_ORACLE_CHAIN_ID,
@@ -308,6 +313,7 @@ export async function assessHyperliquidHip3PerpGuard(
           error instanceof HyperliquidHip3MarketError ? error.tradingStatusObservedAt : null,
       })
     ),
+    readEquity(profile.coin as XyzEquityAsset, null, Date.parse(evaluatedAt)).catch(() => null),
   ]);
   const { evidence, tradingStatus, tradingStatusObservedAt } = venueObservation;
 
@@ -400,6 +406,17 @@ export async function assessHyperliquidHip3PerpGuard(
       conservativeMaxSizeUsd: band.conservativeMaxSizeUsd,
       visibleSideDepthUsd,
     },
+    externalSpotReference: spotReference
+      ? {
+          ...spotReference,
+          deviationBps:
+            spotReference.status === 'fresh' && evidence
+              ? (Math.abs(evidence.oracleAndPerpetual.oraclePrice - spotReference.priceUsd) /
+                  spotReference.priceUsd) *
+                10_000
+              : null,
+        }
+      : null,
     oracleChecks: {
       underlying: summarizeOracleCheck(underlyingResult),
       margin: summarizeOracleCheck(marginResult),

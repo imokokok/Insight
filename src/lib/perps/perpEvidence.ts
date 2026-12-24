@@ -65,6 +65,8 @@ export interface PerpObservationInput {
   marketId: string;
   assetIds: string[];
   endpoint: string;
+  sourceType?: PerpEvidenceSourceType;
+  contractAddress?: string;
   method: string;
   schemaVersion: string;
   observedAt: string | null;
@@ -182,10 +184,10 @@ function sourceEvidence(
     retrievedAt: observation.retrievedAt,
     observedAt: observation.observedAt,
     source: {
-      sourceType: 'http_api',
+      sourceType: observation.sourceType ?? 'http_api',
       sourceId: observation.provider,
       endpoint: observation.endpoint,
-      contractAddress: null,
+      contractAddress: observation.contractAddress ?? null,
       method: observation.method,
       schemaVersion: observation.schemaVersion,
       marketId: observation.marketId,
@@ -321,7 +323,7 @@ export function assessPerpEvidence(args: {
     independent,
   };
   const benchmarkVerification: PerpSourceEvidenceInput['verification'] = {
-    method: 'api_payload_replay',
+    method: benchmark?.sourceType === 'evm_rpc' ? 'chain_state_replay' : 'api_payload_replay',
     status: benchmarkPassed ? 'passed' : 'failed',
     reference: benchmarkPassed
       ? expectedBenchmark.referenceLabel

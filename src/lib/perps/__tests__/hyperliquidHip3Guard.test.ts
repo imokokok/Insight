@@ -9,6 +9,11 @@ import {
   type HyperliquidHip3PerpGuardInput,
 } from '../hyperliquidHip3Guard';
 
+jest.mock('../xyzEquityReference', () => ({
+  ...jest.requireActual('../xyzEquityReference'),
+  readXyzEquityReference: async () => null,
+}));
+
 const oracle = (verdict = 'PASS', consensusPrice = 200) =>
   ({
     verdict,
@@ -108,6 +113,25 @@ function dependencies(
 }
 
 describe('Hyperliquid HIP-3 guard', () => {
+  it('reports the external spot comparison without changing the guard verdict', async () => {
+    const baseline = await assessHyperliquidHip3PerpGuard(input, dependencies());
+    const result = await assessHyperliquidHip3PerpGuard(input, {
+      ...dependencies(),
+      readEquityReference: (async () => ({
+        status: 'fresh',
+        priceUsd: 100,
+        affectsVerdict: false,
+      })) as never,
+    });
+    expect(result.verdict).toBe(baseline.verdict);
+    expect(result.externalSpotReference).toMatchObject({
+      status: 'fresh',
+      priceUsd: 100,
+      deviationBps: 10_000,
+      affectsVerdict: false,
+    });
+  });
+
   it('applies the reviewed leverage cap and stays CAUTION while trading status is unverified', async () => {
     const result = await assessHyperliquidHip3PerpGuard(input, dependencies());
     expect(result.schema).toBe('insight.hyperliquid-hip3-perp-guard.v1');

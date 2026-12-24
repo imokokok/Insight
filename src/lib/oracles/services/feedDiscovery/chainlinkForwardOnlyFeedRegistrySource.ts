@@ -187,7 +187,7 @@ interface RawFeedCalls {
 
 function maxAgeSecondsForFeed(feed: ReviewedChainlinkFeed): number {
   const heartbeat = feed.heartbeat ?? DEFAULT_HEARTBEAT_SECONDS;
-  return Math.max(heartbeat * 2, 120);
+  return feed.maxAgeSeconds ?? Math.max(heartbeat * 2, 120);
 }
 
 function parseFeedReading(
@@ -331,8 +331,44 @@ async function readFeedBatchWithFailover(
   return null;
 }
 
-function chainlinkRow(reading: FeedReadResult, observedAtMs: number): ForwardOnlyFeedRow {
+/**
+ * Compute a protocol-rate valuation from two already collected, fresh feeds.
+ * It remains evidence on the rate row and cannot cast an independent price vote.
+ */
+function derivedUsdReference(reading: FeedReadResult, base: FeedReadResult | undefined) {
+  if (
+    !isRateFeed(reading.feed) ||
+    !base ||
+    base.feed.chainId !== reading.feed.chainId ||
+    base.feed.quote !== 'USD' ||
+    base.feed.symbol.toUpperCase() !== reading.feed.quote.toUpperCase()
+  ) {
+    return undefined;
+  }
+  const priceE8 = (BigInt(reading.priceE8) * BigInt(base.priceE8)) / 100_000_000n;
+  if (priceE8 <= 0n) return undefined;
+  return {
+    kind: 'rate-derived',
+    symbol: `${reading.feed.symbol}/USD`,
+    priceE8: priceE8.toString(),
+    countsAsIndependentPrice: false,
+    baseFeedAddress: base.feed.proxyAddress,
+    rateUpdatedAtUtc: new Date(reading.updatedAt * 1000).toISOString(),
+    baseUpdatedAtUtc: new Date(base.updatedAt * 1000).toISOString(),
+    validUntilUtc: new Date(
+      Math.min(reading.updatedAt + reading.maxAgeSeconds, base.updatedAt + base.maxAgeSeconds) *
+        1000
+    ).toISOString(),
+  };
+}
+
+function chainlinkRow(
+  reading: FeedReadResult,
+  observedAtMs: number,
+  base?: FeedReadResult
+): ForwardOnlyFeedRow {
   const { feed } = reading;
+  const derived = derivedUsdReference(reading, base);
   return {
     providerId: 'chainlink',
     networkId: `evm:${feed.chainId}`,
@@ -350,8 +386,12 @@ function chainlinkRow(reading: FeedReadResult, observedAtMs: number): ForwardOnl
       metadata: {
         base: feed.symbol,
         quote: feed.quote,
-        quoteType: feed.quoteType ?? 'price',
+        quoteType:
+          feed.priceMethod === 'calculated' ? 'calculated-price' : (feed.quoteType ?? 'price'),
         attributeType: feed.attributeType ?? null,
+        ...(feed.rateMethod ? { rateMethod: feed.rateMethod } : {}),
+        ...(feed.priceMethod === 'calculated' ? { countsAsIndependentPrice: false } : {}),
+        ...(derived ? { derivedUsdReference: derived } : {}),
         description: reading.description,
         heartbeatSeconds: feed.heartbeat,
         maxAgeSeconds: reading.maxAgeSeconds,
@@ -457,6 +497,18 @@ export async function collectChainlinkForwardOnlyFeedRegistrySnapshot(
     );
     const readings = groupedReadings.flat();
 
+    const usdReadings = new Map<string, FeedReadResult>();
+    for (const reading of readings) {
+      if (
+        reading &&
+        reading.feed.quote === 'USD' &&
+        !isRateFeed(reading.feed) &&
+        !reading.feed.priceMethod
+      ) {
+        usdReadings.set(reading.feed.symbol.toUpperCase(), reading);
+      }
+    }
+
     for (let i = 0; i < chainFeeds.length; i++) {
       const feed = chainFeeds[i];
       const reading = readings[i];
@@ -466,8 +518,11 @@ export async function collectChainlinkForwardOnlyFeedRegistrySnapshot(
         );
         continue;
       }
-      const row = chainlinkRow(reading, startedAtMs);
+      const row = chainlinkRow(reading, startedAtMs, usdReadings.get(feed.quote.toUpperCase()));
       activeRows.push(row);
+      // Calculated prices remain visible as protocol valuations and cannot
+      // contribute an independent market-price observation.
+      if (feed.priceMethod === 'calculated') continue;
       observations.push({
         providerId: 'chainlink',
         networkId: row.networkId,

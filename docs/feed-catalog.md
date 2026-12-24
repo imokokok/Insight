@@ -325,3 +325,79 @@
 9. **2026-12-24 第九轮继续补录（Supra/API3 扩展与逻辑修正）**：Supra 重固定 31 条 reviewed USD/USD-equivalent price pairs + 7 条 reference-rate pairs（`REVIEWED_SUPRA_PRICE_PAIRS` / `REVIEWED_SUPRA_RATE_PAIRS`），新增直接 USD `BTC_USD`/`ETH_USD`/`USDT_USD`/`USDC_USD`、商品/股票直接 USD 现货参考、`PYUSD`/`USDE`/`FDUSD`/`HYPE`/`ASTER`/`WSTETH`，以及 `ETH/BTC`、`WSTETH/WETH`、`RETH/WETH`、`WSTETH/STETH`、`WEETH/WETH`、`RSETH/WETH`、`EZETH/WETH` rate；修复 pair 291 `rETH_WETH` 被误标 `RETH/USD` 的错误（实测约 1.163，已移除 USD 投影并转为 reference-rate）；仍为单次 DORA `get_proof` POST，证据字节不变路径。API3 新增 6 条 reviewed USD dAPI（Ethereum `USDe`/`USDS`；Base `AERO`/`DOGE`/`HYPE`/`XRP`）与 9 条 reviewed exchange-rate dAPI（Base/Arbitrum），复用原有每链一次 JSON-RPC batch。2026-12-23 17:20 UTC 本机 live probe：Supra active 38/38，API3 active 31（22 USD + 9 rate）；未新增 HTTP 请求数或依赖。缺项复核无新增：DIA `LBTC` 17:07 UTC 新鲜但间歇、`KBTC`/`EZETH`/`BTCB` 过期、SolvBTC/asBNB/jupSOL 无报价；Pyth directory 候选在 EVM 链上过期；Band 无返回；Redstone 403、Stork 401。生产回执（2026-12-23 17:43 UTC，`d1-feed-registry-publish.yml` run `51397527857`）：**`row_count=409`、`excluded_count=67`、`provider_count=13`、`activated=true`、`hourly_written=5`、`version=v1-1798047778144-0293db0207300de4dd6ac5af1782a52afc9b3cd59b509575516a26e3c08c793d`；生产 SHA `37ff767a`**。
 
 **明确不做：** 不按 ticker 扩 `DOCUMENTED_PYTH_*_ALIASES`；不恢复 Turso / 旧 Supabase `oracle_feeds` / `feedDiscovery` 等已退役路径；不把 `.RR` 兑换率当 USD 价；不把 Chainlink/Pyth 个股或 `XAU/USD` 直接当 HIP-3 独立基准；不把池报价扩展到未审查交易对；不为无法获取或商用授权未批的来源开启生产采集。
+
+## 2026-12-24 兑换率候选审核记录
+
+本次按用户补齐可获取 Feed 的授权，登记以下 Chainlink 标准代理。2026-12-24 通过公开 RPC 读取了 description、decimals 和最新轮次。上线后仍按既有发布任务逐次校验时效。
+
+| 网络      | 原始兑换率                     | 代理地址                                     | decimals | 来源与用途                                                                                                                              |
+| --------- | ------------------------------ | -------------------------------------------- | -------: | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Arbitrum  | ezETH / ETH Exchange Rate      | `0x989a480b6054389075CBCdC385C18CfB6FC08186` |       18 | [Chainlink 官方目录](https://docs.chain.link/data-feeds/price-feeds/addresses?network=arbitrum&search=EZETH)，兑换率                    |
+| Base      | rsETH / ETH Exchange Rate      | `0x99DAf760d2CFB770cc17e883dF45454FE421616b` |       18 | [Chainlink 官方目录](https://docs.chain.link/data-feeds/price-feeds/addresses?network=base&search=RSETH)，兑换率                        |
+| Ethereum  | solvBTC / BTC                  | `0x936B31C428C29713343E05D631e69304f5cF5f49` |        8 | [Solv 官方地址](https://docs.solv.finance/developer-guide/other-components/price-oracles)，兑换率                                       |
+| BNB Chain | solvBTC / BTC                  | `0xf93b9B23c46331704EC550c24CB4110975057863` |        8 | 同上                                                                                                                                    |
+| HyperEVM  | WSTHYPE / STHYPE Exchange Rate | `0x693B36686C9296b45789b74De588B7fdF4d3257c` |       18 | [Chainlink 官方目录](https://docs.chain.link/data-feeds/price-feeds/addresses?network=hyperevm&page=1&search=HYPE&showSvr=true)，兑换率 |
+| HyperEVM  | BEHYPE / HYPE Exchange Rate    | `0xcAED794504b747629BE4E96463D61DF7B62D52be` |       18 | 同上                                                                                                                                    |
+
+采集器复用同链本批已验证的 USD 底层价格，在兑换率行的 `derivedUsdReference` 中记录派生估值、两侧更新时间和有效期。该估值标记为非独立价格证据。缺少同链底层价时不生成，例如 wstHYPE 还需要 stHYPE 的 USD 价格。此信息随现有发布任务生成，不增加 RPC 请求。
+
+注册为明确标注单位的 reference-rate。兑换率需与对应底层 USD 价组合，并保留市场折溢价与赎回约束；尚未作为独立 USD 市场价启用。未知的 Solv 与 rsETH heartbeat 使用现有默认窗口，须待官方参数确认。Base 的 SolvBTC 代理本次未读到有效结果，暂不登记。
+
+Pyth 官方目录中 EZETH、RSETH、SOLVBTC、KBTC 及若干兑换率有 ID，2026-12-24 查询 Solana shard 0 未找到对应账户，暂不按已部署 Feed 登记。JUPSOL/SOL.RR 已在原有清单中。指数与 Brent 的 Pyth 产品须与 xyz 实际基准、交易时段及授权核对后再启用。
+
+### 本轮补充（2026-12-24）
+
+Pyth 的 JUPSOL/SOL.RR、JITOSOL/SOL.RR、MSOL/SOL.RR 和 KHYPE/HYPE.RR 在同网络底层 USD 报价同时有效时，随现有采集记录派生 USD 估值、两个更新时间及有效期。派生值不计作独立价格票；缺少或过期的底层报价不会生成派生值。无需增加 RPC 请求。
+
+[Binance Oracle BTCB/USD](https://oracle.binance.com/data-feeds/detail/bsc/BTCB-USD) 与 [asBNB/USD](https://oracle.binance.com/data-feeds/detail/bsc/asBNB-USD) 注册表可读取，实测适配器更新时间分别为 2026-10-14 07:46:07 UTC 和 2026-10-14 05:08:18 UTC。按 2026-12-24 采集时间均已过期，暂未纳入有效报价。该 asBNB 注册表基础地址 `0x5816f1df13d8075D83F7350ad3322B17B15D7e0C` 与计划中的 Aster asBNB `0x77734e70b6E88b4d82fE632a168EDf6e700912b6` 不一致，不能采用。kBTC 未在该注册表查到；需另找可验证的独立报价或明确的协议兑换率证据。
+
+Polygon MaticX 的 Chainlink 目录代理 `0x5d37E4b374E6907de8Fc7fb33EE3b0af403C7403` 在 2026-12-24 06:32:10 UTC 更新，链上描述为 `Calculated MaticX / USD`。已补充该描述的精确匹配，登记为 calculated-price，保留估值证据并排除独立市场价格观察。该计算价不能证明二级市场折溢价。Chainlink 已停止此类报价的定时更新，仍按其 heartbeat 和实际更新时间判定新鲜度。
+
+Ethereum wstETH 的 Chainlink 计算价代理 `0x164b276057258d81941e97B0a900D4C7B358bCe0` 实测于 2026-12-24 05:53:47 UTC 更新，描述为 `wstETH / USD Calculated`。已按精确代理修正匹配，同样仅作为计算估值。Optimism 的 `WEETH / USD Exchange Rate` 代理读数约 1.11，报价单位与目录名称存在疑点，仍不作为 USD 市场价启用。
+
+### 追加来源（2026-12-24）
+
+[Lido 官方部署清单](https://docs.lido.fi/deployed-contracts/#-price-feeds)列出的 Chainlink wstETH/stETH 兑换率已登记至 Base、Arbitrum、Optimism、BNB 四链。分别验证了链上描述、18 位精度和最新时间（2026-12-23 12:22 UTC 左右）。更新时间仍按每次采集校验。Arbitrum、Optimism 同批存在 stETH/USD 时可生成非独立派生估值；Base、BNB 缺少同链底层价时仅保留兑换率。
+
+### 池级市场参考（2026-12-24）
+
+新增 `twap-token` 的 30 分钟 V3 观测，按链批量读取并固定区块，校验工厂、币种顺序、费率及有效流动性。
+
+| 交易对     | 网络     | 池                                                                                                          |
+| ---------- | -------- | ----------------------------------------------------------------------------------------------------------- |
+| BTCB/USDT  | BNB      | [PancakeSwap V3](https://pancakeswap.finance/liquidity/pool/bsc/0x46cf1cf8c69595804ba91dfdd8d6b960c9b0a7c4) |
+| asBNB/WBNB | BNB      | [PancakeSwap V3](https://bscscan.com/address/0xfea53d45d42ece16ad1ec76d93e7e80237c64a55)                    |
+| kBTC/WBTC  | Ethereum | [Uniswap V3](https://www.geckoterminal.com/eth/pools/0x64869c8d4b7c5a6a2f102c9fceea7f7de846b672)            |
+| weETH/WETH | Ethereum | [Uniswap V3](https://etherscan.io/address/0x7A415B19932c0105c82FDB6b720bb01B0CC2CAe3)                       |
+| rETH/WETH  | Ethereum | [Uniswap V3](https://etherscan.io/address/0x553e9C493678d8606d6a5ba284643dB2110Df823)                       |
+
+池价以交易对计价，不直接当作 USD。存在新鲜同链 Chainlink 底层报价时生成派生 USD 参考，WBNB、WETH 分别使用明确的 BNB、ETH 包装映射。所有派生值均不计独立价格票。流动性原始值与窗口调和流动性随证据记录，仍需按用途评估池深及折溢价。kBTC 缺少同链 WBTC/USD 时仅保留池级比率。[Kraken 说明](https://www.kraken.com/kbtc)另提供有条件的 1:1 兑换关系。
+
+2026-12-24 公共数据中 ezETH/WETH 与 rsETH/WETH 的候选 V3 池流动性很低，未选作市场参考；已登记的发行方兑换率另行保留。
+
+本地采集器实测 5 个池均可读取 30 分钟观测。池级数据随现有每小时任务采集，派生 USD 参考有效期最长为区块时间后 120 秒，过期后需重新采集，不能保证整小时可用。上述改动尚未发布。
+
+### Robinhood Chain USDG（2026-12-24）
+
+[Chainlink Robinhood 目录](https://reference-data-directory.vercel.app/feeds-robinhood-mainnet.json)列出的 USDG/USD 代理已加入本地采集清单。链 ID 4663、描述、8 位精度及最新轮次已通过公开 RPC 核实。沿用路线已有的 86400 秒最大年龄；脱锚时仍保留实际报价供分析。
+
+### Chainlink 补充交易对（2026-12-24）
+
+通过各链公开目录与 RPC 核实 25 条额外交易对的描述、精度和更新时间。市场交易对与协议兑换率分开标记，均保留原始报价单位，不计为独立 USD 价格票。存在同链有效底层 USD 价时生成派生估值。
+
+| 网络     | 新增交易对                                                | 目录                                                                                            |
+| -------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Ethereum | rsETH、ezETH、weETH、cbETH、stETH、rETH / ETH；LBTC / BTC | [Chainlink](https://reference-data-directory.vercel.app/feeds-mainnet.json)                     |
+| Optimism | cbETH、rETH、weETH / ETH                                  | [Chainlink](https://reference-data-directory.vercel.app/feeds-ethereum-mainnet-optimism-1.json) |
+| BNB      | ezETH / ETH、LBTC / BTC                                   | [Chainlink](https://reference-data-directory.vercel.app/feeds-bsc-mainnet.json)                 |
+| Polygon  | MaticX / POL、cbETH / ETH                                 | [Chainlink](https://reference-data-directory.vercel.app/feeds-matic-mainnet.json)               |
+| Base     | rETH、ezETH、cbETH、weETH / ETH；LBTC / BTC               | [Chainlink](https://reference-data-directory.vercel.app/feeds-ethereum-mainnet-base-1.json)     |
+| Arbitrum | rETH、cbETH、weETH、rsETH / ETH；LBTC、tBTC / BTC         | [Chainlink](https://reference-data-directory.vercel.app/feeds-ethereum-mainnet-arbitrum-1.json) |
+
+这些交易对不证明资产可立即赎回。实际活跃状态仍取决于每次采集的描述、精度和轮次时效校验。新增项目尚未发布。
+
+### HIP-3 外部参考补充（2026-12-24）
+
+- AAPL、AMZN、TSLA、GOOGL、NVDA、COIN 接入 [Chainlink BNB 目录](https://reference-data-directory.vercel.app/feeds-bsc-mainnet.json)的精确现货 Feed。HIP-3 守卫返回 `externalSpotReference`，保留代理、轮次响应、更新时间和时段状态。仅在美股常规交易时段且报价不超过 300 秒时计算偏差，结果仅供辅助核对，不改变 verdict。链上 Feed 实测能读取，休市或长时间未更新时不会产生有效偏差。
+- GOLD、SILVER 使用 [Chainlink Ethereum 目录](https://reference-data-directory.vercel.app/feeds-mainnet.json)的 XAU/USD、XAG/USD 现货，匹配 [trade[XYZ] 官方规格](https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index/)。参考价必须满足原有 60 秒时效；链上按偏差或 heartbeat 更新，故不保证持续可用。
+- XYZ100 为 trade[XYZ] 自有指数。暂停以 Nasdaq-100 充当其独立基准。CL、BRENTOIL 的连续近月行情无法证明与 [官方展期权重](https://docs.trade.xyz/perpetuals/specifications-and-schedules/roll-schedules/)一致，当前不再将其作为通过核验的基准，待接入逐合约报价与展期计算。

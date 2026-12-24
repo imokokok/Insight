@@ -1,18 +1,19 @@
 /**
- * Benchmark futures regular sessions. These do not establish the trading or
+ * Conservative benchmark session windows. Metals use the CME calendar as a
+ * conservative proxy for spot availability. These do not establish the trading or
  * oracle hours of an xyz perpetual. Exchange holidays and exceptional notices
  * require a date-specific calendar entry from the caller.
  */
 export const COMMODITY_BENCHMARKS = {
   GOLD: {
-    benchmark: 'COMEX GC',
+    benchmark: 'XAU/USD spot',
     timeZone: 'America/Chicago',
-    source: 'https://www.cmegroup.com/markets/metals/precious/gold/specs',
+    source: 'https://docs.chain.link/data-feeds/price-feeds/addresses?network=ethereum&search=XAU',
   },
   SILVER: {
-    benchmark: 'COMEX SI',
+    benchmark: 'XAG/USD spot',
     timeZone: 'America/Chicago',
-    source: 'https://www.cmegroup.com/markets/metals/precious/silver/specs',
+    source: 'https://docs.chain.link/data-feeds/price-feeds/addresses?network=ethereum&search=XAG',
   },
   CL: {
     benchmark: 'NYMEX CL',

@@ -33,29 +33,42 @@ const ABI_ROUND = [
   },
 ] as const;
 
-function singleCallResponse(call: { id: string }, description: string, updatedAt: number) {
-  const method = call.id.split(':').at(-1);
-  let result: `0x${string}`;
-  if (method === 'description') {
-    result = encodeFunctionResult({
-      abi: ABI_DESCRIPTION,
-      functionName: 'description',
-      result: description,
-    });
-  } else if (method === 'decimals') {
-    result = encodeFunctionResult({ abi: ABI_DECIMALS, functionName: 'decimals', result: 8 });
-  } else {
-    result = encodeFunctionResult({
-      abi: ABI_ROUND,
-      functionName: 'latestRoundData',
-      result: [1n, 50_000_000_000n, BigInt(updatedAt - 10), BigInt(updatedAt), 1n],
-    });
-  }
-  return { jsonrpc: '2.0', id: call.id, result };
+function batchResponse(
+  calls: Array<{ id: string }>,
+  description: string,
+  updatedAt: number,
+  decimals = 8,
+  answer = 50_000_000_000n
+) {
+  const byMethod = (id: string) => id.split(':').at(-1);
+  return calls.map((call) => {
+    const method = byMethod(call.id);
+    let result: `0x${string}`;
+    if (method === 'description') {
+      result = encodeFunctionResult({
+        abi: ABI_DESCRIPTION,
+        functionName: 'description',
+        result: description,
+      });
+    } else if (method === 'decimals') {
+      result = encodeFunctionResult({
+        abi: ABI_DECIMALS,
+        functionName: 'decimals',
+        result: decimals,
+      });
+    } else {
+      result = encodeFunctionResult({
+        abi: ABI_ROUND,
+        functionName: 'latestRoundData',
+        result: [1n, answer, BigInt(updatedAt - 10), BigInt(updatedAt), 1n],
+      });
+    }
+    return { jsonrpc: '2.0', id: call.id, result };
+  });
 }
 
-function batchResponse(calls: Array<{ id: string }>, description: string, updatedAt: number) {
-  return calls.map((call) => singleCallResponse(call, description, updatedAt));
+function singleCallResponse(call: { id: string }, description: string, updatedAt: number) {
+  return batchResponse([call], description, updatedAt)[0];
 }
 
 function jsonResponse(payload: unknown) {
@@ -107,6 +120,160 @@ describe('collectChainlinkForwardOnlyFeedRegistrySnapshot', () => {
 
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  it('honors the reviewed deployment freshness bound', async () => {
+    mockReviewedFeeds.mockReturnValue([
+      {
+        chainId: 1,
+        symbol: 'USDG',
+        quote: 'USD',
+        proxyAddress: '0x0000000000000000000000000000000000000001',
+        decimals: 8,
+        category: 'stablecoin',
+        heartbeat: 86_400,
+        maxAgeSeconds: 86_400,
+      },
+    ]);
+    const fetchMock = jest.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      if (body.method === 'eth_chainId') {
+        return jsonResponse({ jsonrpc: '2.0', id: body.id, result: '0x1' });
+      }
+      return jsonResponse(batchResponse(body, 'USDG / USD', nowSeconds - 86_401));
+    });
+    Object.defineProperty(globalThis, 'fetch', { value: fetchMock, configurable: true });
+    await expect(collectChainlinkForwardOnlyFeedRegistrySnapshot({ nowMs })).rejects.toThrow(
+      'No currently verifiable Chainlink feed'
+    );
+  });
+
+  it('preserves the quote unit and custom description for a reference rate', async () => {
+    mockReviewedFeeds.mockReturnValue([
+      {
+        chainId: 1,
+        symbol: 'WSTHYPE',
+        quote: 'STHYPE',
+        proxyAddress: '0x0000000000000000000000000000000000000001',
+        decimals: 18,
+        category: 'crypto',
+        heartbeat: 3600,
+        expectedDescription: 'WSTHYPE / STHYPE Exchange Rate',
+        quoteType: 'exchange-rate',
+      },
+    ]);
+    const fetchMock = jest.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      if (body.method === 'eth_chainId') {
+        return jsonResponse({ jsonrpc: '2.0', id: body.id, result: '0x1' });
+      }
+      return jsonResponse(
+        batchResponse(
+          body,
+          'WSTHYPE / STHYPE Exchange Rate',
+          nowSeconds - 10,
+          18,
+          1_250_000_000_000_000_000n
+        )
+      );
+    });
+    Object.defineProperty(globalThis, 'fetch', { value: fetchMock, configurable: true });
+    const result = await collectChainlinkForwardOnlyFeedRegistrySnapshot({ nowMs });
+    expect(result.activeRows[0].projection).toMatchObject({
+      symbol: 'WSTHYPE/STHYPE',
+      metadata: { base: 'WSTHYPE', quote: 'STHYPE', quoteType: 'exchange-rate' },
+    });
+    expect(result.activeRows[0].projection.metadata).not.toHaveProperty('derivedUsdReference');
+    expect(result.observations[0]).toMatchObject({
+      symbol: 'WSTHYPE/STHYPE',
+      priceE8: '125000000',
+    });
+  });
+
+  it('adds a non-independent USD reference using a fresh same-chain base feed', async () => {
+    mockReviewedFeeds.mockReturnValue([
+      {
+        chainId: 1,
+        symbol: 'SOLVBTC',
+        quote: 'BTC',
+        proxyAddress: '0x0000000000000000000000000000000000000001',
+        decimals: 8,
+        category: 'crypto',
+        heartbeat: 3600,
+        quoteType: 'exchange-rate',
+      },
+      {
+        chainId: 1,
+        symbol: 'BTC',
+        quote: 'USD',
+        proxyAddress: '0x0000000000000000000000000000000000000002',
+        decimals: 8,
+        category: 'crypto',
+        heartbeat: 3600,
+      },
+    ]);
+    const fetchMock = jest.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      if (body.method === 'eth_chainId') {
+        return jsonResponse({ jsonrpc: '2.0', id: body.id, result: '0x1' });
+      }
+      return jsonResponse(
+        body.map((call: { id: string }) => {
+          const rate = call.id.includes('0000000000000000000000000000000000000001');
+          return batchResponse(
+            [call],
+            rate ? 'SOLVBTC / BTC' : 'BTC / USD',
+            nowSeconds - 10,
+            8,
+            rate ? 99_000_000n : 5_000_000_000_000n
+          )[0];
+        })
+      );
+    });
+    Object.defineProperty(globalThis, 'fetch', { value: fetchMock, configurable: true });
+    const result = await collectChainlinkForwardOnlyFeedRegistrySnapshot({ nowMs });
+    expect(result.activeRows[0].projection).toMatchObject({
+      symbol: 'SOLVBTC/BTC',
+      metadata: {
+        derivedUsdReference: {
+          symbol: 'SOLVBTC/USD',
+          priceE8: '4950000000000',
+          countsAsIndependentPrice: false,
+          baseFeedAddress: '0x0000000000000000000000000000000000000002',
+        },
+      },
+    });
+    expect(result.observations).toHaveLength(2);
+  });
+
+  it('registers a calculated MaticX price without emitting an independent price observation', async () => {
+    mockReviewedFeeds.mockReturnValue([
+      {
+        chainId: 1,
+        symbol: 'MATICX',
+        quote: 'USD',
+        proxyAddress: '0x0000000000000000000000000000000000000001',
+        decimals: 8,
+        category: 'crypto',
+        heartbeat: 3600,
+        expectedDescription: 'Calculated MaticX / USD',
+        priceMethod: 'calculated',
+      },
+    ]);
+    const fetchMock = jest.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      if (body.method === 'eth_chainId') {
+        return jsonResponse({ jsonrpc: '2.0', id: body.id, result: '0x1' });
+      }
+      return jsonResponse(batchResponse(body, 'Calculated MaticX / USD', nowSeconds - 10));
+    });
+    Object.defineProperty(globalThis, 'fetch', { value: fetchMock, configurable: true });
+    const result = await collectChainlinkForwardOnlyFeedRegistrySnapshot({ nowMs });
+    expect(result.activeRows[0].projection).toMatchObject({
+      symbol: 'MATICX/USD',
+      metadata: { quoteType: 'calculated-price', countsAsIndependentPrice: false },
+    });
+    expect(result.observations).toHaveLength(0);
   });
 
   it('verifies description casing, decimals and freshness, and records exact evidence', async () => {
