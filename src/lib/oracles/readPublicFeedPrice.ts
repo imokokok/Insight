@@ -1,0 +1,168 @@
+import { createLogger } from '@/lib/utils/logger';
+import { OracleProvider, type Blockchain, type PriceData } from '@/types/oracle';
+
+import { getFeedHeartbeatFromCatalog } from './constants/chainlinkCatalogLoader';
+import { FeedObservationCache } from './feedObservationCache';
+import { FeedReadMetrics } from './feedReadMetrics';
+import { extractFeedSourceTime } from './feedSourceTime';
+
+const observations = new FeedObservationCache<PriceData>();
+const metrics = new FeedReadMetrics();
+const logger = createLogger('feed-reads');
+let lastReportAtMs = Date.now();
+
+export interface PublicFeedPriceRequest {
+  provider: OracleProvider;
+  chain: Blockchain;
+  chainId: number;
+  feedSymbol: string;
+  feedAddress: string;
+  feedDecimals: number;
+  registeredSourceId?: string;
+  registryVersionHash: string | null;
+  freshnessDeadlineMs: number | null;
+  bypass?: boolean;
+  signal?: AbortSignal;
+  load: (signal?: AbortSignal) => Promise<PriceData>;
+}
+
+/** Instance-local counts; consumers can export these to their existing telemetry. */
+export function getFeedReadMetricsSnapshot() {
+  return metrics.snapshot();
+}
+
+function reportIfEnabled(): void {
+  const now = Date.now();
+  if (process.env.FEED_READ_METRICS_LOGGING !== 'true' || now - lastReportAtMs < 60_000) return;
+  lastReportAtMs = now;
+  logger.info('Feed read interval metrics', { metrics: metrics.drain() });
+}
+
+/** Read registered public reference prices. User positions and quotes do not use this cache. */
+export async function readPublicFeedPrice(request: PublicFeedPriceRequest): Promise<PriceData> {
+  const heartbeat =
+    request.provider === OracleProvider.CHAINLINK
+      ? getFeedHeartbeatFromCatalog(request.feedSymbol.split('/')[0], request.chainId)
+      : null;
+  const sourceType =
+    request.provider === OracleProvider.CHAINLINK && heartbeat
+      ? 'push_oracle'
+      : request.provider === OracleProvider.PYTH
+        ? 'pull_oracle'
+        : 'unknown';
+  const load = async (signal?: AbortSignal) => {
+    const started = performance.now();
+    try {
+      const value = await request.load(signal);
+      if (request.freshnessDeadlineMs !== null && Date.now() >= request.freshnessDeadlineMs) {
+        throw new Error('Feed registry snapshot expired');
+      }
+      if (
+        request.provider === OracleProvider.CHAINLINK ||
+        request.provider === OracleProvider.PYTH
+      ) {
+        const verification = value.verification;
+        if (
+          verification &&
+          (!sameFeedAddress(verification.contractAddress, request.feedAddress) ||
+            verification.chainId !== request.chainId)
+        )
+          throw new Error('Feed identity does not match registry');
+        const sourceId = value.feedId ?? verification?.feedHash;
+        if (
+          request.registeredSourceId &&
+          sourceId &&
+          normalizeFeedId(sourceId) !== normalizeFeedId(request.registeredSourceId)
+        ) {
+          throw new Error('Feed source ID does not match registry');
+        }
+      }
+      metrics.recordAdapterLoad(sourceType, performance.now() - started, true);
+      return value;
+    } catch (error) {
+      metrics.recordAdapterLoad(sourceType, performance.now() - started, false);
+      throw error;
+    }
+  };
+  let deferred = false;
+  try {
+    if (request.signal?.aborted) throw new Error('Feed read aborted');
+    if (request.freshnessDeadlineMs !== null && Date.now() >= request.freshnessDeadlineMs) {
+      throw new Error('Feed registry snapshot expired');
+    }
+    if (request.bypass || sourceType === 'unknown' || !request.registryVersionHash) {
+      const value = await load(request.signal);
+      metrics.recordRead(sourceType, 'bypassed');
+      return value;
+    }
+    const promise = observations.read({
+      key: JSON.stringify([
+        request.provider,
+        request.chain,
+        request.chainId,
+        request.feedSymbol,
+        request.feedAddress,
+        request.registeredSourceId ?? null,
+        request.feedDecimals,
+        request.registryVersionHash,
+      ]),
+      sourceType,
+      valueType: 'reference',
+      ttlMs: sourceType === 'push_oracle' ? 15_000 : 5_000,
+      maxSourceAgeMs: heartbeat ? Math.max(300, heartbeat * 2) * 1000 : 15_000,
+      unchangedRecheckMs: 5_000,
+      validUntilMs: () => request.freshnessDeadlineMs,
+      sourceUpdatedAtMs: (price) => {
+        const time = extractFeedSourceTime(price);
+        return time?.sourceType === sourceType ? time.sourceUpdatedAtMs : null;
+      },
+      // The shared load has its own deadline. One caller's cancellation only
+      // stops that caller waiting; it cannot cancel another caller's read.
+      load: () => load(AbortSignal.timeout(10_000)),
+    });
+    const result = request.signal ? await waitForRead(promise, request.signal) : await promise;
+    if (result.cacheStatus === 'deferred') {
+      deferred = true;
+      metrics.recordRead(sourceType, 'deferred');
+      throw new Error('Feed observation is stale');
+    }
+    metrics.recordRead(sourceType, result.cacheStatus);
+    return result.value;
+  } catch (error) {
+    if (!deferred) metrics.recordRead(sourceType, 'error');
+    throw error;
+  } finally {
+    reportIfEnabled();
+  }
+}
+
+function waitForRead<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(new Error('Feed read aborted'));
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      signal.removeEventListener('abort', onAbort);
+      reject(new Error('Feed read aborted'));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      }
+    );
+  });
+}
+
+function sameFeedAddress(left: string, right: string): boolean {
+  return /^0x[0-9a-fA-F]+$/.test(left) && /^0x[0-9a-fA-F]+$/.test(right)
+    ? left.toLowerCase() === right.toLowerCase()
+    : left === right;
+}
+
+function normalizeFeedId(value: string): string {
+  return value.replace(/^0x/i, '').toLowerCase();
+}

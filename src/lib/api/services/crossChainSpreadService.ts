@@ -76,40 +76,14 @@ async function resolveActiveChainsForSymbol(
   const supportedChains = [...client.supportedChains];
   const baseSymbol = extractBaseSymbol(symbol).toUpperCase();
 
-  try {
-    const feedsMap = await getActiveFeedsMap(provider);
-
-    // If DB has active feeds, only include chains that have a matching feed.
-    if (feedsMap.size > 0) {
-      const activeChainIds = new Set<number>();
-      for (const feed of feedsMap.values()) {
-        if (extractBaseSymbol(feed.symbol).toUpperCase() !== baseSymbol) continue;
-        if (feed.chain_id === 0) {
-          // Chain-agnostic feed (Supra/DIA/RedStone): include all supported chains.
-          return supportedChains;
-        }
-        activeChainIds.add(feed.chain_id);
-      }
-
-      return supportedChains.filter((chain) => {
-        const chainId = BLOCKCHAIN_TO_CHAIN_ID[chain];
-        return activeChainIds.has(chainId);
-      });
-    }
-  } catch (error) {
-    logger.warn(
-      'Failed to resolve active feeds for cross-chain spread; falling back to supportedChains',
-      {
-        error: error instanceof Error ? error.message : String(error),
-        provider,
-        symbol: baseSymbol,
-      }
-    );
+  const feedsMap = await getActiveFeedsMap(provider);
+  const activeChainIds = new Set<number>();
+  for (const feed of feedsMap.values()) {
+    if (extractBaseSymbol(feed.symbol).toUpperCase() !== baseSymbol) continue;
+    if (feed.chain_id === 0) return supportedChains;
+    activeChainIds.add(feed.chain_id);
   }
-
-  // Fallback: trust the client's declared supportedChains. This keeps the
-  // endpoint usable when the DB is empty/unreachable.
-  return supportedChains;
+  return supportedChains.filter((chain) => activeChainIds.has(BLOCKCHAIN_TO_CHAIN_ID[chain]));
 }
 
 async function fetchPricesForChains(

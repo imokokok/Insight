@@ -1,13 +1,6 @@
 import { createClient, type Client } from '@libsql/client';
 
 import {
-  acquireTursoPriceIngestLease,
-  completeTursoPriceIngestLease,
-  publishTursoFeedRegistry,
-  readTursoFeedRegistry,
-  reserveTursoFeedRegistryPublication,
-} from '../controlPlaneRepository';
-import {
   DEFAULT_TURSO_PRICE_POLICIES,
   ensureTursoPriceSchema,
   TURSO_PRICE_SCHEMA_VERSION,
@@ -247,64 +240,6 @@ describe('Turso price-slot repository', () => {
         write_reason: 'initial',
       }),
     ]);
-  });
-
-  it('serializes independent schedulers with a Turso slot lease', async () => {
-    const first = await acquireTursoPriceIngestLease(
-      client,
-      3_600_000,
-      'github_actions',
-      60_000,
-      1
-    );
-    expect(first).toMatchObject({ state: 'acquired', slotMs: 3_600_000 });
-    const second = await acquireTursoPriceIngestLease(
-      client,
-      3_600_000,
-      'github_actions',
-      60_000,
-      2
-    );
-    expect(second).toMatchObject({ state: 'busy', slotMs: 3_600_000 });
-
-    await completeTursoPriceIngestLease(client, 3_600_000, first.leaseId!, 3);
-    await expect(
-      acquireTursoPriceIngestLease(client, 3_600_000, 'github_actions', 60_000, 4)
-    ).resolves.toMatchObject({ state: 'completed', slotMs: 3_600_000 });
-  });
-
-  it('stores a versioned, last-known-good active feed registry in Turso', async () => {
-    const publication = await reserveTursoFeedRegistryPublication(client);
-    const published = await publishTursoFeedRegistry(
-      client,
-      [
-        {
-          id: 'feed-1',
-          provider: 'redstone',
-          symbol: 'ETH',
-          chain_id: 0,
-          address: 'ETH',
-          name: 'Ethereum',
-          decimals: 8,
-          category: 'crypto',
-          is_active: true,
-          source: 'redstone-api',
-          metadata: { canonical: true },
-        },
-      ],
-      publication,
-      10
-    );
-    const loaded = await readTursoFeedRegistry(client);
-    expect(loaded).toEqual(published);
-    expect(loaded?.versionHash).toMatch(/^[a-f0-9]{64}$/);
-  });
-
-  it('persists an intentionally empty active-feed registry without reviving stale feeds', async () => {
-    const publication = await reserveTursoFeedRegistryPublication(client);
-    const published = await publishTursoFeedRegistry(client, [], publication, 10);
-    await expect(readTursoFeedRegistry(client)).resolves.toEqual(published);
-    expect(published.feeds).toEqual([]);
   });
 
   it('keeps adaptive state only for persisted adaptive observations', async () => {

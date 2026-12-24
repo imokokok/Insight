@@ -144,10 +144,14 @@ export class PythHyperEvmOnChainService {
     return id;
   }
 
-  async getPrice(feed: PythHyperEvmFeed, signal?: AbortSignal): Promise<PythHyperEvmPriceData> {
+  async getPrice(
+    feed: PythHyperEvmFeed,
+    signal?: AbortSignal,
+    freshObservation = false
+  ): Promise<PythHyperEvmPriceData> {
     const feedId = await this.getFeedId(feed, signal);
     const cacheKey = `pyth:${PYTH_HYPEREVM_CHAIN_ID}:${feedId}`;
-    const cached = this.cache.get<PythHyperEvmPriceData>(cacheKey);
+    const cached = freshObservation ? null : this.cache.get<PythHyperEvmPriceData>(cacheKey);
     if (cached && this.isUsable(cached)) return cached;
     if (cached) this.cache.delete(cacheKey);
 

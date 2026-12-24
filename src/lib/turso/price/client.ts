@@ -15,11 +15,6 @@ export interface TursoPriceRetentionPolicy {
   rawRetentionDays: number;
 }
 
-export interface TursoFeedRegistryPolicy {
-  /** Maximum age of a mirrored registry that a collector may trust. */
-  maxAgeMs: number;
-}
-
 export interface TursoPricePayloadCompactionPolicy {
   /** ACKed slot payloads older than this are replaced with a compact summary. */
   ackedPayloadRetentionDays: number;
@@ -102,24 +97,6 @@ export function readTursoPricePayloadCompactionPolicy(
     throw new Error('Invalid TURSO_PRICE_ACKED_PAYLOAD_RETENTION_DAYS');
   }
   return { ackedPayloadRetentionDays };
-}
-
-/**
- * Feed discovery remains administered in Supabase, but collection reads the
- * mirrored last-known-good registry from Turso while it is within this bound.
- * A bounded TTL prevents a long-lived outage from silently preserving a feed
- * that operators intentionally deactivated.
- */
-export function readTursoFeedRegistryPolicy(
-  env: NodeJS.ProcessEnv = process.env
-): TursoFeedRegistryPolicy {
-  const raw = env.TURSO_FEED_REGISTRY_MAX_AGE_SECONDS ?? '86400';
-  if (!/^\d+$/.test(raw)) throw new Error('Invalid TURSO_FEED_REGISTRY_MAX_AGE_SECONDS');
-  const maxAgeSeconds = Number(raw);
-  if (!Number.isSafeInteger(maxAgeSeconds) || maxAgeSeconds < 300 || maxAgeSeconds > 7 * 86_400) {
-    throw new Error('Invalid TURSO_FEED_REGISTRY_MAX_AGE_SECONDS');
-  }
-  return { maxAgeMs: maxAgeSeconds * 1_000 };
 }
 
 export function getTursoPriceClient(): Client {

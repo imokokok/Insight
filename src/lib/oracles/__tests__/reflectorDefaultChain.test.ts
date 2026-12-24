@@ -16,8 +16,22 @@ jest.mock('../factory', () => ({
 
 jest.mock('../utils/dynamicFeedResolver', () => ({
   isSymbolActiveInCacheSync: () => false,
-  getActiveFeedsMap: async () =>
-    new Map([['BTC', { provider: 'reflector', symbol: 'BTC', chain_id: 0 }]]),
+  getActiveFeedsMapWithVersion: async () => ({
+    feeds: new Map([
+      [
+        'BTC',
+        {
+          provider: 'reflector',
+          symbol: 'BTC',
+          chain_id: 0,
+          address: 'BTC',
+          decimals: 14,
+        },
+      ],
+    ]),
+    registryVersionHash: 'test-version',
+    freshnessDeadlineMs: null,
+  }),
   matchesChainId: (feed: { chain_id: number }, chainId: number) =>
     feed.chain_id === 0 || feed.chain_id === chainId,
 }));

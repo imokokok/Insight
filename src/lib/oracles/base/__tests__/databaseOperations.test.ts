@@ -38,7 +38,11 @@ jest.mock('@/lib/oracles/factory', () => ({
 const mockGetActiveFeedsMap = jest.fn();
 
 jest.mock('../../utils/dynamicFeedResolver', () => ({
-  getActiveFeedsMap: (...args: unknown[]) => mockGetActiveFeedsMap(...args),
+  getActiveFeedsMapWithVersion: async (...args: unknown[]) => ({
+    feeds: await mockGetActiveFeedsMap(...args),
+    registryVersionHash: null,
+    freshnessDeadlineMs: null,
+  }),
   matchesChainId: (feed: { chain_id: number }, targetChainId: number) =>
     feed.chain_id === 0 || feed.chain_id === targetChainId,
 }));
@@ -70,7 +74,9 @@ describe('databaseOperations (D1-only, legacy stores retired)', () => {
     mockClientIsSymbolSupported.mockReset().mockReturnValue(true);
     mockClientGetSupportedSymbols.mockReset().mockReturnValue([mockSymbol]);
     mockClientGetDefaultChain.mockReset().mockReturnValue(mockChain);
-    mockGetActiveFeedsMap.mockReset().mockResolvedValue(new Map());
+    mockGetActiveFeedsMap
+      .mockReset()
+      .mockResolvedValue(new Map([['BTC', { symbol: 'BTC', chain_id: 0 }]]));
     mockGetClient.mockReset().mockReturnValue({
       getPrice: mockClientGetPrice,
       getHistoricalPrices: mockClientGetHistoricalPrices,
@@ -93,6 +99,26 @@ describe('databaseOperations (D1-only, legacy stores retired)', () => {
       // No Turso cache read and no Supabase feed-health write: the legacy
       // price cache and oracle_feeds health columns are retired.
       expect(mockClientGetPrice).toHaveBeenCalledTimes(1);
+    });
+
+    it('excludes calculated registry prices from independent quorum', async () => {
+      mockGetActiveFeedsMap.mockResolvedValue(
+        new Map([
+          [
+            'BTC',
+            {
+              symbol: 'BTC',
+              chain_id: 0,
+              address: 'feed',
+              decimals: 8,
+              metadata: { countsAsIndependentPrice: false },
+            },
+          ],
+        ])
+      );
+      mockClientGetPrice.mockResolvedValue(createMockPriceData());
+      const result = await fetchPriceWithDatabase(mockProvider, mockSymbol, mockChain);
+      expect(result.countsTowardOracleQuorum).toBe(false);
     });
 
     it('uses the client default chain when the caller omits a chain', async () => {
@@ -166,14 +192,20 @@ describe('databaseOperations (D1-only, legacy stores retired)', () => {
       );
     });
 
-    it('falls back to the curated client symbol list when the registry is unreachable', async () => {
-      const expected = createMockPriceData();
+    it('does not fetch an unregistered source when the registry is unavailable', async () => {
       mockGetActiveFeedsMap.mockRejectedValue(new Error('D1 unavailable'));
-      mockClientGetPrice.mockResolvedValue(expected);
+      await expect(fetchPriceWithDatabase(mockProvider, mockSymbol, mockChain)).rejects.toThrow(
+        PriceFetchError
+      );
+      expect(mockClientGetPrice).not.toHaveBeenCalled();
+    });
 
-      const result = await fetchPriceWithDatabase(mockProvider, mockSymbol, mockChain);
-
-      expect(result).toBe(expected);
+    it('does not use a static client symbol when the registry is empty', async () => {
+      mockGetActiveFeedsMap.mockResolvedValue(new Map());
+      await expect(fetchPriceWithDatabase(mockProvider, mockSymbol, mockChain)).rejects.toThrow(
+        UnsupportedSymbolError
+      );
+      expect(mockClientGetPrice).not.toHaveBeenCalled();
     });
 
     it('clears the client cache only on forced refresh', async () => {

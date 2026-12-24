@@ -84,7 +84,7 @@ export abstract class BaseOracleClient {
   abstract getPrice(
     symbol: string,
     chain?: Blockchain,
-    options?: { signal?: AbortSignal }
+    options?: { signal?: AbortSignal; registeredFeedAddress?: string; freshObservation?: boolean }
   ): Promise<PriceData>;
 
   protected supportedSymbolsList: readonly string[] = [];

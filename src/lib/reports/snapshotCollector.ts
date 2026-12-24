@@ -1,19 +1,4 @@
-/**
- * Shared oracle price-snapshot collection logic.
- *
- * Extracted from `src/app/api/cron/daily-report/route.ts` so the same pipeline
- * runs from BOTH the Vercel cron route AND the GitHub Actions
- * `scripts/collect-snapshot.ts` job. The GH Actions job escapes Vercel's 60s
- * serverless timeout and runs at the 30-minute cadence, dual-writing to
- * `hourly_price_snapshots` (upsert, for the daily report) and a
- * policy-controlled `price_snapshots` history for ML/anomaly detection.
- *
- * The route's behaviour is unchanged: `collectSnapshot()` performs exactly the
- * steps the old GET handler did (fetch → consensus → build inputs → upsert
- * hourly → feed health → deactivate stale). The fine-grained `price_snapshots`
- * insert is intentionally left to the script caller so the route's writes stay
- * identical to before.
- */
+/** Collect registered feed observations for the canonical hourly snapshot pipeline. */
 import { calculateConsensusPrice, type ConsensusPriceInput } from '@/lib/analytics/consensusPrice';
 import { fetchPriceWithDatabase } from '@/lib/oracles/base/databaseOperations';
 import { getDefaultFactory } from '@/lib/oracles/factory';
@@ -39,7 +24,6 @@ import { mapWithConcurrency } from '@/lib/utils/concurrency';
 import { createLogger } from '@/lib/utils/logger';
 import { calculateMedian } from '@/lib/utils/statistics';
 import { Blockchain, OracleProvider, type PriceData } from '@/types/oracle';
-import { FailureMode } from '@/types/oracle/signals';
 
 const logger = createLogger('DailyReportSnapshot');
 
@@ -66,29 +50,6 @@ function lastHealthCheck(feed: OracleFeed): number {
 const MAX_SNAPSHOT_PRICE = 9_999_999_999_999_999.99999999;
 // DECIMAL(10, 4) max absolute value
 const MAX_DEVIATION_PCT = 9_999.9999;
-
-/**
- * Keep the selector for migration reporting while using the canonical
- * snapshot stream as the only retained price history.
- *
- * `price_snapshots` retains every collected core-asset observation; adaptive
- * feeds retain an hourly baseline plus material changes. `price_records` is
- * intentionally not migrated; current source row counts are zero.
- */
-export function selectPriceRecordsForPersistence(
-  prices: PriceData[],
-  snapshotTs: Date
-): PriceData[] {
-  const isHourlyCheckpoint = snapshotTs.getUTCMinutes() === 0;
-  if (isHourlyCheckpoint) return prices;
-
-  return prices.filter(
-    (price) =>
-      price.metadataFallback === true ||
-      price.dataSource === 'fallback' ||
-      (price.failureMode !== undefined && price.failureMode !== FailureMode.NONE)
-  );
-}
 
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
@@ -178,21 +139,12 @@ async function fetchBatchPrices(
   for (const symbol of reportAssets) {
     for (const provider of REPORT_PROVIDERS) {
       const upperSymbol = symbol.toUpperCase();
-      const client = factory.getClient(provider);
 
       // Match every active feed for this symbol across ALL chains so
       // multi-chain providers (e.g. API3 on BSC/Polygon/Arbitrum) are
       // sampled per-chain instead of only on the client's default chain.
       //
-      // We trust the DB as the source of truth: sync-feeds cron verifies
-      // each feed by probing a live price before upserting is_active=true,
-      // and auto-deactivates feeds with 3+ consecutive failures. So if a
-      // feed is active in the DB, it should be safe to query. We do NOT
-      // gate on client.isSymbolSupported(symbol, chain) here because the
-      // hardcoded per-chain support lists (e.g. API3_AVAILABLE_PAIRS) can
-      // lag behind the DB — the discovery cron may find new feeds that
-      // aren't yet reflected in the constants file, and filtering them
-      // out would block legitimate, verified feeds from being sampled.
+      // Only the active registry determines which feeds can be sampled.
       const matchedFeeds = reportFeedsByProvider.get(provider)?.get(upperSymbol) ?? [];
 
       if (matchedFeeds.length > 0) {
@@ -207,24 +159,6 @@ async function fetchBatchPrices(
             registryVersionHash: feedRegistry.registryVersionHash ?? undefined,
           });
         }
-      } else if (feedRegistry.errored) {
-        // The registry could not be read at all. Only in that degraded state
-        // may the collector fall back to the client-level curated list. A
-        // successful registry read with zero active feeds is authoritative:
-        // it can mean discovery deliberately failed closed for that provider
-        // (for example an unavailable official endpoint), and querying a
-        // stale static list would create false report failures.
-        if (client.isSymbolSupported(symbol)) {
-          queries.push({ provider, symbol });
-        } else {
-          skipped.push({
-            provider,
-            symbol,
-            price: null,
-            error: 'Symbol not supported by provider',
-            skipped: true,
-          });
-        }
       } else {
         // The registry loaded successfully, but this provider has no active
         // matching feed. It was either never discovered, deliberately left
@@ -234,7 +168,7 @@ async function fetchBatchPrices(
           provider,
           symbol,
           price: null,
-          error: 'Symbol not in active feeds',
+          error: feedRegistry.errored ? 'Feed registry unavailable' : 'Symbol not in active feeds',
           skipped: true,
         });
       }
@@ -804,8 +738,6 @@ export interface SnapshotCollectionResult {
   snapshotTs: Date;
   results: BatchResultItem[];
   inputs: HourlySnapshotInput[];
-  /** Selected rich observations, held for post-capture best-effort persistence when requested. */
-  priceRecords: PriceData[];
   insertedHourly: number;
 }
 
@@ -890,12 +822,6 @@ export async function collectSnapshot(
      * the existing API-route behaviour by default.
      */
     deferDurableSnapshotWrites?: boolean;
-    /**
-     * Keep the rich Supabase cache out of the intake critical path. Trusted
-     * callers persist this returned batch only after Turso durably owns the
-     * raw slot.
-     */
-    deferPriceRecordPersistence?: boolean;
   } = {}
 ): Promise<SnapshotCollectionResult> {
   const now = snapshotTs;
@@ -909,16 +835,6 @@ export async function collectSnapshot(
   const { results, registryErrored } = await fetchBatchPrices(
     options.includeAdditionalHealthChecks ?? true
   );
-  const prices = results.flatMap((result) => (result.price ? [result.price] : []));
-  const priceRecords = selectPriceRecordsForPersistence(prices, snapshotTs);
-  if (options.deferPriceRecordPersistence) {
-    logger.info('Deferred rich price-record cache persistence until after raw capture', {
-      observations: prices.length,
-      selected: priceRecords.length,
-    });
-  } else {
-    await persistSelectedPriceRecords(priceRecords, prices.length, snapshotTs);
-  }
   const consensusBySymbol = calculateConsensusBySymbol(results);
 
   const inputs = buildSnapshotInputs(results, consensusBySymbol, snapshotHour);
@@ -955,7 +871,6 @@ export async function collectSnapshot(
       snapshotTs,
       results,
       inputs: hourlyInputs,
-      priceRecords,
       insertedHourly: 0,
     };
   }
@@ -985,21 +900,6 @@ export async function collectSnapshot(
     snapshotTs,
     results,
     inputs: hourlyInputs,
-    priceRecords,
     insertedHourly,
   };
-}
-
-/** Rich price records are excluded; canonical snapshot persistence completes first. */
-export async function persistSelectedPriceRecords(
-  records: PriceData[],
-  observationCount: number,
-  snapshotTs: Date
-): Promise<number> {
-  logger.info('Skipped noncanonical price_records cache write', {
-    observations: observationCount,
-    selected: records.length,
-    canonicalSnapshotTime: snapshotTs.toISOString(),
-  });
-  return 0;
 }

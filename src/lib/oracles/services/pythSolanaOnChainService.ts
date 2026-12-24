@@ -261,9 +261,13 @@ export class PythSolanaOnChainService {
     this.now = options.now ?? Date.now;
   }
 
-  async getPrice(feed: PythSolanaFeed, signal?: AbortSignal): Promise<PythSolanaPriceData> {
+  async getPrice(
+    feed: PythSolanaFeed,
+    signal?: AbortSignal,
+    freshObservation = false
+  ): Promise<PythSolanaPriceData> {
     const cacheKey = `pyth-solana:${feed.id}`;
-    const cached = this.cache.get<PythSolanaPriceData>(cacheKey);
+    const cached = freshObservation ? null : this.cache.get<PythSolanaPriceData>(cacheKey);
     if (cached && this.isUsable(cached, feed)) return cached;
     if (cached) this.cache.delete(cacheKey);
 

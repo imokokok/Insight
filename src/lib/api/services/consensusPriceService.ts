@@ -20,8 +20,6 @@ import { OracleProvider, Blockchain, type PriceData } from '@/types/oracle';
 const logger = createLogger('consensus-price-service');
 
 const CONSENSUS_FETCH_CONCURRENCY = 6;
-// Share only in-flight public oracle reads, never completed prices or signed
-// assessments. Each subsequent request still re-evaluates source freshness.
 const pendingPrices = new Map<string, Promise<FetchProviderPriceResult>>();
 
 // Canonical WETH is exactly redeemable 1:1 for ETH, so its USD reference price
@@ -106,86 +104,61 @@ function resolveChain(blockchain: string | undefined): Blockchain | undefined {
  * chain-agnostic feeds from pulling in providers such as Reflector that
  * only operate on Stellar).
  */
+type ConsensusRegistry = Awaited<ReturnType<typeof getAllActiveFeedsByProviderWithStatus>>;
+
+async function loadConsensusRegistry(): Promise<ConsensusRegistry> {
+  return getAllActiveFeedsByProviderWithStatus().catch(() => ({
+    feeds: new Map(),
+    errored: true,
+    registryVersionHash: null,
+    includedProviders: null,
+  }));
+}
+
 export async function resolveProvidersForSymbol(
   symbol: string,
   chain?: Blockchain
 ): Promise<OracleProvider[]> {
-  const baseSymbol = normalizeSymbol(symbol);
-  const feedRegistry = await getAllActiveFeedsByProviderWithStatus().catch(() => ({
-    feeds: new Map<string, unknown[]>(),
-    errored: true,
-    includedProviders: null as ReadonlySet<string> | null,
-  }));
-  const feedsByProvider = feedRegistry.feeds;
+  return resolveProvidersFromRegistry(symbol, chain, await loadConsensusRegistry());
+}
 
+function resolveProvidersFromRegistry(
+  symbol: string,
+  chain: Blockchain | undefined,
+  feedRegistry: ConsensusRegistry
+): OracleProvider[] {
+  const baseSymbol = normalizeSymbol(symbol);
+  if (feedRegistry.errored) return [];
   const providers: OracleProvider[] = [];
   const targetChainId = chain ? (BLOCKCHAIN_TO_CHAIN_ID[chain] ?? 0) : 0;
-
   for (const provider of Object.values(OracleProvider)) {
-    let hasActiveFeed = false;
-    let hasSpecificChainFeed = false;
-
-    // A forward-only D1 snapshot explicitly marks providers whose source is
-    // not verified yet as omitted (`omitted:source_not_verified`). Omission is
-    // not a deactivation signal, so those providers keep using the curated
-    // static support list. Providers included in the snapshot (and every
-    // provider in a full snapshot without statuses) stay authoritative: an
-    // empty feed list there means the provider has no active feed.
-    const registryAuthoritativeForProvider =
-      !feedRegistry.errored &&
-      (feedRegistry.includedProviders == null || feedRegistry.includedProviders.has(provider));
-
-    const feeds = feedsByProvider.get(provider);
-    if (feeds && feeds.length > 0) {
-      // A DB-verified active feed bound to a concrete (non-zero) chain that
-      // matches the queried chain is sufficient proof of support, even when the
-      // provider's curated static list lags the DB. Chain-agnostic feeds
-      // (chain_id=0) are deliberately excluded here so a chain-specific
-      // provider (e.g. Reflector on Stellar) is never activated on a chain it
-      // does not serve. This mirrors the "trust the DB, don't gate on static
-      // lists" policy already applied in snapshotCollector.ts:117-120.
-      for (const feed of feeds) {
-        const typedFeed = feed as { symbol: string; chain_id?: number };
-        const feedSymbol = extractBaseSymbol(typedFeed.symbol).toUpperCase();
-        if (feedSymbol !== baseSymbol || !isUsdDenominatedFeedSymbol(typedFeed.symbol)) continue;
-        const chainId = typedFeed.chain_id ?? 0;
-        if (!chain || chainId === 0 || chainId === targetChainId) hasActiveFeed = true;
-        if (chainId !== 0 && (!chain || chainId === targetChainId)) hasSpecificChainFeed = true;
-        if (hasActiveFeed && hasSpecificChainFeed) break;
-      }
-    }
-
-    // The curated static list is a degraded-mode fallback when the registry
-    // could not be read, or when a forward-only snapshot explicitly omits that
-    // provider as not yet verified. For providers the registry covers, a
-    // successful read with no active feed is authoritative: discovery may have
-    // deliberately deactivated or excluded them. Falling back merely because
-    // a provider has an empty list would silently undo fail-closed discovery
-    // and reintroduce an unverified source into live evaluation.
-    // A concrete, DB-verified active feed on the queried chain may still
-    // override a stale static list so legitimately sponsored feeds are not
-    // silently dropped from consensus / pre-trade quorum.
-    try {
-      const client = getDefaultFactory().getClient(provider);
-      const clientSupportsSymbol = client.isSymbolSupported(baseSymbol, chain);
-      // The Pyth Core sponsored registry is a versioned, first-party catalog
-      // bundled with Insight and read from the native chain-owned account. It
-      // remains available while the operational `oracle_feeds` mirror is empty
-      // or catching up. Keeping this exception limited to the reviewed Solana
-      // Pyth deployment preserves the normal rule that a successful empty DB
-      // registry deactivates ordinary providers.
-      const isPinnedNativePyth =
-        provider === OracleProvider.PYTH && chain === Blockchain.SOLANA && clientSupportsSymbol;
-
+    if (feedRegistry.includedProviders && !feedRegistry.includedProviders.has(provider)) continue;
+    const feeds = feedRegistry.feeds.get(provider) ?? [];
+    let matching = false;
+    let specificChain = false;
+    for (const feed of feeds) {
+      const typedFeed = feed as { symbol: string; chain_id?: number };
       if (
-        (clientSupportsSymbol &&
-          (hasActiveFeed || !registryAuthoritativeForProvider || isPinnedNativePyth)) ||
-        hasSpecificChainFeed
-      ) {
+        extractBaseSymbol(typedFeed.symbol).toUpperCase() !== baseSymbol ||
+        !isUsdDenominatedFeedSymbol(typedFeed.symbol)
+      )
+        continue;
+      const chainId = typedFeed.chain_id ?? 0;
+      if (!chain || chainId === 0 || chainId === targetChainId) matching = true;
+      if (chainId !== 0 && (!chain || chainId === targetChainId)) specificChain = true;
+    }
+    if (!matching) continue;
+    if (specificChain || !chain) {
+      providers.push(provider);
+      continue;
+    }
+    // Chain-agnostic entries still require the provider to serve this chain.
+    try {
+      if (getDefaultFactory().getClient(provider).isSymbolSupported(baseSymbol, chain)) {
         providers.push(provider);
       }
     } catch {
-      // Provider cannot be instantiated or does not expose symbol support.
+      // An unavailable provider cannot serve this chain.
     }
   }
 
@@ -201,74 +174,19 @@ interface FetchProviderPriceResult {
   errorMessage?: string;
 }
 
-/**
- * A caller that explicitly scopes Solana consensus to Pyth is asking for that
- * chain's pinned, on-chain Pyth Core feed. Do not make that single RPC read
- * wait on the operational feed mirror, reputation table, or price-cache
- * persistence: each of those is useful for multi-provider consensus but none
- * changes whether the Core contract returned a fresh, verified observation.
- *
- * This path is intentionally narrow. A one-provider result remains subject to
- * the v2/v3 quorum gate in pre-trade safety and therefore cannot produce an
- * execution ALLOW on its own.
- */
-function isPinnedNativePythOnlyRequest(
-  chain: Blockchain | undefined,
-  targetProviders: readonly OracleProvider[] | undefined
-): boolean {
-  return (
-    chain === Blockchain.SOLANA &&
-    targetProviders?.length === 1 &&
-    targetProviders[0] === OracleProvider.PYTH
-  );
-}
-
-async function readPinnedPythPrice(
-  symbol: string,
-  chain: Blockchain.SOLANA,
-  signal?: AbortSignal
-): Promise<FetchProviderPriceResult> {
-  const startedAt = performance.now();
-  const duration = () => Math.round(performance.now() - startedAt);
-  try {
-    const client = getDefaultFactory().getClient(OracleProvider.PYTH);
-    const priceData = await (signal
-      ? client.getPrice(symbol, chain, { signal })
-      : client.getPrice(symbol, chain));
-    return {
-      provider: OracleProvider.PYTH,
-      priceData,
-      retrievedAt: Date.now(),
-      fetchDurationMs: duration(),
-      status: 'success',
-    };
-  } catch (error) {
-    if (error instanceof UnsupportedSymbolError) {
-      return { provider: OracleProvider.PYTH, status: 'unsupported', fetchDurationMs: duration() };
-    }
-    const errorMessage = error instanceof Error ? error.message : String(error);
-    logger.warn(`Pinned ${chain} Pyth Core fetch failed for ${symbol}`, { errorMessage });
-    return {
-      provider: OracleProvider.PYTH,
-      status: 'error',
-      errorMessage,
-      fetchDurationMs: duration(),
-    };
-  }
-}
-
 async function readProviderPrice(
   provider: OracleProvider,
   symbol: string,
   chain?: Blockchain,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  freshRead = false
 ): Promise<FetchProviderPriceResult> {
   const startedAt = performance.now();
   const duration = () => Math.round(performance.now() - startedAt);
   try {
     const priceData = await (signal
-      ? fetchPriceWithDatabase(provider, symbol, chain, false, signal)
-      : fetchPriceWithDatabase(provider, symbol, chain, false));
+      ? fetchPriceWithDatabase(provider, symbol, chain, freshRead, signal)
+      : fetchPriceWithDatabase(provider, symbol, chain, freshRead));
     return {
       provider,
       priceData,
@@ -289,15 +207,22 @@ async function readProviderPrice(
 function fetchProviderPrice(
   provider: OracleProvider,
   symbol: string,
-  chain?: Blockchain,
-  signal?: AbortSignal
-) {
-  // In-flight de-duplication cannot safely share a caller-owned cancellation
-  // signal: one cancelled request would otherwise abort unrelated callers.
-  if (signal) return readProviderPrice(provider, symbol, chain, signal);
-  const key = JSON.stringify([provider, symbol, chain ?? null]);
+  chain: Blockchain | undefined,
+  registryVersionHash: string | null | undefined,
+  signal?: AbortSignal,
+  freshRead = false
+): Promise<FetchProviderPriceResult> {
+  if (signal || freshRead) return readProviderPrice(provider, symbol, chain, signal, freshRead);
+  const key = JSON.stringify([provider, symbol, chain ?? null, registryVersionHash]);
   const existing = pendingPrices.get(key);
   if (existing) return existing;
+  if (pendingPrices.size >= 128) {
+    return Promise.resolve({
+      provider,
+      status: 'error',
+      errorMessage: 'Feed read capacity exceeded',
+    });
+  }
   const pending = readProviderPrice(provider, symbol, chain).finally(() => {
     pendingPrices.delete(key);
   });
@@ -427,6 +352,8 @@ export async function getConsensusPrice(
   options: {
     allowUnavailable?: boolean;
     signal?: AbortSignal;
+    /** Bypass public observation reuse for a caller requiring a new read. */
+    freshRead?: boolean;
     /**
      * Cap the number of providers read in this call. Used by monitored
      * shared feed-health collector refreshes to bound upstream spend; callers that need the
@@ -437,18 +364,11 @@ export async function getConsensusPrice(
 ): Promise<ConsensusPriceResponse> {
   const baseSymbol = normalizeSymbol(symbol);
   const resolvedChain = resolveChain(chain);
-  const pinnedPythChain = resolvedChain === Blockchain.SOLANA ? resolvedChain : undefined;
-  const pinnedNativePythOnly = isPinnedNativePythOnlyRequest(pinnedPythChain, targetProviders);
 
   const [prices, reputationsList] = await Promise.all([
     (async () => {
-      if (pinnedNativePythOnly && pinnedPythChain) {
-        return {
-          providers: [OracleProvider.PYTH],
-          fetchResults: [await readPinnedPythPrice(baseSymbol, pinnedPythChain, options.signal)],
-        };
-      }
-      const resolvedProviders = await resolveProvidersForSymbol(baseSymbol, resolvedChain);
+      const registry = await loadConsensusRegistry();
+      const resolvedProviders = resolveProvidersFromRegistry(baseSymbol, resolvedChain, registry);
       const requestedProviders =
         targetProviders && targetProviders.length > 0 ? new Set(targetProviders) : null;
       const providers = requestedProviders
@@ -461,14 +381,19 @@ export async function getConsensusPrice(
       const fetchResults = await mapWithConcurrency(
         boundedProviders,
         CONSENSUS_FETCH_CONCURRENCY,
-        (provider) => fetchProviderPrice(provider, baseSymbol, resolvedChain, options.signal)
+        (provider) =>
+          fetchProviderPrice(
+            provider,
+            baseSymbol,
+            resolvedChain,
+            registry.registryVersionHash,
+            options.signal,
+            options.freshRead
+          )
       );
       return { providers: boundedProviders, fetchResults };
     })(),
-    // Pyth Core's verification and freshness are embedded in PriceData. A
-    // reputation lookup cannot turn this one-provider fast path into quorum,
-    // so skip an unrelated network hop and leave its score as null.
-    pinnedNativePythOnly ? Promise.resolve([]) : reputationService.getReputations(),
+    reputationService.getReputations(),
   ]);
   const { providers, fetchResults } = prices;
 
