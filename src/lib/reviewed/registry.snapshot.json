@@ -382,17 +382,6 @@
         "kind": "none",
         "needs": "Hyperliquid L1 / API-based，无 EVM/Solana 公开 RPC 锚点"
       }
-    },
-    {
-      "profileId": "polymarket-prediction-mainnet",
-      "family": "prediction",
-      "chain": "chain-agnostic",
-      "status": "ACTIVE",
-      "activityStatus": "UNKNOWN",
-      "check": {
-        "kind": "none",
-        "needs": "链无关 Gamma API profile；活性需 venue metadata 证据"
-      }
     }
   ]
 }

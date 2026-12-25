@@ -48,7 +48,6 @@ const entryPoints = {
   billing: 'scripts/billing.ts',
   'collect-market-reference-d1': 'scripts/collect-market-reference-d1.mts',
   'collect-manip-cost': 'scripts/collect-manip-cost.ts',
-  'collect-settlement-evidence': 'scripts/collect-settlement-evidence.ts',
   'coverage-slo': 'scripts/coverage-slo.mts',
   'erc8004-anchor': 'scripts/anchor-erc8004-reputation.ts',
   'protocol-metrics': 'scripts/protocol-metrics.ts',

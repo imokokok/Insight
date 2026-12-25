@@ -9,7 +9,6 @@ import {
   BAZAAR_BNB_PERP_GUARD_DISCOVERY_EXTENSION,
   BAZAAR_DISCOVERY_EXTENSION,
   BAZAAR_HYPERLIQUID_PERP_GUARD_DISCOVERY_EXTENSION,
-  BAZAAR_PREDICTION_GUARD_DISCOVERY_EXTENSION,
   BAZAAR_PREFLIGHT_DISCOVERY_EXTENSION,
   BAZAAR_SERVICE_METADATA,
   BAZAAR_SOLANA_PERP_GUARD_DISCOVERY_EXTENSION,
@@ -184,7 +183,6 @@ describe('bazaar discovery extension', () => {
     ['Hyperliquid Perp Guard', BAZAAR_HYPERLIQUID_PERP_GUARD_DISCOVERY_EXTENSION],
     ['Solana Perp Guard', BAZAAR_SOLANA_PERP_GUARD_DISCOVERY_EXTENSION],
     ['BNB Perp Guard', BAZAAR_BNB_PERP_GUARD_DISCOVERY_EXTENSION],
-    ['Prediction Guard', BAZAAR_PREDICTION_GUARD_DISCOVERY_EXTENSION],
   ])('declares a valid GET-query discovery contract for %s', (_label, extension) => {
     expect(
       validateDiscoveryExtensionSpec(extension.bazaar as unknown as Record<string, unknown>)

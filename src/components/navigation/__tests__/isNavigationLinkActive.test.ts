@@ -33,12 +33,9 @@ describe('isNavigationLinkActive', () => {
   });
 
   it('keeps path-only links active for nested routes', () => {
-    expect(
-      isNavigationLinkActive(
-        '/solutions/prediction-markets',
-        '/solutions/prediction-markets/event-1'
-      )
-    ).toBe(true);
+    expect(isNavigationLinkActive('/solutions/dex-swaps', '/solutions/dex-swaps/example')).toBe(
+      true
+    );
   });
 
   it('uses query-aware matching for navigation groups', () => {

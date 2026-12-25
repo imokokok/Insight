@@ -9,16 +9,6 @@ export type InsightScenario = 'base_lending' | 'hyperliquid_perps' | 'dex_swap';
 
 export type ScenarioAvailability = Partial<Record<InsightScenario, boolean>>;
 
-// These callbacks resolve to commands before the final navigation dispatch.
-export function isResolvedNavigationCallback(data: string): boolean {
-  return (
-    data === 'account:usage' ||
-    data === 'account:privacy' ||
-    /^market:event:[a-f0-9]{24}:select:[0-9]{1,2}:[0-7]$/.test(data) ||
-    /^market:select:[a-f0-9]{24}:[01]$/.test(data)
-  );
-}
-
 export type NavigationPage = {
   text: string;
   replyMarkup: Record<string, unknown>;
@@ -56,16 +46,14 @@ function button(text: string, callback_data: string): Record<string, unknown> {
 
 function backButton(
   locale: TelegramLocale,
-  target: 'home' | 'insight' | 'prediction' | 'account' = 'home'
+  target: 'home' | 'insight' | 'account' = 'home'
 ): Record<string, unknown> {
   const destination =
     target === 'home'
       ? 'navigation:home'
       : target === 'insight'
         ? 'product:insight'
-        : target === 'prediction'
-          ? 'scenario:prediction'
-          : 'product:account';
+        : 'product:account';
   return button(locale === 'zh' ? '返回' : 'Back', destination);
 }
 
@@ -81,13 +69,7 @@ export function homeKeyboard(locale: TelegramLocale): Record<string, unknown> {
       button(locale === 'zh' ? '借贷风险' : 'Lending risk', 'scene:base_lending'),
       button(locale === 'zh' ? '永续合约' : 'Perpetuals', 'scene:hyperliquid_perps'),
     ],
-    [
-      button(locale === 'zh' ? 'DEX 交易' : 'DEX swaps', 'scene:dex_swap'),
-      button(
-        locale === 'zh' ? '预测市场 Beta' : 'Prediction markets · Beta',
-        'scenario:prediction'
-      ),
-    ],
+    [button(locale === 'zh' ? 'DEX 交易' : 'DEX swaps', 'scene:dex_swap')],
     [button(locale === 'zh' ? '账户与设置' : 'Account & settings', 'product:account')],
     [
       button(
@@ -114,12 +96,6 @@ function insightKeyboard(
       scene('hyperliquid_perps', locale === 'zh' ? '永续合约' : 'Perpetuals'),
     ],
     [scene('dex_swap', locale === 'zh' ? 'DEX 兑换' : 'DEX swap')],
-    [
-      button(
-        locale === 'zh' ? '预测市场结构' : 'Prediction market structure',
-        'scenario:prediction'
-      ),
-    ],
     [backButton(locale)],
   ]);
 }
@@ -155,37 +131,6 @@ function scenarioEntryPage(
     replyMarkup: url
       ? scenarioFormKeyboard(scenario, url, locale)
       : keyboard([[backButton(locale)]]),
-  };
-}
-
-function predictionText(locale: TelegramLocale): string {
-  return locale === 'zh'
-    ? '预测市场结构与报价检查 · Limited Beta\n选择 Polymarket 或 Hyperliquid HIP-4，查看已接入市场的平台关系、规则信息和可用报价；各平台覆盖范围及报价源时间以评估结果为准，未提供的数据会标为未知。HIP-4 支持搜索问题组或单个 outcome，也可用 /hip4 <outcomeId> 直接选择。只有平台明确声明互斥的结果组才会整组检查；本检查不构成预言机风险评估、不预测事件结果，也不判定最终结算。'
-    : 'Prediction-market structure and quote checks · Limited Beta\nChoose Polymarket or Hyperliquid HIP-4 to review connected market relationships, venue-published rules, and available quotes. Coverage and quote-source timestamps are shown per assessment; unavailable source data is marked unknown. Search HIP-4 Questions or individual outcomes, or use /hip4 <outcomeId>. Only venue-declared exclusive groups are checked together. These checks are not oracle-risk assessments, outcome forecasts, or settlement determinations.';
-}
-
-function predictionKeyboard(locale: TelegramLocale): Record<string, unknown> {
-  return keyboard([
-    [button('Polymarket', 'market-venue:polymarket')],
-    [button('Hyperliquid HIP-4', 'market-venue:hyperliquid_hip4')],
-    [
-      {
-        text: locale === 'zh' ? '了解市场检查范围' : 'Learn about market checks',
-        url: 'https://www.oracleinsight.xyz/solutions/prediction-markets',
-      },
-    ],
-    [backButton(locale)],
-  ]);
-}
-
-function predictionVenuePage(locale: TelegramLocale): NavigationPage {
-  const text =
-    locale === 'zh'
-      ? 'Polymarket 市场结构与报价检查\n发送 event 或 market 链接，或使用 /check <链接|slug|ID>。选择开放市场和结果，核对报价与费用后确认。只检查支持的市场信息，不预测事件结果。'
-      : 'Polymarket structure and quote check\nSend an event or market link, or use /check <link|slug|ID>. Choose an open market and outcome, review the quote and cost, then confirm. Checks cover supported market information, not event outcomes.';
-  return {
-    text,
-    replyMarkup: keyboard([[backButton(locale, 'prediction')], [backButton(locale)]]),
   };
 }
 
@@ -274,8 +219,6 @@ export function navigationPage(
         text: insightText(locale),
         replyMarkup: insightKeyboard(locale, options.scenarioAvailability ?? {}),
       };
-    case 'scenario:prediction':
-      return { text: predictionText(locale), replyMarkup: predictionKeyboard(locale) };
     case 'scene:base_lending':
       return scenarioEntryPage('base_lending', locale, options.scenarioUrls?.base_lending ?? null);
     case 'scene:hyperliquid_perps':
@@ -286,8 +229,6 @@ export function navigationPage(
       );
     case 'scene:dex_swap':
       return scenarioEntryPage('dex_swap', locale, options.scenarioUrls?.dex_swap ?? null);
-    case 'venue:polymarket':
-      return predictionVenuePage(locale);
     case 'product:account':
       return { text: accountText(locale), replyMarkup: accountKeyboard(locale) };
     case 'account:language':
@@ -308,11 +249,7 @@ export function commandMenu(
         { command: 'lending', description: '评估借贷场景' },
         { command: 'perp', description: '评估永续场景' },
         { command: 'swap', description: '评估 DEX 兑换场景' },
-        { command: 'check', description: '评估 Polymarket 市场' },
-        { command: 'market', description: '搜索或评估预测市场' },
-        { command: 'hip4', description: '评估 HIP-4 单个 outcome' },
-        { command: 'multi', description: '兼容旧版多结果市场搜索' },
-        { command: 'evidence', description: '获取已审核的 BLS 市场来源证据' },
+        { command: 'market', description: '查看支持的市场报价' },
         { command: 'account', description: '查看账户与积分' },
         { command: 'link', description: '绑定 Insight 账户' },
         { command: 'unlink', description: '解除 Insight 账户绑定' },
@@ -330,11 +267,7 @@ export function commandMenu(
         { command: 'lending', description: 'Assess a lending scenario' },
         { command: 'perp', description: 'Assess a perpetuals scenario' },
         { command: 'swap', description: 'Assess a DEX swap scenario' },
-        { command: 'check', description: 'Assess a Polymarket event or market' },
-        { command: 'market', description: 'Search or assess prediction markets' },
-        { command: 'hip4', description: 'Assess a HIP-4 outcome' },
-        { command: 'multi', description: 'Legacy multi-outcome market search' },
-        { command: 'evidence', description: 'Request reviewed BLS market evidence' },
+        { command: 'market', description: 'Preview supported market quotes' },
         { command: 'account', description: 'View your account and credits' },
         { command: 'link', description: 'Link your Insight account' },
         { command: 'unlink', description: 'Unlink your Insight account' },

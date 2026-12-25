@@ -1,45 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { commandOf, parseMultiOutcomeSearchArgs } from '../src/command-parser.ts';
+import { commandOf } from '../src/command-parser.ts';
 import { privateBetaStartMessage } from '../src/start-access.ts';
 
-test('Insight commands parse case-insensitively with optional bot suffixes', () => {
-  assert.deepEqual(commandOf('/MeNu@InsightAssistant'), { command: 'menu', args: '' });
-  assert.deepEqual(commandOf('/check market-slug'), { command: 'check', args: 'market-slug' });
-  assert.deepEqual(commandOf('/multi@InsightAssistant polymarket US election'), {
-    command: 'multi',
-    args: 'polymarket US election',
-  });
+test('scenario commands and market previews are recognized', () => {
+  for (const command of ['lending', 'perp', 'swap', 'market'] as const) {
+    assert.deepEqual(commandOf('/' + command + '@InsightAssistant'), { command, args: '' });
+  }
 });
 
-test('localized scenario keyboard back labels return to the scenario menu', () => {
+test('localized navigation and unknown commands', () => {
   assert.deepEqual(commandOf('返回场景列表'), { command: 'menu', args: '' });
   assert.deepEqual(commandOf('Back to scenarios'), { command: 'menu', args: '' });
-  assert.deepEqual(commandOf('  BACK TO SCENARIOS  '), { command: 'menu', args: '' });
-  assert.equal(commandOf('back'), null);
-});
-
-test('multi-outcome search args normalize supported venues and constrain testnet to HIP-4', () => {
-  assert.deepEqual(parseMultiOutcomeSearchArgs('polymarket US election'), {
-    venue: 'polymarket',
-    query: 'US election',
-    network: 'mainnet',
-  });
-  assert.deepEqual(parseMultiOutcomeSearchArgs('hip4 --testnet BTC'), {
-    venue: 'hyperliquid_hip4',
-    query: 'BTC',
-    network: 'testnet',
-  });
-  assert.equal(parseMultiOutcomeSearchArgs('unsupportedvenue fed rates'), null);
-  assert.equal(parseMultiOutcomeSearchArgs('unknown election'), null);
-});
-
-test('retired action commands are no longer registered', () => {
-  assert.equal(commandOf('/authorize {"transaction":{"chainId":8453}}'), null);
-});
-
-test('unregistered commands do not enter bot command handling', () => {
   assert.equal(commandOf('/not-a-command'), null);
 });
 

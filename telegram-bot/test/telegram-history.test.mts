@@ -34,7 +34,6 @@ function createDatabase(): { db: DatabaseSync; sql: TelegramAssessmentHistorySql
   db.exec(`
     CREATE TABLE updates (update_id INTEGER PRIMARY KEY, created_at INTEGER NOT NULL, completed INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE user_preferences (telegram_user_id TEXT PRIMARY KEY, locale TEXT NOT NULL);
-    CREATE TABLE polymarket_trials (telegram_user_id TEXT PRIMARY KEY, update_id INTEGER NOT NULL, requested_at INTEGER NOT NULL, completed INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE action_handoffs (request_id TEXT PRIMARY KEY, telegram_user_id TEXT NOT NULL, status TEXT NOT NULL);
     CREATE INDEX action_handoffs_user_status ON action_handoffs(telegram_user_id, status);
     CREATE TABLE scenario_assessments (
@@ -52,7 +51,7 @@ function createDatabase(): { db: DatabaseSync; sql: TelegramAssessmentHistorySql
     CREATE TABLE telegram_start_attribution (
       update_id INTEGER PRIMARY KEY,
       telegram_user_id TEXT NOT NULL UNIQUE,
-      source TEXT NOT NULL CHECK (source IN ('share_base_lending', 'share_hyperliquid_perps', 'share_dex_swap', 'share_prediction_market', 'direct')),
+      source TEXT NOT NULL CHECK (source IN ('share_base_lending', 'share_hyperliquid_perps', 'share_dex_swap', 'direct')),
       created_at INTEGER NOT NULL
     );
     CREATE TABLE telegram_assessment_reminders (
@@ -90,7 +89,7 @@ function createDatabase(): { db: DatabaseSync; sql: TelegramAssessmentHistorySql
 }
 
 function scenarioReceiptRef(
-  scenario: Exclude<TelegramAssessmentHistoryScenario, 'prediction_market'>,
+  scenario: Exclude<TelegramAssessmentHistoryScenario, 'dex_swap'>,
   verdict: Exclude<TelegramAssessmentHistoryVerdict, 'UNKNOWN'>,
   issuedAt: number
 ): string {
@@ -121,7 +120,7 @@ function historyInput(overrides: Partial<Record<string, unknown>> = {}) {
   const createdAt = Number(overrides.createdAt ?? NOW - 1);
   const scenario = (overrides.scenario ?? 'base_lending') as Exclude<
     TelegramAssessmentHistoryScenario,
-    'prediction_market'
+    'dex_swap'
   >;
   const verdict = (overrides.verdict ?? 'ALLOW') as Exclude<
     TelegramAssessmentHistoryVerdict,
@@ -331,7 +330,7 @@ test('keeps legacy private-chat users out of referral attribution and records on
   const repeated = recordTelegramStartAttributionInSql(sql, {
     updateId: 61,
     telegramUserId: 23456,
-    source: 'share_prediction_market',
+    source: 'share_dex_swap',
     now: NOW + 1,
     isPrivateChat: true,
   });
@@ -349,7 +348,7 @@ test('does not attribute or persist non-private starts, even with an allowlisted
   const result = recordTelegramStartAttributionInSql(sql, {
     updateId: 50,
     telegramUserId: 34567,
-    source: 'share_prediction_market',
+    source: 'share_dex_swap',
     now: NOW,
     isPrivateChat: false,
   });
@@ -555,7 +554,7 @@ test('delivers reminders in batches of five with at most three attempts and a on
       createTelegramAssessmentReminderInSql(sql, {
         reminderId: `delivery-${index}`,
         telegramUserId: userId,
-        scenario: index === 5 ? 'prediction_market' : 'hyperliquid_perps',
+        scenario: index === 5 ? 'dex_swap' : 'hyperliquid_perps',
         locale: 'en',
         dueAt: NOW + 86_400,
         now: NOW,
@@ -576,23 +575,23 @@ test('delivers reminders in batches of five with at most three attempts and a on
   ]);
   assert.deepEqual(
     buildTelegramAssessmentReminderNotification({
-      reminderId: 'prediction-1',
-      scenario: 'prediction_market',
+      reminderId: 'dex-swap-1',
+      scenario: 'dex_swap',
       locale: 'zh',
     }).reply_markup.inline_keyboard[0]?.[0],
-    { text: '重新评估', callback_data: 'scenario:prediction' }
+    { text: '重新评估', callback_data: 'scene:dex_swap' }
   );
   assert.deepEqual(
     buildTelegramAssessmentReminderNotification({
-      reminderId: 'prediction-1',
-      scenario: 'prediction_market',
+      reminderId: 'dex-swap-1',
+      scenario: 'dex_swap',
       locale: 'zh',
     }).reply_markup.inline_keyboard[0]?.[1],
     { text: '管理提醒', callback_data: 'account:reminders' }
   );
   const secondBatch = claimDueTelegramAssessmentRemindersFromSql(sql, dueAt + 1);
   assert.equal(secondBatch.length, 1);
-  assert.equal(secondBatch[0]?.scenario, 'prediction_market');
+  assert.equal(secondBatch[0]?.scenario, 'dex_swap');
   assert.equal(secondBatch[0]?.telegramUserId, 12350);
   finishTelegramAssessmentReminderAttemptInSql(sql, {
     reminderId: secondBatch[0]!.reminderId,

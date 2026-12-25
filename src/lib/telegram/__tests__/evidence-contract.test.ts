@@ -393,16 +393,6 @@ describe('Telegram assessment evidence contract', () => {
   it('points each declared input source at a value in the signed request', () => {
     const scenarios = [
       {
-        scenario: 'polymarket_market' as const,
-        input: { marketId: '123', outcome: 'Yes' },
-        assessment: { market: { id: '123' } },
-      },
-      {
-        scenario: 'polymarket_binary' as const,
-        input: { protocolId: 'polymarket', marketSlug: 'btc', action: 'buy_yes' },
-        assessment: { market: { marketSlug: 'btc' } },
-      },
-      {
         scenario: 'base_lending' as const,
         input: {
           protocolId: 'aave-v3-base',
@@ -460,26 +450,6 @@ describe('Telegram assessment evidence contract', () => {
         expect(value).not.toBeUndefined();
       }
     }
-  });
-
-  it('marks a provider timestamp in the future unavailable instead of fresh', () => {
-    const contract = createTelegramAssessmentEvidenceContract({
-      scenario: 'polymarket_binary',
-      input: { protocolId: 'polymarket', marketSlug: 'btc', action: 'buy_yes' },
-      assessment: {
-        market: { marketSlug: 'btc' },
-        quotes: { orderBookTimestamp: new Date(Date.now() + 60_000).toISOString() },
-      },
-    });
-
-    expect(contract.observations).toContainEqual(
-      expect.objectContaining({
-        provider: 'polymarket-clob',
-        status: 'unavailable',
-        observedAt: null,
-        freshnessSeconds: null,
-      })
-    );
   });
 
   it('binds one-time account reads with a hash and distinguishes read status', () => {

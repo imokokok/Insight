@@ -9,7 +9,6 @@ describe('Telegram scenario share entry links', () => {
     ['base_lending', 'share_base_lending'],
     ['hyperliquid_perps', 'share_hyperliquid_perps'],
     ['dex_swap', 'share_dex_swap'],
-    ['prediction_market', 'share_prediction_market'],
   ] as const)('maps %s to a safe bot start payload', (scenario, source) => {
     const url = new URL(insightTelegramShareStartUrl(scenario));
     expect(url.origin + url.pathname).toBe(INSIGHT_TELEGRAM_BOT_URL);

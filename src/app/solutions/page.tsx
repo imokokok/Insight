@@ -6,7 +6,7 @@ import type { Metadata } from 'next';
 export const metadata: Metadata = {
   title: 'Solutions — Insight Oracle and DeFi Risk Intelligence',
   description:
-    'See how Insight reviews oracle evidence and supported risk context for lending, perpetuals, DEX swaps, and limited-beta prediction markets.',
+    'See how Insight reviews oracle evidence and supported risk context for lending, perpetuals, DEX swaps.',
 };
 
 export default function SolutionsPage() {

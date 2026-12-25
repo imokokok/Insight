@@ -70,11 +70,11 @@ export interface MarketingPageContent {
 export const SOLUTIONS_PAGE: MarketingPageContent = {
   index: '01',
   eyebrow: 'Solutions',
-  title: 'See the evidence behind four kinds of DeFi decisions.',
+  title: 'See the evidence behind three kinds of DeFi decisions.',
   description:
-    'Insight connects oracle observations, protocol and market context, and proposed-action details to scoped assessments for lending, perpetuals, DEX swaps, and prediction markets. Results show which inputs were available and where each check stops.',
+    'Insight connects oracle observations, protocol and market context, and proposed-action details to scoped assessments for lending, perpetuals, and DEX swaps. Results show which inputs were available and where each check stops.',
   actions: [
-    { href: '/solutions', label: 'Explore the four scenarios' },
+    { href: '/solutions', label: 'Explore the three scenarios' },
     { href: '/developers', label: 'Explore developer integrations' },
   ],
   sections: [
@@ -104,14 +104,6 @@ export const SOLUTIONS_PAGE: MarketingPageContent = {
             'Review source and destination price evidence, venue quote quality, caller thresholds, and supported route details.',
           href: '/solutions/dex-swaps',
           label: 'Explore DEX swaps',
-        },
-        {
-          title: 'Prediction markets',
-          description:
-            'Inspect venue-specific market rules, lifecycle, and quote context within a limited beta scope.',
-          href: '/solutions/prediction-markets',
-          label: 'Explore prediction markets',
-          badge: 'Limited Beta',
         },
       ],
     },
@@ -611,174 +603,6 @@ export const SCENARIO_PAGES: Record<string, MarketingPageContent> = {
       actions: [
         { href: '/docs/api', label: 'See API request and response contracts' },
         { href: '/developers', label: 'Explore developer integrations' },
-      ],
-    },
-  },
-  'prediction-markets': {
-    index: '01.4',
-    eyebrow: 'Solutions / Prediction markets · Limited Beta',
-    title: 'Inspect the market record without mistaking a quote for a forecast.',
-    description:
-      'In limited beta, Insight binds a supported venue and market, reads published rules and lifecycle fields, and checks available outcome quotes and timing. The result describes venue data; it does not predict the event.',
-    actions: [
-      { href: '#assessment-example', label: 'See a market assessment' },
-      { href: '/trust', label: 'View the assessment boundaries' },
-    ],
-    showcase: {
-      id: 'assessment-example',
-      eyebrow: 'Prediction market walkthrough · Limited Beta',
-      title: 'A Polymarket check shows rules, order book, and timing separately.',
-      description:
-        'This fixed example distinguishes a venue-reported outcome price from an executable order-book ask, while keeping the market’s resolution source and time window visible.',
-      exampleName: 'Fixed validation example · not live',
-      request: [
-        { label: 'Venue', value: 'Polymarket · mainnet', source: 'Reviewed profile' },
-        { label: 'Market', value: 'Bitcoin Up or Down · 5-minute window', source: 'Caller input' },
-        { label: 'Selected outcome', value: 'Up', source: 'Caller input' },
-        { label: 'Market action', value: 'Buy Up', source: 'Caller input' },
-      ],
-      evidence: [
-        {
-          label: 'Venue-reported outcome price',
-          value: '0.52',
-          detail: 'Market metadata; not an Insight forecast',
-        },
-        {
-          label: 'Executable best ask',
-          value: '0.53 · size 8',
-          detail: 'Selected outcome order book',
-        },
-        {
-          label: 'Resolution context',
-          value: 'Chainlink stream',
-          detail: 'Venue-declared source · 240 seconds remaining in this fixture',
-        },
-      ],
-      checks: [
-        {
-          label: 'Market lifecycle',
-          status: 'PASS',
-          detail: 'Open market and supported resolution window in this example',
-        },
-        {
-          label: 'Executable quote',
-          status: 'PASS',
-          detail: 'Selected outcome has a fresh ask and displayed size',
-        },
-        {
-          label: 'Event outcome',
-          status: 'REVIEWED',
-          detail: 'Not predicted or independently determined by Insight',
-        },
-      ],
-      result: {
-        verdict: 'ALLOW',
-        summary: 'The supported market and quote checks pass in this fixed example.',
-        reason:
-          'The result is scoped to venue structure, the selected outcome quote, and timing. It is not a probability recommendation or settlement decision.',
-      },
-      notice:
-        'Fixed validation fixture, not a current market or live probability. Actual quotes and time to resolution change continuously.',
-    },
-    sections: [
-      {
-        index: '01',
-        eyebrow: 'What the market check evaluates',
-        title: 'Separate market facts, executable quotes, and unknowns.',
-        cardColumns: 2,
-        cards: [
-          {
-            title: 'Identity, rules, and resolution source',
-            description:
-              'The check binds venue and market identifiers, reads available market rules and resolution metadata, and flags lifecycle or source information it cannot verify.',
-          },
-          {
-            title: 'Selected outcome and order-book quote',
-            description:
-              'Where a venue exposes a book, the selected outcome’s venue price remains distinct from executable bid/ask and displayed size.',
-          },
-          {
-            title: 'Timing and lifecycle',
-            description:
-              'Available checks include open/closed state, quote freshness, time to close or resolution, and whether the market window matches its identifier.',
-          },
-          {
-            title: 'Venue quote, not forecast',
-            description:
-              'A quoted outcome price is a venue market observation. Insight does not turn it into an independent event probability or recommendation.',
-          },
-        ],
-      },
-      {
-        index: '02',
-        eyebrow: 'From market ID to evidence',
-        title: 'Follow the venue data that supports the result.',
-        flow: {
-          label: 'Limited-beta market check',
-          steps: [
-            {
-              title: 'Select the supported venue and market',
-              description: 'Bind venue identifier, market identifier, and supported market type.',
-            },
-            {
-              title: 'Read the rules and lifecycle',
-              description:
-                'Inspect the venue-published resolution source, status, and timing fields.',
-            },
-            {
-              title: 'Inspect outcome quotes',
-              description:
-                'Compare the venue-reported price with available executable book context.',
-            },
-            {
-              title: 'Read the scope and unknowns',
-              description:
-                'Use the result only for the market profile and fields the venue exposed.',
-            },
-          ],
-        },
-      },
-      {
-        index: '03',
-        eyebrow: 'Limited-beta venue coverage',
-        title: 'The same result label can cover different venue data.',
-        cardColumns: 2,
-        cards: [
-          {
-            eyebrow: 'Polymarket',
-            title: 'Market metadata plus executable outcome book',
-            description:
-              'Supported checks can compare the stated resolution source and lifecycle with the selected outcome’s venue price, book quote, size, and remaining window.',
-          },
-          {
-            eyebrow: 'Hyperliquid HIP-4',
-            title: 'Supported outcome-market structure',
-            description:
-              'The limited-beta profile identifies a supported outcome market and its available quote and lifecycle evidence; settlement truth remains outside the check.',
-          },
-        ],
-      },
-      {
-        index: '04',
-        eyebrow: 'What it does not claim',
-        title: 'A market check is not an event forecast or settlement verdict.',
-        callout: {
-          eyebrow: 'Assessment boundary',
-          title: 'Insight does not predict the event or decide its final outcome.',
-          description:
-            'This limited beta is venue-specific. Insight does not establish event truth, produce an independent event probability, create oracle consensus, or determine final settlement.',
-          action: { href: '/coverage', label: 'Review coverage and evidence' },
-        },
-      },
-    ],
-    closing: {
-      eyebrow: 'Prediction markets / Limited Beta',
-      title: 'Integrate market evidence without overstating what it proves.',
-      description:
-        'Use venue rules, lifecycle, quote, and timing as scoped inputs to the policy your application owns.',
-      actions: [
-        { href: '/docs/api', label: 'See API request and response contracts' },
-        { href: '/trust', label: 'Read the trust model' },
       ],
     },
   },

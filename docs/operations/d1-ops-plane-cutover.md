@@ -164,7 +164,7 @@ for archive maintenance, not runtime or backfill.
   `src/lib/cloudflareScheduler/__tests__/scheduler.test.ts`.
 - **Earlier cleanup in the same series:** PR #1214 (`e9cf6103`) reduced
   non-Telegram scheduled load (manip-cost/market-reference to hourly,
-  reputation to 6-hourly, settlement evidence to hourly, provenance audit to
+  reputation to 6-hourly, provenance audit to
   daily) and switched coverage/settlement to cron bundles; PR #1216
   (`c4c6d012`) bundled the hourly feed-registry publisher, removed dead legacy
   Turso modules, and removed the retired `/api/cron/sync-feeds` route.

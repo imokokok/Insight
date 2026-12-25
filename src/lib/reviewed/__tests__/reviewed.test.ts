@@ -75,10 +75,10 @@ beforeAll(() => {
 });
 
 describe('registry', () => {
-  it('contains all four families and every descriptor carries provenance', () => {
+  it('contains all three families and every descriptor carries provenance', () => {
     const families = new Set(REVIEWED_PROFILES.map((d) => d.family));
-    expect(families).toEqual(new Set(['lending', 'swap', 'perp', 'prediction']));
-    expect(REVIEWED_PROFILES.length).toBeGreaterThanOrEqual(35);
+    expect(families).toEqual(new Set(['lending', 'swap', 'perp']));
+    expect(REVIEWED_PROFILES.length).toBeGreaterThanOrEqual(34);
     for (const d of REVIEWED_PROFILES) {
       expect(d.evidenceRefs.length).toBeGreaterThan(0);
       expect(d.reviewedAt).toBe('2026-11-05');

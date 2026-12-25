@@ -72,7 +72,6 @@ import { getProtocolOracleExposureTool, getProtocolsTool } from '../protocolTool
 import { getProviderReputationTool, getReputationRankingsTool } from '../reputationTools';
 import { getProtocolRiskParamsTool, getRiskSummaryTool } from '../riskTools';
 import { checkPositionSafetyTool } from '../safetyTools';
-import { getSettlementEvidenceTool } from '../settlementEvidenceTools';
 import { solanaLendingGuardTool } from '../solanaLendingGuardTools';
 import { solanaPerpGuardTool } from '../solanaPerpGuardTools';
 import {
@@ -118,7 +117,6 @@ const LEGACY_IMPLEMENTATION_TOOLS: McpToolDefinition[] = [
   getFeedUptimeTool,
   getReputationRankingsTool,
   getProviderReputationTool,
-  getSettlementEvidenceTool,
   getLatencyTool,
   getCorrelationTool,
   getCoverageTool,

@@ -39,18 +39,14 @@ describe('navigationConfig', () => {
     expect(hrefs.some((href) => href?.startsWith('/platform'))).toBe(false);
   });
 
-  it('keeps the four reviewed scenarios visible and marks prediction markets limited beta', () => {
+  it('keeps the three reviewed scenarios visible', () => {
     const solutions = groups.find((group) => group.id === 'solutions');
 
     expect(solutions?.items.map((item) => item.href)).toEqual([
       '/solutions/lending',
       '/solutions/perpetuals',
       '/solutions/dex-swaps',
-      '/solutions/prediction-markets',
     ]);
-    expect(solutions?.items.at(-1)).toEqual(
-      expect.objectContaining({ label: 'Prediction Markets', badge: 'Limited Beta' })
-    );
   });
 
   it('groups developer overview, integration paths, Agent Skills, and docs', () => {

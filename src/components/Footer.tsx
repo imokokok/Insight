@@ -16,7 +16,6 @@ const SOLUTION_LINKS = [
   ['Lending', '/solutions/lending'],
   ['Perpetuals', '/solutions/perpetuals'],
   ['DEX Swaps', '/solutions/dex-swaps'],
-  ['Prediction Markets · Limited Beta', '/solutions/prediction-markets'],
 ] as const;
 
 const RESOURCE_LINKS = [

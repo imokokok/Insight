@@ -7,8 +7,6 @@
 - 生产 503 根因：`#1181` 退役旧 registry 回退后，D1 forward-only 快照只有 Pyth Solana 已验证来源，其余 12 家 provider 以 `omitted:source_not_verified` 记录。`resolveProvidersForSymbol` 把一次成功的空读取当作权威，排除了以太坊/Solana 共识价格所需的所有非 Pyth provider，`getConsensusPrice` 以 `consensus-price-service` 失败，`/api/telegram/scenario-assessment` 返回 `SCENARIO_SOURCE_UNAVAILABLE` 503，借贷、永续与 DEX 评估均无法交付。
 - 修复：`getAllActiveFeedsByProviderWithStatus` 透出 `includedProviders`（schema v2 `providerStatuses` 中 `state: included` 的集合）；`resolveProvidersForSymbol` 仅对 included provider 与旧版完整快照保持权威，对 `omitted:source_not_verified` 的 provider 回退 curated 静态支持。读取失败仍走原失败关闭路径。
 - 第二处回归：`ETHEREUM_UNISWAP_V3_QUOTER_V2` 常量不满足 EIP-55 校验和，viem `isAddress` 拒绝，导致 `ethereum-uniswap-v3-*` 与 `arbitrum-uniswap-v3-weth-usdc-500` 在 `assertUniswapV3MarketProfile` 阶段全部抛错；已修正为 `0x61FFe014ba17989E743c5f6cB21fF9697530b21E`，并新增所有 reviewed profile 的地址断言测试。
-- 交互修复：移除 `#1183` 引入的重复 `hip4-confirm:` 回调分支，使 HIP-4 确认继续走消耗报价、设置 `confirmedHip4Quote` 并触发 `hip4` 评估的处理器；Mini App 在 quote-only 模式把滑点字段标为 `Jupiter 报价滑点（bps）` 并附「仅用于报价、不提交交易」说明，Bot 摘要对 Jupiter 报价滑点回显参数值而非「仅报价，不适用」。
-- 本地复核：root 与 `telegram-bot` tsc、ESLint、Prettier 通过；8 个相关 Jest suite 112 项、`node --test telegram-bot/test/*.test.mts` 108 项通过。生产复核以本轮 PR 部署后的 release SHA、烟测与四场景人工回测为准；人工验收仍为 NOT RUN，HIP-4 testnet 盘口单边/空簿属场所状态，不在本轮代码修复范围内。
 
 ## 当前发布与范围
 
@@ -16,7 +14,6 @@
 - Telegram 的 `/market` 新增 HyperCore Spot 盘口估算、xyz 目录、Robinhood 发行方个股报价和 Variational 指示性规模报价四个只读入口。命令、覆盖范围和限制见[市场预览说明](./telegram-market-previews.md)。
 - 预览不生成正式风险评级。HyperCore Earn、Jupiter 等既有风险评估路径维持原有准入边界。个股独立基准与商业授权、休市时效政策、Variational 正式规模报价条件和 HyperCore Spot 独立基准仍待解决。
 - 2026-12-20 23:36（Asia/Shanghai）公共 xyz 目录实测包含 SP500 和 BRENTOIL，均未标记下架。挂牌状态不证明基准可用；本机 CNBC 两个报价端点请求失败，生产可用性未据此确认。
-- Robinhood WETH/USDG 的历史 RPC 限流阻塞已通过 PR #1157 的专用 RPC 配置解决，[生产探针 run 50639869351](https://github.com/imokokok/Insight/actions/runs/50639869351) 通过。四场景人工验收仍为 NOT RUN。
 
 以下记录保留各轮实施与历史诊断过程，当前状态以上述发布记录为准。
 
@@ -67,4 +64,3 @@
 ## 测试与验收边界
 
 - 本地全量 Jest 通过：497 个 suite 通过、1 个跳过，4298 个测试通过、1 个跳过；telegram-bot worker 测试（`node --test`）98 通过；改动文件通过 tsc、ESLint 与 Prettier。
-- 单元测试和本地代码通过不等于生产验收。四场景人工验收仍为 NOT RUN。Jupiter 生产调用由 run 50525426805 核验，HyperCore Earn 由 run 50537208394 核验，Robinhood WETH/USDG 由 run 50639869351 核验通过。最新预览发布及烟测见上方记录。

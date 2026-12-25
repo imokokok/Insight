@@ -2,7 +2,7 @@
 
 **Go beneath the price.** Insight makes oracle observations, source reliability, and price-dependent decision risks inspectable for DeFi applications, operators, developers, and AI agents. It compares freshness, source independence, cross-source agreement, and relevant protocol or market evidence to produce explainable assessments and, when signing is configured, portable signed evidence.
 
-Oracle transparency and risk intelligence are the shared product core. Four reviewed scenario modules apply that core to lending, perpetuals, DEX swaps, and prediction markets. In Agent workflows, the same method provides decision-input integrity: Insight evaluates evidence before an application, agent, or person decides whether to act.
+Oracle transparency and risk intelligence are the shared product core. Three reviewed scenario modules apply that core to lending, perpetuals, and DEX swaps. In Agent workflows, the same method provides decision-input integrity: Insight evaluates evidence before an application, agent, or person decides whether to act.
 
 Insight works independently of [PriorSeal](https://github.com/imokokok/PriorSeal). Buyers can use Insight for assessment and evidence, PriorSeal for explicit authorization and execution accountability, or combine them while keeping their trust roots and verification scopes separate.
 
@@ -30,14 +30,13 @@ Evidence and freshness → Scenario checks → Explainable assessment → Option
                                                    Application or person decides whether to act
 ```
 
-| Scenario           | Assessment focus                                                                                         | Key boundary                                                                                                           |
-| ------------------ | -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| Lending            | Oracle-dependent collateral and debt inputs, protocol parameters, and projected position after an action | Supported markets and direct-call profiles vary by chain. Position inputs such as post-action LTV are caller-declared. |
-| Perpetuals         | Underlying and margin inputs, declared leverage, and supported order bindings                            | Insight does not model a venue's mark-price or liquidation engine. Order evidence is profile-specific.                 |
-| DEX swaps          | Source and destination prices, venue quote quality, execution thresholds, and supported call details     | Guarded swaps admit reviewed exact-call profiles; they do not cover arbitrary routes or transaction shapes.            |
-| Prediction markets | Polymarket and Hyperliquid HIP-4 market rules, lifecycle, quotes, and available source evidence          | This is not oracle consensus or an assessment of event truth or probability.                                           |
+| Scenario   | Assessment focus                                                                                         | Key boundary                                                                                                           |
+| ---------- | -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Lending    | Oracle-dependent collateral and debt inputs, protocol parameters, and projected position after an action | Supported markets and direct-call profiles vary by chain. Position inputs such as post-action LTV are caller-declared. |
+| Perpetuals | Underlying and margin inputs, declared leverage, and supported order bindings                            | Insight does not model a venue's mark-price or liquidation engine. Order evidence is profile-specific.                 |
+| DEX swaps  | Source and destination prices, venue quote quality, execution thresholds, and supported call details     | Guarded swaps admit reviewed exact-call profiles; they do not cover arbitrary routes or transaction shapes.            |
 
-These are four scenario modules on one evidence and assessment foundation, not four separate products. **Pre-Trade Decision Intelligence** applies this evidence and assessment method to a proposed action across supported scenarios; it does not give Insight authority over the transaction.
+These three scenario modules share one evidence and assessment foundation. **Pre-Trade Decision Intelligence** applies this evidence and assessment method to a proposed action across supported scenarios; it does not give Insight authority over the transaction.
 
 ## Coverage, freshness, and availability
 
@@ -52,16 +51,13 @@ Payment availability is a separate dimension. Do not infer payment support from 
 
 This compact snapshot distinguishes reviewed Guard profiles from broader oracle-data coverage. Profile counts and availability can change; use the relevant product page and the live response for the exact asset, chain, and action.
 
-| Guard family       | Base                | BNB and multichain EVM                                       | Solana                                        | HyperEVM and other notes                                                           |
-| ------------------ | ------------------- | ------------------------------------------------------------ | --------------------------------------------- | ---------------------------------------------------------------------------------- |
-| Lending            | 4 reviewed profiles | 13 profiles across Base, Polygon, Arbitrum, and BNB          | 5 profiles                                    | HyperLend, Morpho Blue, and Euler V2; HyperLend is limited to reviewed markets.    |
-| Swap               | 3 EVM profiles      | 2 BNB EVM profiles                                           | 2 Orca Whirlpool profiles; legacy `swap` only | Settlement chains are limited to the configured profile set.                       |
-| Perpetuals         | Synthetix Perps V3  | Aster is a half-tier profile without exact-order attestation | Drift v2 is frozen and marked `STALE`         | Hyperliquid has a separate reviewed profile.                                       |
-| Prediction markets | —                   | —                                                            | —                                             | Chain-neutral market metadata and entry-to-settlement mapping; no per-chain Guard. |
+| Guard family | Base                | BNB and multichain EVM                                       | Solana                                        | HyperEVM and other notes                                                        |
+| ------------ | ------------------- | ------------------------------------------------------------ | --------------------------------------------- | ------------------------------------------------------------------------------- |
+| Lending      | 4 reviewed profiles | 13 profiles across Base, Polygon, Arbitrum, and BNB          | 5 profiles                                    | HyperLend, Morpho Blue, and Euler V2; HyperLend is limited to reviewed markets. |
+| Swap         | 3 EVM profiles      | 2 BNB EVM profiles                                           | 2 Orca Whirlpool profiles; legacy `swap` only | Settlement chains are limited to the configured profile set.                    |
+| Perpetuals   | Synthetix Perps V3  | Aster is a half-tier profile without exact-order attestation | Drift v2 is frozen and marked `STALE`         | Hyperliquid has a separate reviewed profile.                                    |
 
-**Lending** checks supported collateral and debt oracle inputs and caller-declared post-action LTV. **Swap** checks quote and call identity, thresholds, and price inputs; it never routes, signs, or broadcasts a transaction. **Perpetuals** checks oracle inputs and supported order evidence, not venue liquidation logic. **Prediction markets** checks market metadata and selected quotes; it does not assess event outcomes. See [Solutions](https://www.oracleinsight.xyz/solutions) for current scenario coverage.
-
-For reviewed Polymarket crypto Up/Down contracts, the Prediction Guard can require a fresh top-of-book quote for the selected outcome. Settlement-evidence packs compare a declared result with an independent Kraken one-minute candle direction; they are cross-source consistency checks, not exact replays of Polymarket's Chainlink TWAP calculation. A signed assessment is available only when its production attester is configured.
+**Lending** checks supported collateral and debt oracle inputs and caller-declared post-action LTV. **Swap** checks quote and call identity, thresholds, and price inputs; it never routes, signs, or broadcasts a transaction. **Perpetuals** checks oracle inputs and supported order evidence, not venue liquidation logic. See [Solutions](https://www.oracleinsight.xyz/solutions) for current scenario coverage.
 
 </details>
 

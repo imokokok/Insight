@@ -1,14 +1,4 @@
-import {
-  Activity,
-  BarChart3,
-  BookOpen,
-  Bot,
-  Code,
-  Gauge,
-  Key,
-  ShieldCheck,
-  Wallet,
-} from 'lucide-react';
+import { Activity, BarChart3, BookOpen, Bot, Code, Key, ShieldCheck, Wallet } from 'lucide-react';
 
 import { type NavStructure } from './types';
 
@@ -43,13 +33,6 @@ export const navigationConfig: NavStructure = [
         label: 'DEX Swaps',
         icon: Activity,
         description: 'Review supported quote, route, price, and execution context',
-      },
-      {
-        href: '/solutions/prediction-markets',
-        label: 'Prediction Markets',
-        icon: Gauge,
-        badge: 'Limited Beta',
-        description: 'Inspect supported venue-specific market and quote context',
       },
     ],
   },

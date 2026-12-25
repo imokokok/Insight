@@ -51,10 +51,4 @@ describe('x402 quote vs credits debit', () => {
     }
     expect(mismatches).toEqual([]);
   });
-
-  it('charges the settlement-evidence grade gate at C3 on the credits rail', () => {
-    // Regression: this route had no endpoint rule, so it fell through to the
-    // C1 default ($0.002) while x402 quoted $0.02 — a 10x divergence.
-    expect(getEndpointCreditCost('/api/v1/markets/settlement-evidence/grade')).toBe(20);
-  });
 });

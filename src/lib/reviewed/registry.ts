@@ -783,39 +783,6 @@ const PERP: ReviewedProfileDescriptor[] = [
 ];
 
 // ---------------------------------------------------------------------------
-// prediction · chain-agnostic
-// ---------------------------------------------------------------------------
-const PREDICTION: ReviewedProfileDescriptor[] = [
-  {
-    profileId: 'polymarket-prediction-mainnet',
-    family: 'prediction',
-    chainId: 'chain-agnostic',
-    reviewedAt: REVIEW_DATE,
-    evidenceRefs: [
-      ev('src/lib/prediction/polymarketGuard.ts:43', 'official', 'POLYMARKET_GUARD_PROTOCOL_ID'),
-      ev(
-        'src/lib/settlementEvidence/polymarket.ts:23',
-        'official',
-        "DEFAULT_GAMMA_BASE_URL='https://gamma-api.polymarket.com'"
-      ),
-      ev(
-        'src/lib/prediction/polymarketGuard.ts:24-28',
-        'official',
-        'reviewed 2026-11-04 against live updown series'
-      ),
-    ],
-    chainAnchor: {
-      paramSlot: 'polymarket-prediction-mainnet',
-      activitySignal: { kind: 'venueApi', maxSilenceHours: 24 },
-    },
-    lastHeartbeatAt: null,
-    status: 'ACTIVE',
-    activityStatus: 'UNKNOWN',
-    notes: '链无关（Gamma API）；metadata 是唯一评估输入，transport/shape 失败即 BLOCK。',
-  },
-];
-
-// ---------------------------------------------------------------------------
 // Registry index (data-driven, no switch on profileId)
 // ---------------------------------------------------------------------------
 const PROFILES: ReviewedProfileDescriptor[] = [
@@ -826,7 +793,6 @@ const PROFILES: ReviewedProfileDescriptor[] = [
   ...EVM_SWAP,
   ...SOLANA_ORCA_SWAP,
   ...PERP,
-  ...PREDICTION,
 ];
 
 export const REVIEWED_PROFILES: readonly ReviewedProfileDescriptor[] = PROFILES;

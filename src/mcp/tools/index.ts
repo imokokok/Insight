@@ -44,7 +44,6 @@ import {
   VerifyExecutionPairJsonSchema,
   FeedFreshnessJsonSchema,
   FeedsJsonSchema,
-  SettlementEvidenceJsonSchema,
   LatencyJsonSchema,
   MetricsJsonSchema,
   OraclePriceJsonSchema,
@@ -199,11 +198,6 @@ const JSON_SCHEMA_MAP: Record<
     required?: string[];
   },
   get_provider_reputation: ProviderReputationJsonSchema.toJSONSchema() as {
-    type: 'object';
-    properties?: Record<string, unknown>;
-    required?: string[];
-  },
-  get_settlement_evidence: SettlementEvidenceJsonSchema.toJSONSchema() as {
     type: 'object';
     properties?: Record<string, unknown>;
     required?: string[];

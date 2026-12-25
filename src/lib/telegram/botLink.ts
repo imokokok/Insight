@@ -1,16 +1,11 @@
 export const INSIGHT_TELEGRAM_BOT_URL = 'https://t.me/InsightMarketCheckBot';
 
-export type TelegramShareScenario =
-  | 'base_lending'
-  | 'hyperliquid_perps'
-  | 'dex_swap'
-  | 'prediction_market';
+export type TelegramShareScenario = 'base_lending' | 'hyperliquid_perps' | 'dex_swap';
 
 export type TelegramShareStartSource =
   | 'share_base_lending'
   | 'share_hyperliquid_perps'
-  | 'share_dex_swap'
-  | 'share_prediction_market';
+  | 'share_dex_swap';
 
 export type InsightTelegramStartPayload =
   | 'account_link'
@@ -29,7 +24,6 @@ export function insightTelegramShareStartUrl(scenario: TelegramShareScenario): s
     base_lending: 'share_base_lending',
     hyperliquid_perps: 'share_hyperliquid_perps',
     dex_swap: 'share_dex_swap',
-    prediction_market: 'share_prediction_market',
   };
   return insightTelegramStartUrl(payloads[scenario]);
 }
@@ -45,8 +39,6 @@ export function parseInsightTelegramShareStartSource(value: unknown): {
       return { source: value, scenario: 'hyperliquid_perps' };
     case 'share_dex_swap':
       return { source: value, scenario: 'dex_swap' };
-    case 'share_prediction_market':
-      return { source: value, scenario: 'prediction_market' };
     default:
       return null;
   }

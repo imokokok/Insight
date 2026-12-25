@@ -60,7 +60,6 @@ describe('Footer', () => {
     ['Lending', '/solutions/lending'],
     ['Perpetuals', '/solutions/perpetuals'],
     ['DEX Swaps', '/solutions/dex-swaps'],
-    ['Prediction Markets · Limited Beta', '/solutions/prediction-markets'],
   ])('links to the %s solution', (label, href) => {
     renderFooter();
 

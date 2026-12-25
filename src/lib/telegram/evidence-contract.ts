@@ -357,14 +357,7 @@ export type TelegramAssessmentEvidenceReview = {
   }>;
 };
 
-type Scenario =
-  | 'base_lending'
-  | 'hyperliquid_perps'
-  | 'dex_swap'
-  | 'polymarket_market'
-  | 'polymarket_binary'
-  | 'hyperliquid_outcome'
-  | 'multi_outcome_market';
+type Scenario = 'base_lending' | 'hyperliquid_perps' | 'dex_swap';
 type JsonRecord = Record<string, unknown>;
 
 function isRecord(value: unknown): value is JsonRecord {
@@ -1510,33 +1503,6 @@ function inputSources(
   input: JsonRecord,
   callerPolicy?: unknown
 ): TelegramAssessmentEvidenceContractV2['inputSources'] {
-  if (scenario === 'multi_outcome_market') {
-    return [
-      { path: '/input/venue', kind: 'user_selected' },
-      { path: '/input/groupId', kind: 'user_selected' },
-      { path: '/input/network', kind: 'reviewed_configuration' },
-    ];
-  }
-  if (scenario === 'polymarket_market') {
-    return [
-      { path: '/input/marketId', kind: 'user_selected' },
-      { path: '/input/outcome', kind: 'user_selected' },
-    ];
-  }
-  if (scenario === 'polymarket_binary') {
-    return [
-      { path: '/input/protocolId', kind: 'reviewed_configuration' },
-      { path: '/input/marketSlug', kind: 'user_selected' },
-      { path: '/input/action', kind: 'user_declared' },
-    ];
-  }
-  if (scenario === 'hyperliquid_outcome') {
-    return [
-      { path: '/input/protocolId', kind: 'reviewed_configuration' },
-      { path: '/input/outcomeId', kind: 'user_selected' },
-      { path: '/input/action', kind: 'user_declared' },
-    ];
-  }
   if (scenario === 'base_lending') {
     return [
       { path: '/input/protocolId', kind: 'reviewed_configuration' },
@@ -1591,48 +1557,6 @@ function inputSources(
 }
 
 type ObservationRows = TelegramAssessmentEvidenceContractV2['observations'];
-
-function polymarketMarketObservations(
-  assessment: JsonRecord,
-  retrievedAt: string
-): ObservationRows {
-  const market = isRecord(assessment.market) ? assessment.market : {};
-  const quotes = isRecord(assessment.quotes) ? assessment.quotes : {};
-  const timing = observedTime(quotes.timestamp, retrievedAt);
-  return [
-    sourceRow('venue_market', 'polymarket-gamma', retrievedAt, {
-      status: typeof market.id === 'string' ? 'observed' : 'unavailable',
-    }),
-    sourceRow('venue_market', 'polymarket-clob', retrievedAt, {
-      status: timing.observedAt && typeof quotes.hash === 'string' ? 'observed' : 'unavailable',
-      ...timing,
-    }),
-  ];
-}
-
-function polymarketBinaryObservations(
-  assessment: JsonRecord,
-  retrievedAt: string
-): ObservationRows {
-  const market = isRecord(assessment.market) ? assessment.market : {};
-  const quotes = isRecord(assessment.quotes) ? assessment.quotes : {};
-  const timing = observedTime(quotes.orderBookTimestamp, retrievedAt);
-  return [
-    sourceRow('venue_market', 'polymarket-gamma', retrievedAt, {
-      status: typeof market.marketSlug === 'string' ? 'observed' : 'unavailable',
-    }),
-    sourceRow('venue_market', 'polymarket-clob', retrievedAt, {
-      status: timing.observedAt ? 'observed' : 'unavailable',
-      ...timing,
-    }),
-  ];
-}
-
-function multiOutcomeObservations(assessment: JsonRecord, retrievedAt: string): ObservationRows {
-  const venue = typeof assessment.venue === 'string' ? assessment.venue : 'unknown';
-  const fetchedAt = validDate(assessment.evaluatedAt) ?? retrievedAt;
-  return [sourceRow('venue_market', `prediction-market:${venue}`, fetchedAt)];
-}
 
 function lendingObservations(assessment: JsonRecord, retrievedAt: string): ObservationRows {
   const market = isRecord(assessment.market) ? assessment.market : {};
@@ -1851,29 +1775,6 @@ function sourceObservations(
   retrievedAt: string
 ): ObservationRows {
   switch (scenario) {
-    case 'multi_outcome_market': {
-      return multiOutcomeObservations(assessment, retrievedAt);
-    }
-    case 'polymarket_market':
-      return polymarketMarketObservations(assessment, retrievedAt);
-    case 'polymarket_binary':
-      return polymarketBinaryObservations(assessment, retrievedAt);
-    case 'hyperliquid_outcome': {
-      const quotes = isRecord(assessment.quotes) ? assessment.quotes : {};
-      const evaluatedAt = validDate(assessment.evaluatedAt) ?? retrievedAt;
-      const observed = validDate(quotes.observedAt);
-      return [
-        sourceRow('venue_market', 'hyperliquid-info-l2Book', evaluatedAt, {
-          status:
-            quotes.source === 'hyperliquid-info-l2Book' && observed ? 'observed' : 'unavailable',
-          observedAt: observed,
-          freshnessSeconds:
-            observed && Date.parse(evaluatedAt) >= Date.parse(observed)
-              ? (Date.parse(evaluatedAt) - Date.parse(observed)) / 1_000
-              : null,
-        }),
-      ];
-    }
     case 'base_lending':
       return lendingObservations(assessment, retrievedAt);
     case 'hyperliquid_perps':

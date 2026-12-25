@@ -117,7 +117,6 @@ export const SearchOracleRegistryInputSchema = z.object({
       'protocols',
       'stablecoins',
       'protocol_params',
-      'settlement_evidence',
       'setup_recommendation',
     ])
     .describe('Registry/evidence family to search'),

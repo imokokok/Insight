@@ -347,7 +347,7 @@ data from 2026-12-22 onward. See the change record in
 ## Continuation update — 2026-12-24 runtime task simplification
 
 Reviewed scheduled workflow consumption against Telegram-reachable paths
-(`/api/telegram/*`, `/api/v1/safety/prediction-guard*`) before changing
+(`/api/telegram/*`) before changing
 cadence. Telegram scenario assessment calls `preTradeSafetyCheck`, which reads
 the D1 manipulation-cost advisory (2h freshness limit) and market reference
 (3h freshness limit), and consensus pricing reads D1 reputation scores. Those
@@ -365,10 +365,6 @@ consumers shaped the safe cuts:
 - **`coverage-slo.yml`:** kept its 15-minute fallback clock, but now runs the
   committed `.github/cron-dist/coverage-slo.mjs` bundle instead of `npm ci` +
   `tsx`, removing per-run dependency installation without changing collection.
-- **`settlement-evidence-neon.yml`:** reduced from every 30 minutes to hourly
-  (`41 * * * *`), and switched from `npm ci` + `tsx` to the committed
-  `.github/cron-dist/collect-settlement-evidence.mjs` bundle. The workflow's
-  own Neon estimate halves from 60 to 30 CU-hours/month at the new cadence.
 - **`production-provenance-audit.yml`:** reduced from every 10 minutes to a
   daily `17 3 * * *` audit with a 26-hour lookback, preserving coverage of all
   versions while removing ten-minute Cloudflare API polling.
