@@ -1,8 +1,6 @@
 import { ALCHEMY_RPC } from '@/lib/config/serverEnv';
 import { BASE_USDC_ADDRESS } from '@/lib/constants/tokenAddresses';
 
-import { resolveFeed, resolveFeedAddress } from '../utils/dynamicFeedResolver';
-
 import { ETHEREUM_TOKEN_ADDRESSES } from './ethereumTokenAddresses';
 
 export const UNISWAP_V3_FACTORY: Record<number, `0x${string}`> = {
@@ -808,67 +806,32 @@ export const twapSymbols = [
 ] as const;
 
 /**
- * Resolve TWAP pool config dynamically from database, with hardcoded fallback
- * so basic assets work when the database is unavailable.
+ * Reviewed static DEX pool parameters, not D1 Feed Registry identities.
+ *
+ * The forward-only `twap-token` source publishes pool rate observations keyed
+ * by pool address (for example `BTCB/USDT.RR`), and `twap` has no verified
+ * lifecycle source, so no symbol-keyed Registry row can authorize these pool
+ * or ERC-20 parameters. Querying the Registry here would always miss and
+ * silently fall back, creating the false impression of Registry governance.
+ * These tables are deliberately explicit reviewed configuration; never present
+ * them as a Registry lookup or a runtime identity substitute.
  */
 export async function getTwapPoolConfigAsync(
   symbol: string,
   chainId: number
 ): Promise<TwapPoolConfig | null> {
-  const upperSymbol = symbol.toUpperCase();
-
-  // Database-first: prefer the DB value so feed-discovery updates take effect.
-  try {
-    const feed = await resolveFeed('twap', upperSymbol, chainId);
-    if (feed) {
-      const metadata = feed.metadata as Record<string, unknown> | null;
-      return {
-        address: feed.address as `0x${string}`,
-        feeTier: (metadata?.feeTier as number) ?? 3000,
-        token0: (metadata?.token0 as string) ?? '',
-        token1: (metadata?.token1 as string) ?? '',
-      };
-    }
-  } catch {
-    // Database lookup failed, fall through to hardcoded
-  }
-
-  // Hardcoded fallback when database is unavailable or has no entry.
-  const hardcoded = TWAP_POOL_ADDRESSES[upperSymbol]?.[chainId];
-  if (hardcoded) {
-    return hardcoded;
-  }
-
-  return null;
+  return TWAP_POOL_ADDRESSES[symbol.toUpperCase()]?.[chainId] ?? null;
 }
 
 /**
- * Resolve TWAP token address dynamically from database, with hardcoded fallback
- * so basic assets work when the database is unavailable.
+ * Reviewed static ERC-20 token addresses for DEX pool discovery.
+ * See getTwapPoolConfigAsync for the boundary with D1 Feed Registry.
  */
 export async function getTwapTokenAddressAsync(
   tokenSymbol: string,
   chainId: number
 ): Promise<string | null> {
-  const upperSymbol = tokenSymbol.toUpperCase();
-
-  // Database-first: prefer the DB value so feed-discovery updates take effect.
-  try {
-    const dynamicAddress = await resolveFeedAddress('twap-token', upperSymbol, chainId);
-    if (dynamicAddress) {
-      return dynamicAddress;
-    }
-  } catch {
-    // Database lookup failed, fall through to hardcoded
-  }
-
-  // Hardcoded fallback when database is unavailable or has no entry.
-  const hardcoded = TWAP_TOKEN_ADDRESSES[upperSymbol]?.[chainId];
-  if (hardcoded) {
-    return hardcoded;
-  }
-
-  return null;
+  return TWAP_TOKEN_ADDRESSES[tokenSymbol.toUpperCase()]?.[chainId] ?? null;
 }
 
 export { BLOCKCHAIN_TO_CHAIN_ID } from './chainMapping';

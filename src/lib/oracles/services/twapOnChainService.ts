@@ -71,16 +71,50 @@ class TwapOnChainService {
   });
   private cache = new OracleCache();
   private cacheTTL = 30000;
-  private ethUsdPrice = 0;
-  private ethUsdPriceTimestamp = 0;
-  private readonly ETH_USD_CACHE_TTL = 60000;
-  private bnbUsdPrice = 0;
-  private bnbUsdPriceTimestamp = 0;
-  private readonly BNB_USD_CACHE_TTL = 60000;
-  private btcUsdPrice = 0;
-  private btcUsdPriceTimestamp = 0;
-  private readonly BTC_USD_CACHE_TTL = 60000;
+  // USD reference pools are chain-specific. A global scalar allowed a pool on
+  // one chain to price a quote on another; expired entries are never reused on
+  // fetch failure because that would extend source age beyond its TTL.
+  private readonly usdReferenceCache = new Map<
+    'ETH' | 'BNB' | 'BTC',
+    Map<number, { price: number; fetchedAtMs: number }>
+  >();
+  private readonly USD_REFERENCE_CACHE_TTL = 60000;
   private inFlightRequests: Map<string, Promise<unknown>> = new Map();
+
+  // Pin the exact pool identity in cache keys so a reviewed pool rotation
+  // cannot reuse a quote from the previous pool within the TTL window.
+  private twapCacheKey(
+    symbol: string,
+    chainId: number,
+    interval: number,
+    poolAddress?: string
+  ): string {
+    return `twap-${symbol}-${chainId}-${interval}-${poolAddress ?? 'dynamic'}`;
+  }
+
+  private spotCacheKey(symbol: string, chainId: number, poolAddress?: string): string {
+    return `spot-${symbol}-${chainId}-${poolAddress ?? 'dynamic'}`;
+  }
+
+  private getCachedUsdReference(key: 'ETH' | 'BNB' | 'BTC', chainId: number): number | null {
+    const byChain = this.usdReferenceCache.get(key);
+    const entry = byChain?.get(chainId);
+    if (!entry) return null;
+    if (Date.now() - entry.fetchedAtMs >= this.USD_REFERENCE_CACHE_TTL) {
+      byChain?.delete(chainId);
+      return null;
+    }
+    return entry.price;
+  }
+
+  private setCachedUsdReference(key: 'ETH' | 'BNB' | 'BTC', chainId: number, price: number): void {
+    let byChain = this.usdReferenceCache.get(key);
+    if (!byChain) {
+      byChain = new Map();
+      this.usdReferenceCache.set(key, byChain);
+    }
+    byChain.set(chainId, { price, fetchedAtMs: Date.now() });
+  }
 
   private async ethCall(
     chainId: number,
@@ -223,9 +257,8 @@ class TwapOnChainService {
   }
 
   private async getEthUsdPrice(chainId: number, signal?: AbortSignal): Promise<number> {
-    if (this.ethUsdPrice && Date.now() - this.ethUsdPriceTimestamp < this.ETH_USD_CACHE_TTL) {
-      return this.ethUsdPrice;
-    }
+    const cached = this.getCachedUsdReference('ETH', chainId);
+    if (cached !== null) return cached;
 
     const usdcWethPool = await getTwapPoolConfigAsync('ETH', chainId);
     if (usdcWethPool) {
@@ -270,23 +303,18 @@ class TwapOnChainService {
         }
 
         if (ethPrice > 0 && ethPrice < 100000) {
-          this.ethUsdPrice = ethPrice;
-          this.ethUsdPriceTimestamp = Date.now();
+          this.setCachedUsdReference('ETH', chainId, ethPrice);
           return ethPrice;
         }
       } catch {}
     }
 
-    if (this.ethUsdPrice > 0) {
-      return this.ethUsdPrice;
-    }
     throw new Error('Failed to fetch ETH/USD price from all sources');
   }
 
   private async getBnbUsdPrice(chainId: number, signal?: AbortSignal): Promise<number> {
-    if (this.bnbUsdPrice && Date.now() - this.bnbUsdPriceTimestamp < this.BNB_USD_CACHE_TTL) {
-      return this.bnbUsdPrice;
-    }
+    const cached = this.getCachedUsdReference('BNB', chainId);
+    if (cached !== null) return cached;
 
     const bnbPool = await getTwapPoolConfigAsync('BNB', chainId);
     if (bnbPool) {
@@ -317,23 +345,18 @@ class TwapOnChainService {
         }
 
         if (bnbPrice > 0 && bnbPrice < 100000) {
-          this.bnbUsdPrice = bnbPrice;
-          this.bnbUsdPriceTimestamp = Date.now();
+          this.setCachedUsdReference('BNB', chainId, bnbPrice);
           return bnbPrice;
         }
       } catch {}
     }
 
-    if (this.bnbUsdPrice > 0) {
-      return this.bnbUsdPrice;
-    }
     throw new Error('Failed to fetch BNB/USD price from all sources');
   }
 
   private async getBtcUsdPrice(chainId: number, signal?: AbortSignal): Promise<number> {
-    if (this.btcUsdPrice && Date.now() - this.btcUsdPriceTimestamp < this.BTC_USD_CACHE_TTL) {
-      return this.btcUsdPrice;
-    }
+    const cached = this.getCachedUsdReference('BTC', chainId);
+    if (cached !== null) return cached;
 
     const wbtcWethPool = await getTwapPoolConfigAsync('WBTC', chainId);
     if (wbtcWethPool) {
@@ -373,16 +396,12 @@ class TwapOnChainService {
         }
 
         if (btcUsdPrice > 0 && btcUsdPrice < 10000000) {
-          this.btcUsdPrice = btcUsdPrice;
-          this.btcUsdPriceTimestamp = Date.now();
+          this.setCachedUsdReference('BTC', chainId, btcUsdPrice);
           return btcUsdPrice;
         }
       } catch {}
     }
 
-    if (this.btcUsdPrice > 0) {
-      return this.btcUsdPrice;
-    }
     throw new Error('Failed to fetch BTC/USD price from all sources');
   }
 
@@ -681,7 +700,8 @@ class TwapOnChainService {
       twapInterval = TWAP_INTERVALS.MEDIUM;
     }
 
-    const cacheKey = `twap-${symbol}-${chainId}-${twapInterval}`;
+    const staticPool = await getTwapPoolConfigAsync(symbol, chainId);
+    const cacheKey = this.twapCacheKey(symbol, chainId, twapInterval, staticPool?.address);
     const cached = this.cache.get<TwapPriceData>(cacheKey);
     if (cached) return cached;
 
@@ -835,7 +855,12 @@ class TwapOnChainService {
           confidence,
         };
         this.cache.set(
-          `twap-${entry.request.symbol}-${chainId}-${TWAP_INTERVALS.MEDIUM}`,
+          this.twapCacheKey(
+            entry.request.symbol,
+            chainId,
+            TWAP_INTERVALS.MEDIUM,
+            entry.pool.address
+          ),
           data,
           this.cacheTTL
         );
@@ -864,7 +889,8 @@ class TwapOnChainService {
     twapInterval: number,
     signal?: AbortSignal
   ): Promise<TwapPriceData> {
-    const cacheKey = `twap-${symbol}-${chainId}-${twapInterval}`;
+    const staticPool = await getTwapPoolConfigAsync(symbol, chainId);
+    const cacheKey = this.twapCacheKey(symbol, chainId, twapInterval, staticPool?.address);
 
     const poolConfig = await this.getPoolAddress(symbol, chainId, signal);
     if (!poolConfig) {
@@ -975,7 +1001,8 @@ class TwapOnChainService {
     chainId: number,
     signal?: AbortSignal
   ): Promise<TwapPriceData> {
-    const cacheKey = `spot-${symbol}-${chainId}`;
+    const staticPool = await getTwapPoolConfigAsync(symbol, chainId);
+    const cacheKey = this.spotCacheKey(symbol, chainId, staticPool?.address);
     const cached = this.cache.get<TwapPriceData>(cacheKey);
     if (cached) return cached;
 
@@ -1001,7 +1028,8 @@ class TwapOnChainService {
     chainId: number,
     signal?: AbortSignal
   ): Promise<TwapPriceData> {
-    const cacheKey = `spot-${symbol}-${chainId}`;
+    const staticPool = await getTwapPoolConfigAsync(symbol, chainId);
+    const cacheKey = this.spotCacheKey(symbol, chainId, staticPool?.address);
 
     const poolConfig = await this.getPoolAddress(symbol, chainId, signal);
     if (!poolConfig) {
