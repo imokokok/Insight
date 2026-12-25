@@ -89,31 +89,34 @@ describe('forward-only feed registry publisher insert chunking', () => {
   it('splits a large active row set below the D1 HTTP parameter cap', async () => {
     const nowMs = Date.now();
     const asOfUtc = new Date(nowMs).toISOString();
-    const activeRows = Array.from({ length: 700 }, (_, index) => ({
-      providerId: 'pyth' as const,
-      networkId: 'solana:mainnet-beta',
-      naturalKey: `feed-${index.toString().padStart(4, '0')}`,
-      projection: {
-        provider: 'pyth',
-        symbol: `SYMBOL${index}/USD`,
-        chain_id: 0,
-        address: '11111111111111111111111111111111',
-        name: `Pyth SYMBOL${index} / USD (Solana mainnet-beta)`,
-        decimals: 8,
-        category: 'crypto',
-        is_active: true,
-        source: 'pyth-solana-sponsored-push-oracle',
-        metadata: {
-          base: `SYMBOL${index}`,
-          quote: 'USD',
-          feedId: '0x' + 'ab'.repeat(32),
-          priceDecimals: 8,
-          maxAgeSeconds: 120,
-          updatedAtUtc: asOfUtc,
-          observedAtUtc: asOfUtc,
+    const activeRows = Array.from({ length: 700 }, (_, index) => {
+      const feedHex = index.toString(16).padStart(64, '0');
+      return {
+        providerId: 'pyth' as const,
+        networkId: 'solana:mainnet-beta',
+        naturalKey: feedHex,
+        projection: {
+          provider: 'pyth',
+          symbol: `SYMBOL${index}/USD`,
+          chain_id: 0,
+          address: '11111111111111111111111111111111',
+          name: `Pyth SYMBOL${index} / USD (Solana mainnet-beta)`,
+          decimals: 8,
+          category: 'crypto',
+          is_active: true,
+          source: 'pyth-solana-sponsored-push-oracle',
+          metadata: {
+            base: `SYMBOL${index}`,
+            quote: 'USD',
+            feedId: '0x' + feedHex,
+            priceDecimals: 8,
+            maxAgeSeconds: 120,
+            updatedAtUtc: asOfUtc,
+            observedAtUtc: asOfUtc,
+          },
         },
-      },
-    }));
+      };
+    });
     const providers = FORWARD_ONLY_FEED_PROVIDER_IDS.map((providerId) =>
       providerId === 'pyth'
         ? {

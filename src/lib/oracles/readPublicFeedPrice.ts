@@ -1,8 +1,14 @@
 import { OracleProvider, type Blockchain, type PriceData } from '@/types/oracle';
 
+import { API3_MAX_DATA_AGE_SECONDS } from './constants/api3Health';
 import { getFeedHeartbeatFromCatalog } from './constants/chainlinkCatalogLoader';
+import {
+  findReviewedRedstonePushFeedBySymbol,
+  redstonePushMaxAgeSeconds,
+} from './constants/reviewedRedstonePushFeedCatalog';
 import { FeedObservationCache } from './feedObservationCache';
 import { FeedReadMetrics } from './feedReadMetrics';
+import { recordFeedReadFailure, recordUnknownSourceTimeBypass } from './feedReadTelemetry';
 import { extractFeedSourceTime } from './feedSourceTime';
 import {
   type RegisteredFeedIdentity,
@@ -59,18 +65,37 @@ export async function readPublicFeedPrice(request: PublicFeedPriceRequest): Prom
     request.provider === OracleProvider.CHAINLINK
       ? getFeedHeartbeatFromCatalog(request.feedSymbol.split('/')[0], request.chainId)
       : null;
+  const redstonePushFeed =
+    request.provider === OracleProvider.REDSTONE
+      ? findReviewedRedstonePushFeedBySymbol(request.feedSymbol)
+      : null;
   const sourceType =
-    request.provider === OracleProvider.CHAINLINK
+    request.provider === OracleProvider.CHAINLINK ||
+    request.provider === OracleProvider.API3 ||
+    (request.provider === OracleProvider.REDSTONE && redstonePushFeed !== null)
       ? 'push_oracle'
       : request.provider === OracleProvider.PYTH
         ? 'pull_oracle'
         : 'unknown';
-  // Without a catalog heartbeat, use a conservative age bound and avoid reuse.
-  const maxSourceAgeMs = heartbeat
-    ? Math.max(300, heartbeat * 2) * 1000
-    : sourceType === 'push_oracle'
-      ? 300_000
-      : 15_000;
+  const metadataMaxAgeSeconds = request.registeredMetadata?.maxAgeSeconds;
+  const configuredMaxAgeMs =
+    typeof metadataMaxAgeSeconds === 'number' &&
+    Number.isSafeInteger(metadataMaxAgeSeconds) &&
+    metadataMaxAgeSeconds > 0
+      ? metadataMaxAgeSeconds * 1000
+      : null;
+  // Source-age bounds come from each source's verified update/heartbeat policy;
+  // cache TTL never extends them (evaluateFeedFreshness enforces min(TTL, age)).
+  const maxSourceAgeMs =
+    request.provider === OracleProvider.REDSTONE && redstonePushFeed
+      ? (configuredMaxAgeMs ?? redstonePushMaxAgeSeconds(redstonePushFeed) * 1000)
+      : request.provider === OracleProvider.API3
+        ? (configuredMaxAgeMs ?? API3_MAX_DATA_AGE_SECONDS * 1000)
+        : heartbeat
+          ? Math.max(300, heartbeat * 2) * 1000
+          : sourceType === 'push_oracle'
+            ? 300_000
+            : 15_000;
   const load = async (signal?: AbortSignal) => {
     const started = performance.now();
     try {
@@ -110,9 +135,12 @@ export async function readPublicFeedPrice(request: PublicFeedPriceRequest): Prom
     if (
       request.bypass ||
       sourceType === 'unknown' ||
-      (sourceType === 'push_oracle' && !heartbeat) ||
+      (request.provider === OracleProvider.CHAINLINK &&
+        sourceType === 'push_oracle' &&
+        !heartbeat) ||
       !request.registryVersionHash
     ) {
+      if (sourceType === 'unknown') recordUnknownSourceTimeBypass(request.provider);
       const value = await load(request.signal);
       const result =
         sourceType === 'unknown'
@@ -169,6 +197,13 @@ export async function readPublicFeedPrice(request: PublicFeedPriceRequest): Prom
     return value;
   } catch (error) {
     if (!deferred) metrics.recordRead(sourceType, 'error');
+    recordFeedReadFailure({
+      provider: request.provider,
+      error,
+      chainId: request.chainId,
+      feedSymbol: request.feedSymbol,
+      feedAddress: request.feedAddress,
+    });
     throw error;
   } finally {
     reportIfEnabled();

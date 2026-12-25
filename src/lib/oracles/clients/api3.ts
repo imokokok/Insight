@@ -106,11 +106,14 @@ export class API3Client extends BaseOracleClient {
             verificationMethod: 'readDataFeed',
           }),
           verification: api3Data.proxyAddress
-            ? buildEvmVerification(
-                api3Data.proxyAddress,
-                BLOCKCHAIN_TO_CHAIN_ID[targetChain] || 1,
-                'readDataFeed'
-              )
+            ? {
+                ...buildEvmVerification(
+                  api3Data.proxyAddress,
+                  BLOCKCHAIN_TO_CHAIN_ID[targetChain] || 1,
+                  'readDataFeed'
+                ),
+                sourceTimestamp: Math.floor(api3Data.timestamp / 1000),
+              }
             : undefined,
         },
         'getPrice'

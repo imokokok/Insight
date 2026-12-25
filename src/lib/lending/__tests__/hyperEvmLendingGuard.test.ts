@@ -4,6 +4,29 @@ import {
 } from '../hyperEvmLendingGuard';
 import { canonicalHyperLendSymbol, hyperLendOracleSymbol } from '../hyperEvmLendingProtocols';
 
+jest.mock('../sameBlockRead', () => ({
+  resolveSameBlockContext: async (chainId: number) => ({
+    chainId,
+    blockNumber: 30_000_000,
+    blockTag: '0x1c9c380',
+  }),
+}));
+
+jest.mock('../sameBlockOraclePrice', () => {
+  const actual = jest.requireActual('../sameBlockOraclePrice');
+  return {
+    ...actual,
+    readChainlinkPriceAtBlock: async (_symbol: string, _chainId: number, blockNumber: number) => ({
+      aligned: true,
+      targetBlockNumber: blockNumber,
+      observedBlockNumber: blockNumber,
+      price: 3000,
+      sourceUpdatedAtMs: 1_700_000_000_000,
+      reason: null,
+    }),
+  };
+});
+
 const oracle = (verdict: 'PASS' | 'CAUTION' | 'DANGER' | 'BLOCK') =>
   ({ verdict, maxDeviationPct: 0.2, staleDataRisk: false, participantCount: 4 }) as never;
 const guardInput = {

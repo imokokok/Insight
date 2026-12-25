@@ -2392,6 +2392,13 @@ paths:
             description: Required 32-byte Morpho Blue market ID.,
             schema: { type: string, pattern: '^0x[0-9a-fA-F]{64}$' },
           }
+        - {
+            name: targetBlockNumber,
+            in: query,
+            required: false,
+            description: Optional chain block for same-block market and Chainlink price alignment; guard fails closed (BLOCK) if alignment cannot be proven.,
+            schema: { type: integer, minimum: 0 },
+          }
       responses:
         '200': { description: Complete ALLOW, CAUTION, or BLOCK lending decision. }
         '400': { $ref: '#/components/responses/ValidationError' }
@@ -2775,6 +2782,13 @@ paths:
             required: true,
             schema: { type: number, minimum: 0, example: 5000 },
           }
+        - {
+            name: targetBlockNumber,
+            in: query,
+            required: false,
+            description: Optional chain block for same-block market and Chainlink price alignment; guard fails closed (BLOCK) if alignment cannot be proven.,
+            schema: { type: integer, minimum: 0 },
+          }
       responses:
         '200': { description: Complete ALLOW, CAUTION, or BLOCK lending decision. }
         '400': { $ref: '#/components/responses/ValidationError' }
@@ -2911,6 +2925,13 @@ paths:
             in: query,
             required: true,
             schema: { type: number, minimum: 0, example: 5000 },
+          }
+        - {
+            name: targetBlockNumber,
+            in: query,
+            required: false,
+            description: Optional chain block for same-block market and Chainlink price alignment; guard fails closed (BLOCK) if alignment cannot be proven.,
+            schema: { type: integer, minimum: 0 },
           }
       responses:
         '200': { description: Complete ALLOW, CAUTION, or BLOCK lending decision. }

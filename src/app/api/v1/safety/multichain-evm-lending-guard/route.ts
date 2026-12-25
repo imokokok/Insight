@@ -41,6 +41,7 @@ const QuerySchema = z
     collateralMarketId: z.string().optional(),
     loanMarketId: z.string().optional(),
     accountNumber: z.string().optional(),
+    targetBlockNumber: z.coerce.number().int().nonnegative().optional(),
   })
   .transform((input) => MultichainEvmLendingGuardInputSchema.parse(input));
 type GuardQuery = z.output<typeof QuerySchema>;

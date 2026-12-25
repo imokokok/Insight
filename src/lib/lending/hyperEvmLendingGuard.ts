@@ -8,6 +8,7 @@
 import { decodeFunctionResult, encodeFunctionData } from 'viem';
 import { z } from 'zod';
 
+import type { RpcBlockTag } from '@/lib/oracles/utils/rpcClientWithFallback';
 import { readContract } from '@/lib/protocols/importer/rpcClient';
 import { preTradeSafetyCheck, type PreTradeSafetyResult } from '@/lib/safety/preTrade';
 
@@ -23,6 +24,14 @@ import {
   hyperLendOracleSymbol,
   hyperLendUnderlyingForSymbol,
 } from './hyperEvmLendingProtocols';
+import {
+  readChainlinkPriceAtBlock,
+  readLegBlockPriceSafely,
+  applyBlockAlignmentPolicy,
+  type ReadSameBlockOraclePriceFn,
+  type SameBlockOraclePriceSummary,
+} from './sameBlockOraclePrice';
+import { resolveSameBlockContext, type SameBlockContext } from './sameBlockRead';
 
 export const HyperEvmLendingGuardInputSchema = z.object({
   protocolId: HyperEvmLendingProtocolIdSchema,
@@ -31,6 +40,8 @@ export const HyperEvmLendingGuardInputSchema = z.object({
   loanSymbol: z.string().regex(/^[A-Za-z][A-Za-z0-9.-]{0,15}$/),
   collateralValueUsd: z.number().finite().positive().max(1_000_000_000_000),
   debtValueUsd: z.number().finite().min(0).max(1_000_000_000_000),
+  /** Optional target block bound to a prior seal; otherwise head is fixed once. */
+  targetBlockNumber: z.number().int().nonnegative().optional(),
 });
 
 export type HyperEvmLendingGuardInput = z.infer<typeof HyperEvmLendingGuardInputSchema>;
@@ -68,6 +79,12 @@ export interface HyperEvmLendingGuardResult {
   evaluatedAt: string;
   scope: {
     chainId: typeof HYPEREVM_CHAIN_ID;
+    /** Target block fixed for same-chain market/risk reads. */
+    targetBlockNumber?: number | null;
+    /** True when same-chain market and risk-parameter reads were pinned to targetBlockNumber. */
+    marketBlockAligned?: boolean;
+    /** True only when market reads and both chain-pinned oracle price reads align to targetBlockNumber. */
+    blockAligned?: boolean;
     transactionAuthority: 'none';
     valuation: 'caller_declared_post_action_usd';
   };
@@ -87,6 +104,10 @@ export interface HyperEvmLendingGuardResult {
     conservativeMaxDebtUsd: number;
   };
   oracleChecks: { collateral: OracleCheckSummary; loan: OracleCheckSummary };
+  sameBlockOracle?: {
+    collateral: SameBlockOraclePriceSummary;
+    loan: SameBlockOraclePriceSummary;
+  };
   reasons: string[];
   next: { execution: 'not_performed'; priorSeal: string };
 }
@@ -112,10 +133,11 @@ async function readDecoded<T>(
   to: `0x${string}`,
   abi: readonly unknown[],
   functionName: string,
-  args: readonly unknown[] = []
+  args: readonly unknown[] = [],
+  blockTag: RpcBlockTag = 'latest'
 ): Promise<T> {
   const data = encodeFunctionData({ abi, functionName, args });
-  const response = await readContract(HYPEREVM_CHAIN_ID, to, data);
+  const response = await readContract(HYPEREVM_CHAIN_ID, to, data, blockTag);
   return decodeFunctionResult({ abi, functionName, data: response as `0x${string}` }) as T;
 }
 
@@ -210,7 +232,10 @@ function hyperLendReserve(value: unknown): HyperLendReserve {
   };
 }
 
-async function resolveHyperLendRisk(input: HyperEvmLendingGuardInput): Promise<RiskParameters> {
+async function resolveHyperLendRisk(
+  input: HyperEvmLendingGuardInput,
+  blockTag: RpcBlockTag = 'latest'
+): Promise<RiskParameters> {
   const collateralAddress = hyperLendUnderlyingForSymbol(input.collateralSymbol);
   const loanAddress = hyperLendUnderlyingForSymbol(input.loanSymbol);
   if (!collateralAddress || !loanAddress) {
@@ -222,7 +247,8 @@ async function resolveHyperLendRisk(input: HyperEvmLendingGuardInput): Promise<R
     HYPERLEND_CORE_UI_POOL_DATA_PROVIDER,
     HYPERLEND_UI_POOL_DATA_PROVIDER_HEAD_ABI,
     'getReservesData',
-    [HYPERLEND_CORE_POOL_ADDRESSES_PROVIDER]
+    [HYPERLEND_CORE_POOL_ADDRESSES_PROVIDER],
+    blockTag
   )) as [readonly unknown[], unknown];
   const reserves = decoded[0];
   const byAddress = new Map(
@@ -258,7 +284,15 @@ async function resolveHyperLendRisk(input: HyperEvmLendingGuardInput): Promise<R
 
 export interface HyperEvmLendingGuardDependencies {
   checkOracle?: typeof preTradeSafetyCheck;
-  resolveHyperLendRisk?: (input: HyperEvmLendingGuardInput) => Promise<RiskParameters>;
+  readSameBlockOraclePrice?: ReadSameBlockOraclePriceFn;
+  resolveSameBlockContext?: (
+    chainId: number,
+    targetBlockNumber?: number
+  ) => Promise<SameBlockContext>;
+  resolveHyperLendRisk?: (
+    input: HyperEvmLendingGuardInput,
+    blockTag?: RpcBlockTag
+  ) => Promise<RiskParameters>;
   now?: () => Date;
 }
 
@@ -270,9 +304,16 @@ export async function assessHyperEvmLendingGuard(
   const input = HyperEvmLendingGuardInputSchema.parse(rawInput);
   const checkOracle = dependencies.checkOracle ?? preTradeSafetyCheck;
   const reasons: string[] = [];
+  const context = await (dependencies.resolveSameBlockContext ?? resolveSameBlockContext)(
+    HYPEREVM_CHAIN_ID,
+    input.targetBlockNumber
+  );
   let risk: RiskParameters;
   try {
-    risk = await (dependencies.resolveHyperLendRisk ?? resolveHyperLendRisk)(input);
+    risk = await (dependencies.resolveHyperLendRisk ?? resolveHyperLendRisk)(
+      input,
+      context.blockTag
+    );
   } catch (error) {
     risk = { maxLtv: 0, liquidationLtv: 0, source: 'unavailable' };
     reasons.push(
@@ -280,7 +321,7 @@ export async function assessHyperEvmLendingGuard(
     );
   }
 
-  const [collateralResult, loanResult] = await Promise.all([
+  const [collateralResult, loanResult, collateralBlockPrice, loanBlockPrice] = await Promise.all([
     checkOracle({
       asset: hyperLendOracleSymbol(input.collateralSymbol),
       chainId: HYPEREVM_CHAIN_ID,
@@ -298,6 +339,18 @@ export async function assessHyperEvmLendingGuard(
       tradeAmountUsd: Math.max(input.debtValueUsd, 1),
       schemaVersion: 3,
     }),
+    readLegBlockPriceSafely(
+      dependencies.readSameBlockOraclePrice ?? readChainlinkPriceAtBlock,
+      hyperLendOracleSymbol(input.collateralSymbol),
+      HYPEREVM_CHAIN_ID,
+      context.blockNumber
+    ),
+    readLegBlockPriceSafely(
+      dependencies.readSameBlockOraclePrice ?? readChainlinkPriceAtBlock,
+      hyperLendOracleSymbol(input.loanSymbol),
+      HYPEREVM_CHAIN_ID,
+      context.blockNumber
+    ),
   ]);
   const ltv = input.debtValueUsd / input.collateralValueUsd;
   const liquidationBufferPct =
@@ -326,6 +379,17 @@ export async function assessHyperEvmLendingGuard(
     verdict = 'CAUTION';
     reasons.push('At least one oracle assessment requires review before execution.');
   }
+  const alignmentPolicy = applyBlockAlignmentPolicy({
+    verdict,
+    blockNumber: context.blockNumber,
+    callerPinnedBlock: input.targetBlockNumber !== undefined,
+    marketBlockAligned: true,
+    collateral: collateralBlockPrice,
+    loan: loanBlockPrice,
+    reasons,
+    blockVerdict: 'BLOCK',
+  });
+  verdict = alignmentPolicy.verdict;
   if (reasons.length === 0) {
     reasons.push(
       'Oracle checks passed and declared post-action LTV remains below the conservative guard band.'
@@ -339,6 +403,9 @@ export async function assessHyperEvmLendingGuard(
     evaluatedAt: (dependencies.now ?? (() => new Date()))().toISOString(),
     scope: {
       chainId: HYPEREVM_CHAIN_ID,
+      targetBlockNumber: context.blockNumber,
+      marketBlockAligned: true,
+      blockAligned: alignmentPolicy.blockAligned,
       transactionAuthority: 'none',
       valuation: 'caller_declared_post_action_usd',
     },
@@ -358,6 +425,7 @@ export async function assessHyperEvmLendingGuard(
       conservativeMaxDebtUsd,
     },
     oracleChecks: { collateral: summarize(collateralResult), loan: summarize(loanResult) },
+    sameBlockOracle: { collateral: collateralBlockPrice, loan: loanBlockPrice },
     reasons,
     next: {
       execution: 'not_performed',

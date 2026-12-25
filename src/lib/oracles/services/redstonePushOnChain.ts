@@ -85,6 +85,8 @@ export interface RedstonePushReading {
   priceE8: string;
   timestampMs: number;
   maxAgeSeconds: number;
+  roundId: string;
+  answeredInRound: string;
 }
 
 export function parseRedstonePushLatestRoundData(
@@ -94,12 +96,12 @@ export function parseRedstonePushLatestRoundData(
 ): RedstonePushReading | null {
   if (!latestRoundDataResult.startsWith('0x')) return null;
   try {
-    const [roundId, answer, , updatedAt] = decodeFunctionResult({
+    const [roundId, answer, , updatedAt, answeredInRound] = decodeFunctionResult({
       abi: REDSTONE_PUSH_AGGREGATOR_ABI,
       functionName: 'latestRoundData',
       data: latestRoundDataResult as `0x${string}`,
     });
-    if (roundId <= 0n || answer <= 0n || updatedAt <= 0n) return null;
+    if (roundId <= 0n || answer <= 0n || updatedAt <= 0n || answeredInRound < roundId) return null;
 
     const maxAgeSeconds = redstonePushMaxAgeSeconds(feed);
     const updatedAtSeconds = Number(updatedAt);
@@ -121,6 +123,8 @@ export function parseRedstonePushLatestRoundData(
       priceE8,
       timestampMs: updatedAtSeconds * 1000,
       maxAgeSeconds,
+      roundId: roundId.toString(),
+      answeredInRound: answeredInRound.toString(),
     };
   } catch {
     return null;

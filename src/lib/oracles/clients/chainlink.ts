@@ -15,6 +15,7 @@ import {
   type ChainlinkSolanaPriceData,
 } from '@/lib/oracles/services/chainlinkSolanaOnChainService';
 import { withOracleRetry, ORACLE_RETRY_PRESETS } from '@/lib/oracles/utils/retry';
+import type { RpcBlockTag } from '@/lib/oracles/utils/rpcClientWithFallback';
 import {
   type SnapshotBatchPriceRequest,
   type SnapshotBatchPriceResult,
@@ -192,6 +193,7 @@ export class ChainlinkClient extends BaseOracleClient {
       answeredInRound: answeredInRound || undefined,
       version: version || undefined,
       startedAt: startedAt || undefined,
+      blockNumber: chainlinkData.blockNumber,
       ingestionTimestamp: Date.now(),
       metadataFallback: chainlinkData.decimalsIsFallback || undefined,
       failureMode: chainlinkData.decimalsIsFallback
@@ -219,7 +221,12 @@ export class ChainlinkClient extends BaseOracleClient {
   async getPrice(
     symbol: string,
     chain?: Blockchain,
-    options?: { signal?: AbortSignal; registeredFeedAddress?: string; freshObservation?: boolean }
+    options?: {
+      signal?: AbortSignal;
+      registeredFeedAddress?: string;
+      freshObservation?: boolean;
+      blockTag?: RpcBlockTag;
+    }
   ): Promise<PriceData> {
     this.validateGetPriceParams(symbol, options);
 
@@ -244,6 +251,16 @@ export class ChainlinkClient extends BaseOracleClient {
           async () => {
             if (options?.signal?.aborted) {
               throw this.createError('Request was aborted', 'NETWORK_ERROR', { retryable: false });
+            }
+            if (options?.blockTag !== undefined) {
+              return chainlinkOnChainService.getPrice(
+                symbol,
+                chainId,
+                options?.signal,
+                feedAddress,
+                options?.freshObservation,
+                options?.blockTag
+              );
             }
             if (feedAddress || options?.freshObservation) {
               return chainlinkOnChainService.getPrice(

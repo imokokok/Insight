@@ -30,6 +30,7 @@ const QuerySchema = z
     loanSymbol: z.string(),
     collateralValueUsd: z.coerce.number(),
     debtValueUsd: z.coerce.number(),
+    targetBlockNumber: z.coerce.number().int().nonnegative().optional(),
   })
   .transform((input) => HyperEvmLendingGuardInputSchema.parse(input));
 type GuardQuery = z.output<typeof QuerySchema>;

@@ -1,0 +1,145 @@
+import { fetchPriceWithDatabase } from '@/lib/oracles/base/databaseOperations';
+import { getBlockchainByChainId } from '@/lib/oracles/constants/chainMapping';
+import { extractFeedSourceTime } from '@/lib/oracles/feedSourceTime';
+import { Blockchain, OracleProvider } from '@/types/oracle';
+
+/**
+ * Same-block on-chain Chainlink price observation for a lending guard (§88).
+ *
+ * Distinct from `preTradeSafetyCheck` cross-oracle consensus: this price is read
+ * directly from the D1-registered Chainlink aggregator at the guard's fixed
+ * blockTag and verified by readPublicFeedPrice.assertTargetBlock.
+ */
+export interface SameBlockOraclePriceSummary {
+  aligned: boolean;
+  targetBlockNumber: number;
+  observedBlockNumber: number | null;
+  price: number | null;
+  sourceUpdatedAtMs: number | null;
+  reason: string | null;
+}
+
+export type ReadSameBlockOraclePriceFn = (
+  symbol: string,
+  chainId: number,
+  blockNumber: number
+) => Promise<SameBlockOraclePriceSummary>;
+
+function boundedReason(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error);
+  return text.slice(0, 240) || 'Unknown same-block oracle read error';
+}
+
+function unalignedSummary(blockNumber: number, reason: string): SameBlockOraclePriceSummary {
+  return {
+    aligned: false,
+    targetBlockNumber: blockNumber,
+    observedBlockNumber: null,
+    price: null,
+    sourceUpdatedAtMs: null,
+    reason,
+  };
+}
+
+export const readChainlinkPriceAtBlock: ReadSameBlockOraclePriceFn = async (
+  symbol,
+  chainId,
+  blockNumber
+) => {
+  const chain = getBlockchainByChainId(chainId);
+  if (!chain || chain === Blockchain.SOLANA) {
+    return unalignedSummary(
+      blockNumber,
+      `Chain ${chainId} does not support EVM block-pinned reads`
+    );
+  }
+  try {
+    const price = await fetchPriceWithDatabase(
+      OracleProvider.CHAINLINK,
+      symbol,
+      chain,
+      false,
+      AbortSignal.timeout(15_000),
+      undefined,
+      blockNumber
+    );
+    const observedBlockNumber = typeof price.blockNumber === 'number' ? price.blockNumber : null;
+    const sourceTime = extractFeedSourceTime(price);
+    const sourceUpdatedAtMs = sourceTime?.sourceUpdatedAtMs ?? null;
+    const aligned =
+      observedBlockNumber === blockNumber &&
+      sourceUpdatedAtMs !== null &&
+      Number.isFinite(price.price) &&
+      price.price > 0;
+    return {
+      aligned,
+      targetBlockNumber: blockNumber,
+      observedBlockNumber,
+      price: Number.isFinite(price.price) ? price.price : null,
+      sourceUpdatedAtMs,
+      reason: aligned
+        ? null
+        : 'Oracle observation block or verified source timestamp did not match target block',
+    };
+  } catch (error) {
+    return unalignedSummary(blockNumber, boundedReason(error));
+  }
+};
+
+/** Never let an injected reader throw out of a guard's parallel fan-out. */
+export async function readLegBlockPriceSafely(
+  reader: ReadSameBlockOraclePriceFn,
+  symbol: string,
+  chainId: number,
+  blockNumber: number
+): Promise<SameBlockOraclePriceSummary> {
+  try {
+    const result = await reader(symbol, chainId, blockNumber);
+    const aligned =
+      result.aligned &&
+      result.targetBlockNumber === blockNumber &&
+      result.observedBlockNumber === blockNumber &&
+      result.sourceUpdatedAtMs !== null;
+    return {
+      ...result,
+      aligned,
+      targetBlockNumber: blockNumber,
+      reason: aligned
+        ? (result.reason ?? null)
+        : (result.reason ?? 'Observation did not align to target block'),
+    };
+  } catch (error) {
+    return unalignedSummary(blockNumber, boundedReason(error));
+  }
+}
+
+/**
+ * Apply architecture §88's "无法对齐时标记差异，按场景决定是否重试或停止评估":
+ * - Caller explicitly pinned targetBlockNumber (e.g. prior seal binding): fail closed BLOCK.
+ * - Caller omitted targetBlockNumber (guard fixed head once): keep scenario verdict, mark difference.
+ */
+export function applyBlockAlignmentPolicy<TVerdict extends string>(params: {
+  verdict: TVerdict;
+  blockNumber: number;
+  callerPinnedBlock: boolean;
+  marketBlockAligned: boolean;
+  collateral: SameBlockOraclePriceSummary;
+  loan: SameBlockOraclePriceSummary;
+  reasons: string[];
+  blockVerdict: TVerdict;
+}): { verdict: TVerdict; blockAligned: boolean } {
+  const { blockNumber, callerPinnedBlock, marketBlockAligned, collateral, loan, reasons } = params;
+  const blockAligned = marketBlockAligned && collateral.aligned && loan.aligned;
+  if (!blockAligned && callerPinnedBlock) {
+    reasons.push(
+      `Caller-pinned target block ${blockNumber} could not be aligned across same-chain market and oracle price reads; failing closed.`
+    );
+    return { verdict: params.blockVerdict, blockAligned };
+  }
+  if (!blockAligned) {
+    reasons.push(
+      `On-chain market reads were pinned to block ${blockNumber}, but block-pinned oracle price alignment was incomplete; see sameBlockOracle.`
+    );
+  }
+  return { verdict: params.verdict, blockAligned };
+}

@@ -84,5 +84,44 @@ export function extractFeedSourceTime(price: PriceData, nowMs = Date.now()): Fee
       return null;
     return { sourceType: 'pull_oracle', sourceUpdatedAtMs: timestampMs };
   }
+
+  // RedStone reviewed Push on-chain path only (never the unregistered gateway).
+  // updatedAt is whole epoch seconds from AggregatorV3.latestRoundData at the
+  // pinned aggregator contract verified by readRedstonePushAggregator.
+  if (price.provider === 'redstone') {
+    if (
+      price.source !== 'redstone-push-onchain' ||
+      price.verification.method !== 'aggregator-v3-latestRoundData' ||
+      !validRound(price.roundId) ||
+      !validRound(price.answeredInRound) ||
+      BigInt(price.answeredInRound) < BigInt(price.roundId) ||
+      !validTime(price.timestamp, nowMs) ||
+      price.timestamp % 1000 !== 0
+    ) {
+      return null;
+    }
+    const sourceSeconds = price.verification.sourceTimestamp;
+    if (sourceSeconds !== price.timestamp / 1000) return null;
+    return { sourceType: 'push_oracle', sourceUpdatedAtMs: price.timestamp };
+  }
+
+  // API3 dAPI readDataFeed returns on-chain updatedAt (uint32 seconds) on the
+  // registered proxy contract. Fallback decimals/metadata paths are already
+  // rejected by the shared dataSource/metadataFallback/failureMode guards above.
+  if (price.provider === 'api3') {
+    if (
+      price.verification.method !== 'readDataFeed' ||
+      !validTime(price.timestamp, nowMs) ||
+      price.timestamp % 1000 !== 0 ||
+      typeof price.dapiName !== 'string' ||
+      !price.dapiName
+    ) {
+      return null;
+    }
+    const sourceSeconds = price.verification.sourceTimestamp;
+    if (sourceSeconds !== price.timestamp / 1000) return null;
+    return { sourceType: 'push_oracle', sourceUpdatedAtMs: price.timestamp };
+  }
+
   return null;
 }

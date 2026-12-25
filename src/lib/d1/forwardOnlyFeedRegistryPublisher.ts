@@ -4,6 +4,7 @@ import { z } from 'zod';
 
 import {
   createForwardOnlyOmissionArtifactBytes,
+  findForwardOnlyNativeIdentityIssue,
   FORWARD_ONLY_FEED_PROVIDER_IDS,
   FORWARD_ONLY_OMISSION_SOURCE_REVISION,
   FORWARD_ONLY_SOURCE_SCHEMA_VERSION,
@@ -453,6 +454,12 @@ function validateSnapshot(
     }
     if (projection.provider !== row.providerId)
       fail('invalid-projection', 'projection provider differs from source identity');
+    const nativeIdentityIssue = findForwardOnlyNativeIdentityIssue({
+      providerId: row.providerId,
+      naturalKey: row.naturalKey,
+      projection,
+    });
+    if (nativeIdentityIssue) fail('invalid-native-identity', nativeIdentityIssue);
     const projectionJson = canonicalJson(projection, 'projection');
     if (new TextEncoder().encode(projectionJson).byteLength > MAX_ROW_BYTES) {
       fail('row-budget-exceeded', 'projection exceeds the per-row storage byte budget');
