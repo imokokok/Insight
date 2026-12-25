@@ -46,8 +46,6 @@ test('flags delayed publications and low cadence samples without claiming popula
   const report = summarize(results, start, now);
   assert.equal(report.diagnostics.latestPublicationAgeSeconds, 86400);
   assert.equal(report.diagnostics.latestSnapshotAgeSeconds, 3600);
-  assert.deepEqual(report.diagnostics.warnings, [
-    'No recent registry publication in window',
-    'Cadence sample includes keys below 12 observations',
-  ]);
+  assert.deepEqual(report.diagnostics.warnings, ['No recent registry publication in window']);
+  assert.equal(report.diagnostics.notes.length, 1);
 });

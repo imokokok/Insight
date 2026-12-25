@@ -62,10 +62,13 @@ export function summarize(results: QueryResult[], start: string, nowMs: number) 
     warnings.push('Hourly snapshot is missing or delayed');
   if (results[2].results.length) warnings.push('Registry publication failures in window');
   if (results[3].results.length) warnings.push('Started registry runs require review');
+  const notes: string[] = [];
   if (
     results[6].results.some((row) => typeof row.sample_count === 'number' && row.sample_count < 12)
   ) {
-    warnings.push('Cadence sample includes keys below 12 observations');
+    notes.push(
+      'Cadence sample includes keys below 12 observations; optional cadence evidence is insufficient.'
+    );
   }
   return {
     asOfUtc: new Date(nowMs).toISOString(),
@@ -73,6 +76,7 @@ export function summarize(results: QueryResult[], start: string, nowMs: number) 
       latestPublicationAgeSeconds: registryAge,
       latestSnapshotAgeSeconds: snapshotAge,
       warnings,
+      notes,
     },
     windowStartUtc: start,
     registry: results[0].results[0] ?? null,

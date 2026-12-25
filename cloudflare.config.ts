@@ -61,6 +61,9 @@ export default defineConfig({
         exportName: 'RateLimitDurableObject',
       }),
       INSIGHT_RUNTIME: bindings.text('cloudflare'),
+      FEED_READ_METRICS_LOGGING: bindings.text(
+        process.env.FEED_READ_METRICS_LOGGING === 'false' ? 'false' : 'true'
+      ),
       PROTOCOL_RISK_WRITE_MODE: bindings.text('d1'),
       PROTOCOL_RISK_STORAGE: bindings.text('d1'),
       NEON_SETTLEMENT_READ_ENABLED: bindings.text(
