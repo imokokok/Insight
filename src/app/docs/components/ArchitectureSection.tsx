@@ -31,9 +31,9 @@ const layers = [
   {
     icon: Database,
     title: 'Backend & Database',
-    subtitle: 'Turso + Supabase PostgreSQL',
+    subtitle: 'Cloudflare D1 + application databases',
     description:
-      'Turso is authoritative for the feed registry and canonical latest and snapshot prices. Supabase remains the account and authentication store during migration. Legacy rich price records are not part of the active price path.',
+      'Cloudflare D1 holds the versioned feed registry and hourly price snapshots. Registered prices are read live from their sources. The retired Turso and Supabase feed stores are not used as price fallbacks.',
   },
   {
     icon: Workflow,
@@ -52,85 +52,77 @@ const layers = [
   {
     icon: Timer,
     title: 'Automation',
-    subtitle: 'pg_cron + GitHub Actions',
+    subtitle: 'Cloudflare Workers + GitHub Actions',
     description:
-      'Supabase pg_cron dispatches eight product-critical workflows through pg_net using a token encrypted in Vault. GitHub Actions performs the heavy collection and scheduled work, with guarded native schedules as fallback and a 30-day ledger for completion. Cloudflare Workers serves the web app and API.',
+      'Cloudflare Workers serves the web app and API. GitHub Actions publishes reviewed feed registry versions, monitors publication and snapshot age, and runs the enabled cadence refresh. Report snapshots have a separate collection path.',
   },
 ];
 
 const tables = [
   {
-    name: 'price_records',
+    name: 'feed_registry_*',
     purpose:
-      'Legacy rich records; the active price path uses Turso price_latest and price_snapshots',
+      'D1 registry versions, active identities, provider manifests, exclusions and publication receipts.',
   },
-  { name: 'oracle_feeds', purpose: 'Legacy Supabase mirror; Turso is the registry authority' },
   {
     name: 'hourly_price_snapshots',
-    purpose: 'Hourly-grain snapshots (upsert, 120-day retention)',
+    purpose: 'D1 hourly snapshots for reports and historical consumers.',
   },
   {
-    name: 'price_snapshots',
-    purpose: '30-min-grain snapshots for ML / anomaly detection (120-day retention)',
+    name: 'price_records',
+    purpose:
+      'Forward observations for consumers that require them. Live assessments do not require full historical sampling.',
+  },
+  {
+    name: 'feed_cadence_baselines',
+    purpose: 'Optional per-feed age statistics when enough valid observations are available.',
   },
   { name: 'reputation_history', purpose: 'Per-fetch samples for scoring' },
-  { name: 'oracle_reputation', purpose: 'Aggregated 7-day provider scores' },
+  { name: 'oracle_reputation', purpose: 'Aggregated provider scores' },
   { name: 'api_keys', purpose: 'Key-based API authentication' },
 ];
 
 const cronJobs = [
   {
-    name: 'snapshot-collect',
-    schedule: '30 min',
+    name: 'd1-feed-registry-publish',
+    schedule: '17, 47 min (UTC)',
+    purpose: 'Check publication age and publish a reviewed D1 registry version when due.',
+  },
+  {
+    name: 'feed-operations-watch',
+    schedule: '7, 37 min (UTC)',
+    purpose: 'Check registry and hourly snapshot age and request bounded recovery when stale.',
+  },
+  {
+    name: 'd1-feed-cadence',
+    schedule: '02:23 UTC, when enabled',
+    purpose: 'Refresh per-feed age statistics from eligible existing observations.',
+  },
+  {
+    name: 'daily-report-cron',
+    schedule: 'On dispatch',
     purpose:
-      'Collect price snapshots from all oracle feeds (30-min slots, with hourly projections)',
+      'Manually trigger report snapshots; the Cloudflare clock dispatches hourly collection.',
   },
   {
-    name: 'feed-health-snapshot-collect',
-    schedule: '30 min (in collect)',
-    purpose: 'Persist feed-health snapshots used by shared ML training',
+    name: 'reputation-cron',
+    schedule: 'Every 6 hours',
+    purpose: 'Refresh provider reputation scores through GitHub Actions.',
   },
   {
-    name: 'reputation',
-    schedule: '2 hours',
-    purpose: 'Fetch provider samples and recompute 7-day rolling scores (GitHub Actions)',
+    name: 'protocol-risk-params-cron',
+    schedule: 'Every 6 hours',
+    purpose: 'Sync per-asset risk parameters from lending protocols.',
   },
   {
-    name: 'feed-cadence',
+    name: 'billing-cron',
     schedule: 'Daily',
-    purpose: 'Refresh per-feed observed staleness baselines (GitHub Actions)',
+    purpose: 'Run scheduled subscription billing maintenance.',
   },
   {
-    name: 'protocol-metrics (tvl)',
-    schedule: '4 hours',
-    purpose: 'Sync protocol TVL from DefiLlama',
-  },
-  {
-    name: 'protocol-metrics (risk-params)',
-    schedule: '6 hours',
-    purpose: 'Sync per-asset risk parameters from lending protocols',
-  },
-  {
-    name: 'feed-reactivation',
-    schedule: '12 hours',
-    purpose: 'Re-probe deactivated feeds and revive recovered ones',
-  },
-  {
-    name: 'billing',
-    schedule: 'Daily',
-    purpose:
-      'Grant subscription credit allowances, downgrade expired subs, clean up zombie invoices',
-  },
-  {
-    name: 'feed-discovery',
-    schedule: 'Weekly',
-    purpose: 'Discover new oracle feeds from each provider\u2019s official API',
-  },
-  {
-    name: 'ml-train',
-    schedule: '3 days',
-    purpose:
-      'Retrain the oracle-risk ML model and publish the updated model through GitHub Actions',
+    name: 'ml-train-cron',
+    schedule: 'Days 1, 4, 7… at 07:00 UTC',
+    purpose: 'Retrain the oracle-risk model through GitHub Actions.',
   },
 ];
 
@@ -159,15 +151,18 @@ const securityItems = [
 
 const providers = [
   'Chainlink',
-  'API3',
-  'RedStone',
-  'DIA',
-  'WINkLink',
+  'Pyth',
+  'Stork',
   'Supra',
-  'TWAP',
-  'Reflector',
+  'DIA',
+  'RedStone',
+  'API3',
   'Flare',
-  'Band Protocol',
+  'Band',
+  'WINkLink',
+  'TWAP',
+  'TWAP Token',
+  'Reflector',
 ];
 
 const containerVariants = {
@@ -227,8 +222,8 @@ export default function ArchitectureSection() {
             </h2>
           </div>
           <p className="text-slate-600 leading-relaxed max-w-3xl">
-            Insight is a full-stack oracle analytics platform built for reliability, 30-minute
-            assessment, and multi-provider comparison across blockchains.
+            Insight provides on-demand oracle assessments and multi-provider comparisons across
+            blockchains.
           </p>
         </motion.div>
 
@@ -315,7 +310,8 @@ export default function ArchitectureSection() {
               creates singleton provider clients that inherit from{' '}
               <code className="text-sm bg-slate-100 px-1.5 py-0.5 rounded">BaseOracleClient</code>.
               Each implementation translates provider-specific identifiers (feed addresses, price
-              IDs, dAPI names) into the unified PriceData shape.
+              IDs, dAPI names) into the unified PriceData shape. The registry contract lists the
+              providers below. Active feeds depend on the published D1 version.
             </p>
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
               {providers.map((provider) => (
