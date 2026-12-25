@@ -50,6 +50,7 @@ const testAnswers: Record<string, bigint> = {
   ezETH_FUNDAMENTAL: 109_229_180n,
   LBTC_FUNDAMENTAL: 100_697_411n,
   USDT0: 99_890_841n,
+  beHYPE_MAIN_FUNDAMENTAL: 102_676_252n,
 };
 
 function buildBatchResponse(
@@ -154,7 +155,7 @@ describe('collectRedstonePushForwardOnlyFeedRegistrySnapshot', () => {
     });
 
     const result = await collectRedstonePushForwardOnlyFeedRegistrySnapshot({ nowMs });
-    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(fetchMock).toHaveBeenCalledTimes(5);
     expect(result.activeRows).toHaveLength(REVIEWED_REDSTONE_PUSH_FEEDS.length);
     expect(result.excludedCandidates).toHaveLength(0);
     expect(result.evidence.candidateCount).toBe(REVIEWED_REDSTONE_PUSH_FEEDS.length);
@@ -180,6 +181,11 @@ describe('collectRedstonePushForwardOnlyFeedRegistrySnapshot', () => {
         },
       });
     }
+    expect(rowsBySymbol.get('BEHYPE/HYPE')).toMatchObject({
+      source: 'redstone-push-reviewed-rate-aggregator',
+      category: 'reference-rate',
+      address: '0x6682c5b9b47ec0d18beb2088779f14535fc7bf47',
+    });
     expect(rowsBySymbol.get('SOLVBTC/USD')?.source).toBe('redstone-push-reviewed-aggregator');
     expect(rowsBySymbol.get('ASBNB/SLISBNB')?.source).toBe(
       'redstone-push-reviewed-rate-aggregator'
@@ -216,7 +222,7 @@ describe('collectRedstonePushForwardOnlyFeedRegistrySnapshot', () => {
     });
 
     const result = await collectRedstonePushForwardOnlyFeedRegistrySnapshot({ nowMs });
-    expect(result.activeRows).toHaveLength(5);
+    expect(result.activeRows).toHaveLength(REVIEWED_REDSTONE_PUSH_FEEDS.length - 2);
     expect(result.excludedCandidates).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -257,7 +263,7 @@ describe('collectRedstonePushForwardOnlyFeedRegistrySnapshot', () => {
     });
 
     const result = await collectRedstonePushForwardOnlyFeedRegistrySnapshot({ nowMs });
-    expect(result.activeRows).toHaveLength(6);
+    expect(result.activeRows).toHaveLength(REVIEWED_REDSTONE_PUSH_FEEDS.length - 1);
     expect(result.excludedCandidates).toEqual([
       {
         providerId: 'redstone',

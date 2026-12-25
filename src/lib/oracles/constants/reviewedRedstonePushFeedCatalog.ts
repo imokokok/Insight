@@ -114,6 +114,18 @@ export const REVIEWED_REDSTONE_PUSH_FEEDS: readonly ReviewedRedstonePushFeed[] =
     heartbeatSeconds: 86_400,
   },
   {
+    chainId: 999,
+    address: '0x6682c5b9b47eC0D18BeB2088779F14535fC7BF47',
+    feedName: 'beHYPE_MAIN_FUNDAMENTAL',
+    expectedDescription: 'RedStone Price Feed for beHYPE_MAIN_FUNDAMENTAL',
+    base: 'BEHYPE',
+    quote: 'HYPE',
+    quoteType: 'exchange-rate',
+    category: 'reference-rate',
+    decimals: 8,
+    heartbeatSeconds: 21_600,
+  },
+  {
     chainId: 57073,
     address: '0xaE02D5bE17a23C8fdd0676C6A5f9143d91237979',
     feedName: 'USDT0',
