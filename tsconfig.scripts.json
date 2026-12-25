@@ -47,6 +47,7 @@
     "scripts/protocol-metrics.ts",
     "scripts/reputation.ts",
     "scripts/build-headless-h4-issuer-profile.mts",
+    "scripts/turso/migrate-price.mts",
     "scripts/turso/backup-export.mts",
     "scripts/turso/retention-prune.mts",
     "scripts/p4-archive/archiveCleanup.mts",
