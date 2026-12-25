@@ -1,12 +1,12 @@
 import { BaseOracleClient, OracleCache } from '@/lib/oracles/base';
 import { supraSymbols, SUPRA_AVAILABLE_PAIRS } from '@/lib/oracles/constants/supportedSymbols';
 import {
-  SUPRA_PAIR_INDEX_MAP,
   SUPRA_DORA_REST_URL,
   getSupraPairIndexAsync,
 } from '@/lib/oracles/constants/supraConstants';
 import { getSupraDataService } from '@/lib/oracles/services/supraDataService';
 import { isSymbolActiveInCacheSync } from '@/lib/oracles/utils/dynamicFeedResolver';
+import { feedCacheKey, hasCacheableSourceTime } from '@/lib/oracles/utils/feedCacheKey';
 import { buildApiVerification } from '@/lib/oracles/utils/verificationUtils';
 import { roundTo } from '@/lib/utils/format';
 import { createLogger, normalizeError } from '@/lib/utils/logger';
@@ -122,18 +122,24 @@ export class SupraClient extends BaseOracleClient {
     symbol: string,
     chain?: Blockchain
   ): Promise<SupraTokenOnChainData | null> {
-    const cacheKey = `onchain-data:${chain ?? 'default'}:${symbol.toUpperCase()}`;
-    const cached = this.cache.get<SupraTokenOnChainData>(cacheKey);
-    if (cached) {
-      return cached;
-    }
-
     const upperSymbol = symbol.toUpperCase();
-    const pairIndex = SUPRA_PAIR_INDEX_MAP[upperSymbol];
+    // D1 Feed Registry is the sole authority for Supra DORA pair indexes.
+    const pairIndex = await getSupraPairIndexAsync(upperSymbol);
 
     if (pairIndex === undefined || pairIndex === null) {
       logger.warn(`Symbol '${upperSymbol}' is not supported by Supra`);
       return null;
+    }
+    const cacheKey = feedCacheKey({
+      provider: 'supra',
+      networkId: 'supra-dora',
+      nativeFeedId: pairIndex,
+      valueType: 'onchain-data',
+      params: [chain ?? 'default'],
+    });
+    const cached = this.cache.get<SupraTokenOnChainData>(cacheKey);
+    if (cached) {
+      return cached;
     }
 
     try {
@@ -164,7 +170,9 @@ export class SupraClient extends BaseOracleClient {
         change24hPercent: latestData.change24hPercent ?? latestData.change24h ?? 0,
       };
 
-      this.cache.set(cacheKey, onChainData, 60000);
+      if (hasCacheableSourceTime(latestData.timestamp)) {
+        this.cache.set(cacheKey, onChainData, 60000);
+      }
       return onChainData;
     } catch (error) {
       logger.error(`Failed to get on-chain data for ${upperSymbol}`, normalizeError(error));

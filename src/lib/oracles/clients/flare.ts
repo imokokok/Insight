@@ -4,6 +4,7 @@ import {
   flareSymbols,
   FLARE_CACHE_TTL,
   FTSOV2_ADDRESS,
+  getFlareFeedIdAsync,
   isFlareSymbolSupportedAsync,
 } from '@/lib/oracles/constants/flareConstants';
 import {
@@ -11,6 +12,7 @@ import {
   type FtsoDataService,
   type FtsoPriceData,
 } from '@/lib/oracles/services/ftsoDataService';
+import { feedCacheKey } from '@/lib/oracles/utils/feedCacheKey';
 import { withOracleRetry, ORACLE_RETRY_PRESETS } from '@/lib/oracles/utils/retry';
 import { buildEvmVerification } from '@/lib/oracles/utils/verificationUtils';
 import { roundTo } from '@/lib/utils/format';
@@ -89,7 +91,14 @@ export class FlareClient extends BaseOracleClient {
   }
 
   private async fetchRealPrice(symbol: string, signal?: AbortSignal): Promise<PriceData | null> {
-    const cacheKey = `price:${symbol}`;
+    const feedId = await getFlareFeedIdAsync(symbol, 'flare');
+    if (!feedId) return null;
+    const cacheKey = feedCacheKey({
+      provider: 'flare',
+      networkId: 'flare',
+      nativeFeedId: feedId,
+      valueType: 'price',
+    });
     const cached = this.cache.get<PriceData>(cacheKey);
     if (cached) {
       return cached;
@@ -186,7 +195,12 @@ export class FlareClient extends BaseOracleClient {
       change24hPercent: 0,
       source: 'ftso-v2-on-chain',
       ingestionTimestamp: Date.now(),
-      verification: buildEvmVerification(FTSOV2_ADDRESS.flare, 14, 'getFeedById'),
+      // Shared FTSOv2 contract is not a feed identity; the native feedId is.
+      feedId: ftsoData.feedId,
+      verification: {
+        ...buildEvmVerification(FTSOV2_ADDRESS.flare, 14, 'getFeedById'),
+        feedHash: ftsoData.feedId,
+      },
     };
   }
 
@@ -238,7 +252,14 @@ export class FlareClient extends BaseOracleClient {
   }
 
   async getTokenOnChainData(symbol: string): Promise<FlareTokenOnChainData | null> {
-    const cacheKey = `onchain-data:${symbol.toUpperCase()}`;
+    const feedId = await getFlareFeedIdAsync(symbol, 'flare');
+    if (!feedId) return null;
+    const cacheKey = feedCacheKey({
+      provider: 'flare',
+      networkId: 'flare',
+      nativeFeedId: feedId,
+      valueType: 'onchain-data',
+    });
     const cached = this.cache.get<FlareTokenOnChainData>(cacheKey);
     if (cached) {
       return cached;

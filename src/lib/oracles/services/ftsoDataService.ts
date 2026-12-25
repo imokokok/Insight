@@ -11,11 +11,11 @@ import {
   FLARE_CACHE_TTL,
   FLARE_REQUEST_TIMEOUT,
   FLARE_STALE_DATA_THRESHOLD,
-  FLARE_SYMBOL_TO_FEED_ID,
   FLARE_CONTRACT_REGISTRY,
   REGISTRY_ABI,
   getFlareFeedIdAsync,
 } from '../constants/flareConstants';
+import { feedCacheKey } from '../utils/feedCacheKey';
 import { bigIntToPrice } from '../utils/oracleDataUtils';
 import { withOracleRetry, ORACLE_RETRY_PRESETS } from '../utils/retry';
 import { RpcClientWithFallback } from '../utils/rpcClientWithFallback';
@@ -125,11 +125,6 @@ class FtsoDataService {
     return hardcoded;
   }
 
-  getFeedId(symbol: string): string | null {
-    const upperSymbol = symbol.toUpperCase();
-    return FLARE_SYMBOL_TO_FEED_ID[upperSymbol] || null;
-  }
-
   async getFeedIdAsync(symbol: string, network: string): Promise<string | null> {
     return getFlareFeedIdAsync(symbol, network);
   }
@@ -172,10 +167,6 @@ class FtsoDataService {
     network: string = 'flare',
     signal?: AbortSignal
   ): Promise<FtsoPriceData> {
-    const cacheKey = `price:${symbol}:${network}`;
-    const cached = this.cache.get<FtsoPriceData>(cacheKey);
-    if (cached) return cached;
-
     const feedId = await this.getFeedIdAsync(symbol, network);
     if (!feedId) {
       throw new FtsoApiError(
@@ -185,6 +176,16 @@ class FtsoDataService {
         { symbol, network }
       );
     }
+    // FTSOv2 uses one shared contract for all feeds; the feedId is the
+    // identity that must be pinned in the cache key.
+    const cacheKey = feedCacheKey({
+      provider: 'flare',
+      networkId: network,
+      nativeFeedId: feedId,
+      valueType: 'price',
+    });
+    const cached = this.cache.get<FtsoPriceData>(cacheKey);
+    if (cached) return cached;
 
     const ftsoV2Address = await this.resolveFtsoV2Address(network);
     if (!ftsoV2Address) {

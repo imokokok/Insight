@@ -2,7 +2,9 @@ import { createLogger, normalizeError } from '@/lib/utils/logger';
 import { type Blockchain, type PriceData, type DIATokenOnChainData } from '@/types/oracle';
 
 import { OracleCache, createSingleton } from '../base';
+import { getDIAAssetConfigAsync } from '../constants/diaConstants';
 import { DIA_API_BASE_URL } from '../diaUtils';
+import { feedCacheKey, hasCacheableSourceTime } from '../utils/feedCacheKey';
 
 import { DIANetworkService } from './diaNetworkService';
 import { DIAPriceService } from './diaPriceService';
@@ -53,7 +55,17 @@ class DIADataService {
     symbol: string,
     chain?: Blockchain
   ): Promise<DIATokenOnChainDataInternal | null> {
-    const cacheKey = `onchain-data:${symbol.toUpperCase()}`;
+    const upperSymbol = symbol.toUpperCase();
+    const assetConfig = await getDIAAssetConfigAsync(upperSymbol);
+    if (!assetConfig) return null;
+    // Pin the exact Registry-approved native asset, not just the ticker.
+    const cacheKey = feedCacheKey({
+      provider: 'dia',
+      networkId: assetConfig.blockchain,
+      nativeFeedId: `${assetConfig.blockchain}:${assetConfig.address}`,
+      valueType: 'onchain-data',
+      params: [chain ?? 'default'],
+    });
     const cached = this.cache.get<DIATokenOnChainDataInternal>(cacheKey);
     if (cached) {
       return cached;
@@ -96,7 +108,9 @@ class DIADataService {
         dataSource: priceData.source || 'DIA',
       };
 
-      this.cache.set(cacheKey, onChainData, 60000);
+      if (hasCacheableSourceTime(priceData.timestamp)) {
+        this.cache.set(cacheKey, onChainData, 60000);
+      }
       logger.info('Successfully fetched token on-chain data', {
         symbol,
         price: onChainData.price,

@@ -1,5 +1,5 @@
 import { CHAINLINK_RPC_CONFIG } from '@/lib/oracles/services/chainlinkDataSources/rpcConfig';
-import { RpcClientWithFallback } from '@/lib/oracles/utils/rpcClientWithFallback';
+import { RpcClientWithFallback, type RpcBlockTag } from '@/lib/oracles/utils/rpcClientWithFallback';
 import { isDomainOrSubdomain } from '@/lib/utils/urlHost';
 
 const rpcClient = new RpcClientWithFallback({ contextLabel: 'position-import' });
@@ -7,13 +7,14 @@ const rpcClient = new RpcClientWithFallback({ contextLabel: 'position-import' })
 export async function readContract(
   chainId: number,
   to: `0x${string}`,
-  data: `0x${string}`
+  data: `0x${string}`,
+  blockTag: RpcBlockTag = 'latest'
 ): Promise<string> {
   const config = CHAINLINK_RPC_CONFIG[chainId];
   if (!config) {
     throw new Error(`No RPC config for chain ${chainId}`);
   }
-  return rpcClient.ethCall(String(chainId), config.endpoints, to, data);
+  return rpcClient.ethCall(String(chainId), config.endpoints, to, data, undefined, blockTag);
 }
 
 export async function getLogs(

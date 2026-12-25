@@ -61,6 +61,7 @@ describe('databaseOperations (D1-only, legacy stores retired)', () => {
     decimals: 8,
     confidence: 0.99,
     source: 'test',
+    feedId: 'feed',
     ...overrides,
   });
 
@@ -76,7 +77,7 @@ describe('databaseOperations (D1-only, legacy stores retired)', () => {
     mockClientGetDefaultChain.mockReset().mockReturnValue(mockChain);
     mockGetActiveFeedsMap
       .mockReset()
-      .mockResolvedValue(new Map([['BTC', { symbol: 'BTC', chain_id: 0 }]]));
+      .mockResolvedValue(new Map([['BTC', { symbol: 'BTC', chain_id: 0, address: 'feed' }]]));
     mockGetClient.mockReset().mockReturnValue({
       getPrice: mockClientGetPrice,
       getHistoricalPrices: mockClientGetHistoricalPrices,
@@ -95,7 +96,7 @@ describe('databaseOperations (D1-only, legacy stores retired)', () => {
 
       const result = await fetchPriceWithDatabase(mockProvider, mockSymbol, mockChain);
 
-      expect(result).toBe(livePrice);
+      expect(result).toMatchObject(livePrice);
       // No Turso cache read and no Supabase feed-health write: the legacy
       // price cache and oracle_feeds health columns are retired.
       expect(mockClientGetPrice).toHaveBeenCalledTimes(1);
@@ -127,7 +128,7 @@ describe('databaseOperations (D1-only, legacy stores retired)', () => {
 
       const result = await fetchPriceWithDatabase(mockProvider, mockSymbol, undefined);
 
-      expect(result).toBe(livePrice);
+      expect(result).toMatchObject(livePrice);
       expect(mockClientGetDefaultChain).toHaveBeenCalled();
     });
 

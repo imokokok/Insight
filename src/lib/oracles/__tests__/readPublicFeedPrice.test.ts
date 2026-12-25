@@ -225,6 +225,24 @@ it('checks Chainlink source age without a catalog heartbeat and does not cache i
   expect(load).toHaveBeenCalledTimes(3);
 });
 
+it('isolates target-block observations and rejects a mismatched observation block', async () => {
+  const load = jest.fn(async () => price());
+  const input = { ...request('block-v1', load), targetBlockNumber: 12_345 };
+  const first = await readPublicFeedPrice(input);
+  expect(first.blockNumber).toBe(12_345);
+  await readPublicFeedPrice(input);
+  expect(load).toHaveBeenCalledTimes(1);
+  await readPublicFeedPrice({ ...input, targetBlockNumber: 12_346 });
+  expect(load).toHaveBeenCalledTimes(2);
+  await expect(
+    readPublicFeedPrice({
+      ...input,
+      targetBlockNumber: 12_347,
+      load: async () => ({ ...price(), blockNumber: 12_346 }),
+    })
+  ).rejects.toThrow('does not match target block');
+});
+
 it('emits bounded structured interval metrics when enabled', async () => {
   const previous = process.env.FEED_READ_METRICS_LOGGING;
   process.env.FEED_READ_METRICS_LOGGING = 'true';

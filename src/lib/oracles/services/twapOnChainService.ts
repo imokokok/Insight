@@ -16,6 +16,7 @@ import {
   getTwapPoolConfigAsync,
   getTwapTokenAddressAsync,
 } from '../constants/twapConstants';
+import { feedCacheKey } from '../utils/feedCacheKey';
 import {
   decodeAggregate3,
   encodeAggregate3,
@@ -705,7 +706,13 @@ class TwapOnChainService {
     const cached = this.cache.get<TwapPriceData>(cacheKey);
     if (cached) return cached;
 
-    const dedupeKey = `inflight-twap-${symbol}-${chainId}-${twapInterval}`;
+    const dedupeKey = feedCacheKey({
+      provider: 'twap',
+      networkId: chainId,
+      nativeFeedId: staticPool?.address ?? 'dynamic',
+      valueType: 'inflight-twap',
+      params: [symbol.toUpperCase(), twapInterval],
+    });
     const inFlight = this.inFlightRequests.get(dedupeKey);
     if (inFlight) {
       return inFlight as Promise<TwapPriceData>;
@@ -1006,7 +1013,13 @@ class TwapOnChainService {
     const cached = this.cache.get<TwapPriceData>(cacheKey);
     if (cached) return cached;
 
-    const dedupeKey = `inflight-spot-${symbol}-${chainId}`;
+    const dedupeKey = feedCacheKey({
+      provider: 'twap',
+      networkId: chainId,
+      nativeFeedId: staticPool?.address ?? 'dynamic',
+      valueType: 'inflight-spot',
+      params: [symbol.toUpperCase()],
+    });
     const inFlight = this.inFlightRequests.get(dedupeKey);
     if (inFlight) {
       return inFlight as Promise<TwapPriceData>;
