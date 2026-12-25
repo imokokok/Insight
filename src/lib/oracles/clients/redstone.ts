@@ -392,19 +392,22 @@ export class RedStoneClient extends BaseOracleClient {
         // NaN/negative prices or non-positive/non-integer timestamps instead of
         // caching them. This is the canonical chokepoint every RedStone price
         // traverses before reaching the cache/downstream math.
+        // Preserve the on-chain aggregator proof for reviewed Push feeds.
+        // Replacing it with an API verification would erase the native
+        // identity required by the shared Registry proof contract.
+        const verification =
+          realPrice.verification?.type === 'on-chain'
+            ? realPrice.verification
+            : buildApiVerification(
+                buildRedStonePriceUrl(symbol),
+                'getPrice',
+                'RedStone authenticated gateway; signer-verified'
+              );
         return this.validatePriceData(
           {
             ...realPrice,
             chain,
-            verification: buildApiVerification(
-              realPrice.source === 'redstone-push-onchain'
-                ? `redstone-push://evm/${pushFeed?.chainId ?? 0}/${pushFeed?.address ?? symbol}`
-                : buildRedStonePriceUrl(symbol),
-              'getPrice',
-              realPrice.source === 'redstone-push-onchain'
-                ? 'RedStone Push on-chain AggregatorV3; identity and freshness verified'
-                : 'RedStone authenticated gateway; signer-verified'
-            ),
+            verification,
           },
           'getPrice'
         );

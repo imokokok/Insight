@@ -300,4 +300,34 @@ describe('registered feed identity contract', () => {
       'identity does not match registry'
     );
   });
+
+  it('fails closed when a registry row has no verifiable native identity', () => {
+    const identity = {
+      provider: OracleProvider.PYTH,
+      chainId: 1,
+      feedSymbol: 'BTC/USD',
+      feedAddress: '',
+      feedDecimals: 8,
+    };
+    expect(() => verifyRegisteredPriceIdentity(identity, basePrice(OracleProvider.PYTH))).toThrow(
+      'identity does not match registry'
+    );
+  });
+
+  it('rejects a non-EVM on-chain contract mismatch even when a metadata alias matches', () => {
+    const identity = registeredCases[9].identity; // Reflector Soroban contract
+    const wrongContract = basePrice(OracleProvider.REFLECTOR, {
+      feedId: identity.registeredSourceId,
+      verification: {
+        type: 'on-chain',
+        contractAddress: 'CBKGPWGKCJZC4QL4WYJBWP3VNRQ7PNUH3V6P2VJHQTRHFR4F5ZWCJZC',
+        chainId: -1,
+        explorerUrl: 'example',
+        method: 'lastprice',
+      },
+    });
+    expect(() => verifyRegisteredPriceIdentity(identity, wrongContract)).toThrow(
+      'identity does not match registry'
+    );
+  });
 });

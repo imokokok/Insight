@@ -23,16 +23,20 @@ const readSource = (path: string) => readFileSync(path, 'utf8');
 
 describe('Feed architecture invariants (CI gate)', () => {
   it('pins exact native identity in every runtime price/onchain-data cache key', () => {
-    // Aggregate metrics and DIA supply catalogs are not price observations;
-    // every price / onchain-data / inflight cache key is in scope.
+    // Aggregate metrics, DIA supply catalogs and feed-discovery evidence
+    // correlation maps are not price observations; every price / onchain-data
+    // / inflight cache key is in scope.
     const outOfScope = new Set([
       'src/lib/oracles/utils/performanceMetricsCalculator.ts',
       'src/lib/oracles/services/diaNetworkService.ts',
+      'src/lib/oracles/services/feedDiscovery/pythForwardOnlyFeedRegistrySource.ts',
     ]);
     const bareKeyPattern =
-      /(?:const|let)\s+(?:cacheKey|dedupeKey)\s*=\s*`[^`]*\$\{(?:symbol|upper(?:Symbol)?)\b[^`]*`/;
+      /(?:const|let)\s+(?:cacheKey|dedupeKey|inFlightKey)\s*=\s*`[^`]*\$\{(?:symbol|upper(?:Symbol)?)\b[^`]*`|\.(?:set|get|delete)\(\s*`[^`]*\$\{(?:symbol|upper(?:Symbol)?)\b[^`]*`/;
+    // Network alone is not identity: a key must pin the provider-native feed,
+    // contract, pool, signal or pair identity.
     const identityToken =
-      /feedId|address|contract|pairIndex|poolAddress|signalId|assetId|nativeFeedId|feedAddressOverride|chainId/;
+      /feedId|address|contract|pairIndex|poolAddress|signalId|assetId|nativeFeedId|feedAddressOverride/;
     const offenders: string[] = [];
     for (const file of runtimeFiles) {
       const rel = relative(process.cwd(), file);

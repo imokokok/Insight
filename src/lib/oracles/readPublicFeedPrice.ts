@@ -116,14 +116,8 @@ export async function readPublicFeedPrice(request: PublicFeedPriceRequest): Prom
       const value = await load(request.signal);
       const result =
         sourceType === 'unknown'
-          ? annotateUnknownObservation(value, Date.now(), request.targetBlockNumber)
-          : annotateObservation(
-              value,
-              sourceType,
-              Date.now(),
-              maxSourceAgeMs,
-              request.targetBlockNumber
-            );
+          ? annotateUnknownObservation(value, Date.now())
+          : annotateObservation(value, sourceType, Date.now(), maxSourceAgeMs);
       metrics.recordRead(sourceType, 'bypassed');
       return result;
     }
@@ -169,8 +163,7 @@ export async function readPublicFeedPrice(request: PublicFeedPriceRequest): Prom
       result.value,
       sourceType,
       result.observedAtMs,
-      maxSourceAgeMs,
-      request.targetBlockNumber
+      maxSourceAgeMs
     );
     metrics.recordRead(sourceType, result.cacheStatus);
     return value;
@@ -183,11 +176,11 @@ export async function readPublicFeedPrice(request: PublicFeedPriceRequest): Prom
 }
 
 function assertTargetBlock(targetBlockNumber: number | undefined, value: PriceData): void {
-  if (
-    targetBlockNumber !== undefined &&
-    value.blockNumber !== undefined &&
-    value.blockNumber !== targetBlockNumber
-  ) {
+  if (targetBlockNumber === undefined) return;
+  // A same-block read (architecture §88) must be attested by the adapter's
+  // actual RPC block, never stamped from the requested block. Otherwise an
+  // adapter that ignores `blockTag` would manufacture a false same-block proof.
+  if (value.blockNumber !== targetBlockNumber) {
     throw new Error('Feed observation block does not match target block');
   }
 }
@@ -196,8 +189,7 @@ function annotateObservation(
   value: PriceData,
   sourceType: 'push_oracle' | 'pull_oracle',
   observedAtMs: number,
-  maxSourceAgeMs: number,
-  targetBlockNumber?: number
+  maxSourceAgeMs: number
 ): PriceData {
   const nowMs = Date.now();
   const sourceTime = extractFeedSourceTime(value, nowMs);
@@ -210,7 +202,6 @@ function annotateObservation(
   }
   return {
     ...value,
-    ...(targetBlockNumber !== undefined ? { blockNumber: targetBlockNumber } : {}),
     feedObservation: {
       sourceType,
       sourceUpdatedAtMs,
@@ -225,14 +216,9 @@ function annotateObservation(
  * observation envelope (architecture §89), marked unknown so downstream
  * consumers can never mistake ingestion time for source update time.
  */
-function annotateUnknownObservation(
-  value: PriceData,
-  observedAtMs: number,
-  targetBlockNumber?: number
-): PriceData {
+function annotateUnknownObservation(value: PriceData, observedAtMs: number): PriceData {
   return {
     ...value,
-    ...(targetBlockNumber !== undefined ? { blockNumber: targetBlockNumber } : {}),
     feedObservation: {
       sourceType: 'unknown',
       sourceUpdatedAtMs: null,

@@ -104,7 +104,10 @@ export function verifyRegisteredPriceIdentity(
     throw new Error('Feed source ID does not match registry');
   }
   const expected = collectRegistryExpectedProofs(identity);
-  if (expected.size > 0 && ![...expected].some((value) => proofs.has(value))) {
+  // Fail closed when the Registry row itself carries no verifiable native
+  // identity. An empty expected set would otherwise turn the check below into
+  // a silent pass, the exact failure mode of #1230 / #1233 / #1234.
+  if (expected.size === 0 || ![...expected].some((value) => proofs.has(value))) {
     throw new Error('Feed identity does not match registry');
   }
 
@@ -112,23 +115,34 @@ export function verifyRegisteredPriceIdentity(
   if (
     verification?.type === 'on-chain' &&
     verification.contractAddress &&
-    isEvmAddress(verification.contractAddress) &&
-    isEvmAddress(identity.feedAddress) &&
     !usesSharedCoordinatorContract(identity.provider)
   ) {
-    if (!sameFeedAddress(verification.contractAddress, identity.feedAddress)) {
-      throw new Error('Feed identity does not match registry');
-    }
-    // TRON (728126428) and Stellar (-1) use their own chain-id conventions and
-    // non-EVM addresses, so they are excluded above. Chain-agnostic Registry
-    // rows (chain_id=0) carry their deployment chain in metadata.
-    if (
-      identity.chainId !== 0 &&
-      verification.chainId !== undefined &&
-      verification.chainId !== -1 &&
-      verification.chainId !== identity.chainId
-    ) {
-      throw new Error('Feed identity does not match registry');
+    const contract = normalize(verification.contractAddress);
+    const expectedContract = normalize(identity.feedAddress);
+    const evmContract = isEvmAddress(verification.contractAddress);
+    const evmFeed = isEvmAddress(identity.feedAddress);
+    if (contract && expectedContract && !evmContract && !evmFeed) {
+      // Non-EVM on-chain identities (TRON, Stellar/Soroban, Solana) must match
+      // the Registry contract directly. A matching metadata alias such as
+      // `feedId` or `contractId` cannot excuse a different on-chain contract.
+      if (contract !== expectedContract) {
+        throw new Error('Feed identity does not match registry');
+      }
+    } else if (evmContract && evmFeed) {
+      if (!sameFeedAddress(verification.contractAddress, identity.feedAddress)) {
+        throw new Error('Feed identity does not match registry');
+      }
+      // TRON (728126428) and Stellar (-1) use their own chain-id conventions
+      // and non-EVM addresses, so they are excluded above. Chain-agnostic
+      // Registry rows (chain_id=0) carry their deployment chain in metadata.
+      if (
+        identity.chainId !== 0 &&
+        verification.chainId !== undefined &&
+        verification.chainId !== -1 &&
+        verification.chainId !== identity.chainId
+      ) {
+        throw new Error('Feed identity does not match registry');
+      }
     }
   }
 }

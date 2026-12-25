@@ -149,8 +149,11 @@ describe('databaseOperations (D1-only, legacy stores retired)', () => {
       mockClientGetPrice.mockResolvedValue(createMockPriceData());
       mockGetActiveFeedsMap.mockResolvedValue(
         new Map([
-          ['etrUSD_FUNDAMENTAL', { symbol: 'etrUSD_FUNDAMENTAL', chain_id: 0 } as unknown as never],
-          ['ETR/USD', { symbol: 'ETR/USD', chain_id: 0 } as unknown as never],
+          [
+            'etrUSD_FUNDAMENTAL',
+            { symbol: 'etrUSD_FUNDAMENTAL', chain_id: 0, address: 'feed' } as unknown as never,
+          ],
+          ['ETR/USD', { symbol: 'ETR/USD', chain_id: 0, address: 'feed' } as unknown as never],
         ])
       );
 
@@ -172,7 +175,7 @@ describe('databaseOperations (D1-only, legacy stores retired)', () => {
 
     it('wraps an unexpected live failure in PriceFetchError without serving a legacy fallback', async () => {
       mockGetActiveFeedsMap.mockResolvedValue(
-        new Map([['BTC', { symbol: 'BTC', chain_id: 0 } as unknown as never]])
+        new Map([['BTC', { symbol: 'BTC', chain_id: 0, address: 'feed' } as unknown as never]])
       );
       mockClientGetPrice.mockRejectedValue(new Error('upstream timeout'));
 
@@ -183,7 +186,7 @@ describe('databaseOperations (D1-only, legacy stores retired)', () => {
 
     it('preserves client-level PriceFetchError instances', async () => {
       mockGetActiveFeedsMap.mockResolvedValue(
-        new Map([['BTC', { symbol: 'BTC', chain_id: 0 } as unknown as never]])
+        new Map([['BTC', { symbol: 'BTC', chain_id: 0, address: 'feed' } as unknown as never]])
       );
       const original = new PriceFetchError('boom', { provider: mockProvider, symbol: mockSymbol });
       mockClientGetPrice.mockRejectedValue(original);
