@@ -8,6 +8,7 @@ import {
   getAllActiveFeedRowsWithStatus,
   getAllActiveFeedsByProviderWithStatus,
   invalidateAllFeedsCache,
+  resolveRegisteredFeedByBaseSymbol,
 } from '../dynamicFeedResolver';
 
 jest.mock('@/lib/d1/feedRegistry', () => ({
@@ -170,5 +171,30 @@ describe('dynamicFeedResolver D1 authority', () => {
     });
     await expect(getActiveFeedsMap('chainlink')).resolves.toEqual(new Map());
     expect(mockedReadD1Registry).toHaveBeenCalledTimes(2);
+  });
+
+  it('resolves registered `${base}/USD` rows from a bare base symbol', async () => {
+    setSnapshot([
+      feed('dia', 'BTC/USD', 0, '0xbtc'),
+      feed('band', 'ETH/USD', 0, 'CS:ETH-USD'),
+      feed('chainlink', 'BTC/EUR', 1, '0xbtceur'),
+    ]);
+
+    await expect(resolveRegisteredFeedByBaseSymbol('dia', 'btc', 0)).resolves.toMatchObject({
+      symbol: 'BTC/USD',
+      address: '0xbtc',
+    });
+    await expect(resolveRegisteredFeedByBaseSymbol('band', 'ETH', 0)).resolves.toMatchObject({
+      symbol: 'ETH/USD',
+      address: 'CS:ETH-USD',
+    });
+    // Never treat a non-USD pair or a different provider's row as the USD feed.
+    await expect(resolveRegisteredFeedByBaseSymbol('chainlink', 'BTC', 1)).resolves.toBeNull();
+    await expect(resolveRegisteredFeedByBaseSymbol('dia', 'ETH', 0)).resolves.toBeNull();
+  });
+
+  it('fails closed when the D1 registry is unavailable', async () => {
+    mockedReadD1Registry.mockResolvedValue(null);
+    await expect(resolveRegisteredFeedByBaseSymbol('dia', 'BTC', 0)).resolves.toBeNull();
   });
 });

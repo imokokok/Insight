@@ -1,4 +1,4 @@
-import { resolveFeed } from '@/lib/oracles/utils/dynamicFeedResolver';
+import { resolveRegisteredFeedByBaseSymbol } from '@/lib/oracles/utils/dynamicFeedResolver';
 
 import { ETHEREUM_TOKEN_ADDRESSES } from './ethereumTokenAddresses';
 
@@ -341,28 +341,17 @@ export const DIA_ASSET_MAPPING: Record<string, DIAAssetConfig> = {
 
 export async function getDIAAssetConfigAsync(symbol: string): Promise<DIAAssetConfig | null> {
   const upperSymbol = symbol.toUpperCase();
-
-  // Database-first: prefer the DB value so feed-discovery updates take effect.
-  try {
-    const feed = await resolveFeed('dia', upperSymbol, 0);
-    if (feed) {
-      const metadata = feed.metadata as Record<string, unknown> | null;
-      return {
-        symbol: upperSymbol,
-        blockchain: (metadata?.blockchain as string) || '',
-        address: feed.address,
-        decimals: feed.decimals || undefined,
-      };
-    }
-  } catch {
-    // Database lookup failed, fall through to hardcoded
-  }
-
-  // Hardcoded fallback when database is unavailable or has no entry.
-  const hardcoded = DIA_ASSET_MAPPING[upperSymbol];
-  if (hardcoded) {
-    return hardcoded;
-  }
-
-  return null;
+  // D1 Feed Registry is the sole authority for runtime identities. Discovery
+  // publishes `${base}/USD`; never substitute a hardcoded contract mapping.
+  const feed = await resolveRegisteredFeedByBaseSymbol('dia', upperSymbol, 0);
+  if (!feed) return null;
+  const metadata = feed.metadata as Record<string, unknown> | null;
+  const blockchain = typeof metadata?.blockchain === 'string' ? metadata.blockchain : '';
+  if (!blockchain || !feed.address) return null;
+  return {
+    symbol: upperSymbol,
+    blockchain,
+    address: feed.address,
+    decimals: feed.decimals || undefined,
+  };
 }

@@ -14,27 +14,27 @@ jest.mock('../factory', () => ({
   getDefaultFactory: () => ({ getClient: () => new ReflectorClient() }),
 }));
 
-jest.mock('../utils/dynamicFeedResolver', () => ({
-  isSymbolActiveInCacheSync: () => false,
-  getActiveFeedsMapWithVersion: async () => ({
-    feeds: new Map([
-      [
-        'BTC',
-        {
-          provider: 'reflector',
-          symbol: 'BTC',
-          chain_id: 0,
-          address: 'BTC',
-          decimals: 14,
-        },
-      ],
-    ]),
-    registryVersionHash: 'test-version',
-    freshnessDeadlineMs: null,
-  }),
-  matchesChainId: (feed: { chain_id: number }, chainId: number) =>
-    feed.chain_id === 0 || feed.chain_id === chainId,
-}));
+jest.mock('../utils/dynamicFeedResolver', () => {
+  const reflectorRegistryFeed = {
+    provider: 'reflector',
+    symbol: 'BTC/USD',
+    chain_id: 0,
+    address: 'CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC',
+    decimals: 14,
+  };
+  return {
+    isSymbolActiveInCacheSync: () => false,
+    getActiveFeedsMapWithVersion: async () => ({
+      feeds: new Map([['BTC/USD-0', reflectorRegistryFeed]]),
+      registryVersionHash: 'test-version',
+      freshnessDeadlineMs: null,
+    }),
+    resolveRegisteredFeedByBaseSymbol: async (provider: string, baseSymbol: string) =>
+      provider === 'reflector' && baseSymbol.toUpperCase() === 'BTC' ? reflectorRegistryFeed : null,
+    matchesChainId: (feed: { chain_id: number }, chainId: number) =>
+      feed.chain_id === 0 || feed.chain_id === chainId,
+  };
+});
 
 describe('Reflector default chain in snapshot collection', () => {
   beforeEach(() => {
@@ -56,7 +56,7 @@ describe('Reflector default chain in snapshot collection', () => {
       getBlockchainByChainId(0),
       true,
       undefined,
-      'BTC'
+      'BTC/USD'
     );
 
     expect(mockFetchLatestPrice).toHaveBeenCalledWith('BTC', undefined);

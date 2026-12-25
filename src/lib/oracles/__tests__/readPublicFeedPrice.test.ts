@@ -68,6 +68,40 @@ describe('public feed reads', () => {
     ).rejects.toThrow('source ID does not match');
   });
 
+  it('verifies native source IDs for non-Chainlink/Pyth providers', async () => {
+    const bandPrice: PriceData = {
+      provider: OracleProvider.BAND,
+      chain: Blockchain.BANDCHAIN,
+      symbol: 'BTC/USD',
+      price: 80_000,
+      timestamp: now - 1000,
+      feedId: 'CS:BTC-USD',
+      dataSource: 'api',
+      verification: {
+        type: 'api',
+        contractAddress: 'BandChain v3 REST',
+        chainId: 0,
+        explorerUrl: 'example',
+        method: 'feeds.v1beta1.Prices',
+      },
+    };
+    const load = jest.fn(async () => bandPrice);
+    const input = {
+      ...request('band-v1', load),
+      provider: OracleProvider.BAND,
+      chain: Blockchain.BANDCHAIN,
+      chainId: 0,
+      feedSymbol: 'BTC/USD',
+      feedAddress: 'CS:BTC-USD',
+      registeredSourceId: 'CS:BTC-USD',
+      registryVersionHash: null,
+    };
+    await expect(readPublicFeedPrice(input)).resolves.toMatchObject({ feedId: 'CS:BTC-USD' });
+    await expect(
+      readPublicFeedPrice({ ...input, registeredSourceId: 'CS:ETH-USD' })
+    ).rejects.toThrow('source ID does not match');
+  });
+
   it('does not reuse unknown source time or expired registry snapshots', async () => {
     const load = jest.fn(async () => ({ ...price(), verification: undefined }));
     const input = request('unknown-time', load);

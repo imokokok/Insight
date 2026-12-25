@@ -5,7 +5,7 @@ import { createLogger } from '@/lib/utils/logger';
 import { Blockchain } from '@/types/oracle';
 
 import { resolveOracleFeedBlockchain } from './feedChain';
-import { extractBaseSymbol } from './oracleDataUtils';
+import { extractBaseSymbol, isUsdDenominatedFeedSymbol } from './oracleDataUtils';
 
 const logger = createLogger('DynamicFeedResolver');
 
@@ -332,6 +332,33 @@ export async function resolveFeedAddress(
 ): Promise<string | null> {
   const feed = await resolveFeed(provider, symbol, chainId);
   return feed?.address || null;
+}
+
+/**
+ * Resolve the exact active Registry row for a canonical base symbol.
+ * Forward-only publishers project `${base}/USD` (or `${base}-USD`), while
+ * runtime clients pass the bare base symbol. Matching on the projected symbol
+ * keeps the Registry authoritative instead of letting clients silently fall
+ * back to hardcoded identities.
+ */
+export async function resolveRegisteredFeedByBaseSymbol(
+  provider: string,
+  baseSymbol: string,
+  chainId: number
+): Promise<OracleFeed | null> {
+  const base = baseSymbol.trim().toUpperCase();
+  if (!base) return null;
+  const { feeds } = await getActiveFeedsMapWithVersion(provider);
+  const candidates = [`${base}/USD`, `${base}-USD`, base];
+  for (const candidate of candidates) {
+    for (const feed of feeds.values()) {
+      if (feed.symbol.toUpperCase() !== candidate) continue;
+      if (!matchesChainId(feed, chainId)) continue;
+      if (candidate.includes('/') && !isUsdDenominatedFeedSymbol(feed.symbol)) continue;
+      return feed;
+    }
+  }
+  return null;
 }
 
 /** Read the provider view and its version from the same authoritative snapshot. */

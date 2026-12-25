@@ -70,25 +70,36 @@ export async function readPublicFeedPrice(request: PublicFeedPriceRequest): Prom
       if (request.freshnessDeadlineMs !== null && Date.now() >= request.freshnessDeadlineMs) {
         throw new Error('Feed registry snapshot expired');
       }
+      // Every provider must agree with the Registry row that authorised this
+      // read. API-style verification records carry a display name in
+      // contractAddress, so only on-chain EVM addresses are compared there;
+      // the native source ID check covers all providers that expose one.
+      const verification = value.verification;
+      const strictAddressProvider =
+        request.provider === OracleProvider.CHAINLINK || request.provider === OracleProvider.PYTH;
       if (
-        request.provider === OracleProvider.CHAINLINK ||
-        request.provider === OracleProvider.PYTH
+        verification &&
+        (strictAddressProvider ||
+          (verification.type === 'on-chain' &&
+            isEvmAddress(verification.contractAddress) &&
+            isEvmAddress(request.feedAddress))) &&
+        (!sameFeedAddress(verification.contractAddress, request.feedAddress) ||
+          verification.chainId !== request.chainId)
       ) {
-        const verification = value.verification;
-        if (
-          verification &&
-          (!sameFeedAddress(verification.contractAddress, request.feedAddress) ||
-            verification.chainId !== request.chainId)
-        )
-          throw new Error('Feed identity does not match registry');
-        const sourceId = value.feedId ?? verification?.feedHash;
-        if (
-          request.registeredSourceId &&
-          sourceId &&
-          normalizeFeedId(sourceId) !== normalizeFeedId(request.registeredSourceId)
-        ) {
-          throw new Error('Feed source ID does not match registry');
-        }
+        throw new Error('Feed identity does not match registry');
+      }
+      const sourceId =
+        value.feedId ??
+        value.priceId ??
+        value.dapiName ??
+        verification?.feedHash ??
+        verification?.assetId;
+      if (
+        request.registeredSourceId &&
+        sourceId &&
+        normalizeFeedId(sourceId) !== normalizeFeedId(request.registeredSourceId)
+      ) {
+        throw new Error('Feed source ID does not match registry');
       }
       metrics.recordAdapterLoad(sourceType, performance.now() - started, true);
       return value;
@@ -212,6 +223,10 @@ function waitForRead<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
       }
     );
   });
+}
+
+function isEvmAddress(value: string): boolean {
+  return /^0x[0-9a-fA-F]{40}$/.test(value);
 }
 
 function sameFeedAddress(left: string, right: string): boolean {
