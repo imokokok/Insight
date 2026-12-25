@@ -6,6 +6,21 @@ import { OracleProvider, Blockchain } from '@/types/oracle';
 jest.mock('@/lib/oracles/services/supraDataService', () => ({
   getSupraDataService: jest.fn(),
 }));
+jest.mock('@/lib/oracles/utils/dynamicFeedResolver', () => ({
+  isSymbolActiveInCacheSync: (provider: string, symbol: string) =>
+    provider === 'supra' && symbol.toUpperCase() === 'BTC',
+  resolveRegisteredFeedByBaseSymbol: async (provider: string, symbol: string) =>
+    provider === 'supra' && symbol.toUpperCase() === 'BTC'
+      ? {
+          provider: 'supra',
+          symbol: 'BTC/USD',
+          chain_id: 0,
+          address: '18',
+          decimals: 8,
+          metadata: { pairIndex: 18 },
+        }
+      : null,
+}));
 jest.mock('@/lib/utils/logger', () => ({
   normalizeError: (e: unknown) => (e instanceof Error ? e : new Error(String(e))),
   createLogger: () => ({

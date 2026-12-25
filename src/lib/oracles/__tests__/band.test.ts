@@ -2,6 +2,22 @@ import { BandClient } from '@/lib/oracles/clients/band';
 import { getBandSignalId, parseBandSignalId } from '@/lib/oracles/constants/bandConstants';
 import { Blockchain, OracleProvider, OracleServiceError } from '@/types/oracle';
 
+jest.mock('@/lib/oracles/utils/dynamicFeedResolver', () => ({
+  isSymbolActiveInCacheSync: (provider: string, symbol: string) =>
+    provider === 'band' && symbol.toUpperCase() === 'BTC',
+  resolveRegisteredFeedByBaseSymbol: async (provider: string, symbol: string) =>
+    provider === 'band' && symbol.toUpperCase() === 'BTC'
+      ? {
+          provider: 'band',
+          symbol: 'BTC/USD',
+          chain_id: 0,
+          address: 'CS:BTC-USD',
+          decimals: 8,
+          metadata: { signalId: 'CS:BTC-USD' },
+        }
+      : null,
+}));
+
 const NOW_SECONDS = 1_789_928_600;
 
 function response(input: {

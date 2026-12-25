@@ -8,7 +8,7 @@ import {
   SUPRA_INDEX_TO_SYMBOL,
   getSupraPairIndexAsync,
 } from '../constants/supraConstants';
-import { resolveFeed } from '../utils/dynamicFeedResolver';
+import { resolveRegisteredFeedByBaseSymbol } from '../utils/dynamicFeedResolver';
 import { bigIntToPrice } from '../utils/oracleDataUtils';
 import { withOracleRetry, ORACLE_RETRY_PRESETS } from '../utils/retry';
 
@@ -281,7 +281,7 @@ class SupraDataService {
       throw new SupraApiError(`Invalid Supra trading pair '${tradingPair}'`, 'INVALID_PAIR');
     }
 
-    const feed = await resolveFeed('supra', symbol, 0);
+    const feed = await resolveRegisteredFeedByBaseSymbol('supra', symbol, 0);
     const officialPair = feed?.source === 'supra-directory' ? feed.name?.trim() : null;
     if (!officialPair || !/^[A-Z0-9.]+_(?:USD|USDT|USDC)$/i.test(officialPair)) {
       logger.warn('Supra historical prices require an active official feed-directory pair', {

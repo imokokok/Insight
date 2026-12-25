@@ -1,7 +1,6 @@
 import { getDIAAssetConfigAsync } from '@/lib/oracles/constants/diaConstants';
 import { fetchWithTimeout } from '@/lib/oracles/diaUtils';
 import { diaPriceService } from '@/lib/oracles/services/diaPriceService';
-import { OracleProvider } from '@/types/oracle';
 
 jest.mock('@/lib/utils/logger', () => ({
   normalizeError: (e: unknown) => (e instanceof Error ? e : new Error(String(e))),
@@ -40,36 +39,26 @@ function quotation(overrides: Partial<Record<string, unknown>> = {}) {
   };
 }
 
-describe('DIAPriceService symbol fallback', () => {
+describe('DIAPriceService registered identity only', () => {
   beforeEach(() => jest.clearAllMocks());
 
-  it('falls back to /v1/quotation/{symbol} when no address mapping exists', async () => {
+  it('fails closed when no registered address mapping exists', async () => {
     mockGetConfig.mockResolvedValue(null);
-    mockFetch.mockResolvedValue(quotation({ Symbol: 'DOGE', Price: 0.12, PriceYesterday: 0.11 }));
 
     const result = await diaPriceService.getAssetPrice('DOGE');
 
-    expect(result).not.toBeNull();
-    expect(result?.provider).toBe(OracleProvider.DIA);
-    expect(result?.symbol).toBe('DOGE');
-    expect(result?.price).toBe(0.12);
-    expect(mockFetch).toHaveBeenCalledWith(
-      'https://api.diadia.org/v1/quotation/DOGE',
-      expect.any(Object)
-    );
+    expect(result).toBeNull();
+    expect(mockFetch).not.toHaveBeenCalled();
   });
 
-  it('returns null when the symbol endpoint yields no price (404)', async () => {
+  it('fails closed when the Registry is unavailable instead of using symbol matching', async () => {
     mockGetConfig.mockResolvedValue(null);
     mockFetch.mockResolvedValue(null);
 
     const result = await diaPriceService.getAssetPrice('FAKECOIN');
 
     expect(result).toBeNull();
-    expect(mockFetch).toHaveBeenCalledWith(
-      'https://api.diadia.org/v1/quotation/FAKECOIN',
-      expect.any(Object)
-    );
+    expect(mockFetch).not.toHaveBeenCalled();
   });
 
   it('still uses precise assetQuotation when a mapping exists', async () => {

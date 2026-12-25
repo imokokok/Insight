@@ -90,6 +90,18 @@ function findUsdDenominatedFeed(
   return upperCasedPair;
 }
 
+/** Native source ID from the Registry row, used to verify adapter responses. */
+function registeredNativeSourceId(feed: OracleFeed): string | undefined {
+  const metadata = feed.metadata;
+  if (!metadata) return undefined;
+  for (const key of ['signalId', 'feedId', 'feedHash', 'contractId', 'pairIndex'] as const) {
+    const value = metadata[key];
+    if (typeof value === 'string' && value) return value;
+    if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  }
+  return undefined;
+}
+
 async function checkSymbolActive(
   provider: OracleProvider,
   baseSymbol: string,
@@ -198,10 +210,7 @@ export async function fetchPriceWithDatabase(
       feedSymbol: matchedSymbol!,
       feedAddress: matchedFeed!.address,
       feedDecimals: matchedFeed!.decimals,
-      registeredSourceId:
-        provider === OracleProvider.PYTH && typeof matchedFeed!.metadata?.feedId === 'string'
-          ? matchedFeed!.metadata.feedId
-          : undefined,
+      registeredSourceId: registeredNativeSourceId(matchedFeed!),
       registryVersionHash,
       freshnessDeadlineMs,
       bypass: forceRefresh,

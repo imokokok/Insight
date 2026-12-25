@@ -13,7 +13,7 @@ import {
 import { FailureMode, buildSignalVector } from '@/types/oracle/signals';
 
 import { OracleCache, createSingleton } from '../base';
-import { resolveFeedAddress } from '../utils/dynamicFeedResolver';
+import { resolveRegisteredFeedByBaseSymbol } from '../utils/dynamicFeedResolver';
 import { withOracleRetry } from '../utils/retry';
 
 const logger = createLogger('WINkLinkRealDataService');
@@ -75,16 +75,9 @@ export const WINKLINK_PRICE_FEEDS: Readonly<Record<string, string>> = {
  * with hardcoded fallback when database is unavailable.
  */
 async function getWinklinkFeedAddressAsync(symbol: string): Promise<string | null> {
-  try {
-    const dynamicAddress = await resolveFeedAddress('winklink', symbol, 0);
-    if (dynamicAddress) {
-      return dynamicAddress;
-    }
-  } catch {
-    // Database lookup failed, fallback to hardcoded
-  }
-  const pair = `${symbol.toUpperCase()}-USD`;
-  return WINKLINK_PRICE_FEEDS[pair] || null;
+  // D1 Feed Registry is the sole authority for TRON aggregator addresses.
+  const feed = await resolveRegisteredFeedByBaseSymbol('winklink', symbol, 0);
+  return feed?.address || null;
 }
 
 export type { WINkLinkTokenOnChainData };

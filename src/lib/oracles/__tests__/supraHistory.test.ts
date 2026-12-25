@@ -1,15 +1,15 @@
 import { getSupraDataService } from '@/lib/oracles/services/supraDataService';
-import { resolveFeed } from '@/lib/oracles/utils/dynamicFeedResolver';
+import { resolveRegisteredFeedByBaseSymbol } from '@/lib/oracles/utils/dynamicFeedResolver';
 
 jest.mock('@/lib/oracles/utils/dynamicFeedResolver', () => ({
-  resolveFeed: jest.fn(),
+  resolveRegisteredFeedByBaseSymbol: jest.fn(),
 }));
 jest.mock('supra-oracle-sdk', () => ({
   __esModule: true,
   default: class MockSupraOracleClient {},
 }));
 
-const mockResolveFeed = resolveFeed as jest.Mock;
+const mockResolveFeed = resolveRegisteredFeedByBaseSymbol as jest.Mock;
 
 describe('Supra historical DORA integration', () => {
   const originalFetch = globalThis.fetch;
