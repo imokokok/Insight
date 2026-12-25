@@ -1,4 +1,4 @@
-import { resolveFeed } from '@/lib/oracles/utils/dynamicFeedResolver';
+import { resolveRegisteredFeedByBaseSymbol } from '@/lib/oracles/utils/dynamicFeedResolver';
 
 export const SUPRA_DORA_REST_URL = 'https://rpc-mainnet-dora-2.supra.com';
 
@@ -282,28 +282,13 @@ export const SUPRA_INDEX_TO_SYMBOL: Record<number, string> = Object.fromEntries(
 
 export async function getSupraPairIndexAsync(symbol: string): Promise<number | null> {
   const upperSymbol = symbol.toUpperCase();
-
-  // Database-first: prefer the DB value so feed-discovery updates take effect.
-  try {
-    const feed = await resolveFeed('supra', upperSymbol, 0);
-    if (feed) {
-      const pairIndex =
-        typeof feed.metadata?.pairIndex === 'number'
-          ? (feed.metadata.pairIndex as number)
-          : parseInt(feed.address, 10);
-      if (!isNaN(pairIndex)) {
-        return pairIndex;
-      }
-    }
-  } catch {
-    // Database lookup failed, fall through to hardcoded
-  }
-
-  // Hardcoded fallback when database is unavailable or has no entry.
-  const hardcodedIndex = SUPRA_PAIR_INDEX_MAP[upperSymbol];
-  if (hardcodedIndex !== undefined) {
-    return hardcodedIndex;
-  }
-
-  return null;
+  // D1 Feed Registry is the sole authority for pair indices; never fall back
+  // to the static candidate map used by feed discovery.
+  const feed = await resolveRegisteredFeedByBaseSymbol('supra', upperSymbol, 0);
+  if (!feed) return null;
+  const pairIndex =
+    typeof feed.metadata?.pairIndex === 'number'
+      ? (feed.metadata.pairIndex as number)
+      : parseInt(feed.address, 10);
+  return isNaN(pairIndex) ? null : pairIndex;
 }

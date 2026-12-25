@@ -6,8 +6,6 @@ import { BaseOracleClient } from '../base';
 import {
   REFLECTOR_CRYPTO_ASSETS,
   REFLECTOR_FOREX_ASSETS,
-  REFLECTOR_CRYPTO_CONTRACT,
-  REFLECTOR_FOREX_CONTRACT,
   getReflectorContractIdAsync,
 } from '../constants/reflectorConstants';
 import { getReflectorDataService } from '../services/reflectorDataService';
@@ -51,10 +49,10 @@ export class ReflectorClient extends BaseOracleClient {
         throw this.createNoDataError(upperSymbol, chain, 'Reflector contract returned no data');
       }
 
-      const isCrypto = (REFLECTOR_CRYPTO_ASSETS as readonly string[]).includes(upperSymbol);
-      const contractId =
-        (await getReflectorContractIdAsync(upperSymbol)) ||
-        (isCrypto ? REFLECTOR_CRYPTO_CONTRACT : REFLECTOR_FOREX_CONTRACT);
+      const contractId = await getReflectorContractIdAsync(upperSymbol);
+      if (!contractId) {
+        throw this.createUnsupportedSymbolError(upperSymbol, chain);
+      }
 
       // Central schema validation: Reflector's Stellar contract data is
       // untrusted; reject bad prices/timestamps before caching.

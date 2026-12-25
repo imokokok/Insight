@@ -1,5 +1,4 @@
-import { redstoneSymbols } from '@/lib/oracles/constants/supportedSymbols';
-import { resolveFeed } from '@/lib/oracles/utils/dynamicFeedResolver';
+import { resolveRegisteredFeedByBaseSymbol } from '@/lib/oracles/utils/dynamicFeedResolver';
 
 export const SPREAD_PERCENTAGES: Record<string, number> = {
   BTC: 0.02,
@@ -21,22 +20,7 @@ export const SPREAD_PERCENTAGES: Record<string, number> = {
 };
 
 export async function isRedStoneSymbolSupportedAsync(symbol: string): Promise<boolean> {
-  const upperSymbol = symbol.toUpperCase();
-
-  // Database-first: prefer the DB value so feed-discovery updates take effect.
-  try {
-    const feed = await resolveFeed('redstone', upperSymbol, 0);
-    if (feed && feed.is_active) {
-      return true;
-    }
-  } catch {
-    // Database lookup failed, fall through to hardcoded
-  }
-
-  // Hardcoded fallback when database is unavailable.
-  if (redstoneSymbols.includes(upperSymbol as (typeof redstoneSymbols)[number])) {
-    return true;
-  }
-
-  return false;
+  // D1 Feed Registry is the sole authority for active RedStone feeds.
+  const feed = await resolveRegisteredFeedByBaseSymbol('redstone', symbol, 0);
+  return feed?.is_active === true;
 }

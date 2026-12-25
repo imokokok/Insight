@@ -2,11 +2,10 @@ import { computeCommunalApi3ReaderProxyV1Address } from '@api3/contracts';
 import { encodeFunctionData as viemEncodeFunctionData } from 'viem';
 
 import { ALCHEMY_RPC } from '@/lib/config/serverEnv';
-import { API3_AVAILABLE_PAIRS } from '@/lib/oracles/constants/supportedSymbols';
 import { createLogger, normalizeError } from '@/lib/utils/logger';
 import { Blockchain } from '@/types/oracle';
 
-import { resolveFeedAddress } from '../utils/dynamicFeedResolver';
+import { resolveRegisteredFeedByBaseSymbol } from '../utils/dynamicFeedResolver';
 import { bigIntToPrice } from '../utils/oracleDataUtils';
 import { RpcClientWithFallback } from '../utils/rpcClientWithFallback';
 import { getRpcMetadata, rememberRpcMetadata } from '../utils/rpcMetadataCache';
@@ -68,38 +67,10 @@ const RPC_ENDPOINTS: Record<number, string[]> = {
   250: ['https://rpc.ftm.tools', 'https://fantom.publicnode.com'],
 };
 
-function getHardcodedApi3DapiName(symbol: string, chainId: number): string | null {
-  const upperSymbol = symbol.toUpperCase();
-  const chainEntry = Object.entries(CHAIN_ID_MAP).find(([, id]) => id === chainId);
-  const chainKey = chainEntry?.[0].toLowerCase();
-  const supportedSymbols = chainKey ? API3_AVAILABLE_PAIRS[chainKey] : undefined;
-
-  // Only return a dAPI name when the symbol is actually supported on the
-  // requested chain. Cross-chain fallback previously caused reputation cron
-  // to test API3 on Ethereum for symbols only active on Arbitrum/Base/etc.,
-  // producing false failures and a misleadingly low uptime score.
-  if (supportedSymbols?.includes(upperSymbol)) {
-    return `${upperSymbol}/USD`;
-  }
-
-  return null;
-}
-
-/**
- * Resolve dAPI name dynamically from database, with hardcoded fallback so basic
- * assets work when the database is unavailable.
- */
+/** Resolve dAPI name from the authoritative D1 Feed Registry only. */
 async function getApi3DapiNameAsync(symbol: string, chainId: number): Promise<string | null> {
-  try {
-    const dynamicAddress = await resolveFeedAddress('api3', symbol, chainId);
-    if (dynamicAddress) {
-      return dynamicAddress;
-    }
-  } catch {
-    // Database lookup failed, fallback to hardcoded
-  }
-
-  return getHardcodedApi3DapiName(symbol, chainId);
+  const feed = await resolveRegisteredFeedByBaseSymbol('api3', symbol, chainId);
+  return typeof feed?.metadata?.dapiName === 'string' ? feed.metadata.dapiName : null;
 }
 
 interface PriceReading {

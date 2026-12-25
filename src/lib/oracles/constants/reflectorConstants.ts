@@ -1,4 +1,4 @@
-import { resolveFeedAddress } from '@/lib/oracles/utils/dynamicFeedResolver';
+import { resolveRegisteredFeedByBaseSymbol } from '@/lib/oracles/utils/dynamicFeedResolver';
 
 // Reflector's public mainnet contracts and RPC endpoint are fixed here so all
 // clients use the same verified network configuration.
@@ -99,12 +99,7 @@ export const REFLECTOR_CONTRACT_METHODS = {
 export const REFLECTOR_TIMEOUT_MS = 15_000;
 
 export async function getReflectorContractIdAsync(symbol: string): Promise<string | null> {
-  const upper = symbol.toUpperCase();
-  try {
-    const address = await resolveFeedAddress('reflector', upper, 0);
-    if (address) return address;
-  } catch {
-    // Database lookup failed, fallback to hardcoded
-  }
-  return REFLECTOR_ASSET_CONTRACT_MAP[upper] || null;
+  // D1 Feed Registry is the sole authority for Soroban contract IDs.
+  const feed = await resolveRegisteredFeedByBaseSymbol('reflector', symbol, 0);
+  return feed?.address || null;
 }

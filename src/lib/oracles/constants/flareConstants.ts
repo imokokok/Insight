@@ -1,4 +1,4 @@
-import { resolveFeed, resolveFeedAddress } from '@/lib/oracles/utils/dynamicFeedResolver';
+import { resolveRegisteredFeedByBaseSymbol } from '@/lib/oracles/utils/dynamicFeedResolver';
 
 export const FLARE_RPC_ENDPOINTS: Record<string, string[]> = {
   flare: [
@@ -122,41 +122,13 @@ const FLARE_NETWORK_CHAIN_ID: Record<string, number> = {
 };
 
 export async function getFlareFeedIdAsync(symbol: string, network: string): Promise<string | null> {
-  const upper = symbol.toUpperCase();
-
-  // Database-first: prefer the DB value so feed-discovery updates take effect.
+  // D1 Feed Registry is the sole authority for FTSOv2 feed IDs.
   const chainId = FLARE_NETWORK_CHAIN_ID[network] ?? 14;
-  try {
-    const address = await resolveFeedAddress('flare', upper, chainId);
-    if (address) return address;
-  } catch {
-    // Database lookup failed, fall through to hardcoded
-  }
-
-  // Hardcoded fallback when database is unavailable or has no entry.
-  const hardcodedId = FLARE_SYMBOL_TO_FEED_ID[upper];
-  if (hardcodedId) {
-    return hardcodedId;
-  }
-
-  return null;
+  const feed = await resolveRegisteredFeedByBaseSymbol('flare', symbol, chainId);
+  return feed?.address || null;
 }
 
 export async function isFlareSymbolSupportedAsync(symbol: string): Promise<boolean> {
-  const upper = symbol.toUpperCase();
-
-  // Database-first: prefer the DB value so feed-discovery updates take effect.
-  try {
-    const feed = await resolveFeed('flare', upper, 14);
-    if (feed && feed.is_active) return true;
-  } catch {
-    // Database lookup failed, fall through to hardcoded
-  }
-
-  // Hardcoded fallback when database is unavailable.
-  if (flareSymbols.includes(upper as (typeof flareSymbols)[number])) {
-    return true;
-  }
-
-  return false;
+  const feed = await resolveRegisteredFeedByBaseSymbol('flare', symbol, 14);
+  return feed?.is_active === true;
 }

@@ -6,11 +6,10 @@ import {
   BAND_REQUEST_TIMEOUT_MS,
   BAND_V3_API_BASE_URL,
   bandSymbols,
-  getBandSignalId,
 } from '@/lib/oracles/constants/bandConstants';
 import {
   isSymbolActiveInCacheSync,
-  resolveFeedAddress,
+  resolveRegisteredFeedByBaseSymbol,
 } from '@/lib/oracles/utils/dynamicFeedResolver';
 import { buildApiVerification } from '@/lib/oracles/utils/verificationUtils';
 import { Blockchain, OracleProvider, type PriceData } from '@/types/oracle';
@@ -135,12 +134,9 @@ export class BandClient extends BaseOracleClient {
   ): Promise<PriceData> {
     this.validateGetPriceParams(symbol, options);
     const normalized = symbol.trim().toUpperCase().split('/')[0];
-    const staticSignalId = getBandSignalId(normalized);
-    const signalId =
-      staticSignalId ??
-      (isSymbolActiveInCacheSync('band', normalized)
-        ? await resolveFeedAddress('band', `${normalized}/USD`, 0)
-        : null);
+    // D1 Feed Registry is the sole authority for BandChain signal IDs.
+    const feed = await resolveRegisteredFeedByBaseSymbol('band', normalized, 0);
+    const signalId = typeof feed?.metadata?.signalId === 'string' ? feed.metadata.signalId : null;
     if (!signalId) throw this.createUnsupportedSymbolError(normalized, chain);
 
     const cacheKey = `price:${signalId}`;
