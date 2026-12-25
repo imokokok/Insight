@@ -75,6 +75,7 @@ const PriceDataSchemaRaw = PriceDataBaseSchema.extend({
   answeredInRound: z.string().nullish(),
   version: z.string().nullish(),
   startedAt: z.number().nullish(),
+  blockNumber: z.number().int().nonnegative().nullish(),
   priceId: z.string().nullish(),
   exponent: z.number().nullish(),
   conf: z.number().nullish(),

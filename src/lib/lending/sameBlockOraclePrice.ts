@@ -1,3 +1,4 @@
+import { UnsupportedSymbolError } from '@/lib/errors';
 import { fetchPriceWithDatabase } from '@/lib/oracles/base/databaseOperations';
 import { getBlockchainByChainId } from '@/lib/oracles/constants/chainMapping';
 import { extractFeedSourceTime } from '@/lib/oracles/feedSourceTime';
@@ -41,6 +42,27 @@ function unalignedSummary(blockNumber: number, reason: string): SameBlockOracleP
   };
 }
 
+/** Reviewed 1:1 wrapped-token symbols mapped to their Chainlink USD feed base asset. */
+const WRAPPED_CHAINLINK_BASE_ALIASES: Readonly<Record<string, string>> = {
+  WETH: 'ETH',
+  WBTC: 'BTC',
+};
+
+export function chainlinkSymbolCandidates(symbol: string): string[] {
+  const base = symbol.split('/')[0]?.trim().toUpperCase() || symbol.trim().toUpperCase();
+  const alias = WRAPPED_CHAINLINK_BASE_ALIASES[base];
+  return alias && alias !== base ? [symbol, alias] : [symbol];
+}
+
+function isUnsupportedSymbolError(error: unknown): boolean {
+  return (
+    error instanceof UnsupportedSymbolError ||
+    (typeof error === 'object' &&
+      error !== null &&
+      (error as { code?: unknown }).code === 'UNSUPPORTED_SYMBOL')
+  );
+}
+
 export const readChainlinkPriceAtBlock: ReadSameBlockOraclePriceFn = async (
   symbol,
   chainId,
@@ -54,15 +76,31 @@ export const readChainlinkPriceAtBlock: ReadSameBlockOraclePriceFn = async (
     );
   }
   try {
-    const price = await fetchPriceWithDatabase(
-      OracleProvider.CHAINLINK,
-      symbol,
-      chain,
-      false,
-      AbortSignal.timeout(15_000),
-      undefined,
-      blockNumber
-    );
+    const candidates = chainlinkSymbolCandidates(symbol);
+    let price: Awaited<ReturnType<typeof fetchPriceWithDatabase>> | null = null;
+    let lastUnsupported: unknown = null;
+    for (const candidate of candidates) {
+      try {
+        price = await fetchPriceWithDatabase(
+          OracleProvider.CHAINLINK,
+          candidate,
+          chain,
+          false,
+          AbortSignal.timeout(15_000),
+          undefined,
+          blockNumber
+        );
+        break;
+      } catch (candidateError) {
+        if (!isUnsupportedSymbolError(candidateError)) throw candidateError;
+        lastUnsupported = candidateError;
+      }
+    }
+    if (!price) {
+      throw lastUnsupported instanceof Error
+        ? lastUnsupported
+        : new Error('No Chainlink feed found for symbol candidates');
+    }
     const observedBlockNumber = typeof price.blockNumber === 'number' ? price.blockNumber : null;
     const sourceTime = extractFeedSourceTime(price);
     const sourceUpdatedAtMs = sourceTime?.sourceUpdatedAtMs ?? null;
