@@ -45,11 +45,17 @@ export async function readPublicFeedPrice(request: PublicFeedPriceRequest): Prom
       ? getFeedHeartbeatFromCatalog(request.feedSymbol.split('/')[0], request.chainId)
       : null;
   const sourceType =
-    request.provider === OracleProvider.CHAINLINK && heartbeat
+    request.provider === OracleProvider.CHAINLINK
       ? 'push_oracle'
       : request.provider === OracleProvider.PYTH
         ? 'pull_oracle'
         : 'unknown';
+  // Without a catalog heartbeat, use a conservative age bound and avoid reuse.
+  const maxSourceAgeMs = heartbeat
+    ? Math.max(300, heartbeat * 2) * 1000
+    : sourceType === 'push_oracle'
+      ? 300_000
+      : 15_000;
   const load = async (signal?: AbortSignal) => {
     const started = performance.now();
     try {
@@ -90,10 +96,19 @@ export async function readPublicFeedPrice(request: PublicFeedPriceRequest): Prom
     if (request.freshnessDeadlineMs !== null && Date.now() >= request.freshnessDeadlineMs) {
       throw new Error('Feed registry snapshot expired');
     }
-    if (request.bypass || sourceType === 'unknown' || !request.registryVersionHash) {
+    if (
+      request.bypass ||
+      sourceType === 'unknown' ||
+      (sourceType === 'push_oracle' && !heartbeat) ||
+      !request.registryVersionHash
+    ) {
       const value = await load(request.signal);
+      const result =
+        sourceType === 'unknown'
+          ? value
+          : annotateObservation(value, sourceType, Date.now(), maxSourceAgeMs);
       metrics.recordRead(sourceType, 'bypassed');
-      return value;
+      return result;
     }
     const promise = observations.read({
       key: JSON.stringify([
@@ -109,7 +124,7 @@ export async function readPublicFeedPrice(request: PublicFeedPriceRequest): Prom
       sourceType,
       valueType: 'reference',
       ttlMs: sourceType === 'push_oracle' ? 15_000 : 5_000,
-      maxSourceAgeMs: heartbeat ? Math.max(300, heartbeat * 2) * 1000 : 15_000,
+      maxSourceAgeMs,
       unchangedRecheckMs: 5_000,
       validUntilMs: () => request.freshnessDeadlineMs,
       sourceUpdatedAtMs: (price) => {
@@ -121,19 +136,54 @@ export async function readPublicFeedPrice(request: PublicFeedPriceRequest): Prom
       load: () => load(AbortSignal.timeout(10_000)),
     });
     const result = request.signal ? await waitForRead(promise, request.signal) : await promise;
-    if (result.cacheStatus === 'deferred') {
+    if (result.cacheStatus === 'deferred' || result.decision.status === 'stale') {
       deferred = true;
       metrics.recordRead(sourceType, 'deferred');
       throw new Error('Feed observation is stale');
     }
+    if (request.freshnessDeadlineMs !== null && Date.now() >= request.freshnessDeadlineMs) {
+      throw new Error('Feed registry snapshot expired');
+    }
+    const value = annotateObservation(
+      result.value,
+      sourceType,
+      result.observedAtMs,
+      maxSourceAgeMs
+    );
     metrics.recordRead(sourceType, result.cacheStatus);
-    return result.value;
+    return value;
   } catch (error) {
     if (!deferred) metrics.recordRead(sourceType, 'error');
     throw error;
   } finally {
     reportIfEnabled();
   }
+}
+
+function annotateObservation(
+  value: PriceData,
+  sourceType: 'push_oracle' | 'pull_oracle',
+  observedAtMs: number,
+  maxSourceAgeMs: number
+): PriceData {
+  const nowMs = Date.now();
+  const sourceTime = extractFeedSourceTime(value, nowMs);
+  const sourceUpdatedAtMs =
+    sourceTime?.sourceType === sourceType && sourceTime.sourceUpdatedAtMs <= observedAtMs
+      ? sourceTime.sourceUpdatedAtMs
+      : null;
+  if (sourceUpdatedAtMs !== null && nowMs - sourceUpdatedAtMs >= maxSourceAgeMs) {
+    throw new Error('Feed observation is stale');
+  }
+  return {
+    ...value,
+    feedObservation: {
+      sourceType,
+      sourceUpdatedAtMs,
+      observedAtMs,
+      status: sourceUpdatedAtMs === null ? 'unknown' : 'fresh',
+    },
+  };
 }
 
 function waitForRead<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {

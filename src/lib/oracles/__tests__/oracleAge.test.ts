@@ -14,6 +14,47 @@ function makePrice(
 }
 
 describe('resolveOracleAgeSeconds', () => {
+  it('uses checked source time and preserves unknown observation age', () => {
+    const p = makePrice({
+      symbol: 'ETH/USD',
+      price: 100,
+      timestamp: NOW,
+      dataAge: 0,
+      feedObservation: {
+        sourceType: 'push_oracle',
+        sourceUpdatedAtMs: NOW - 90_000,
+        observedAtMs: NOW - 1_000,
+        status: 'fresh',
+      },
+    });
+    expect(resolveOracleAgeSeconds(p, NOW)).toBe(90);
+    expect(
+      resolveOracleAgeSeconds(
+        {
+          ...p,
+          feedObservation: {
+            ...p.feedObservation!,
+            sourceUpdatedAtMs: null,
+            status: 'unknown',
+          },
+        },
+        NOW
+      )
+    ).toBeNull();
+    expect(
+      resolveOracleAgeSeconds(
+        {
+          ...p,
+          feedObservation: {
+            ...p.feedObservation!,
+            sourceUpdatedAtMs: NOW + 1,
+          },
+        },
+        NOW
+      )
+    ).toBeNull();
+  });
+
   it('trusts an explicit per-oracle dataAge over the timestamp (API3 pattern)', () => {
     const p = makePrice({
       provider: OracleProvider.API3,

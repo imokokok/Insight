@@ -1,6 +1,11 @@
+import { createPublicClient, type Address, type Hex } from 'viem';
+
 import { describeMorphoBlueMarket, readMorphoBlueMarket } from '../morphoBlueMarketData';
 
-import type { Address, Hex } from 'viem';
+jest.mock('viem', () => ({
+  ...jest.requireActual('viem'),
+  createPublicClient: jest.fn(),
+}));
 
 const address = (n: number) => ('0x' + String(n).padStart(40, '0')) as Address;
 const id = ('0x' + '1'.repeat(64)) as Hex;
@@ -42,4 +47,27 @@ test('rejects missing markets and inconsistent state', () => {
 });
 test('rejects invalid IDs before making RPC requests', async () => {
   await expect(readMorphoBlueMarket(1, '0x123')).rejects.toThrow('ID_INVALID');
+});
+
+test('reads market parameters and state at the same block', async () => {
+  const readContract = jest.fn().mockResolvedValueOnce(params).mockResolvedValueOnce(state);
+  const getBlock = jest.fn().mockResolvedValue(block);
+  jest.mocked(createPublicClient).mockReturnValue({
+    getChainId: jest.fn().mockResolvedValue(1),
+    getBlock,
+    readContract,
+  } as unknown as ReturnType<typeof createPublicClient>);
+
+  const result = await readMorphoBlueMarket(1, id);
+  expect(getBlock).toHaveBeenCalledTimes(1);
+  expect(readContract).toHaveBeenCalledTimes(2);
+  expect(readContract.mock.calls.map(([call]) => [call.functionName, call.blockNumber])).toEqual([
+    ['idToMarketParams', 10n],
+    ['market', 10n],
+  ]);
+  expect(result).toMatchObject({
+    blockNumber: '10',
+    blockHash: id,
+    oracleAssessment: 'unavailable',
+  });
 });

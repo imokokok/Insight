@@ -86,6 +86,13 @@ export interface PriceData extends PriceDataBase {
   numOracles?: number;
   /** Whether the provider payload was cryptographically signed. */
   verificationLevel?: 'signed' | 'unsigned';
+  /** Source time for a public reference observation, when independently known. */
+  feedObservation?: {
+    sourceType: 'push_oracle' | 'pull_oracle';
+    sourceUpdatedAtMs: number | null;
+    observedAtMs: number;
+    status: 'fresh' | 'unknown';
+  };
   /** Explicit quorum gate for auxiliary or informational sources. */
   countsTowardOracleQuorum?: boolean;
   // TWAP metadata
