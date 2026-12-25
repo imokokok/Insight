@@ -13,7 +13,11 @@ import {
 import { FailureMode, buildSignalVector } from '@/types/oracle/signals';
 
 import { OracleCache, createSingleton } from '../base';
-import { resolveRegisteredFeedByBaseSymbol } from '../utils/dynamicFeedResolver';
+import {
+  getActiveFeedsMapWithVersion,
+  resolveRegisteredFeedByBaseSymbol,
+} from '../utils/dynamicFeedResolver';
+import { feedCacheKey, hasCacheableSourceTime } from '../utils/feedCacheKey';
 import { withOracleRetry } from '../utils/retry';
 
 const logger = createLogger('WINkLinkRealDataService');
@@ -37,42 +41,9 @@ const TRON_RPC_ENDPOINTS = [TRON_CONFIG.rpcUrl, 'https://api.trongrid.io'].filte
 
 const TRONGRID_API_KEY = TRON_CONFIG.apiKey;
 
-// WINkLink price feed addresses on TRON network
-// NOTE: TRON DAO announced migration to Chainlink in October 2024
-// Source: https://crypto.news/tron-blockchain-is-switching-oracles-from-winklink-to-chainlink/
-// These feeds are still active and used as hardcoded fallback when database is unavailable
-
-export const WINKLINK_PRICE_FEEDS: Readonly<Record<string, string>> = {
-  // Major Cryptocurrencies
-  'BTC-USD': 'TQoijQ1iZKRgJsAAWNPMu6amgtCJ3WMUV7',
-  'ETH-USD': 'TR2yWYWovJaSM7TfZq7L7sT7ZRugdJJQmL',
-  'TRX-USD': 'TR5HtpPK4gX4RFC4DCBUHfFgsGkGFEzSAb',
-  'LTC-USD': 'TGxGL85kN3W5sGdBiobgWabWFcMEtoqRJJ',
-  'WBTC-USD': 'TCYS6aj9shB6rZNpTCqSkN1aTwkSnz1wHq',
-
-  // Stablecoins
-  'USDT-USD': 'TKePc46n5CiUCR8LL788TFeKA4kjvNnuem',
-  'USDC-USD': 'TNu3zS55MP4KnBBP6Maw1nHSzRpc3CXAxm',
-  'USDD-USD': 'TJ7jEgoYVaeymVfYZ3bS57dYArwVDS1mhW', // TRON's native stablecoin
-  'TUSD-USD': 'TBc3yBP8xcyQ1E3hDTUhRxToMrgekLH2kh',
-  'USDJ-USD': 'TB1MyT7pDCNg8w7cSW1QvYKs4WPzErzP5k', // JUST stablecoin
-
-  // TRON Ecosystem Tokens
-  'WIN-USD': 'TSCef3LT3jpLwwXCWhZe3hZoMsYk1ZLif2', // WINkLink token
-  'BTT-USD': 'TBAAW545oJ6iTxqzezGvagrSUzCpz1S8eR', // BitTorrent
-  'JST-USD': 'TE5rKoDzKmpVAQp1sn7x6V8biivR3d5r47', // JUST
-  'SUN-USD': 'TRMgzSPsuWEcVpd5hv19XtLeCk8Z799sZa', // SUN
-  'NFT-USD': 'TEC8b2oL6sAQFMiea73tTgjtTLwyV1GuZU', // APENFT
-  // Added 2026-08-16: additional official mainnet USD feeds verified live on TRON mainnet.
-  // (USDDOLD-USD intentionally omitted — its aggregator reverts "No access".)
-  'U-USD': 'TX6DsYNoMurRqnY9tRHuj4MnBoW76jVKa3',
-  'BTTOLD-USD': 'TEEnwU47Fgx4Ehii7Xs9bLWK3XKo4fs6sV', // legacy BTT (pre-swap)
-  'SUNOLD-USD': 'TEEuSdqyv2NFREtNoUXMTDSmJVK3KCuLac', // legacy SUN (pre-migration)
-};
-
 /**
- * Resolve WINkLink feed address dynamically from database,
- * with hardcoded fallback when database is unavailable.
+ * Resolve WINkLink feed address from the D1 Feed Registry.
+ * No hardcoded TRON aggregator address may substitute for a Registry row.
  */
 async function getWinklinkFeedAddressAsync(symbol: string): Promise<string | null> {
   // D1 Feed Registry is the sole authority for TRON aggregator addresses.
@@ -126,16 +97,19 @@ class WINkLinkRealDataService {
         contractAddressOverride || (await getWinklinkFeedAddressAsync(symbol));
 
       if (!contractAddress) {
-        logger.warn('No WINkLink price feed found for symbol', {
-          symbol,
-          availablePairs: Object.keys(WINKLINK_PRICE_FEEDS),
-        });
+        logger.warn('No registered WINkLink price feed found for symbol', { symbol });
         return null;
       }
 
       // Cache key must pin the exact registered contract identity: a Registry
       // feed rotation must never reuse a price from the previous contract.
-      const cacheKey = `real-price:${symbol}:${contractAddress}${chain ? `:${chain}` : ''}`;
+      const cacheKey = feedCacheKey({
+        provider: 'winklink',
+        networkId: chain ?? 'tron',
+        nativeFeedId: contractAddress,
+        valueType: 'price',
+        params: [symbol.toUpperCase()],
+      });
       const cached = this.cache.get<PriceData>(cacheKey);
       if (cached) {
         return cached;
@@ -433,7 +407,17 @@ class WINkLinkRealDataService {
   }
 
   async getTokenOnChainData(symbol: string): Promise<WINkLinkTokenOnChainData | null> {
-    const cacheKey = `onchain-data:${symbol.toUpperCase()}`;
+    // Pin the exact Registry aggregator address in the cache key: a feed
+    // rotation must never reuse an observation from the old contract.
+    const feedContractAddress = await getWinklinkFeedAddressAsync(symbol);
+    if (!feedContractAddress) return null;
+    const cacheKey = feedCacheKey({
+      provider: 'winklink',
+      networkId: 'tron',
+      nativeFeedId: feedContractAddress,
+      valueType: 'onchain-data',
+      params: [symbol.toUpperCase()],
+    });
     const cached = this.cache.get<WINkLinkTokenOnChainData>(cacheKey);
     if (cached) {
       return cached;
@@ -441,15 +425,18 @@ class WINkLinkRealDataService {
 
     try {
       const startTime = Date.now();
-      const priceData = await this.getPriceFromContract(symbol);
+      const priceData = await this.getPriceFromContract(
+        symbol,
+        undefined,
+        undefined,
+        feedContractAddress
+      );
       const responseTime = Date.now() - startTime;
 
       if (!priceData) {
         logger.warn('No price data available for token', { symbol });
         return null;
       }
-
-      const feedContractAddress = await getWinklinkFeedAddressAsync(symbol);
 
       const priceAge = resolveOracleAgeSeconds(priceData);
 
@@ -466,21 +453,29 @@ class WINkLinkRealDataService {
         nodeUptime = 98.0;
       }
 
+      const registry = await getActiveFeedsMapWithVersion('winklink');
       const onChainData: WINkLinkTokenOnChainData = {
         symbol: symbol.toUpperCase(),
         price: priceData.price,
         feedContractAddress,
         decimals: priceData.decimals || null,
-        dataFeedsCount: Object.keys(WINKLINK_PRICE_FEEDS).length,
+        dataFeedsCount: registry.feeds.size,
         activeNodes: null,
         nodeUptime,
         avgResponseTime: responseTime,
         lastUpdated: priceData.timestamp,
-        priceUpdateTime: priceAge,
+        priceUpdateTime: priceData.metadataFallback ? null : priceAge,
         dataSource: priceData.source || 'WINkLink',
       };
 
-      this.setCache(cacheKey, onChainData, 60000);
+      // Unknown source time must not be reused from cache (architecture §13).
+      if (
+        !priceData.metadataFallback &&
+        priceAge !== null &&
+        hasCacheableSourceTime(priceData.timestamp)
+      ) {
+        this.setCache(cacheKey, onChainData, 60000);
+      }
       logger.info('Successfully fetched WINkLink token on-chain data', {
         symbol,
         price: onChainData.price,

@@ -93,8 +93,23 @@ function findUsdDenominatedFeed(
 /** Native source ID from the Registry row, used to verify adapter responses. */
 function registeredNativeSourceId(feed: OracleFeed): string | undefined {
   const metadata = feed.metadata;
+  if (feed.provider === 'dia') {
+    const blockchain = metadata?.blockchain;
+    if (typeof blockchain === 'string' && blockchain && feed.address) {
+      return `${blockchain}:${feed.address}`;
+    }
+  }
   if (!metadata) return undefined;
-  for (const key of ['signalId', 'feedId', 'feedHash', 'contractId', 'pairIndex'] as const) {
+  for (const key of [
+    'signalId',
+    'feedId',
+    'feedHash',
+    'contractId',
+    'pairIndex',
+    'dapiName',
+    'aggregatorAddress',
+    'contractAddress',
+  ] as const) {
     const value = metadata[key];
     if (typeof value === 'string' && value) return value;
     if (typeof value === 'number' && Number.isFinite(value)) return String(value);
@@ -150,7 +165,8 @@ export async function fetchPriceWithDatabase(
   chain: Blockchain | undefined,
   forceRefresh: boolean = false,
   signal?: AbortSignal,
-  exactFeedSymbol?: string
+  exactFeedSymbol?: string,
+  targetBlockNumber?: number
 ): Promise<PriceData> {
   // Oracle services expect the base asset symbol (e.g. "BTC"), while some UI
   // and API callers pass the full pair (e.g. "btc/usd"). Normalize once: derive
@@ -211,6 +227,8 @@ export async function fetchPriceWithDatabase(
       feedAddress: matchedFeed!.address,
       feedDecimals: matchedFeed!.decimals,
       registeredSourceId: registeredNativeSourceId(matchedFeed!),
+      registeredMetadata: matchedFeed!.metadata,
+      targetBlockNumber,
       registryVersionHash,
       freshnessDeadlineMs,
       bypass: forceRefresh,

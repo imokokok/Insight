@@ -86,9 +86,11 @@ export interface PriceData extends PriceDataBase {
   numOracles?: number;
   /** Whether the provider payload was cryptographically signed. */
   verificationLevel?: 'signed' | 'unsigned';
+  /** Target chain block for a same-block observation (architecture §88/§89). */
+  blockNumber?: number;
   /** Source time for a public reference observation, when independently known. */
   feedObservation?: {
-    sourceType: 'push_oracle' | 'pull_oracle';
+    sourceType: 'push_oracle' | 'pull_oracle' | 'unknown';
     sourceUpdatedAtMs: number | null;
     observedAtMs: number;
     status: 'fresh' | 'unknown';

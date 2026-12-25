@@ -4,6 +4,7 @@ import { OracleProvider, type Blockchain, type PriceData } from '@/types/oracle'
 import { OracleCache, ORACLE_CACHE_TTL } from '../base';
 import { getDIAAssetConfigAsync } from '../constants/diaConstants';
 import { DIA_API_BASE_URL, fetchWithTimeout } from '../diaUtils';
+import { feedCacheKey, hasCacheableSourceTime } from '../utils/feedCacheKey';
 import { ORACLE_RETRY_PRESETS, withOracleRetry } from '../utils/retry';
 
 import type { DIAAssetQuotation } from '../diaTypes';
@@ -20,13 +21,6 @@ export class DIAPriceService {
     chain?: Blockchain,
     signal?: AbortSignal
   ): Promise<PriceData | null> {
-    const cacheKey = `price:${symbol}:${chain || 'default'}`;
-    const cached = this.cache.get<PriceData>(cacheKey);
-    if (cached) {
-      logger.debug('Returning cached price', { symbol, chain });
-      return cached;
-    }
-
     if (signal?.aborted) {
       logger.debug('Request aborted before fetch', { symbol });
       return null;
@@ -45,6 +39,21 @@ export class DIAPriceService {
         // identity. Fail closed when the Registry has no exact entry.
         logger.warn('No registered DIA asset identity for symbol', { symbol });
         return null;
+      }
+      // Cache key pins the Registry-approved native asset identity, not just
+      // the ticker; a Registry rotation must never reuse the previous price.
+      const nativeFeedId = `${assetConfig.blockchain}:${assetConfig.address}`;
+      const cacheKey = feedCacheKey({
+        provider: 'dia',
+        networkId: assetConfig.blockchain,
+        nativeFeedId,
+        valueType: 'price',
+        params: [chain ?? 'default'],
+      });
+      const cached = this.cache.get<PriceData>(cacheKey);
+      if (cached) {
+        logger.debug('Returning cached price', { symbol, chain });
+        return cached;
       }
       const url = `${DIA_API_BASE_URL}/assetQuotation/${assetConfig.blockchain}/${assetConfig.address}`;
 
@@ -74,11 +83,12 @@ export class DIAPriceService {
       const change24hPercent =
         quotation.PriceYesterday > 0 ? (change24h / quotation.PriceYesterday) * 100 : 0;
 
+      const timestamp = new Date(quotation.Time).getTime();
       const result: PriceData = {
         provider: OracleProvider.DIA,
         symbol: upperSymbol,
         price: quotation.Price,
-        timestamp: new Date(quotation.Time).getTime(),
+        timestamp,
         decimals: 8,
         confidence: 0.95,
         change24h,
@@ -86,9 +96,13 @@ export class DIAPriceService {
         chain,
         source: 'dia-api',
         ingestionTimestamp: Date.now(),
+        // Native identity proof checked by the shared read layer.
+        feedId: nativeFeedId,
       };
 
-      this.cache.set(cacheKey, result, ORACLE_CACHE_TTL.PRICE);
+      if (hasCacheableSourceTime(timestamp)) {
+        this.cache.set(cacheKey, result, ORACLE_CACHE_TTL.PRICE);
+      }
       logger.info('Successfully fetched price from DIA API', {
         symbol,
         price: result.price,
@@ -107,6 +121,10 @@ export class DIAPriceService {
     _periodHours: number = 24
   ): Promise<PriceData[]> {
     return [];
+  }
+
+  clearCache(): void {
+    this.cache.clear();
   }
 }
 

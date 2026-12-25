@@ -17,7 +17,6 @@ import {
   STELLAR_RPC_URL,
   STELLAR_NETWORK_PASSPHRASE,
   REFLECTOR_DEFAULT_ACCOUNT,
-  REFLECTOR_DEFAULT_DECIMALS,
   REFLECTOR_CACHE_TTL,
   REFLECTOR_CONTRACT_METHODS,
   REFLECTOR_TIMEOUT_MS,
@@ -27,6 +26,7 @@ import {
   REFLECTOR_FOREX_CONTRACT,
   getReflectorContractIdAsync,
 } from '../constants/reflectorConstants';
+import { feedCacheKey, hasCacheableSourceTime } from '../utils/feedCacheKey';
 import { bigIntToPrice } from '../utils/oracleDataUtils';
 
 const logger = createLogger('ReflectorDataService');
@@ -136,6 +136,17 @@ class ReflectorDataService {
 
   private async getContractIdForSymbolAsync(symbol: string): Promise<string | null> {
     return getReflectorContractIdAsync(symbol);
+  }
+
+  /**
+   * Never substitute a default contract: the Registry row is the sole
+   * authority for the Soroban contract ID behind a symbol (architecture §5).
+   */
+  private requireContractId(contractId?: string): string {
+    if (!contractId) {
+      throw new Error('Reflector requires a Registry-resolved contract ID');
+    }
+    return contractId;
   }
 
   private assetKey(contractId: string, symbol: string): string {
@@ -375,9 +386,6 @@ class ReflectorDataService {
     contractIdOverride?: string
   ): Promise<PriceData | null> {
     const upper = symbol.toUpperCase();
-    const cacheKey = `price:${upper}`;
-    const cached = this.getFromCache<PriceData>(cacheKey);
-    if (cached) return cached;
 
     try {
       const contractId = contractIdOverride || (await this.getContractIdForSymbolAsync(upper));
@@ -385,6 +393,17 @@ class ReflectorDataService {
         logger.warn(`No contract mapping for symbol: ${upper}`);
         return null;
       }
+      // Cache key pins the exact Registry contract; a crypto/forex contract
+      // change must never reuse a cached price from the previous contract.
+      const cacheKey = feedCacheKey({
+        provider: 'reflector',
+        networkId: 'stellar',
+        nativeFeedId: contractId,
+        valueType: 'price',
+        params: [upper],
+      });
+      const cached = this.getFromCache<PriceData>(cacheKey);
+      if (cached) return cached;
 
       const decimalsResult = await this.fetchDecimals(contractId, signal);
       const decimals = decimalsResult.decimals;
@@ -404,11 +423,7 @@ class ReflectorDataService {
 
       const dataAge = Date.now() - parsed.timestamp * 1000;
       const freshnessScore = Math.max(0, 1 - dataAge / (5 * 60 * 1000));
-      let confidence = Math.min(0.99, 0.85 + freshnessScore * 0.14);
-
-      if (decimalsResult.isFallback) {
-        confidence = Math.min(confidence, 0.45);
-      }
+      const confidence = Math.min(0.99, 0.85 + freshnessScore * 0.14);
 
       // Fire-and-forget: resolution and version are optional metadata that
       // shouldn't block price delivery. They're cached for the process
@@ -430,12 +445,11 @@ class ReflectorDataService {
         decimals,
         confidence,
         source: 'reflector',
-        dataSource: decimalsResult.isFallback ? 'fallback' : 'real',
+        dataSource: 'real',
         resolution: this.resolutionCache.get(contractId) ?? undefined,
         contractVersion: this.versionCache.get(contractId) ?? undefined,
         ingestionTimestamp: Date.now(),
-        metadataFallback: decimalsResult.isFallback || undefined,
-        failureMode: decimalsResult.isFallback ? FailureMode.FALLBACK_METADATA : FailureMode.NONE,
+        failureMode: FailureMode.NONE,
         signalVector: buildSignalVector({
           dataAgeSeconds: parsed.timestamp ? Math.floor(Date.now() / 1000 - parsed.timestamp) : 999,
           isOnChain: true,
@@ -448,7 +462,9 @@ class ReflectorDataService {
         }),
       };
 
-      this.setCache(cacheKey, priceData, REFLECTOR_CACHE_TTL.PRICE);
+      if (hasCacheableSourceTime(priceData.timestamp)) {
+        this.setCache(cacheKey, priceData, REFLECTOR_CACHE_TTL.PRICE);
+      }
       return priceData;
     } catch (error) {
       logger.error(`Failed to fetch latest price for ${upper}`, normalizeError(error));
@@ -460,8 +476,13 @@ class ReflectorDataService {
     contractId?: string,
     signal?: AbortSignal
   ): Promise<{ decimals: number; isFallback: boolean }> {
-    const resolvedContractId = contractId ?? REFLECTOR_CRYPTO_CONTRACT;
-    const cacheKey = `metadata:decimals:${resolvedContractId}`;
+    const resolvedContractId = this.requireContractId(contractId);
+    const cacheKey = feedCacheKey({
+      provider: 'reflector',
+      networkId: 'stellar',
+      nativeFeedId: resolvedContractId,
+      valueType: 'metadata:decimals',
+    });
     const cached = this.decimalsCache.get(resolvedContractId);
     if (cached !== undefined) return { decimals: cached, isFallback: false };
 
@@ -483,18 +504,25 @@ class ReflectorDataService {
       this.decimalsCache.set(resolvedContractId, decimals);
       this.setCache(cacheKey, decimals, REFLECTOR_CACHE_TTL.METADATA);
       return { decimals, isFallback: false };
-    } catch (_error) {
-      logger.warn('Failed to fetch decimals, using default', {
-        default: REFLECTOR_DEFAULT_DECIMALS,
+    } catch (error) {
+      // A wrong decimals value silently scales the price by orders of
+      // magnitude; fail closed instead of guessing a default (architecture §5).
+      logger.warn('Failed to fetch decimals for Reflector contract', {
         contractId: resolvedContractId,
+        error: normalizeError(error),
       });
-      return { decimals: REFLECTOR_DEFAULT_DECIMALS, isFallback: true };
+      throw error;
     }
   }
 
   async fetchResolution(contractId?: string, signal?: AbortSignal): Promise<number> {
-    const resolvedContractId = contractId ?? REFLECTOR_CRYPTO_CONTRACT;
-    const cacheKey = `metadata:resolution:${resolvedContractId}`;
+    const resolvedContractId = this.requireContractId(contractId);
+    const cacheKey = feedCacheKey({
+      provider: 'reflector',
+      networkId: 'stellar',
+      nativeFeedId: resolvedContractId,
+      valueType: 'metadata:resolution',
+    });
     const cached = this.resolutionCache.get(resolvedContractId);
     if (cached !== undefined) return cached;
 
@@ -523,8 +551,13 @@ class ReflectorDataService {
   }
 
   async fetchVersion(contractId?: string, signal?: AbortSignal): Promise<number> {
-    const resolvedContractId = contractId ?? REFLECTOR_CRYPTO_CONTRACT;
-    const cacheKey = `metadata:version:${resolvedContractId}`;
+    const resolvedContractId = this.requireContractId(contractId);
+    const cacheKey = feedCacheKey({
+      provider: 'reflector',
+      networkId: 'stellar',
+      nativeFeedId: resolvedContractId,
+      valueType: 'metadata:version',
+    });
     const cached = this.versionCache.get(resolvedContractId);
     if (cached !== undefined) return cached;
 
@@ -571,8 +604,13 @@ class ReflectorDataService {
   }
 
   async fetchLastTimestamp(contractId?: string, signal?: AbortSignal): Promise<number> {
-    const resolvedContractId = contractId ?? REFLECTOR_CRYPTO_CONTRACT;
-    const cacheKey = `metadata:lastTimestamp:${resolvedContractId}`;
+    const resolvedContractId = this.requireContractId(contractId);
+    const cacheKey = feedCacheKey({
+      provider: 'reflector',
+      networkId: 'stellar',
+      nativeFeedId: resolvedContractId,
+      valueType: 'metadata:lastTimestamp',
+    });
     const cached = this.lastTimestampCache.get(resolvedContractId);
     if (cached !== undefined) return cached;
 

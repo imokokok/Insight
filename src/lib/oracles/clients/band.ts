@@ -11,6 +11,7 @@ import {
   isSymbolActiveInCacheSync,
   resolveRegisteredFeedByBaseSymbol,
 } from '@/lib/oracles/utils/dynamicFeedResolver';
+import { feedCacheKey } from '@/lib/oracles/utils/feedCacheKey';
 import { buildApiVerification } from '@/lib/oracles/utils/verificationUtils';
 import { Blockchain, OracleProvider, type PriceData } from '@/types/oracle';
 
@@ -139,7 +140,12 @@ export class BandClient extends BaseOracleClient {
     const signalId = typeof feed?.metadata?.signalId === 'string' ? feed.metadata.signalId : null;
     if (!signalId) throw this.createUnsupportedSymbolError(normalized, chain);
 
-    const cacheKey = `price:${signalId}`;
+    const cacheKey = feedCacheKey({
+      provider: 'band',
+      networkId: 'bandchain',
+      nativeFeedId: signalId,
+      valueType: 'price',
+    });
     const cached = this.cache.get<PriceData>(cacheKey);
     if (cached) {
       this.validateFreshness(Math.floor(cached.timestamp / 1000), signalId);

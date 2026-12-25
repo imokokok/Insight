@@ -26,6 +26,8 @@
 
 > **重要边界：** 登记在本清单 ≠ 已启用、≠ 已进入 verdict、≠ 已进入 Telegram allowlist。当前 D1 publisher 实现 12 个 forward-only source（Chainlink EVM、Chainlink Solana、Pyth Solana/HyperEVM/EVM Core、Band、DIA、Supra、RedStone Push、Flare、API3、WINkLink Tron、Reflector Stellar pubnet crypto + forex、`twap-token` V3 池率观测），其余 2 家 provider（`stork`：官方 registry 的 USD 现货 feed 未推送到任何已审链；`twap`：Uniswap V3 池 TWAP 属派生价且依赖其他 provider 的 USD 价换算，非独立基准）在快照中均为 `omitted:source_not_verified`。`twap-token` 的池与代币地址参数属于已审核静态 DEX 配置，不是 D1 Feed Registry 身份，运行时不得伪装为 Registry 查询或作为身份替代。任何未收录 feed 按 `AGENTS.md` fail-closed。不得按 ticker 猜合约、market ID、pool ID 或 provider；不得为消费方开代码级旁路。按 2026-12-21 00:43 CST 决定，无法获取或缺少精确身份证据的条目记 `UNAVAILABLE / DEFERRED`，保留文档说明，不进入本阶段采集。
 
+> **运行时架构不变量（自动护栏，对照《Insight Feed 全生命周期架构方案》§4/§5/§10/§11/§13/§88/§89）：** ① 共享读价层 `readPublicFeedPrice` 对所有 provider 强制 `verifyRegisteredPriceIdentity`，适配器必须给出与 D1 Registry 行一致的原生身份证据（EVM 合约地址、TRON/Stellar 合约、feedId、signalId、pairIndex、dAPI 名或 DIA `blockchain:address`），缺证或不符即 fail-closed；② 公共观测统一返回 `feedObservation`（无可信来源时间时标 `unknown`，不延长有效期），所有价格/链上数据/in-flight 缓存键必须经 `feedCacheKey` 绑定精确原生身份、网络与数据类型，禁止 `price:${symbol}` 这类仅按 ticker 的键；③ 来源时间未知或 `metadataFallback` 的观测不得进入公共缓存；④ Reflector 元数据方法不得默认使用 crypto 合约、不得回退默认 decimals；⑤ 共享读价与 `readContract` 支持可选 `targetBlockNumber` / `blockTag`，启用同区块读取时缓存按区块隔离且拒绝块号不一致的观测。以上由 `src/lib/oracles/__tests__/architectureInvariants.test.ts` 与 `feedIdentityContract.test.ts` 静态 + 契约回归持续校验；§88 的完整跨层 blockTag 对齐仍按独立工程推进。
+
 ---
 
 ## 一、登记键与状态定义

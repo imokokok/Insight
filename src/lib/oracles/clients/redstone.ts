@@ -13,8 +13,9 @@ import {
 } from '@/lib/oracles/services/redstoneGateway';
 import { readRedstonePushAggregator } from '@/lib/oracles/services/redstonePushOnChain';
 import { isSymbolActiveInCacheSync } from '@/lib/oracles/utils/dynamicFeedResolver';
+import { feedCacheKey, hasCacheableSourceTime } from '@/lib/oracles/utils/feedCacheKey';
 import { withOracleRetry, ORACLE_RETRY_PRESETS } from '@/lib/oracles/utils/retry';
-import { buildApiVerification } from '@/lib/oracles/utils/verificationUtils';
+import { buildApiVerification, buildEvmVerification } from '@/lib/oracles/utils/verificationUtils';
 import { roundTo } from '@/lib/utils/format';
 import { createLogger, normalizeError } from '@/lib/utils/logger';
 import { toMilliseconds } from '@/lib/utils/timestamp';
@@ -165,15 +166,24 @@ export class RedStoneClient extends BaseOracleClient {
   }
 
   private async fetchRealPrice(symbol: string, signal?: AbortSignal): Promise<PriceData | null> {
-    const cacheKey = `price:${symbol}`;
+    const pushFeed = findReviewedRedstonePushFeedBySymbol(symbol);
+    // Push on-chain aggregators and authenticated gateway packages are
+    // distinct sources; each cache key pins the exact native identity.
+    const cacheKey = feedCacheKey({
+      provider: 'redstone',
+      networkId: pushFeed ? `evm:${pushFeed.chainId}` : 'gateway',
+      nativeFeedId: pushFeed ? pushFeed.address : symbol,
+      valueType: 'price',
+      params: [pushFeed ? 'push-onchain' : 'gateway'],
+    });
     const cached = this.cache.get<PriceData>(cacheKey);
     if (cached) {
       return cached;
     }
 
-    const pushFeed = findReviewedRedstonePushFeedBySymbol(symbol);
     if (pushFeed) {
-      let pending = this.pushInFlight.get(symbol);
+      const inFlightKey = `${pushFeed.chainId}:${pushFeed.address}`;
+      let pending = this.pushInFlight.get(inFlightKey);
       if (!pending) {
         pending = (async () => {
           const reading = await readRedstonePushAggregator(pushFeed, { signal });
@@ -191,13 +201,18 @@ export class RedStoneClient extends BaseOracleClient {
             change24hPercent: 0,
             source: 'redstone-push-onchain',
             ingestionTimestamp: Date.now(),
+            verification: buildEvmVerification(
+              pushFeed.address,
+              pushFeed.chainId,
+              'aggregator-v3-latestRoundData'
+            ),
           };
           this.cache.set(cacheKey, priceData, REDSTONE_PUSH_CACHE_TTL_MS);
           return priceData;
         })().finally(() => {
-          this.pushInFlight.delete(symbol);
+          this.pushInFlight.delete(inFlightKey);
         });
-        this.pushInFlight.set(symbol, pending);
+        this.pushInFlight.set(inFlightKey, pending);
       }
       const pushPrice = await pending;
       if (pushPrice) return pushPrice;
@@ -377,19 +392,22 @@ export class RedStoneClient extends BaseOracleClient {
         // NaN/negative prices or non-positive/non-integer timestamps instead of
         // caching them. This is the canonical chokepoint every RedStone price
         // traverses before reaching the cache/downstream math.
+        // Preserve the on-chain aggregator proof for reviewed Push feeds.
+        // Replacing it with an API verification would erase the native
+        // identity required by the shared Registry proof contract.
+        const verification =
+          realPrice.verification?.type === 'on-chain'
+            ? realPrice.verification
+            : buildApiVerification(
+                buildRedStonePriceUrl(symbol),
+                'getPrice',
+                'RedStone authenticated gateway; signer-verified'
+              );
         return this.validatePriceData(
           {
             ...realPrice,
             chain,
-            verification: buildApiVerification(
-              realPrice.source === 'redstone-push-onchain'
-                ? `redstone-push://evm/${pushFeed?.chainId ?? 0}/${pushFeed?.address ?? symbol}`
-                : buildRedStonePriceUrl(symbol),
-              'getPrice',
-              realPrice.source === 'redstone-push-onchain'
-                ? 'RedStone Push on-chain AggregatorV3; identity and freshness verified'
-                : 'RedStone authenticated gateway; signer-verified'
-            ),
+            verification,
           },
           'getPrice'
         );
@@ -458,7 +476,14 @@ export class RedStoneClient extends BaseOracleClient {
   }
 
   async getTokenOnChainData(symbol: string): Promise<RedStoneTokenOnChainData | null> {
-    const cacheKey = `onchain-data:${symbol.toUpperCase()}`;
+    const pushFeed = findReviewedRedstonePushFeedBySymbol(symbol);
+    const cacheKey = feedCacheKey({
+      provider: 'redstone',
+      networkId: pushFeed ? `evm:${pushFeed.chainId}` : 'gateway',
+      nativeFeedId: pushFeed ? pushFeed.address : symbol,
+      valueType: 'onchain-data',
+      params: [pushFeed ? 'push-onchain' : 'gateway'],
+    });
     const cached = this.cache.get<RedStoneTokenOnChainData>(cacheKey);
     if (cached) {
       return cached;
@@ -486,7 +511,9 @@ export class RedStoneClient extends BaseOracleClient {
         lastUpdated: priceData.timestamp,
       };
 
-      this.cache.set(cacheKey, onChainData, 60000);
+      if (hasCacheableSourceTime(priceData.timestamp)) {
+        this.cache.set(cacheKey, onChainData, 60000);
+      }
       return onChainData;
     } catch (error) {
       logger.error(`Failed to get on-chain data for ${symbol}`, normalizeError(error));
