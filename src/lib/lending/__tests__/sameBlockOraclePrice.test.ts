@@ -1,0 +1,70 @@
+import { fetchPriceWithDatabase } from '@/lib/oracles/base/databaseOperations';
+import { extractFeedSourceTime } from '@/lib/oracles/feedSourceTime';
+import { Blockchain, OracleProvider, type PriceData } from '@/types/oracle';
+
+import { chainlinkSymbolCandidates, readChainlinkPriceAtBlock } from '../sameBlockOraclePrice';
+
+jest.mock('@/lib/oracles/base/databaseOperations', () => ({
+  fetchPriceWithDatabase: jest.fn(),
+}));
+jest.mock('@/lib/oracles/feedSourceTime', () => ({
+  extractFeedSourceTime: jest.fn(),
+}));
+
+const mockFetchPrice = fetchPriceWithDatabase as jest.Mock;
+const mockExtractSourceTime = extractFeedSourceTime as jest.Mock;
+
+const TARGET = 30_000_000;
+const priceAt = (blockNumber: number): PriceData =>
+  ({
+    provider: OracleProvider.CHAINLINK,
+    chain: Blockchain.BASE,
+    symbol: 'ETH/USD',
+    price: 3000,
+    timestamp: Date.now() - 2_000,
+    decimals: 8,
+    blockNumber,
+  }) as PriceData;
+
+describe('sameBlockOraclePrice symbol resolution and fail-closed policy', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockExtractSourceTime.mockReturnValue({
+      sourceType: 'push_oracle',
+      sourceUpdatedAtMs: 1_800_000_000_000,
+    });
+  });
+
+  it('maps reviewed wrapped token aliases for candidate lookup', () => {
+    expect(chainlinkSymbolCandidates('WETH')).toEqual(['WETH', 'ETH']);
+    expect(chainlinkSymbolCandidates('wbtc')).toEqual(['wbtc', 'BTC']);
+    expect(chainlinkSymbolCandidates('ETH/USD')).toEqual(['ETH/USD']);
+  });
+
+  it('falls back from WETH to ETH only when Registry has no WETH Chainlink feed', async () => {
+    mockFetchPrice
+      .mockRejectedValueOnce(
+        Object.assign(new Error("Symbol 'WETH' is not supported by chainlink"), {
+          code: 'UNSUPPORTED_SYMBOL',
+        })
+      )
+      .mockResolvedValueOnce(priceAt(TARGET));
+
+    const result = await readChainlinkPriceAtBlock('WETH', 8453, TARGET);
+    expect(result.aligned).toBe(true);
+    expect(result.observedBlockNumber).toBe(TARGET);
+    expect(result.price).toBe(3000);
+    expect(mockFetchPrice.mock.calls.map((call) => call[1])).toEqual(['WETH', 'ETH']);
+  });
+
+  it('does not mask block-mismatch or RPC failures by retrying the alias', async () => {
+    mockFetchPrice.mockRejectedValueOnce(
+      new Error('Feed observation block does not match target block')
+    );
+
+    const result = await readChainlinkPriceAtBlock('WETH', 8453, TARGET);
+    expect(result.aligned).toBe(false);
+    expect(result.reason).toContain('block does not match target block');
+    expect(mockFetchPrice).toHaveBeenCalledTimes(1);
+  });
+});

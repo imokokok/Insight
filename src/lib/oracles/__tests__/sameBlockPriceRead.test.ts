@@ -75,6 +75,21 @@ describe('Chainlink on-chain blockTag reads (§88)', () => {
     expect(ethCallArgs[0]![4]).toBe(blockTag);
   });
 
+  it('preserves blockNumber through ChainlinkClient.validatePriceData for pinned reads', async () => {
+    arrangeChainlink();
+    chainlinkOnChainService.clearCache();
+    const { ChainlinkClient } = await import('../clients/chainlink');
+    const client = new ChainlinkClient();
+    const blockTag = `0x${TARGET_BLOCK.toString(16)}` as `0x${string}`;
+    const price = await client.getPrice('ETH', Blockchain.ETHEREUM, {
+      signal: AbortSignal.timeout(10_000),
+      freshObservation: true,
+      registeredFeedAddress: FEED,
+      blockTag,
+    });
+    expect(price.blockNumber).toBe(TARGET_BLOCK);
+  });
+
   it('rejects a non-archival response whose round timestamp is newer than the target block', async () => {
     arrangeChainlink(1_800_000_050n);
     const blockTag = `0x${TARGET_BLOCK.toString(16)}` as `0x${string}`;
