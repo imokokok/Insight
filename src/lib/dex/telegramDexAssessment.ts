@@ -17,7 +17,10 @@ import {
   reviewedPancakeSwapV3Profile,
   type ReviewedPancakeSwapV3ProfileId,
 } from '@/lib/dex/pancakeSwapV3';
-import { getReviewedAerodromeSlipstreamPreTradeEvidence } from '@/lib/dex/preTradeAerodromeSlipstream';
+import {
+  getReviewedAerodromeSlipstreamPreTradeEvidence,
+  type ReviewedAerodromeSlipstreamPreTradeEvidence,
+} from '@/lib/dex/preTradeAerodromeSlipstream';
 import {
   getReviewedUniswapV3PreTradeEvidence,
   type ReviewedExplicitUniswapV3ProfileId,
@@ -80,6 +83,49 @@ interface ReviewedBenchmarkProfileConfig {
 const REVIEWED_BENCHMARK_PROFILES: Partial<
   Record<TelegramDexProfileId, ReviewedBenchmarkProfileConfig>
 > = {
+  // Reuse the registry-backed USD consensus used by the other reviewed routes.
+  // Wrapped assets use their underlying as an indicative reference. This does
+  // not independently establish the wrapped token's redemption value.
+  'base-aerodrome-slipstream-weth-usdc-cl100': {
+    chain: 'base',
+    symbols: ['ETH', 'USDC'],
+    reference: 'oracle-consensus:ETH/USD,USDC/USD;WETH-underlying-reference',
+  },
+  'base-aerodrome-slipstream-usdc-usdt-cl1': {
+    chain: 'base',
+    symbols: ['USDC', 'USDT'],
+    reference: 'oracle-consensus:USDC/USD,USDT/USD',
+  },
+  'base-weth-usdc': {
+    chain: 'base',
+    symbols: ['ETH', 'USDC'],
+    reference: 'oracle-consensus:ETH/USD,USDC/USD;WETH-underlying-reference',
+  },
+  'base-uniswap-v3-weth-usdc-500': {
+    chain: 'base',
+    symbols: ['ETH', 'USDC'],
+    reference: 'oracle-consensus:ETH/USD,USDC/USD;WETH-underlying-reference',
+  },
+  'base-pancakeswap-v3-usdc-usdt': {
+    chain: 'base',
+    symbols: ['USDC', 'USDT'],
+    reference: 'oracle-consensus:USDC/USD,USDT/USD',
+  },
+  'bnb-pancakeswap-v3-usdt-usdc': {
+    chain: 'bnb-chain',
+    symbols: ['USDT', 'USDC'],
+    reference: 'oracle-consensus:USDT/USD,USDC/USD',
+  },
+  'bnb-pancakeswap-v3-usdt-wbnb': {
+    chain: 'bnb-chain',
+    symbols: ['USDT', 'BNB'],
+    reference: 'oracle-consensus:USDT/USD,BNB/USD;WBNB-underlying-reference',
+  },
+  'hyperevm-hyperswap-v3-whype-usdc-500': {
+    chain: 'hyperevm',
+    symbols: ['HYPE', 'USDC'],
+    reference: 'oracle-consensus:HYPE/USD,USDC/USD;WHYPE-underlying-reference',
+  },
   'ethereum-uniswap-v3-usdc-weth-3000': {
     chain: 'ethereum',
     symbols: ['USDC', 'ETH'],
@@ -560,12 +606,21 @@ async function loadReviewedBenchmark(
 }
 
 function buildReviewedQuoteSourceEvidence(args: {
-  evidence: ReviewedUniswapV3PreTradeEvidence;
+  evidence: ReviewedUniswapV3PreTradeEvidence | ReviewedAerodromeSlipstreamPreTradeEvidence;
   benchmark: ReviewedBenchmark;
   deviationBps: number;
 }) {
   const { evidence, benchmark, deviationBps } = args;
   const chainId = TELEGRAM_DEX_PROFILES[evidence.profile].chainId;
+  // Slipstream evidence carries the pool identity, while its reviewed profile
+  // supplies the token addresses checked against that pool by the snapshot.
+  const tokenAddresses =
+    evidence.venue === 'aerodrome-slipstream'
+      ? (() => {
+          const profile = reviewedAerodromeSlipstreamProfile(evidence.profile);
+          return [profile.token0.address, profile.token1.address];
+        })()
+      : [evidence.contracts.token0, evidence.contracts.token1];
   const rawPayload = JSON.stringify({
     schema: 'insight.dex-reviewed-quote-evidence.v1',
     profile: evidence.profile,
@@ -607,10 +662,7 @@ function buildReviewedQuoteSourceEvidence(args: {
         method: 'QuoterV2.quoteExactInputSingle',
         schemaVersion: 'v1',
         marketId: `eip155:${chainId}/v3-pool:${evidence.contracts.pool}`,
-        assetIds: [
-          `eip155:${chainId}/erc20:${evidence.contracts.token0}`,
-          `eip155:${chainId}/erc20:${evidence.contracts.token1}`,
-        ],
+        assetIds: [...tokenAddresses.map((address) => `eip155:${chainId}/erc20:${address}`)],
       },
       rawPayload,
       payloadLocator: null,
@@ -1010,7 +1062,7 @@ async function assessQuoteOnlyEvm(args: {
       DEFAULT_POLICY.maxReferenceDeviationBps
     );
     sourceEvidence = buildReviewedQuoteSourceEvidence({
-      evidence: v3Evidence,
+      evidence,
       benchmark,
       deviationBps: benchmarkDeviationBps,
     });

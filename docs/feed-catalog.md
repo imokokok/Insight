@@ -403,3 +403,71 @@ Ethereum wstETH 的 Chainlink 计算价代理 `0x164b276057258d81941e97B0a900D4C
 - AAPL、AMZN、TSLA、GOOGL、NVDA、COIN 接入 [Chainlink BNB 目录](https://reference-data-directory.vercel.app/feeds-bsc-mainnet.json)的精确现货 Feed。HIP-3 守卫返回 `externalSpotReference`，保留代理、轮次响应、更新时间和时段状态。仅在美股常规交易时段且报价不超过 300 秒时计算偏差，结果仅供辅助核对，不改变 verdict。链上 Feed 实测能读取，休市或长时间未更新时不会产生有效偏差。
 - GOLD、SILVER 使用 [Chainlink Ethereum 目录](https://reference-data-directory.vercel.app/feeds-mainnet.json)的 XAU/USD、XAG/USD 现货，匹配 [trade[XYZ] 官方规格](https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index/)。参考价必须满足原有 60 秒时效；链上按偏差或 heartbeat 更新，故不保证持续可用。
 - XYZ100 为 trade[XYZ] 自有指数。暂停以 Nasdaq-100 充当其独立基准。CL、BRENTOIL 的连续近月行情无法证明与 [官方展期权重](https://docs.trade.xyz/perpetuals/specifications-and-schedules/roll-schedules/)一致，当前不再将其作为通过核验的基准，待接入逐合约报价与展期计算。
+
+## 2026-12-25 补缺评估与现有参考价复用
+
+### DEX 已有注册价格的场景消费
+
+15 条 Telegram 路线中，新增 8 条 EVM 路线的参考价映射，复用现有 D1 注册表驱动的 USD consensus：Base 的 Aerodrome 两条、Uniswap 两条及 PancakeSwap 一条，BNB 的 PancakeSwap 两条，以及 HyperEVM 的 HyperSwap 一条。每条路线仍读取自己的池报价和 TWAP。缺少参考价 quorum 或偏差超限时，quote-only 评估失败并报告来源不可用或偏差冲突。每次评估最多新增两次 consensus 调用，没有新增定时任务或外部订阅。
+
+WETH、WBNB、WHYPE 使用底层 ETH、BNB、HYPE 作为参考。该参考不证明包装代币的赎回率或独立市场价格。链上 token 身份由各路线的池配置绑定。此处复用已登记价格，未新增 provider 或 D1 feed。生产实时可用性取决于当次 registry 和来源时效。
+
+### 待 owner 审核的来源候选
+
+以下为研究线索，尚未注册或启用。批准前需核对具体 feed ID、报价单位、许可、时段及样本时效；不能以目录存在证明可用。
+
+| 缺口                       | 候选与验证方法                                                                                                                                                                                                                                                                                       | 限制                                                                                                                                                 |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| SP500、CL、BRENTOIL        | [Chainlink Data Streams futures](https://docs.chain.link/data-streams/rwa-streams/futures) 提供原油期货及连续序列。先核对 [Data Streams](https://docs.chain.link/data-streams) 的公开目录，再将逐合约或连续序列的展期权重与 xyz 规则逐项比较。SP500 需核对指数流的实际基准。                         | [读取需要凭证](https://docs.chain.link/data-streams/reference/data-streams-api/authentication)，目录可公开读取。合约与权重未匹配前不能视为独立基准。 |
+| SP500、CL、BRENTOIL 的备选 | [Pyth 期货命名](https://docs.pyth.network/pro/futures-terminology)列出 WTI、Brent 及股指期货的逐月合约。先查询 [Feed IDs](https://docs.pyth.network/pro/price-feed-ids)，再核对合约月份与展期。                                                                                                      | 股指期货不等于现货指数；[Pyth Core 新接口需要 API key](https://docs.pyth.network/pro/pyth-core-upgrade)。不可把未授权接口作为生产来源。              |
+| XYZ100                     | 先取得 trade[XYZ] 自有指数的正式方法、授权与独立可复算输入。                                                                                                                                                                                                                                         | Nasdaq-100 不能直接代替 XYZ100。当前没有确认可用的独立来源。                                                                                         |
+| ezETH 兑换关系             | [Renzo 官方集成说明](https://docs.renzoprotocol.com/docs/contracts/third-party-integration)给出 Ethereum RestakeManager `calculateTVLs()` 与 ezETH `totalSupply()`，两者之比为协议兑换率。先核对 [官方部署地址](https://docs.renzoprotocol.com/docs/contracts/ethereum-mainnet)，在同一区块读取。    | 协议估值证据，不能充当独立市场价；读取失败时不生成估值。现有已登记 rate 仍优先复用。                                                                 |
+| beHYPE 兑换关系            | [Hyperbeat 官方地址](https://docs.hyperbeat.org/resources/addresses)列出 HyperEVM beHYPE `0xd8FC8F0b03eBA61F64D08B0bef69d80916E5DdA9`；[架构说明](https://docs.hyperbeat.org/hyperbeat-staking/behype/architecture)描述合约兑换率。先核对 ABI、单位和同区块读取结果，再与已登记的 BEHYPE/HYPE 对照。 | 协议兑换率不提供独立市场 USD 价格，避免重复计票。                                                                                                    |
+| asBNB 兑换关系             | [Venus 的 asBNB 提案](https://community.venus.io/t/proposal-creating-lista-pool-for-bnb-slisbnb-asbnb-pt-slisbnb-on-venus-bnb-chain/4879)指出 Minter 的 convert assets 兑换关系。需先核对发行方部署与现有 RedStone 率链。                                                                            | 提案仅为线索；优先复用现有已登记率链。                                                                                                               |
+| jupSOL 等 Solana 市场参考  | [Jupiter Price API V3](https://developers.jup.ag/docs/price)支持一次最多 50 个 mint，返回 blockId、decimals 和 USD 价格。按精确 mint 核对，并检查区块时间及流动性。                                                                                                                                  | 报价来自链上成交，可能与 Jupiter 路由同源；仅作市场参考。无 key 限 0.5 请求/秒，生产额度需确认。已有 JUPSOL/SOL.RR 可优先复用。                      |
+| BTCB、kBTC、wstHYPE        | 现有已登记的兑换率与池级参考仅作为候选证据。进一步核对具体 token 身份、协议赎回关系与同链底层 USD 来源。                                                                                                                                                                                             | 池 TWAP 和协议兑换率均不得作为独立 USD 报价票；无法核对的链保持不可用。                                                                              |
+
+借贷 reserve、账户仓位、永续 venue 参数与 DEX quote 属场景证据，需按具体市场和读取入口审核，不能由 USD 价格注册表代替。后续先确认各候选的精确身份、消费者与失败策略，再按 owner 审核流程登记发布。
+
+### 指数与原油候选复核（2026-12-25）
+
+- [Chainlink 新增流公告](https://docs.chain.link/changelog/added-support-to-data-streams-d3845)列有 US500/USD（常规时段）、NY-UKOIL/USD 和 NY-USOIL/USD。其[指数说明](https://docs.chain.link/data-streams/rwa-streams/us-equities)指出指数流仅在常规交易时段发布，数值可能与指数方公布值不同。SP500 仍需核对具体流的基准和使用权限。
+- [公开 Discovery](https://docs.chain.link/data-streams/reference/data-streams-api/discovery-endpoint)可无凭证查询元数据；本机针对 US500、NY-UKOIL、NY-USOIL 的请求返回 HTTP 403，未取得流 ID。报告读取需[独立凭证及对应订阅权限](https://docs.chain.link/data-streams/reference/data-streams-api/authentication)。不能把公告视为已取得数据。
+- [Pyth 24/7 WTI](https://app.pyth.com/explore/Commodities.Index.PYTHOIL%2FUSD)与 [Brent](https://app.pyth.com/explore/Commodities.Index.BRENT%2FUSD)提供复合参考。其连续定价可能包含非交易时段的链上市场，尚未证明与 xyz 的指定合约和展期权重一致。可保留为辅助市场参考候选，不能替代已核验的合约基准。
+- [Pyth US500](https://app.pyth.com/explore/Equity.Index.US500%2FUSD)为 24/7 参考，其说明明确与第三方指数授权及官方指数值有区别。不能当作官方 S&P 500 报价。Pyth Pro 的数字 ID 与 Core 的 32 字节 ID 需分别核对。
+- [Chainlink 期货流](https://docs.chain.link/data-streams/rwa-streams/futures)的 v14 报告带有合约月份及到期时间，流可在到期后映射至新合约。优先逐次核对月份与 xyz 展期权重。Goldman Roll 等连续序列不能直接假设与 xyz 一致。
+- XYZ100 仍缺可独立复算的组成、权重及调整规则。需要 trade[XYZ] 提供方法或可授权输入；现有 Nasdaq-100 流不能证明等价。
+
+本轮仅补充研究记录。没有注册新 feed、调用付费报告、写入 D1 或启动采集任务。具体接入需先完成 owner 审核及来源授权核验。
+
+### 扩展预言机来源（2026-12-25）
+
+| 来源                                                                                                                    | 已核实线索                                                                                                                                                                        | 限制与下一步                                                                                                                               |
+| ----------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| [DIA WTI](https://www.diadata.org/app/rwa/WTI) / [DIA Brent](https://www.diadata.org/app/rwa/XBR/)                      | 本机读取两个公开评估接口 `/v1/rwa/Commodities/WTI-USD` 与 `/v1/rwa/Commodities/XBR-USD`，均返回价格及 `2026-12-25T17:57:00Z` 时间戳。DIA 已有采集来源，可先评估复用其批次与限频。 | 页面明确仅供测试评估，生产需确认专用接口及授权。两者为现货参考，不能直接视为 xyz 指定期货及展期价格。                                      |
+| [RedStone Push 目录](https://app.redstone.finance/push-feeds?networks=999&page=1&perPage=32&sortBy=feed&sortDesc=false) | 列有 HyperEVM `ezETH/FUNDAMENTAL`、`beHYPE/MAIN_FUNDAMENTAL`，另有 `hbHYPE/FUNDAMENTAL`。现有项目已使用 RedStone Push。                                                           | 目录显示的地址被截断，需核对完整代理、描述、精度、计价单位及更新时间。基本面估值与市场成交价分开，MAIN 与其他版本需核对资产身份。          |
+| [RedStone Live](https://www.redstone.finance/blog/the-golden-spike-how-redstone-live-prices-rwas-on-extended)           | 官方说明为 Extended 提供 SPX、WTI、Brent 等参考，并描述期货滚动方法。                                                                                                             | 这是特定集成案例，未证明可免费读取或直接匹配 xyz 展期。需确认可用产品、授权、流 ID 与方法。                                                |
+| [Stork Asset ID Registry](https://docs.stork.network/resources/asset-id-registry)                                       | 公开注册表列出 `SPXUSD`，可作为 SP500 候选。                                                                                                                                      | [REST](https://docs.stork.network/api-reference/rest-api)需要访问凭证；ID 存在不证明有权限或报价等同官方指数。先核对具体基准、时效与订阅。 |
+| [Supra 数据目录](https://docs.supra.com/oracles/data-feeds/data-feeds-index)                                            | `WTI_USD` 为索引 5503，标记 Under Supervision；现有目录已记录 Supra WTI 现货参考。                                                                                                | 继续复用已登记且可用的来源，按实际状态与时间戳判断。未在该目录找到 BRENT、SPX 或 SP500 的精确条目。                                        |
+
+DIA 的实际读取结果是评估样本，不代表持续可用。以上没有新增注册项或生产采集。优先核对 RedStone 基本面流的完整地址与单位、DIA 商用许可及油价合约方法，再提交 owner 审核。
+
+### RedStone beHYPE 补录（2026-12-25）
+
+[RedStone beHYPE MAIN 基本面流](https://app.redstone.finance/push-feeds/beHYPE_MAIN_FUNDAMENTAL/hyperevmHyperLendMultiFeed)已加入本地审核目录。HyperEVM 代理 `0x6682c5b9b47eC0D18BeB2088779F14535fC7BF47` 的公开 RPC 返回链 ID 999、描述 `RedStone Price Feed for beHYPE_MAIN_FUNDAMENTAL`、8 位精度及读数 1.02676252，更新时间 Unix 1798220474。官方页面标明单位为 HYPE、心跳 6 小时。按 BEHYPE/HYPE 兑换率登记，复用现有批量采集，不计独立 USD 价格票。尚未发布至 D1。
+
+ezETH 已有 Ethereum RedStone 基本面流，暂不重复计票。DIA WTI/Brent 免费评估接口不用于生产，RedStone Live 和 Stork SPX 仍需确认授权，XYZ100 与油价展期仍需基准匹配。
+
+### 免费来源范围（2026-12-25）
+
+仅考虑无需付费订阅、允许目标用途的来源。免费试用额度、付费数据集及仅供评估的接口不进入生产候选。既有链上报价可通过公共 RPC 只读获取，但仍受 RPC 配额、可用性和服务条款约束。
+
+| 来源                                                                                                                       | 免费适用范围                                                                          | 限制                                                                                                                                          |
+| -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| [FRED / EIA WTI](https://fred.stlouisfed.org/series/DCOILWTICO) / [Brent](https://fred.stlouisfed.org/series/DCOILBRENTEU) | 两条公开 CSV 已实测可读，最新观测日均为 2026-12-22，单位美元/桶。可用于日度历史核对。 | 存在发布滞后，不能用于 60 秒实时判断或期货展期。注明来源和发布日期，遵守 [EIA 内容使用说明](https://www.eia.gov/about/copyrights_reuse.php)。 |
+| [现有 Supra WTI](https://docs.supra.com/oracles/data-feeds/data-feeds-index)                                               | 已登记的链上现货参考可复用。                                                          | 仍需按轮次和时效校验，不能替代 xyz 期货展期。                                                                                                 |
+| [现有 RedStone Push](https://app.redstone.finance/push-feeds?networks=999&page=1&perPage=32)                               | 已部署的基本面流可用公开 RPC 只读核对，beHYPE/HYPE 已补入本地目录。                   | 基本面兑换率与独立市场 USD 报价分开；RPC 额度不足时不自动购买服务。                                                                           |
+
+此前研究过的商业订阅数据源不再作为推荐项。[DIA 油价评估接口](https://www.diadata.org/app/rwa/WTI)仅供测试，未确认免费生产许可，故不纳入生产。FRED 的 [SP500](https://fred.stlouisfed.org/series/SP500) 有指数版权限制，也不作为免费生产来源。SP500、XYZ100、CL、BRENTOIL 的免费实时独立基准仍未核实齐全。
+
+本轮没有新增付费订阅、生产采集或 D1 写入。
