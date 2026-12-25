@@ -9,6 +9,8 @@ import {
   type OracleErrorCode,
 } from '@/types/oracle';
 
+import type { RpcBlockTag } from './utils/rpcClientWithFallback';
+
 export const ORACLE_CACHE_TTL = {
   PRICE: 30000,
 } as const;
@@ -84,7 +86,12 @@ export abstract class BaseOracleClient {
   abstract getPrice(
     symbol: string,
     chain?: Blockchain,
-    options?: { signal?: AbortSignal; registeredFeedAddress?: string; freshObservation?: boolean }
+    options?: {
+      signal?: AbortSignal;
+      registeredFeedAddress?: string;
+      freshObservation?: boolean;
+      blockTag?: RpcBlockTag;
+    }
   ): Promise<PriceData>;
 
   protected supportedSymbolsList: readonly string[] = [];

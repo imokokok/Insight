@@ -153,7 +153,8 @@ export type ForwardOnlyFeedSourceErrorCode =
   | 'unsupported-projection-value'
   | 'cyclic-projection-value'
   | 'input-budget-exceeded'
-  | 'projection-too-deep';
+  | 'projection-too-deep'
+  | 'invalid-native-identity';
 
 export class ForwardOnlyFeedSourceContractError extends Error {
   readonly code: ForwardOnlyFeedSourceErrorCode;
@@ -363,7 +364,13 @@ export async function buildForwardOnlyFeedSnapshot(
     seenKeys.add(key);
 
     const projection = normalizeJsonObject(row.projection, 'projection');
-    normalizedRows.push({ providerId, networkId, naturalKey, projection });
+    const nativeIdentityIssue = findForwardOnlyNativeIdentityIssue({
+      providerId,
+      naturalKey,
+      projection,
+    });
+    if (nativeIdentityIssue) fail('invalid-native-identity', nativeIdentityIssue);
+    normalizedRows.push({ providerId, naturalKey, projection, networkId });
     includedByProvider.set(providerId, (includedByProvider.get(providerId) ?? 0) + 1);
   }
 
@@ -594,6 +601,118 @@ function parseUtc(value: unknown, field: string): string {
     fail('invalid-input', `${field} is not a valid UTC instant`);
   }
   return value;
+}
+
+const EVM_NATIVE_ADDRESS_PATTERN = /^0x[0-9a-fA-F]{40}$/;
+const SOLANA_ACCOUNT_PATTERN = /^[1-9A-HJ-NP-Za-km-z]{32,64}$/;
+
+function nonBlankString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+/**
+ * Publish-side native identity gate (architecture §4, §5, §20).
+ *
+ * Consumer-side verifyRegisteredPriceIdentity is the safety net, not the first
+ * line of defense: a row with empty/contradictory native identity must never be
+ * written into an active Registry version. Both buildForwardOnlyFeedSnapshot
+ * (evidence bundle) and the D1 publisher call this exact validator before write.
+ */
+type NativeIdentityChecker = (
+  address: string,
+  naturalKey: string,
+  meta: Record<string, unknown>
+) => string | null;
+
+const NATIVE_IDENTITY_CHECKERS: Readonly<Record<string, NativeIdentityChecker>> = {
+  chainlink: (address, naturalKey) =>
+    EVM_NATIVE_ADDRESS_PATTERN.test(address)
+      ? naturalKey === address.toLowerCase()
+        ? null
+        : 'Chainlink EVM naturalKey must equal lowercase proxy address'
+      : naturalKey === address && SOLANA_ACCOUNT_PATTERN.test(address)
+        ? null
+        : 'Chainlink non-EVM address must be a base58 account equal to naturalKey',
+  pyth: (_address, naturalKey, meta) => {
+    if (!nonBlankString(meta.feedId)) return 'Pyth row lacks metadata.feedId';
+    const keyHex = naturalKey.replace(/^0x/i, '').toLowerCase();
+    const feedHex = meta.feedId.replace(/^0x/i, '').toLowerCase();
+    return /^[0-9a-f]{16,64}$/.test(keyHex) && keyHex === feedHex
+      ? null
+      : 'Pyth naturalKey and metadata.feedId hex identifiers do not match';
+  },
+  dia: (address, naturalKey, meta) =>
+    nonBlankString(meta.blockchain) && naturalKey === `${meta.blockchain}/${address.toLowerCase()}`
+      ? null
+      : 'DIA naturalKey must equal <metadata.blockchain>/<lowercase address>',
+  band: (address, naturalKey, meta) =>
+    meta.signalId === address && naturalKey === address
+      ? null
+      : 'Band signalId, address and naturalKey must all match',
+  flare: (address, naturalKey, meta) =>
+    meta.feedId === address && naturalKey === address
+      ? null
+      : 'Flare feedId, address and naturalKey must all match',
+  api3: (address, naturalKey, meta) =>
+    EVM_NATIVE_ADDRESS_PATTERN.test(address) &&
+    naturalKey === address.toLowerCase() &&
+    nonBlankString(meta.dapiName)
+      ? null
+      : 'API3 row requires hex proxy address, lowercase naturalKey and metadata.dapiName',
+  redstone: (address, naturalKey, meta) =>
+    EVM_NATIVE_ADDRESS_PATTERN.test(address) &&
+    naturalKey === address.toLowerCase() &&
+    typeof meta.contractAddress === 'string' &&
+    meta.contractAddress.toLowerCase() === address.toLowerCase()
+      ? null
+      : 'RedStone Push row requires lowercase hex naturalKey matching address and metadata.contractAddress',
+  supra: (address, naturalKey, meta) => {
+    const pairIndex = meta.pairIndex;
+    if (typeof pairIndex !== 'number' || !Number.isSafeInteger(pairIndex) || pairIndex < 0) {
+      return 'Supra row requires non-negative integer metadata.pairIndex';
+    }
+    return naturalKey === `pair:${pairIndex}` && address === naturalKey
+      ? null
+      : 'Supra naturalKey and address must equal pair:<pairIndex>';
+  },
+  reflector: (address, naturalKey, meta) =>
+    meta.contractId === address &&
+    naturalKey.startsWith(`${address}:`) &&
+    naturalKey.length > address.length + 1
+      ? null
+      : 'Reflector row requires metadata.contractId=address and naturalKey=<contractId>:<symbol>',
+  'twap-token': (address, naturalKey, meta) =>
+    EVM_NATIVE_ADDRESS_PATTERN.test(address) &&
+    naturalKey.toLowerCase() === address.toLowerCase() &&
+    nonBlankString(meta.token0) &&
+    nonBlankString(meta.token1) &&
+    typeof meta.fee === 'number' &&
+    Number.isSafeInteger(meta.fee)
+      ? null
+      : 'twap-token row requires pool address naturalKey and token0/token1/fee pool metadata',
+  winklink: (address, naturalKey, meta) =>
+    meta.aggregatorAddress === address && naturalKey === address && address.length >= 20
+      ? null
+      : 'WINkLink aggregatorAddress, address and naturalKey must all match',
+};
+
+export function findForwardOnlyNativeIdentityIssue(row: {
+  providerId: string;
+  naturalKey: string;
+  projection: Readonly<Record<string, unknown>>;
+}): string | null {
+  const { providerId, naturalKey, projection } = row;
+  const address = projection.address;
+  if (!nonBlankString(address) || address.trim() !== address || address.length > 1_024) {
+    return `${providerId} projection.address must be a non-empty trimmed native identifier`;
+  }
+  const metadata = projection.metadata;
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) {
+    return `${providerId} projection.metadata must be an object carrying native identity`;
+  }
+  const checker = NATIVE_IDENTITY_CHECKERS[providerId];
+  if (!checker) return `Provider ${providerId} has no reviewed native identity publish contract`;
+  return checker(address, naturalKey, metadata as Record<string, unknown>);
 }
 
 function requireSafeId(value: unknown, field: string): string {

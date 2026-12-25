@@ -7,6 +7,7 @@ import {
 import { IUiPoolDataProvider_ABI } from '@aave-dao/aave-address-book/abis';
 import { decodeEventLog, decodeFunctionResult, encodeFunctionData, getEventSelector } from 'viem';
 
+import type { RpcBlockTag } from '@/lib/oracles/utils/rpcClientWithFallback';
 import { getChainId } from '@/lib/protocols/importer/chainId';
 import { getLogs, readContract } from '@/lib/protocols/importer/rpcClient';
 import { mapWithConcurrency } from '@/lib/utils/concurrency';
@@ -215,7 +216,8 @@ async function fetchAaveV3PoolRiskParams(
  */
 async function fetchAaveV3BaseRiskParams(
   protocol: ProtocolConfig,
-  requestedSymbols?: readonly string[]
+  requestedSymbols?: readonly string[],
+  blockTag?: RpcBlockTag
 ): Promise<ProtocolRiskParamsResult> {
   const pool = protocol.contracts?.pool;
   if (!pool) return buildFallbackResult(protocol, 'Missing Aave V3 Pool address');
@@ -251,7 +253,7 @@ async function fetchAaveV3BaseRiskParams(
           functionName: 'getConfiguration',
           args: [asset.UNDERLYING],
         });
-        const result = await readContract(chainId, pool, callData);
+        const result = await readContract(chainId, pool, callData, blockTag);
         const decoded = decodeFunctionResult({
           abi: AAVE_V3_RESERVE_CONFIGURATION_ABI,
           functionName: 'getConfiguration',
@@ -1012,6 +1014,7 @@ export async function fetchProtocolRiskParamsForId(
     assetSymbols?: readonly string[];
     includeMorphoMarkets?: boolean;
     includeCompoundBaseIdentity?: boolean;
+    blockTag?: RpcBlockTag;
   } = {}
 ): Promise<ProtocolRiskParamsResult> {
   const protocol = PROTOCOL_REGISTRY.find((candidate) => candidate.id === protocolId);
@@ -1024,7 +1027,7 @@ export async function fetchProtocolRiskParamsForId(
     };
   }
   if (protocolId === 'aave-v3-base' && options.assetSymbols !== undefined) {
-    return fetchAaveV3BaseRiskParams(protocol, options.assetSymbols);
+    return fetchAaveV3BaseRiskParams(protocol, options.assetSymbols, options.blockTag);
   }
   return fetchProtocolRiskParams(protocol, options);
 }

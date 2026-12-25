@@ -1,6 +1,7 @@
 import { decodeFunctionResult, encodeFunctionData } from 'viem';
 import { z } from 'zod';
 
+import type { RpcBlockTag } from '@/lib/oracles/utils/rpcClientWithFallback';
 import { readContract } from '@/lib/protocols/importer/rpcClient';
 import { fetchProtocolRiskParamsForId } from '@/lib/protocols/services/protocolRiskParamsService';
 import { preTradeSafetyCheck, type PreTradeSafetyResult } from '@/lib/safety/preTrade';
@@ -25,6 +26,14 @@ import {
   type VaultDecodeReasonCode,
 } from './erc4626VaultDecoder';
 import {
+  readChainlinkPriceAtBlock,
+  readLegBlockPriceSafely,
+  applyBlockAlignmentPolicy,
+  type ReadSameBlockOraclePriceFn,
+  type SameBlockOraclePriceSummary,
+} from './sameBlockOraclePrice';
+import { resolveSameBlockContext, type SameBlockContext } from './sameBlockRead';
+import {
   createRpcBackedVaultReader,
   resolveVaultMarket,
   type VaultMappingReasonCode,
@@ -48,6 +57,8 @@ export const BaseLendingGuardInputSchema = z
     collateralValueUsd: z.number().finite().positive().max(1_000_000_000_000),
     /** Caller-declared debt value after the intended action, in USD. */
     debtValueUsd: z.number().finite().min(0).max(1_000_000_000_000),
+    /** Optional target block bound to a prior seal; otherwise head is fixed once. */
+    targetBlockNumber: z.number().int().nonnegative().optional(),
     /** Required for Morpho because risk parameters are market-specific. */
     marketId: z
       .string()
@@ -99,6 +110,12 @@ export interface BaseLendingGuardResult {
   evaluatedAt: string;
   scope: {
     chainId: 8453;
+    /** Target block fixed for same-chain market/risk reads. */
+    targetBlockNumber?: number | null;
+    /** True when same-chain market and risk-parameter reads were pinned to targetBlockNumber. */
+    marketBlockAligned?: boolean;
+    /** True only when market reads and both chain-pinned oracle price reads align to targetBlockNumber. */
+    blockAligned?: boolean;
     transactionAuthority: 'none';
     valuation: 'caller_declared_post_action_usd';
   };
@@ -121,6 +138,11 @@ export interface BaseLendingGuardResult {
   oracleChecks: {
     collateral: OracleCheckSummary;
     loan: OracleCheckSummary;
+  };
+  /** Chain-pinned on-chain oracle prices at targetBlockNumber (separate from cross-oracle consensus). */
+  sameBlockOracle?: {
+    collateral: SameBlockOraclePriceSummary;
+    loan: SameBlockOraclePriceSummary;
   };
   reasons: string[];
   next: {
@@ -257,9 +279,12 @@ function isBlockingOracleVerdict(verdict: PreTradeSafetyResult['verdict']): bool
   return verdict === 'DANGER' || verdict === 'BLOCK';
 }
 
-async function readErc20Symbol(token: `0x${string}`): Promise<string> {
+async function readErc20Symbol(
+  token: `0x${string}`,
+  blockTag: RpcBlockTag = 'latest'
+): Promise<string> {
   const data = encodeFunctionData({ abi: ERC20_SYMBOL_ABI, functionName: 'symbol' });
-  const response = await readContract(8453, token, data);
+  const response = await readContract(8453, token, data, blockTag);
   return decodeFunctionResult({
     abi: ERC20_SYMBOL_ABI,
     functionName: 'symbol',
@@ -267,13 +292,16 @@ async function readErc20Symbol(token: `0x${string}`): Promise<string> {
   });
 }
 
-async function resolveMorphoMarket(marketId: string): Promise<MorphoMarket> {
+async function resolveMorphoMarket(
+  marketId: string,
+  blockTag: RpcBlockTag = 'latest'
+): Promise<MorphoMarket> {
   const data = encodeFunctionData({
     abi: MORPHO_ABI,
     functionName: 'idToMarketParams',
     args: [marketId as `0x${string}`],
   });
-  const response = await readContract(8453, MORPHO, data);
+  const response = await readContract(8453, MORPHO, data, blockTag);
   const params = decodeFunctionResult({
     abi: MORPHO_ABI,
     functionName: 'idToMarketParams',
@@ -287,8 +315,8 @@ async function resolveMorphoMarket(marketId: string): Promise<MorphoMarket> {
   };
   const { loanToken, collateralToken, oracle, lltv } = params;
   const [loanSymbol, collateralSymbol] = await Promise.all([
-    readErc20Symbol(loanToken),
-    readErc20Symbol(collateralToken),
+    readErc20Symbol(loanToken, blockTag),
+    readErc20Symbol(collateralToken, blockTag),
   ]);
   const lltvNumber = Number(lltv) / 1e18;
   if (!(lltvNumber > 0 && lltvNumber < 1)) {
@@ -297,9 +325,13 @@ async function resolveMorphoMarket(marketId: string): Promise<MorphoMarket> {
   return { loanSymbol, collateralSymbol, lltv: lltvNumber, oracle };
 }
 
-async function resolveAaveRisk(input: BaseLendingGuardInput): Promise<RiskParameters> {
+async function resolveAaveRisk(
+  input: BaseLendingGuardInput,
+  blockTag: RpcBlockTag = 'latest'
+): Promise<RiskParameters> {
   const response = await fetchProtocolRiskParamsForId(input.protocolId, {
     assetSymbols: [input.collateralSymbol, input.loanSymbol],
+    blockTag,
   });
   const collateral = response.params.find(
     (asset) => normalizeSymbol(asset.symbol) === canonicalAaveRiskSymbol(input.collateralSymbol)
@@ -323,14 +355,15 @@ async function readDecoded<T>(
   to: `0x${string}`,
   abi: readonly unknown[],
   functionName: string,
-  args: readonly unknown[] = []
+  args: readonly unknown[] = [],
+  blockTag: RpcBlockTag = 'latest'
 ): Promise<T> {
   const data = encodeFunctionData({
     abi,
     functionName,
     args,
   });
-  const response = await readContract(8453, to, data);
+  const response = await readContract(8453, to, data, blockTag);
   return decodeFunctionResult({
     abi,
     functionName,
@@ -343,7 +376,10 @@ async function readDecoded<T>(
  * liquidation factors live on the Comet, so use those rather than registry
  * defaults. `withdraw(baseToken)` is the protocol's direct borrow operation.
  */
-async function resolveCompoundV3Risk(input: BaseLendingGuardInput): Promise<RiskParameters> {
+async function resolveCompoundV3Risk(
+  input: BaseLendingGuardInput,
+  blockTag: RpcBlockTag = 'latest'
+): Promise<RiskParameters> {
   const collateralAsset = compoundV3BaseAssetForSymbol(input.collateralSymbol);
   const expectedLoan = compoundV3BaseAssetForSymbol(input.loanSymbol);
   if (!collateralAsset) {
@@ -353,8 +389,20 @@ async function resolveCompoundV3Risk(input: BaseLendingGuardInput): Promise<Risk
     throw new Error('Compound V3 Base supports borrowing only the USDC Comet base asset');
   }
   const [baseToken, baseTokenPriceFeed] = await Promise.all([
-    readDecoded<`0x${string}`>(COMPOUND_V3_BASE_COMET, COMPOUND_COMET_ABI, 'baseToken'),
-    readDecoded<`0x${string}`>(COMPOUND_V3_BASE_COMET, COMPOUND_COMET_ABI, 'baseTokenPriceFeed'),
+    readDecoded<`0x${string}`>(
+      COMPOUND_V3_BASE_COMET,
+      COMPOUND_COMET_ABI,
+      'baseToken',
+      [],
+      blockTag
+    ),
+    readDecoded<`0x${string}`>(
+      COMPOUND_V3_BASE_COMET,
+      COMPOUND_COMET_ABI,
+      'baseTokenPriceFeed',
+      [],
+      blockTag
+    ),
   ]);
   if (baseToken.toLowerCase() !== COMPOUND_V3_BASE_USDC) {
     throw new Error('Compound V3 Base Comet base token did not match the reviewed USDC deployment');
@@ -382,7 +430,13 @@ async function resolveCompoundV3Risk(input: BaseLendingGuardInput): Promise<Risk
     priceFeed: `0x${string}`;
     borrowCollateralFactor: bigint;
     liquidateCollateralFactor: bigint;
-  }>(COMPOUND_V3_BASE_COMET, COMPOUND_COMET_ABI, 'getAssetInfoByAddress', [collateralAsset]);
+  }>(
+    COMPOUND_V3_BASE_COMET,
+    COMPOUND_COMET_ABI,
+    'getAssetInfoByAddress',
+    [collateralAsset],
+    blockTag
+  );
   if (assetInfo.asset.toLowerCase() !== collateralAsset.toLowerCase()) {
     throw new Error('Compound V3 Comet asset configuration did not match the declared collateral');
   }
@@ -403,7 +457,10 @@ async function resolveCompoundV3Risk(input: BaseLendingGuardInput): Promise<Risk
  * Moonwell market factors are per mToken. Refuse an unlisted or zero-factor
  * market, so a governance freeze cannot be represented as a normal ALLOW.
  */
-async function resolveMoonwellRisk(input: BaseLendingGuardInput): Promise<RiskParameters> {
+async function resolveMoonwellRisk(
+  input: BaseLendingGuardInput,
+  blockTag: RpcBlockTag = 'latest'
+): Promise<RiskParameters> {
   const collateralMarket = moonwellBaseMarketForSymbol(input.collateralSymbol);
   const loanMarket = moonwellBaseMarketForSymbol(input.loanSymbol);
   if (!collateralMarket || !loanMarket) {
@@ -414,9 +471,16 @@ async function resolveMoonwellRisk(input: BaseLendingGuardInput): Promise<RiskPa
       MOONWELL_BASE_COMPTROLLER,
       MOONWELL_COMPTROLLER_ABI,
       'markets',
-      [collateralMarket]
+      [collateralMarket],
+      blockTag
     ),
-    readDecoded<`0x${string}`>(MOONWELL_BASE_COMPTROLLER, MOONWELL_COMPTROLLER_ABI, 'oracle'),
+    readDecoded<`0x${string}`>(
+      MOONWELL_BASE_COMPTROLLER,
+      MOONWELL_COMPTROLLER_ABI,
+      'oracle',
+      [],
+      blockTag
+    ),
   ]);
   const [isListed, collateralFactorMantissa] = market;
   const factor = Number(collateralFactorMantissa) / 1e18;
@@ -437,10 +501,24 @@ async function resolveMoonwellRisk(input: BaseLendingGuardInput): Promise<RiskPa
 
 export interface BaseLendingGuardDependencies {
   checkOracle?: typeof preTradeSafetyCheck;
-  resolveMorphoMarket?: (marketId: string) => Promise<MorphoMarket>;
-  resolveAaveRisk?: (input: BaseLendingGuardInput) => Promise<RiskParameters>;
-  resolveCompoundV3Risk?: (input: BaseLendingGuardInput) => Promise<RiskParameters>;
-  resolveMoonwellRisk?: (input: BaseLendingGuardInput) => Promise<RiskParameters>;
+  readSameBlockOraclePrice?: ReadSameBlockOraclePriceFn;
+  resolveSameBlockContext?: (
+    chainId: number,
+    targetBlockNumber?: number
+  ) => Promise<SameBlockContext>;
+  resolveMorphoMarket?: (marketId: string, blockTag?: RpcBlockTag) => Promise<MorphoMarket>;
+  resolveAaveRisk?: (
+    input: BaseLendingGuardInput,
+    blockTag?: RpcBlockTag
+  ) => Promise<RiskParameters>;
+  resolveCompoundV3Risk?: (
+    input: BaseLendingGuardInput,
+    blockTag?: RpcBlockTag
+  ) => Promise<RiskParameters>;
+  resolveMoonwellRisk?: (
+    input: BaseLendingGuardInput,
+    blockTag?: RpcBlockTag
+  ) => Promise<RiskParameters>;
   now?: () => Date;
 }
 
@@ -451,12 +529,19 @@ export async function assessBaseLendingGuard(
   const input = BaseLendingGuardInputSchema.parse(rawInput);
   const checkOracle = dependencies.checkOracle ?? preTradeSafetyCheck;
   const evaluatedAt = (dependencies.now ?? (() => new Date()))().toISOString();
+  const context = await (dependencies.resolveSameBlockContext ?? resolveSameBlockContext)(
+    8453,
+    input.targetBlockNumber
+  );
 
   let risk: RiskParameters;
   let oracleAddress: `0x${string}` | null = null;
   const reasons: string[] = [];
   if (input.protocolId === 'morpho-blue-base') {
-    const market = await (dependencies.resolveMorphoMarket ?? resolveMorphoMarket)(input.marketId!);
+    const market = await (dependencies.resolveMorphoMarket ?? resolveMorphoMarket)(
+      input.marketId!,
+      context.blockTag
+    );
     if (
       normalizeSymbol(market.collateralSymbol) !== normalizeSymbol(input.collateralSymbol) ||
       normalizeSymbol(market.loanSymbol) !== normalizeSymbol(input.loanSymbol)
@@ -471,16 +556,19 @@ export async function assessBaseLendingGuard(
     };
     oracleAddress = market.oracle;
   } else if (input.protocolId === 'aave-v3-base') {
-    risk = await (dependencies.resolveAaveRisk ?? resolveAaveRisk)(input);
+    risk = await (dependencies.resolveAaveRisk ?? resolveAaveRisk)(input, context.blockTag);
   } else if (input.protocolId === 'compound-v3-base') {
-    risk = await (dependencies.resolveCompoundV3Risk ?? resolveCompoundV3Risk)(input);
+    risk = await (dependencies.resolveCompoundV3Risk ?? resolveCompoundV3Risk)(
+      input,
+      context.blockTag
+    );
     oracleAddress = risk.oracleAddress ?? null;
   } else {
-    risk = await (dependencies.resolveMoonwellRisk ?? resolveMoonwellRisk)(input);
+    risk = await (dependencies.resolveMoonwellRisk ?? resolveMoonwellRisk)(input, context.blockTag);
     oracleAddress = risk.oracleAddress ?? null;
   }
 
-  const [collateralResult, loanResult] = await Promise.all([
+  const [collateralResult, loanResult, collateralBlockPrice, loanBlockPrice] = await Promise.all([
     checkOracle({
       asset: input.collateralSymbol,
       chainId: 8453,
@@ -497,6 +585,18 @@ export async function assessBaseLendingGuard(
       protocolId: input.protocolId,
       schemaVersion: 3,
     }),
+    readLegBlockPriceSafely(
+      dependencies.readSameBlockOraclePrice ?? readChainlinkPriceAtBlock,
+      input.collateralSymbol,
+      8453,
+      context.blockNumber
+    ),
+    readLegBlockPriceSafely(
+      dependencies.readSameBlockOraclePrice ?? readChainlinkPriceAtBlock,
+      input.loanSymbol,
+      8453,
+      context.blockNumber
+    ),
   ]);
 
   const ltv = input.debtValueUsd / input.collateralValueUsd;
@@ -533,6 +633,17 @@ export async function assessBaseLendingGuard(
     if (verdict !== 'BLOCK') verdict = 'CAUTION';
     reasons.push('At least one oracle assessment requires review before execution.');
   }
+  const alignmentPolicy = applyBlockAlignmentPolicy({
+    verdict,
+    blockNumber: context.blockNumber,
+    callerPinnedBlock: input.targetBlockNumber !== undefined,
+    marketBlockAligned: true,
+    collateral: collateralBlockPrice,
+    loan: loanBlockPrice,
+    reasons,
+    blockVerdict: 'BLOCK',
+  });
+  verdict = alignmentPolicy.verdict;
   if (reasons.length === 0) {
     reasons.push(
       'Oracle checks passed and declared post-action LTV remains below the conservative guard band.'
@@ -547,6 +658,9 @@ export async function assessBaseLendingGuard(
     evaluatedAt,
     scope: {
       chainId: 8453,
+      targetBlockNumber: context.blockNumber,
+      marketBlockAligned: true,
+      blockAligned: alignmentPolicy.blockAligned,
       transactionAuthority: 'none',
       valuation: 'caller_declared_post_action_usd',
     },
@@ -567,6 +681,7 @@ export async function assessBaseLendingGuard(
       conservativeMaxDebtUsd,
     },
     oracleChecks: { collateral: summarize(collateralResult), loan: summarize(loanResult) },
+    sameBlockOracle: { collateral: collateralBlockPrice, loan: loanBlockPrice },
     reasons,
     next: {
       execution: 'not_performed',
@@ -587,6 +702,7 @@ export const BaseLendingVaultGuardInputSchema = z
     loanSymbol: z.string().regex(/^[A-Za-z][A-Za-z0-9.-]{0,15}$/),
     collateralValueUsd: z.number().finite().positive().max(1_000_000_000_000),
     debtValueUsd: z.number().finite().min(0).max(1_000_000_000_000),
+    targetBlockNumber: z.number().int().nonnegative().optional(),
   })
   .strict();
 
@@ -662,7 +778,11 @@ export async function assessBaseLendingVaultGuard(
     throw new VaultGuardRejectionError(decoded.reasonCode, decoded.reason);
   }
 
-  const reader = dependencies.reader ?? createRpcBackedVaultReader();
+  const context = await (dependencies.resolveSameBlockContext ?? resolveSameBlockContext)(
+    8453,
+    input.targetBlockNumber
+  );
+  const reader = dependencies.reader ?? createRpcBackedVaultReader({ blockTag: context.blockTag });
   const reviewedMarkets = dependencies.reviewedMarkets ?? getReviewedMorphoBlueMarkets();
   const mapping = await resolveVaultMarket(decoded.call.vault, {
     reader,
@@ -689,9 +809,13 @@ export async function assessBaseLendingVaultGuard(
     collateralValueUsd: input.collateralValueUsd,
     debtValueUsd: input.debtValueUsd,
     marketId: reviewedMarketId,
+    targetBlockNumber: input.targetBlockNumber,
   };
 
-  const result = await assessBaseLendingGuard(guardInput, dependencies);
+  const result = await assessBaseLendingGuard(guardInput, {
+    ...dependencies,
+    resolveSameBlockContext: async () => context,
+  });
   return {
     ...result,
     vault: {

@@ -1,6 +1,6 @@
 import { decodeFunctionData, encodeFunctionResult, type Abi, type Hex } from 'viem';
 
-import { readContract } from '@/lib/protocols/importer/rpcClient';
+import { getBlockNumber, readContract } from '@/lib/protocols/importer/rpcClient';
 
 import {
   MultichainEvmLendingGuardInputSchema,
@@ -8,7 +8,29 @@ import {
 } from '../multichainEvmLendingGuard';
 import { SPARKLEND_ETHEREUM_MARKET } from '../multichainEvmLendingProtocols';
 
-jest.mock('@/lib/protocols/importer/rpcClient', () => ({ readContract: jest.fn() }));
+jest.mock('../sameBlockOraclePrice', () => {
+  const actual = jest.requireActual('../sameBlockOraclePrice');
+  return {
+    ...actual,
+    readChainlinkPriceAtBlock: async (_symbol: string, _chainId: number, blockNumber: number) => ({
+      aligned: true,
+      targetBlockNumber: blockNumber,
+      observedBlockNumber: blockNumber,
+      price: 3000,
+      sourceUpdatedAtMs: Date.now() - 1000,
+      reason: null,
+    }),
+  };
+});
+
+jest.mock('@/lib/protocols/importer/rpcClient', () => ({
+  readContract: jest.fn(),
+  getBlockNumber: jest.fn(async () => 21_000_000n),
+}));
+
+beforeEach(() => {
+  jest.mocked(getBlockNumber).mockReset().mockResolvedValue(21_000_000n);
+});
 
 const vault = '0x6666666666666666666666666666666666666666' as const;
 const oracle = {

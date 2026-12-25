@@ -29,6 +29,7 @@
 
 import { decodeFunctionResult, encodeFunctionData, type Abi } from 'viem';
 
+import type { RpcBlockTag } from '@/lib/oracles/utils/rpcClientWithFallback';
 import { readContract } from '@/lib/protocols/importer/rpcClient';
 
 import { MORPHO_BLUE_BASE } from './baseLendingAction';
@@ -129,6 +130,8 @@ export interface RpcBackedVaultReaderOptions {
   morpho?: `0x${string}`;
   /** Override the eth_call transport (default: the repository rpcClient). */
   readContractFn?: typeof readContract;
+  /** Pin vault asset/queue/market mapping reads to the assessment target block. */
+  blockTag?: RpcBlockTag;
 }
 
 /** Adapter over the repository's existing `readContract(chainId, to, data)`. */
@@ -140,7 +143,10 @@ export function createRpcBackedVaultReader(
   const call = options.readContractFn ?? readContract;
 
   const ethCall = async (to: `0x${string}`, data: `0x${string}`): Promise<`0x${string}`> => {
-    const response = await call(chainId, to, data);
+    const response =
+      options.blockTag === undefined
+        ? await call(chainId, to, data)
+        : await call(chainId, to, data, options.blockTag);
     return response as `0x${string}`;
   };
 

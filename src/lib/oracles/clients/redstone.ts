@@ -200,12 +200,18 @@ export class RedStoneClient extends BaseOracleClient {
             change24h: 0,
             change24hPercent: 0,
             source: 'redstone-push-onchain',
+            dataSource: 'real',
+            roundId: reading.roundId,
+            answeredInRound: reading.answeredInRound,
             ingestionTimestamp: Date.now(),
-            verification: buildEvmVerification(
-              pushFeed.address,
-              pushFeed.chainId,
-              'aggregator-v3-latestRoundData'
-            ),
+            verification: {
+              ...buildEvmVerification(
+                pushFeed.address,
+                pushFeed.chainId,
+                'aggregator-v3-latestRoundData'
+              ),
+              sourceTimestamp: Math.floor(reading.timestampMs / 1000),
+            },
           };
           this.cache.set(cacheKey, priceData, REDSTONE_PUSH_CACHE_TTL_MS);
           return priceData;

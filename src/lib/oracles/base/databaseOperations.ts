@@ -238,7 +238,12 @@ export async function fetchPriceWithDatabase(
           signal: loadSignal,
           freshObservation: true,
           ...(provider === OracleProvider.CHAINLINK && targetChain !== 'solana'
-            ? { registeredFeedAddress: matchedFeed!.address }
+            ? {
+                registeredFeedAddress: matchedFeed!.address,
+                ...(targetBlockNumber !== undefined
+                  ? { blockTag: `0x${targetBlockNumber.toString(16)}` as `0x${string}` }
+                  : {}),
+              }
             : {}),
         }),
     });

@@ -84,6 +84,67 @@ type ProviderId =
   | 'winklink'
   | 'reflector';
 
+function nativeFixtureFields(provider: string, suffix: string) {
+  const evm = '0x' + (suffix ? 'b' : 'a').repeat(40);
+  if (provider === 'chainlink' && suffix.includes('solana')) {
+    const account = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU';
+    return { naturalKey: account, address: account, metadata: {} };
+  }
+  if (provider === 'pyth') {
+    const hex = 'ab'.repeat(32);
+    return {
+      naturalKey: hex,
+      address: '11111111111111111111111111111111',
+      metadata: { feedId: `0x${hex}` },
+    };
+  }
+  if (provider === 'band') {
+    return {
+      naturalKey: 'CS:BTC-USD',
+      address: 'CS:BTC-USD',
+      metadata: { signalId: 'CS:BTC-USD' },
+    };
+  }
+  if (provider === 'dia') {
+    const address = evm;
+    return {
+      naturalKey: `ethereum/${address}`,
+      address,
+      metadata: { blockchain: 'ethereum' },
+    };
+  }
+  if (provider === 'supra') {
+    return { naturalKey: 'pair:42', address: 'pair:42', metadata: { pairIndex: 42 } };
+  }
+  if (provider === 'flare') {
+    const feedId = `0x${'f'.repeat(40)}`;
+    return { naturalKey: feedId, address: feedId, metadata: { feedId } };
+  }
+  if (provider === 'winklink') {
+    const contractAddress = `T${'L'.repeat(33)}`;
+    return {
+      naturalKey: contractAddress,
+      address: contractAddress,
+      metadata: { aggregatorAddress: contractAddress },
+    };
+  }
+  if (provider === 'reflector') {
+    const contractId = `C${'A'.repeat(55)}`;
+    return {
+      naturalKey: `${contractId}:BTC`,
+      address: contractId,
+      metadata: { contractId },
+    };
+  }
+  if (provider === 'api3') {
+    return { naturalKey: evm, address: evm, metadata: { dapiName: 'BTC/USD' } };
+  }
+  if (provider === 'redstone') {
+    return { naturalKey: evm, address: evm, metadata: { contractAddress: evm } };
+  }
+  return { naturalKey: evm, address: evm, metadata: {} };
+}
+
 function sourceFixture(provider: ProviderId, suffix = '') {
   const observedAtMs = Date.now() - 2_000;
   const observedAtUtc = new Date(observedAtMs).toISOString();
@@ -106,7 +167,7 @@ function sourceFixture(provider: ProviderId, suffix = '') {
                   : provider === 'reflector'
                     ? 'stellar:pubnet'
                     : 'evm:1';
-  const naturalKey = `${provider}${suffix}:${'c'.repeat(32)}`;
+  const { naturalKey, address, metadata } = nativeFixtureFields(provider, suffix);
   const symbol = `${provider.toUpperCase()}/USD`;
   return {
     providerId: provider,
@@ -129,13 +190,13 @@ function sourceFixture(provider: ProviderId, suffix = '') {
           provider,
           symbol,
           chain_id: networkId.startsWith('evm:') ? 1 : 0,
-          address: naturalKey,
+          address,
           name: `${provider} ${symbol}`,
           decimals: 8,
           category: 'crypto',
           is_active: true,
           source: `${provider}-reviewed`,
-          metadata: { publishedAtUtc: sourceCutoffUtc },
+          metadata: { publishedAtUtc: sourceCutoffUtc, ...metadata },
         },
       },
     ],

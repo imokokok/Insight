@@ -9,6 +9,7 @@ import { IUiPoolDataProvider_ABI } from '@aave-dao/aave-address-book/abis';
 import { decodeFunctionResult, encodeFunctionData } from 'viem';
 import { z } from 'zod';
 
+import type { RpcBlockTag } from '@/lib/oracles/utils/rpcClientWithFallback';
 import { readContract } from '@/lib/protocols/importer/rpcClient';
 import { preTradeSafetyCheck, type PreTradeSafetyResult } from '@/lib/safety/preTrade';
 
@@ -50,6 +51,14 @@ import {
   VENUS_CORE_POOL_COMPTROLLER,
   type MultichainEvmLendingChainId,
 } from './multichainEvmLendingProtocols';
+import {
+  readChainlinkPriceAtBlock,
+  readLegBlockPriceSafely,
+  applyBlockAlignmentPolicy,
+  type ReadSameBlockOraclePriceFn,
+  type SameBlockOraclePriceSummary,
+} from './sameBlockOraclePrice';
+import { resolveSameBlockContext, type SameBlockContext } from './sameBlockRead';
 
 export const MultichainEvmLendingGuardInputSchema = z
   .object({
@@ -60,6 +69,8 @@ export const MultichainEvmLendingGuardInputSchema = z
     loanSymbol: z.string().regex(/^[A-Za-z][A-Za-z0-9.-]{0,15}$/),
     collateralValueUsd: z.number().finite().positive().max(1_000_000_000_000),
     debtValueUsd: z.number().finite().min(0).max(1_000_000_000_000),
+    /** Optional target block bound to a prior seal; otherwise head is fixed once. */
+    targetBlockNumber: z.number().int().nonnegative().optional(),
     marketId: z
       .string()
       .regex(/^0x[a-fA-F0-9]{64}$/)
@@ -201,6 +212,12 @@ export interface MultichainEvmLendingGuardResult {
   evaluatedAt: string;
   scope: {
     chainId: MultichainEvmLendingChainId;
+    /** Target block fixed for same-chain market/risk reads. */
+    targetBlockNumber?: number | null;
+    /** True when same-chain market and risk-parameter reads were pinned to targetBlockNumber. */
+    marketBlockAligned?: boolean;
+    /** True only when market reads and both chain-pinned oracle price reads align to targetBlockNumber. */
+    blockAligned?: boolean;
     transactionAuthority: 'none';
     valuation: 'caller_declared_post_action_usd';
   };
@@ -226,6 +243,10 @@ export interface MultichainEvmLendingGuardResult {
     conservativeMaxDebtUsd: number;
   };
   oracleChecks: { collateral: OracleCheckSummary; loan: OracleCheckSummary };
+  sameBlockOracle?: {
+    collateral: SameBlockOraclePriceSummary;
+    loan: SameBlockOraclePriceSummary;
+  };
   reasons: string[];
   next: { execution: 'not_performed'; priorSeal: string };
 }
@@ -530,7 +551,10 @@ function decimalValue(value: unknown): bigint {
   throw new Error('Expected a Dolomite decimal value');
 }
 
-async function resolveAaveRisk(input: MultichainEvmLendingGuardInput): Promise<RiskParameters> {
+async function resolveAaveRisk(
+  input: MultichainEvmLendingGuardInput,
+  blockTag: RpcBlockTag = 'latest'
+): Promise<RiskParameters> {
   if (!isAaveV3EvmProtocolId(input.protocolId))
     throw new Error('Expected reviewed Aave V3 protocol');
   const market = aaveV3EvmMarket(input.protocolId);
@@ -544,7 +568,7 @@ async function resolveAaveRisk(input: MultichainEvmLendingGuardInput): Promise<R
     functionName: 'getReservesData',
     args: [market.poolAddressesProvider],
   });
-  const raw = await readContract(input.chainId, market.uiPoolDataProvider, callData);
+  const raw = await readContract(input.chainId, market.uiPoolDataProvider, callData, blockTag);
   const [reserves] = decodeFunctionResult({
     abi: IUiPoolDataProvider_ABI,
     functionName: 'getReservesData',
@@ -609,7 +633,8 @@ function reserveConfigurationBit(configuration: bigint, start: number, width = 1
 
 /** Resolve only the fixed Ethereum SparkLend WETH collateral / USDC debt pair. */
 async function resolveSparkLendRisk(
-  input: MultichainEvmLendingGuardInput
+  input: MultichainEvmLendingGuardInput,
+  blockTag: RpcBlockTag = 'latest'
 ): Promise<RiskParameters> {
   if (
     input.protocolId !== 'spark-lend-ethereum' ||
@@ -625,12 +650,14 @@ async function resolveSparkLendRisk(
     readContract(
       input.chainId,
       provider,
-      encodeFunctionData({ abi: SPARK_ADDRESSES_PROVIDER_ABI, functionName: 'getPool' })
+      encodeFunctionData({ abi: SPARK_ADDRESSES_PROVIDER_ABI, functionName: 'getPool' }),
+      blockTag
     ),
     readContract(
       input.chainId,
       provider,
-      encodeFunctionData({ abi: SPARK_ADDRESSES_PROVIDER_ABI, functionName: 'getPriceOracle' })
+      encodeFunctionData({ abi: SPARK_ADDRESSES_PROVIDER_ABI, functionName: 'getPriceOracle' }),
+      blockTag
     ),
   ]);
   const pool = decodeAddressWord(poolRaw);
@@ -643,7 +670,8 @@ async function resolveSparkLendRisk(
     readContract(
       input.chainId,
       pool,
-      encodeFunctionData({ abi: SPARK_POOL_ABI, functionName: 'getReservesList' })
+      encodeFunctionData({ abi: SPARK_POOL_ABI, functionName: 'getReservesList' }),
+      blockTag
     ),
     readContract(
       input.chainId,
@@ -652,7 +680,8 @@ async function resolveSparkLendRisk(
         abi: SPARK_POOL_ABI,
         functionName: 'getConfiguration',
         args: [SPARKLEND_ETHEREUM_MARKET.weth],
-      })
+      }),
+      blockTag
     ),
     readContract(
       input.chainId,
@@ -661,7 +690,8 @@ async function resolveSparkLendRisk(
         abi: SPARK_POOL_ABI,
         functionName: 'getConfiguration',
         args: [SPARKLEND_ETHEREUM_MARKET.usdc],
-      })
+      }),
+      blockTag
     ),
   ]);
   const reserves = decodeFunctionResult({
@@ -717,7 +747,10 @@ async function resolveSparkLendRisk(
   };
 }
 
-async function resolveVenusRisk(input: MultichainEvmLendingGuardInput): Promise<RiskParameters> {
+async function resolveVenusRisk(
+  input: MultichainEvmLendingGuardInput,
+  blockTag: RpcBlockTag = 'latest'
+): Promise<RiskParameters> {
   if (input.chainId !== BNB_CHAIN_ID || input.protocolId !== 'venus-core-bnb') {
     throw new Error('Expected BNB Chain Venus Core Pool');
   }
@@ -732,7 +765,7 @@ async function resolveVenusRisk(input: MultichainEvmLendingGuardInput): Promise<
       functionName: 'markets',
       args: [market],
     });
-    const result = await readContract(BNB_CHAIN_ID, VENUS_CORE_POOL_COMPTROLLER, data);
+    const result = await readContract(BNB_CHAIN_ID, VENUS_CORE_POOL_COMPTROLLER, data, blockTag);
     return decodeFunctionResult({
       abi: COMPTROLLER_ABI,
       functionName: 'markets',
@@ -771,10 +804,11 @@ async function readDecoded<T>(
   to: `0x${string}`,
   abi: readonly unknown[],
   functionName: string,
-  args: readonly unknown[] = []
+  args: readonly unknown[] = [],
+  blockTag: RpcBlockTag = 'latest'
 ): Promise<T> {
   const data = encodeFunctionData({ abi, functionName, args });
-  const response = await readContract(chainId, to, data);
+  const response = await readContract(chainId, to, data, blockTag);
   return decodeFunctionResult({
     abi,
     functionName,
@@ -784,7 +818,8 @@ async function readDecoded<T>(
 
 /** Compound's direct `withdraw(baseToken)` is its borrow primitive. */
 async function resolveCompoundV3Risk(
-  input: MultichainEvmLendingGuardInput
+  input: MultichainEvmLendingGuardInput,
+  blockTag: RpcBlockTag = 'latest'
 ): Promise<RiskParameters> {
   if (!isCompoundV3EvmProtocolId(input.protocolId) || input.chainId !== ARBITRUM_CHAIN_ID) {
     throw new Error('Expected the reviewed Compound V3 Arbitrum Comet');
@@ -799,13 +834,17 @@ async function resolveCompoundV3Risk(
       ARBITRUM_CHAIN_ID,
       COMPOUND_V3_ARBITRUM_COMET,
       COMPOUND_COMET_ABI,
-      'baseToken'
+      'baseToken',
+      [],
+      blockTag
     ),
     readDecoded<`0x${string}`>(
       ARBITRUM_CHAIN_ID,
       COMPOUND_V3_ARBITRUM_COMET,
       COMPOUND_COMET_ABI,
-      'baseTokenPriceFeed'
+      'baseTokenPriceFeed',
+      [],
+      blockTag
     ),
   ]);
   if (lowerAddress(baseToken) !== COMPOUND_V3_ARBITRUM_USDC) {
@@ -833,9 +872,14 @@ async function resolveCompoundV3Risk(
     priceFeed: `0x${string}`;
     borrowCollateralFactor: bigint;
     liquidateCollateralFactor: bigint;
-  }>(ARBITRUM_CHAIN_ID, COMPOUND_V3_ARBITRUM_COMET, COMPOUND_COMET_ABI, 'getAssetInfoByAddress', [
-    collateralAsset,
-  ]);
+  }>(
+    ARBITRUM_CHAIN_ID,
+    COMPOUND_V3_ARBITRUM_COMET,
+    COMPOUND_COMET_ABI,
+    'getAssetInfoByAddress',
+    [collateralAsset],
+    blockTag
+  );
   if (lowerAddress(assetInfo.asset) !== lowerAddress(collateralAsset)) {
     throw new Error('Compound Comet asset configuration did not match declared collateral');
   }
@@ -859,7 +903,8 @@ async function resolveCompoundV3Risk(
 }
 
 async function resolveIsolatedMarketRisk(
-  input: MultichainEvmLendingGuardInput
+  input: MultichainEvmLendingGuardInput,
+  blockTag: RpcBlockTag = 'latest'
 ): Promise<RiskParameters> {
   const isMorpho = isMorphoBlueEvmProtocolId(input.protocolId);
   const isLista = isListaMoolahProtocolId(input.protocolId);
@@ -876,7 +921,7 @@ async function resolveIsolatedMarketRisk(
     oracle: `0x${string}`;
     irm: `0x${string}`;
     lltv: bigint;
-  }>(chainId, target, MORPHO_STYLE_ABI, 'idToMarketParams', [input.marketId]);
+  }>(chainId, target, MORPHO_STYLE_ABI, 'idToMarketParams', [input.marketId], blockTag);
   if (
     /^0x0{40}$/i.test(params.loanToken) ||
     /^0x0{40}$/i.test(params.collateralToken) ||
@@ -885,8 +930,22 @@ async function resolveIsolatedMarketRisk(
     throw new Error('Isolated market is absent or has invalid immutable parameters');
   }
   const [loanSymbol, collateralSymbol] = await Promise.all([
-    readDecoded<string>(chainId, lowerAddress(params.loanToken), ERC20_SYMBOL_ABI, 'symbol'),
-    readDecoded<string>(chainId, lowerAddress(params.collateralToken), ERC20_SYMBOL_ABI, 'symbol'),
+    readDecoded<string>(
+      chainId,
+      lowerAddress(params.loanToken),
+      ERC20_SYMBOL_ABI,
+      'symbol',
+      [],
+      blockTag
+    ),
+    readDecoded<string>(
+      chainId,
+      lowerAddress(params.collateralToken),
+      ERC20_SYMBOL_ABI,
+      'symbol',
+      [],
+      blockTag
+    ),
   ]);
   if (
     oracleSymbol(loanSymbol) !== oracleSymbol(input.loanSymbol) ||
@@ -917,7 +976,10 @@ async function resolveIsolatedMarketRisk(
  * borrowing is accepted only via the exact four-step EVC profile decoded by
  * the action layer (enable collateral, deposit, enable controller, borrow).
  */
-async function resolveEulerV2Risk(input: MultichainEvmLendingGuardInput): Promise<RiskParameters> {
+async function resolveEulerV2Risk(
+  input: MultichainEvmLendingGuardInput,
+  blockTag: RpcBlockTag = 'latest'
+): Promise<RiskParameters> {
   if (!isEulerV2EvmProtocolId(input.protocolId) || !input.marketAddress) {
     throw new Error('Expected a reviewed Euler v2 EVault address');
   }
@@ -925,11 +987,30 @@ async function resolveEulerV2Risk(input: MultichainEvmLendingGuardInput): Promis
   const vault = lowerAddress(input.marketAddress);
   const verifyVault = async (candidate: `0x${string}`) => {
     const [isProxy, asset, evc] = await Promise.all([
-      readDecoded<boolean>(input.chainId, market.eVaultFactory, EULER_V2_FACTORY_ABI, 'isProxy', [
+      readDecoded<boolean>(
+        input.chainId,
+        market.eVaultFactory,
+        EULER_V2_FACTORY_ABI,
+        'isProxy',
+        [candidate],
+        blockTag
+      ),
+      readDecoded<`0x${string}`>(
+        input.chainId,
         candidate,
-      ]),
-      readDecoded<`0x${string}`>(input.chainId, candidate, EULER_V2_EVAULT_VIEW_ABI, 'asset'),
-      readDecoded<`0x${string}`>(input.chainId, candidate, EULER_V2_EVAULT_VIEW_ABI, 'EVC'),
+        EULER_V2_EVAULT_VIEW_ABI,
+        'asset',
+        [],
+        blockTag
+      ),
+      readDecoded<`0x${string}`>(
+        input.chainId,
+        candidate,
+        EULER_V2_EVAULT_VIEW_ABI,
+        'EVC',
+        [],
+        blockTag
+      ),
     ]);
     if (!isProxy)
       throw new Error('Selected Euler EVault is not a proxy from the canonical factory');
@@ -939,7 +1020,14 @@ async function resolveEulerV2Risk(input: MultichainEvmLendingGuardInput): Promis
     return lowerAddress(asset);
   };
   const asset = await verifyVault(vault);
-  const symbol = await readDecoded<string>(input.chainId, asset, ERC20_SYMBOL_ABI, 'symbol');
+  const symbol = await readDecoded<string>(
+    input.chainId,
+    asset,
+    ERC20_SYMBOL_ABI,
+    'symbol',
+    [],
+    blockTag
+  );
   if (input.action === 'supply') {
     if (
       input.debtValueUsd !== 0 ||
@@ -974,7 +1062,9 @@ async function resolveEulerV2Risk(input: MultichainEvmLendingGuardInput): Promis
     input.chainId,
     collateralAsset,
     ERC20_SYMBOL_ABI,
-    'symbol'
+    'symbol',
+    [],
+    blockTag
   );
   if (
     oracleSymbol(symbol) !== oracleSymbol(input.loanSymbol) ||
@@ -988,9 +1078,17 @@ async function resolveEulerV2Risk(input: MultichainEvmLendingGuardInput): Promis
       vault,
       EULER_V2_EVAULT_VIEW_ABI,
       'LTVFull',
-      [collateralVault]
+      [collateralVault],
+      blockTag
     ),
-    readDecoded<`0x${string}`>(input.chainId, vault, EULER_V2_EVAULT_VIEW_ABI, 'oracle'),
+    readDecoded<`0x${string}`>(
+      input.chainId,
+      vault,
+      EULER_V2_EVAULT_VIEW_ABI,
+      'oracle',
+      [],
+      blockTag
+    ),
   ]);
   const maxLtv = Number(ltv[0]) / 10_000;
   const liquidationLtv = Number(ltv[1]) / 10_000;
@@ -1017,7 +1115,10 @@ async function resolveEulerV2Risk(input: MultichainEvmLendingGuardInput): Promis
  * ratio. A healthy position needs adjusted collateral / adjusted debt to be
  * at least `1 + marginRatio`; premiums reduce collateral and increase debt.
  */
-async function resolveDolomiteRisk(input: MultichainEvmLendingGuardInput): Promise<RiskParameters> {
+async function resolveDolomiteRisk(
+  input: MultichainEvmLendingGuardInput,
+  blockTag: RpcBlockTag = 'latest'
+): Promise<RiskParameters> {
   if (
     !isDolomiteProtocolId(input.protocolId) ||
     input.chainId !== ARBITRUM_CHAIN_ID ||
@@ -1043,48 +1144,56 @@ async function resolveDolomiteRisk(input: MultichainEvmLendingGuardInput): Promi
       DOLOMITE_ARBITRUM_MARGIN,
       DOLOMITE_MARGIN_VIEW_ABI,
       'getMarketTokenAddress',
-      [collateralMarketId]
+      [collateralMarketId],
+      blockTag
     ),
     readDecoded<`0x${string}`>(
       ARBITRUM_CHAIN_ID,
       DOLOMITE_ARBITRUM_MARGIN,
       DOLOMITE_MARGIN_VIEW_ABI,
       'getMarketTokenAddress',
-      [loanMarketId]
+      [loanMarketId],
+      blockTag
     ),
     readDecoded<boolean>(
       ARBITRUM_CHAIN_ID,
       DOLOMITE_ARBITRUM_MARGIN,
       DOLOMITE_MARGIN_VIEW_ABI,
       'getMarketIsClosing',
-      [loanMarketId]
+      [loanMarketId],
+      blockTag
     ),
     readDecoded<unknown>(
       ARBITRUM_CHAIN_ID,
       DOLOMITE_ARBITRUM_MARGIN,
       DOLOMITE_MARGIN_VIEW_ABI,
       'getMarketMarginPremium',
-      [collateralMarketId]
+      [collateralMarketId],
+      blockTag
     ),
     readDecoded<unknown>(
       ARBITRUM_CHAIN_ID,
       DOLOMITE_ARBITRUM_MARGIN,
       DOLOMITE_MARGIN_VIEW_ABI,
       'getMarketMarginPremium',
-      [loanMarketId]
+      [loanMarketId],
+      blockTag
     ),
     readDecoded<unknown>(
       ARBITRUM_CHAIN_ID,
       DOLOMITE_ARBITRUM_MARGIN,
       DOLOMITE_MARGIN_VIEW_ABI,
-      'getMarginRatio'
+      'getMarginRatio',
+      [],
+      blockTag
     ),
     readDecoded<`0x${string}`>(
       ARBITRUM_CHAIN_ID,
       DOLOMITE_ARBITRUM_MARGIN,
       DOLOMITE_MARGIN_VIEW_ABI,
       'getMarketPriceOracle',
-      [collateralMarketId]
+      [collateralMarketId],
+      blockTag
     ),
   ]);
   const [collateralSymbol, loanSymbol] = await Promise.all([
@@ -1092,9 +1201,18 @@ async function resolveDolomiteRisk(input: MultichainEvmLendingGuardInput): Promi
       ARBITRUM_CHAIN_ID,
       lowerAddress(collateralToken),
       ERC20_SYMBOL_ABI,
-      'symbol'
+      'symbol',
+      [],
+      blockTag
     ),
-    readDecoded<string>(ARBITRUM_CHAIN_ID, lowerAddress(loanToken), ERC20_SYMBOL_ABI, 'symbol'),
+    readDecoded<string>(
+      ARBITRUM_CHAIN_ID,
+      lowerAddress(loanToken),
+      ERC20_SYMBOL_ABI,
+      'symbol',
+      [],
+      blockTag
+    ),
   ]);
   if (
     oracleSymbol(collateralSymbol) !== oracleSymbol(input.collateralSymbol) ||
@@ -1138,7 +1256,8 @@ async function resolveDolomiteRisk(input: MultichainEvmLendingGuardInput): Promi
  * unlevered position only after authenticating the vault and supply token.
  */
 async function resolveFluidVaultT1Risk(
-  input: MultichainEvmLendingGuardInput
+  input: MultichainEvmLendingGuardInput,
+  blockTag: RpcBlockTag = 'latest'
 ): Promise<RiskParameters> {
   if (!isFluidVaultT1ProtocolId(input.protocolId) || !input.marketAddress) {
     throw new Error('Expected a reviewed Fluid T1 vault address');
@@ -1149,15 +1268,27 @@ async function resolveFluidVaultT1Risk(
   const market = fluidVaultT1EvmMarket(input.protocolId);
   const vault = lowerAddress(input.marketAddress);
   const [isVault, vaultFactory, constants] = await Promise.all([
-    readDecoded<boolean>(input.chainId, market.vaultFactory, FLUID_VAULT_FACTORY_ABI, 'isVault', [
+    readDecoded<boolean>(
+      input.chainId,
+      market.vaultFactory,
+      FLUID_VAULT_FACTORY_ABI,
+      'isVault',
+      [vault],
+      blockTag
+    ),
+    readDecoded<`0x${string}`>(
+      input.chainId,
       vault,
-    ]),
-    readDecoded<`0x${string}`>(input.chainId, vault, FLUID_VAULT_T1_VIEW_ABI, 'VAULT_FACTORY'),
+      FLUID_VAULT_T1_VIEW_ABI,
+      'VAULT_FACTORY',
+      [],
+      blockTag
+    ),
     readDecoded<{
       factory: `0x${string}`;
       supplyToken: `0x${string}`;
       borrowToken: `0x${string}`;
-    }>(input.chainId, vault, FLUID_VAULT_T1_VIEW_ABI, 'constantsView'),
+    }>(input.chainId, vault, FLUID_VAULT_T1_VIEW_ABI, 'constantsView', [], blockTag),
   ]);
   if (
     !isVault ||
@@ -1174,13 +1305,17 @@ async function resolveFluidVaultT1Risk(
       input.chainId,
       lowerAddress(constants.supplyToken),
       ERC20_SYMBOL_ABI,
-      'symbol'
+      'symbol',
+      [],
+      blockTag
     ),
     readDecoded<string>(
       input.chainId,
       lowerAddress(constants.borrowToken),
       ERC20_SYMBOL_ABI,
-      'symbol'
+      'symbol',
+      [],
+      blockTag
     ),
   ]);
   if (
@@ -1205,14 +1340,43 @@ async function resolveFluidVaultT1Risk(
 
 export interface MultichainEvmLendingGuardDependencies {
   checkOracle?: typeof preTradeSafetyCheck;
-  resolveAaveRisk?: (input: MultichainEvmLendingGuardInput) => Promise<RiskParameters>;
-  resolveSparkLendRisk?: (input: MultichainEvmLendingGuardInput) => Promise<RiskParameters>;
-  resolveVenusRisk?: (input: MultichainEvmLendingGuardInput) => Promise<RiskParameters>;
-  resolveCompoundV3Risk?: (input: MultichainEvmLendingGuardInput) => Promise<RiskParameters>;
-  resolveIsolatedMarketRisk?: (input: MultichainEvmLendingGuardInput) => Promise<RiskParameters>;
-  resolveEulerV2Risk?: (input: MultichainEvmLendingGuardInput) => Promise<RiskParameters>;
-  resolveDolomiteRisk?: (input: MultichainEvmLendingGuardInput) => Promise<RiskParameters>;
-  resolveFluidVaultT1Risk?: (input: MultichainEvmLendingGuardInput) => Promise<RiskParameters>;
+  readSameBlockOraclePrice?: ReadSameBlockOraclePriceFn;
+  resolveSameBlockContext?: (
+    chainId: number,
+    targetBlockNumber?: number
+  ) => Promise<SameBlockContext>;
+  resolveAaveRisk?: (
+    input: MultichainEvmLendingGuardInput,
+    blockTag?: RpcBlockTag
+  ) => Promise<RiskParameters>;
+  resolveSparkLendRisk?: (
+    input: MultichainEvmLendingGuardInput,
+    blockTag?: RpcBlockTag
+  ) => Promise<RiskParameters>;
+  resolveVenusRisk?: (
+    input: MultichainEvmLendingGuardInput,
+    blockTag?: RpcBlockTag
+  ) => Promise<RiskParameters>;
+  resolveCompoundV3Risk?: (
+    input: MultichainEvmLendingGuardInput,
+    blockTag?: RpcBlockTag
+  ) => Promise<RiskParameters>;
+  resolveIsolatedMarketRisk?: (
+    input: MultichainEvmLendingGuardInput,
+    blockTag?: RpcBlockTag
+  ) => Promise<RiskParameters>;
+  resolveEulerV2Risk?: (
+    input: MultichainEvmLendingGuardInput,
+    blockTag?: RpcBlockTag
+  ) => Promise<RiskParameters>;
+  resolveDolomiteRisk?: (
+    input: MultichainEvmLendingGuardInput,
+    blockTag?: RpcBlockTag
+  ) => Promise<RiskParameters>;
+  resolveFluidVaultT1Risk?: (
+    input: MultichainEvmLendingGuardInput,
+    blockTag?: RpcBlockTag
+  ) => Promise<RiskParameters>;
   now?: () => Date;
 }
 
@@ -1223,27 +1387,46 @@ export async function assessMultichainEvmLendingGuard(
 ): Promise<MultichainEvmLendingGuardResult> {
   const input = MultichainEvmLendingGuardInputSchema.parse(rawInput);
   const reasons: string[] = [];
+  const context = await (dependencies.resolveSameBlockContext ?? resolveSameBlockContext)(
+    input.chainId,
+    input.targetBlockNumber
+  );
   let risk: RiskParameters;
   try {
     if (isSparkLendEthereumProtocolId(input.protocolId)) {
-      risk = await (dependencies.resolveSparkLendRisk ?? resolveSparkLendRisk)(input);
+      risk = await (dependencies.resolveSparkLendRisk ?? resolveSparkLendRisk)(
+        input,
+        context.blockTag
+      );
     } else if (isAaveV3EvmProtocolId(input.protocolId)) {
-      risk = await (dependencies.resolveAaveRisk ?? resolveAaveRisk)(input);
+      risk = await (dependencies.resolveAaveRisk ?? resolveAaveRisk)(input, context.blockTag);
     } else if (isCompoundV3EvmProtocolId(input.protocolId)) {
-      risk = await (dependencies.resolveCompoundV3Risk ?? resolveCompoundV3Risk)(input);
+      risk = await (dependencies.resolveCompoundV3Risk ?? resolveCompoundV3Risk)(
+        input,
+        context.blockTag
+      );
     } else if (
       isMorphoBlueEvmProtocolId(input.protocolId) ||
       isListaMoolahProtocolId(input.protocolId)
     ) {
-      risk = await (dependencies.resolveIsolatedMarketRisk ?? resolveIsolatedMarketRisk)(input);
+      risk = await (dependencies.resolveIsolatedMarketRisk ?? resolveIsolatedMarketRisk)(
+        input,
+        context.blockTag
+      );
     } else if (isEulerV2EvmProtocolId(input.protocolId)) {
-      risk = await (dependencies.resolveEulerV2Risk ?? resolveEulerV2Risk)(input);
+      risk = await (dependencies.resolveEulerV2Risk ?? resolveEulerV2Risk)(input, context.blockTag);
     } else if (isDolomiteProtocolId(input.protocolId)) {
-      risk = await (dependencies.resolveDolomiteRisk ?? resolveDolomiteRisk)(input);
+      risk = await (dependencies.resolveDolomiteRisk ?? resolveDolomiteRisk)(
+        input,
+        context.blockTag
+      );
     } else if (isFluidVaultT1ProtocolId(input.protocolId)) {
-      risk = await (dependencies.resolveFluidVaultT1Risk ?? resolveFluidVaultT1Risk)(input);
+      risk = await (dependencies.resolveFluidVaultT1Risk ?? resolveFluidVaultT1Risk)(
+        input,
+        context.blockTag
+      );
     } else {
-      risk = await (dependencies.resolveVenusRisk ?? resolveVenusRisk)(input);
+      risk = await (dependencies.resolveVenusRisk ?? resolveVenusRisk)(input, context.blockTag);
     }
   } catch (error) {
     risk = {
@@ -1263,7 +1446,7 @@ export async function assessMultichainEvmLendingGuard(
     );
   }
   const checkOracle = dependencies.checkOracle ?? preTradeSafetyCheck;
-  const [collateralResult, loanResult] = await Promise.all([
+  const [collateralResult, loanResult, collateralBlockPrice, loanBlockPrice] = await Promise.all([
     checkOracle({
       asset: oracleSymbol(input.collateralSymbol),
       chainId: input.chainId,
@@ -1278,6 +1461,18 @@ export async function assessMultichainEvmLendingGuard(
       tradeAmountUsd: Math.max(input.debtValueUsd, 1),
       schemaVersion: 3,
     }),
+    readLegBlockPriceSafely(
+      dependencies.readSameBlockOraclePrice ?? readChainlinkPriceAtBlock,
+      oracleSymbol(input.collateralSymbol),
+      input.chainId,
+      context.blockNumber
+    ),
+    readLegBlockPriceSafely(
+      dependencies.readSameBlockOraclePrice ?? readChainlinkPriceAtBlock,
+      oracleSymbol(input.loanSymbol),
+      input.chainId,
+      context.blockNumber
+    ),
   ]);
   const ltv = input.debtValueUsd / input.collateralValueUsd;
   const liquidationBufferPct =
@@ -1306,6 +1501,17 @@ export async function assessMultichainEvmLendingGuard(
     verdict = 'CAUTION';
     reasons.push('At least one oracle assessment requires review before execution.');
   }
+  const alignmentPolicy = applyBlockAlignmentPolicy({
+    verdict,
+    blockNumber: context.blockNumber,
+    callerPinnedBlock: input.targetBlockNumber !== undefined,
+    marketBlockAligned: true,
+    collateral: collateralBlockPrice,
+    loan: loanBlockPrice,
+    reasons,
+    blockVerdict: 'BLOCK',
+  });
+  verdict = alignmentPolicy.verdict;
   if (reasons.length === 0) {
     reasons.push(
       'Oracle checks passed and declared post-action LTV remains below the conservative guard band.'
@@ -1320,6 +1526,9 @@ export async function assessMultichainEvmLendingGuard(
     evaluatedAt: (dependencies.now ?? (() => new Date()))().toISOString(),
     scope: {
       chainId: input.chainId,
+      targetBlockNumber: context.blockNumber,
+      marketBlockAligned: true,
+      blockAligned: alignmentPolicy.blockAligned,
       transactionAuthority: 'none',
       valuation: 'caller_declared_post_action_usd',
     },
@@ -1345,6 +1554,7 @@ export async function assessMultichainEvmLendingGuard(
       conservativeMaxDebtUsd,
     },
     oracleChecks: { collateral: summarize(collateralResult), loan: summarize(loanResult) },
+    sameBlockOracle: { collateral: collateralBlockPrice, loan: loanBlockPrice },
     reasons,
     next: {
       execution: 'not_performed',

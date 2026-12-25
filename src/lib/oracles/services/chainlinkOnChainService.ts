@@ -15,7 +15,7 @@ import {
   type Multicall3Call,
 } from '../utils/multicall3';
 import { stringToPrice } from '../utils/oracleDataUtils';
-import { RpcClientWithFallback } from '../utils/rpcClientWithFallback';
+import { RpcClientWithFallback, type RpcBlockTag } from '../utils/rpcClientWithFallback';
 import {
   clearRpcMetadataCache,
   getRpcMetadata,
@@ -53,6 +53,8 @@ export interface ChainlinkPriceData {
   description?: string;
   version?: bigint;
   startedAt?: number;
+  /** Present when the read was pinned to an explicit blockTag and verified against the block header. */
+  blockNumber?: number;
 }
 
 /** Internal input for a single-chain, collector-only Multicall request. */
@@ -183,13 +185,43 @@ class ChainlinkOnChainService {
     chainId: number,
     to: `0x${string}`,
     data: `0x${string}`,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    blockTag?: RpcBlockTag
   ): Promise<string> {
     const config = getChainlinkRPCConfig(chainId);
     if (!config) {
       throw new Error(`No RPC config for chain ${chainId}`);
     }
-    return this.rpcClient.ethCall(String(chainId), config.endpoints, to, data, signal);
+    return this.rpcClient.ethCall(String(chainId), config.endpoints, to, data, signal, blockTag);
+  }
+
+  /**
+   * Verify a pinned hex block tag against the node's block header so a
+   * non-archival endpoint that silently ignores eth_call's block parameter
+   * cannot pass off a latest-block observation as a historical block read.
+   */
+  private async assertPinnedBlockHeader(
+    chainId: number,
+    blockTag: RpcBlockTag,
+    signal?: AbortSignal
+  ): Promise<number> {
+    const config = getChainlinkRPCConfig(chainId);
+    if (!config) throw new Error(`No RPC config for chain ${chainId}`);
+    const expectedBlockNumber =
+      typeof blockTag === 'number' ? blockTag : Number(BigInt(blockTag as string));
+    const param = typeof blockTag === 'number' ? `0x${blockTag.toString(16)}` : blockTag;
+    const header = await this.rpcClient.rpcCallWithFallback<{
+      number: string;
+      timestamp: string;
+    } | null>(String(chainId), config.endpoints, 'eth_getBlockByNumber', [param, false], signal);
+    if (!header || typeof header.number !== 'string' || typeof header.timestamp !== 'string') {
+      throw new Error(`Target block ${param} header unavailable for Chainlink read`);
+    }
+    if (Number(BigInt(header.number)) !== expectedBlockNumber) {
+      throw new Error('Chainlink block header number does not match requested target block');
+    }
+    const blockTimestampSeconds = Number(BigInt(header.timestamp));
+    return blockTimestampSeconds * 1000;
   }
 
   /**
@@ -233,7 +265,8 @@ class ChainlinkOnChainService {
     chainId: number,
     feedAddress: `0x${string}`,
     signal?: AbortSignal,
-    forceRefresh: boolean = false
+    forceRefresh: boolean = false,
+    blockTag?: RpcBlockTag
   ): Promise<FeedMetadata> {
     // Multiple official products can share a base symbol on one chain (standard,
     // SVR, calculated, tokenized variants) while exposing different decimals.
@@ -243,9 +276,9 @@ class ChainlinkOnChainService {
     const checkedAt = Date.now();
 
     const [decimalsData, descriptionData, versionData] = await Promise.all([
-      this.ethCall(chainId, feedAddress, encodeAggregatorCall('decimals'), signal),
-      this.ethCall(chainId, feedAddress, encodeAggregatorCall('description'), signal),
-      this.ethCall(chainId, feedAddress, encodeAggregatorCall('version'), signal),
+      this.ethCall(chainId, feedAddress, encodeAggregatorCall('decimals'), signal, blockTag),
+      this.ethCall(chainId, feedAddress, encodeAggregatorCall('description'), signal, blockTag),
+      this.ethCall(chainId, feedAddress, encodeAggregatorCall('version'), signal, blockTag),
     ]);
 
     const decimalsResult = decodeDecimals(decimalsData);
@@ -528,9 +561,16 @@ class ChainlinkOnChainService {
     chainId: number = 1,
     signal?: AbortSignal,
     feedAddressOverride?: `0x${string}`,
-    freshObservation = false
+    freshObservation = false,
+    blockTag?: RpcBlockTag
   ): Promise<ChainlinkPriceData | null> {
-    const cacheKey = `price-${symbol}-${chainId}-${feedAddressOverride ?? 'resolved'}`;
+    // A pinned-block observation must never share a cache entry with 'latest'
+    // or with a different target block (architecture §88 / §20).
+    const cacheKey = `price-${symbol}-${chainId}-${feedAddressOverride ?? 'resolved'}${
+      blockTag !== undefined
+        ? `-${typeof blockTag === 'number' ? `0x${blockTag.toString(16)}` : blockTag}`
+        : ''
+    }`;
     const cached = freshObservation ? null : this.cache.get<ChainlinkPriceData>(cacheKey);
     if (cached && this.isValidChainlinkPriceData(cached)) {
       logger.debug('Returning cached Chainlink price data', {
@@ -549,7 +589,7 @@ class ChainlinkOnChainService {
 
     // Abort signals are caller-scoped and cannot be shared safely.
     if (signal || freshObservation) {
-      return this.readPrice(symbol, chainId, cacheKey, signal, feedAddressOverride);
+      return this.readPrice(symbol, chainId, cacheKey, signal, feedAddressOverride, blockTag);
     }
 
     const pending = this.pendingReads.get(cacheKey);
@@ -558,11 +598,16 @@ class ChainlinkOnChainService {
       return pending;
     }
 
-    const read = this.readPrice(symbol, chainId, cacheKey, undefined, feedAddressOverride).finally(
-      () => {
-        this.pendingReads.delete(cacheKey);
-      }
-    );
+    const read = this.readPrice(
+      symbol,
+      chainId,
+      cacheKey,
+      undefined,
+      feedAddressOverride,
+      blockTag
+    ).finally(() => {
+      this.pendingReads.delete(cacheKey);
+    });
     this.pendingReads.set(cacheKey, read);
     return read;
   }
@@ -572,7 +617,8 @@ class ChainlinkOnChainService {
     chainId: number,
     cacheKey: string,
     signal: AbortSignal | undefined,
-    feedAddressOverride?: `0x${string}`
+    feedAddressOverride?: `0x${string}`,
+    blockTag?: RpcBlockTag
   ): Promise<ChainlinkPriceData | null> {
     const resolvedFeed = feedAddressOverride
       ? null
@@ -583,9 +629,23 @@ class ChainlinkOnChainService {
     }
 
     try {
-      const [roundData, initialMetadata] = await Promise.all([
-        this.ethCall(chainId, feed.address, encodeAggregatorCall('latestRoundData'), signal),
-        this.getOrFetchMetadata(chainId, feed.address, signal),
+      const pinnedBlock =
+        blockTag !== undefined &&
+        blockTag !== 'latest' &&
+        blockTag !== 'earliest' &&
+        blockTag !== 'pending';
+      const [roundData, initialMetadata, pinnedBlockTimestampMs] = await Promise.all([
+        this.ethCall(
+          chainId,
+          feed.address,
+          encodeAggregatorCall('latestRoundData'),
+          signal,
+          blockTag
+        ),
+        this.getOrFetchMetadata(chainId, feed.address, signal, false, blockTag),
+        pinnedBlock
+          ? this.assertPinnedBlockHeader(chainId, blockTag, signal)
+          : Promise.resolve(null),
       ]);
 
       logger.debug('Raw RPC responses received', {
@@ -601,7 +661,7 @@ class ChainlinkOnChainService {
       // decimals value from another phase must never scale the new price.
       const metadata =
         initialMetadata.phase !== undefined && initialMetadata.phase !== phase
-          ? await this.getOrFetchMetadata(chainId, feed.address, signal, true)
+          ? await this.getOrFetchMetadata(chainId, feed.address, signal, true, blockTag)
           : initialMetadata;
 
       logger.debug('Decoded round data', {
@@ -642,6 +702,15 @@ class ChainlinkOnChainService {
           answeredInRound: decoded.answeredInRound?.toString(),
         });
         return null;
+      }
+
+      if (
+        pinnedBlockTimestampMs !== null &&
+        decoded.updatedAt * 1000n > BigInt(pinnedBlockTimestampMs)
+      ) {
+        throw new Error(
+          `Chainlink round updatedAt ${decoded.updatedAt.toString()} exceeds target block timestamp; refusing non-archival result`
+        );
       }
 
       if (metadata.verifiedAt !== undefined)
@@ -686,6 +755,12 @@ class ChainlinkOnChainService {
         description: metadata.description,
         version: metadata.version,
         startedAt: Number(decoded.startedAt) * 1000,
+        ...(pinnedBlock
+          ? {
+              blockNumber:
+                typeof blockTag === 'number' ? blockTag : Number(BigInt(blockTag as `0x${string}`)),
+            }
+          : {}),
       };
 
       logger.info('Successfully fetched Chainlink price', {

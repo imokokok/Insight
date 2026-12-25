@@ -31,6 +31,7 @@ const QuerySchema = z
     collateralValueUsd: z.coerce.number(),
     debtValueUsd: z.coerce.number(),
     marketId: z.string().optional(),
+    targetBlockNumber: z.coerce.number().int().nonnegative().optional(),
   })
   .transform((input) => BaseLendingGuardInputSchema.parse(input));
 
