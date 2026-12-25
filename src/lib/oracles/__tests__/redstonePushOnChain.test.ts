@@ -10,7 +10,8 @@ import {
   parseRedstonePushRawReading,
   readRedstonePushAggregator,
 } from '@/lib/oracles/services/redstonePushOnChain';
-import { Blockchain } from '@/types/oracle';
+import { verifyRegisteredPriceIdentity } from '@/lib/oracles/utils/feedIdentityVerification';
+import { Blockchain, OracleProvider } from '@/types/oracle';
 
 jest.mock('@/lib/utils/logger', () => ({
   normalizeError: (error: unknown) => (error instanceof Error ? error : new Error(String(error))),
@@ -225,9 +226,28 @@ describe('RedStone Push on-chain reader', () => {
     expect(fetchBodies[2]?.map((call) => call.id)).toEqual(['chainId', 'latestRoundData']);
 
     expect(mockFetchSnapshot).not.toHaveBeenCalled();
-    expect(price.verification?.contractAddress).toBe(
-      'RedStone Push on-chain AggregatorV3; identity and freshness verified'
-    );
+    expect(price.verification).toMatchObject({
+      type: 'on-chain',
+      contractAddress: solvBtcUsdFeed.address,
+      chainId: solvBtcUsdFeed.chainId,
+      method: 'aggregator-v3-latestRoundData',
+    });
+    // The proof must survive the shared Registry identity contract using the
+    // exact address projected by the D1 feed registry source.
+    expect(() =>
+      verifyRegisteredPriceIdentity(
+        {
+          provider: OracleProvider.REDSTONE,
+          chainId: 0,
+          feedSymbol: 'SOLVBTC/USD',
+          feedAddress: solvBtcUsdFeed.address,
+          feedDecimals: 8,
+          registeredSourceId: solvBtcUsdFeed.address,
+          metadata: { contractAddress: solvBtcUsdFeed.address },
+        },
+        price
+      )
+    ).not.toThrow();
     client.clearCache();
   });
 

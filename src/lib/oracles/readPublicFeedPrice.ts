@@ -4,6 +4,10 @@ import { getFeedHeartbeatFromCatalog } from './constants/chainlinkCatalogLoader'
 import { FeedObservationCache } from './feedObservationCache';
 import { FeedReadMetrics } from './feedReadMetrics';
 import { extractFeedSourceTime } from './feedSourceTime';
+import {
+  type RegisteredFeedIdentity,
+  verifyRegisteredPriceIdentity,
+} from './utils/feedIdentityVerification';
 
 const observations = new FeedObservationCache<PriceData>();
 const metrics = new FeedReadMetrics();
@@ -17,6 +21,10 @@ export interface PublicFeedPriceRequest {
   feedAddress: string;
   feedDecimals: number;
   registeredSourceId?: string;
+  /** Registry row metadata used to verify native identity across all providers. */
+  registeredMetadata?: Record<string, unknown> | null;
+  /** Target chain block for same-block lending reads (architecture §88). */
+  targetBlockNumber?: number;
   registryVersionHash: string | null;
   freshnessDeadlineMs: number | null;
   bypass?: boolean;
@@ -70,37 +78,22 @@ export async function readPublicFeedPrice(request: PublicFeedPriceRequest): Prom
       if (request.freshnessDeadlineMs !== null && Date.now() >= request.freshnessDeadlineMs) {
         throw new Error('Feed registry snapshot expired');
       }
-      // Every provider must agree with the Registry row that authorised this
-      // read. API-style verification records carry a display name in
-      // contractAddress, so only on-chain EVM addresses are compared there;
-      // the native source ID check covers all providers that expose one.
-      const verification = value.verification;
-      const strictAddressProvider =
-        request.provider === OracleProvider.CHAINLINK || request.provider === OracleProvider.PYTH;
-      if (
-        verification &&
-        (strictAddressProvider ||
-          (verification.type === 'on-chain' &&
-            isEvmAddress(verification.contractAddress) &&
-            isEvmAddress(request.feedAddress))) &&
-        (!sameFeedAddress(verification.contractAddress, request.feedAddress) ||
-          verification.chainId !== request.chainId)
-      ) {
-        throw new Error('Feed identity does not match registry');
-      }
-      const sourceId =
-        value.feedId ??
-        value.priceId ??
-        value.dapiName ??
-        verification?.feedHash ??
-        verification?.assetId;
-      if (
-        request.registeredSourceId &&
-        sourceId &&
-        normalizeFeedId(sourceId) !== normalizeFeedId(request.registeredSourceId)
-      ) {
-        throw new Error('Feed source ID does not match registry');
-      }
+      // Every provider must prove the exact identity of the active Registry
+      // row that authorised this read. No provider-specific bypass and no
+      // silent pass when an adapter omits its native source ID.
+      verifyRegisteredPriceIdentity(
+        {
+          provider: request.provider,
+          chainId: request.chainId,
+          feedSymbol: request.feedSymbol,
+          feedAddress: request.feedAddress,
+          feedDecimals: request.feedDecimals,
+          registeredSourceId: request.registeredSourceId,
+          metadata: request.registeredMetadata,
+        } satisfies RegisteredFeedIdentity,
+        value
+      );
+      assertTargetBlock(request.targetBlockNumber, value);
       metrics.recordAdapterLoad(sourceType, performance.now() - started, true);
       return value;
     } catch (error) {
@@ -123,7 +116,7 @@ export async function readPublicFeedPrice(request: PublicFeedPriceRequest): Prom
       const value = await load(request.signal);
       const result =
         sourceType === 'unknown'
-          ? value
+          ? annotateUnknownObservation(value, Date.now())
           : annotateObservation(value, sourceType, Date.now(), maxSourceAgeMs);
       metrics.recordRead(sourceType, 'bypassed');
       return result;
@@ -137,6 +130,7 @@ export async function readPublicFeedPrice(request: PublicFeedPriceRequest): Prom
         request.feedAddress,
         request.registeredSourceId ?? null,
         request.feedDecimals,
+        request.targetBlockNumber ?? null,
         request.registryVersionHash,
       ]),
       sourceType,
@@ -181,6 +175,16 @@ export async function readPublicFeedPrice(request: PublicFeedPriceRequest): Prom
   }
 }
 
+function assertTargetBlock(targetBlockNumber: number | undefined, value: PriceData): void {
+  if (targetBlockNumber === undefined) return;
+  // A same-block read (architecture §88) must be attested by the adapter's
+  // actual RPC block, never stamped from the requested block. Otherwise an
+  // adapter that ignores `blockTag` would manufacture a false same-block proof.
+  if (value.blockNumber !== targetBlockNumber) {
+    throw new Error('Feed observation block does not match target block');
+  }
+}
+
 function annotateObservation(
   value: PriceData,
   sourceType: 'push_oracle' | 'pull_oracle',
@@ -207,6 +211,23 @@ function annotateObservation(
   };
 }
 
+/**
+ * Providers without a verified source-time contract still receive the unified
+ * observation envelope (architecture §89), marked unknown so downstream
+ * consumers can never mistake ingestion time for source update time.
+ */
+function annotateUnknownObservation(value: PriceData, observedAtMs: number): PriceData {
+  return {
+    ...value,
+    feedObservation: {
+      sourceType: 'unknown',
+      sourceUpdatedAtMs: null,
+      observedAtMs,
+      status: 'unknown',
+    },
+  };
+}
+
 function waitForRead<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) return Promise.reject(new Error('Feed read aborted'));
   return new Promise((resolve, reject) => {
@@ -226,18 +247,4 @@ function waitForRead<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
       }
     );
   });
-}
-
-function isEvmAddress(value: string): boolean {
-  return /^0x[0-9a-fA-F]{40}$/.test(value);
-}
-
-function sameFeedAddress(left: string, right: string): boolean {
-  return /^0x[0-9a-fA-F]+$/.test(left) && /^0x[0-9a-fA-F]+$/.test(right)
-    ? left.toLowerCase() === right.toLowerCase()
-    : left === right;
-}
-
-function normalizeFeedId(value: string): string {
-  return value.replace(/^0x/i, '').toLowerCase();
 }

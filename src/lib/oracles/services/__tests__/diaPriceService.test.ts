@@ -40,7 +40,10 @@ function quotation(overrides: Partial<Record<string, unknown>> = {}) {
 }
 
 describe('DIAPriceService registered identity only', () => {
-  beforeEach(() => jest.clearAllMocks());
+  beforeEach(() => {
+    jest.clearAllMocks();
+    diaPriceService.clearCache();
+  });
 
   it('fails closed when no registered address mapping exists', async () => {
     mockGetConfig.mockResolvedValue(null);
@@ -68,9 +71,27 @@ describe('DIAPriceService registered identity only', () => {
     const result = await diaPriceService.getAssetPrice('ETH');
 
     expect(result?.price).toBe(3000);
+    // Native identity proof consumed by the shared read layer.
+    expect(result?.feedId).toBe('Ethereum:0x0');
     expect(mockFetch).toHaveBeenCalledWith(
       'https://api.diadia.org/v1/assetQuotation/Ethereum/0x0',
       expect.any(Object)
     );
+  });
+
+  it('isolates cached prices by pinned native asset identity', async () => {
+    mockGetConfig.mockResolvedValue({ symbol: 'ETH', blockchain: 'Ethereum', address: '0x0' });
+    mockFetch.mockResolvedValue(quotation({ Symbol: 'ETH', Price: 3000, PriceYesterday: 2950 }));
+    await diaPriceService.getAssetPrice('ETH');
+    await diaPriceService.getAssetPrice('ETH');
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+
+    // A Registry rotation to a different native asset must not reuse the price.
+    mockGetConfig.mockResolvedValue({ symbol: 'ETH', blockchain: 'Ethereum', address: '0x1' });
+    mockFetch.mockResolvedValue(quotation({ Symbol: 'ETH', Price: 3100, PriceYesterday: 2950 }));
+    const rotated = await diaPriceService.getAssetPrice('ETH');
+    expect(rotated?.price).toBe(3100);
+    expect(rotated?.feedId).toBe('Ethereum:0x1');
+    expect(mockFetch).toHaveBeenCalledTimes(2);
   });
 });

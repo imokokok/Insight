@@ -61,6 +61,7 @@ describe('databaseOperations (D1-only, legacy stores retired)', () => {
     decimals: 8,
     confidence: 0.99,
     source: 'test',
+    feedId: 'feed',
     ...overrides,
   });
 
@@ -76,7 +77,7 @@ describe('databaseOperations (D1-only, legacy stores retired)', () => {
     mockClientGetDefaultChain.mockReset().mockReturnValue(mockChain);
     mockGetActiveFeedsMap
       .mockReset()
-      .mockResolvedValue(new Map([['BTC', { symbol: 'BTC', chain_id: 0 }]]));
+      .mockResolvedValue(new Map([['BTC', { symbol: 'BTC', chain_id: 0, address: 'feed' }]]));
     mockGetClient.mockReset().mockReturnValue({
       getPrice: mockClientGetPrice,
       getHistoricalPrices: mockClientGetHistoricalPrices,
@@ -95,7 +96,7 @@ describe('databaseOperations (D1-only, legacy stores retired)', () => {
 
       const result = await fetchPriceWithDatabase(mockProvider, mockSymbol, mockChain);
 
-      expect(result).toBe(livePrice);
+      expect(result).toMatchObject(livePrice);
       // No Turso cache read and no Supabase feed-health write: the legacy
       // price cache and oracle_feeds health columns are retired.
       expect(mockClientGetPrice).toHaveBeenCalledTimes(1);
@@ -127,7 +128,7 @@ describe('databaseOperations (D1-only, legacy stores retired)', () => {
 
       const result = await fetchPriceWithDatabase(mockProvider, mockSymbol, undefined);
 
-      expect(result).toBe(livePrice);
+      expect(result).toMatchObject(livePrice);
       expect(mockClientGetDefaultChain).toHaveBeenCalled();
     });
 
@@ -148,8 +149,11 @@ describe('databaseOperations (D1-only, legacy stores retired)', () => {
       mockClientGetPrice.mockResolvedValue(createMockPriceData());
       mockGetActiveFeedsMap.mockResolvedValue(
         new Map([
-          ['etrUSD_FUNDAMENTAL', { symbol: 'etrUSD_FUNDAMENTAL', chain_id: 0 } as unknown as never],
-          ['ETR/USD', { symbol: 'ETR/USD', chain_id: 0 } as unknown as never],
+          [
+            'etrUSD_FUNDAMENTAL',
+            { symbol: 'etrUSD_FUNDAMENTAL', chain_id: 0, address: 'feed' } as unknown as never,
+          ],
+          ['ETR/USD', { symbol: 'ETR/USD', chain_id: 0, address: 'feed' } as unknown as never],
         ])
       );
 
@@ -171,7 +175,7 @@ describe('databaseOperations (D1-only, legacy stores retired)', () => {
 
     it('wraps an unexpected live failure in PriceFetchError without serving a legacy fallback', async () => {
       mockGetActiveFeedsMap.mockResolvedValue(
-        new Map([['BTC', { symbol: 'BTC', chain_id: 0 } as unknown as never]])
+        new Map([['BTC', { symbol: 'BTC', chain_id: 0, address: 'feed' } as unknown as never]])
       );
       mockClientGetPrice.mockRejectedValue(new Error('upstream timeout'));
 
@@ -182,7 +186,7 @@ describe('databaseOperations (D1-only, legacy stores retired)', () => {
 
     it('preserves client-level PriceFetchError instances', async () => {
       mockGetActiveFeedsMap.mockResolvedValue(
-        new Map([['BTC', { symbol: 'BTC', chain_id: 0 } as unknown as never]])
+        new Map([['BTC', { symbol: 'BTC', chain_id: 0, address: 'feed' } as unknown as never]])
       );
       const original = new PriceFetchError('boom', { provider: mockProvider, symbol: mockSymbol });
       mockClientGetPrice.mockRejectedValue(original);
