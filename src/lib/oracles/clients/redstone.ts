@@ -201,6 +201,12 @@ export class RedStoneClient extends BaseOracleClient {
       }
       const pushPrice = await pending;
       if (pushPrice) return pushPrice;
+      // This symbol is registered as a reviewed on-chain Push feed. The
+      // authenticated gateway is a distinct, unregistered source, so falling
+      // through to it would let a same-named gateway package silently replace
+      // the registered aggregator on RPC failure, stale data or identity
+      // mismatch. Fail closed instead of substituting another source.
+      return null;
     }
 
     let attemptCount = 0;
@@ -386,6 +392,13 @@ export class RedStoneClient extends BaseOracleClient {
             ),
           },
           'getPrice'
+        );
+      }
+
+      if (pushFeed) {
+        throw this.createError(
+          `Reviewed RedStone Push feed ${symbol} (evm:${pushFeed.chainId}:${pushFeed.address}) is unavailable or stale; gateway fallback is disabled for registered feeds`,
+          'FETCH_ERROR'
         );
       }
 

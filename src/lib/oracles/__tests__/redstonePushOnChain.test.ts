@@ -248,4 +248,74 @@ describe('RedStone Push on-chain reader', () => {
     expect(first.price).toBe(second.price);
     client.clearCache();
   });
+
+  it.each([
+    [
+      'stale',
+      (nowSeconds: number) => buildBatchResponseForCalls([], solvBtcUsdFeed, nowSeconds - 200_000),
+    ],
+    [
+      'identity mismatch',
+      (nowSeconds: number) =>
+        buildBatchResponseForCalls([], solvBtcUsdFeed, nowSeconds - 300).map((call) =>
+          call.id === 'description'
+            ? {
+                ...call,
+                result: encodeFunctionResult({
+                  abi: REDSTONE_PUSH_AGGREGATOR_ABI,
+                  functionName: 'description',
+                  result: 'RedStone Price Feed for OTHER_FEED',
+                }),
+              }
+            : call
+        ),
+    ],
+  ])(
+    'does not substitute the gateway when the registered push feed is %s',
+    async (_case, buildResponse) => {
+      const nowSeconds = Math.floor(Date.now() / 1000);
+      const fetchMock = jest.fn(async (_url: string, init?: RequestInit) => {
+        const calls = JSON.parse(String(init?.body)) as BatchCall[];
+        const response = buildResponse(nowSeconds);
+        const byId = new Map(response.map((item) => [item.id, item]));
+        return jsonResponse(
+          calls.map(
+            (call) => byId.get(call.id) ?? { jsonrpc: '2.0', id: call.id, error: { code: -32601 } }
+          )
+        );
+      });
+      Object.defineProperty(globalThis, 'fetch', { value: fetchMock, configurable: true });
+      mockFetchSnapshot.mockResolvedValue({
+        dataFeedId: 'SOLVBTC/USD',
+        value: 46_954,
+        timestampMilliseconds: Date.now(),
+      });
+
+      const client = new RedStoneClient();
+      await expect(client.getPrice('SOLVBTC/USD', Blockchain.BNB_CHAIN)).rejects.toThrow(
+        /gateway fallback is disabled for registered feeds/
+      );
+      expect(mockFetchSnapshot).not.toHaveBeenCalled();
+      client.clearCache();
+    }
+  );
+
+  it('does not substitute the gateway when the registered push RPC fails', async () => {
+    const fetchMock = jest.fn(async () => {
+      throw new Error('RPC unavailable');
+    });
+    Object.defineProperty(globalThis, 'fetch', { value: fetchMock, configurable: true });
+    mockFetchSnapshot.mockResolvedValue({
+      dataFeedId: 'SOLVBTC/USD',
+      value: 46_954,
+      timestampMilliseconds: Date.now(),
+    });
+
+    const client = new RedStoneClient();
+    await expect(client.getPrice('SOLVBTC/USD', Blockchain.BNB_CHAIN)).rejects.toThrow(
+      /gateway fallback is disabled for registered feeds/
+    );
+    expect(mockFetchSnapshot).not.toHaveBeenCalled();
+    client.clearCache();
+  });
 });
