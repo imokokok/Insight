@@ -3,7 +3,7 @@ import { type NextRequest, NextResponse } from 'next/server';
 import { createApiHandler } from '@/lib/api/handler';
 import { createCachedJsonResponse } from '@/lib/api/utils';
 import { BLOCKCHAIN_TO_CHAIN_ID } from '@/lib/oracles/constants/chainMapping';
-import { REFLECTOR_ASSET_CONTRACT_MAP } from '@/lib/oracles/constants/reflectorConstants';
+import { getReflectorContractIdAsync } from '@/lib/oracles/constants/reflectorConstants';
 import { getDefaultFactory } from '@/lib/oracles/factory';
 import { getDIADataService } from '@/lib/oracles/services/diaDataService';
 import { getReflectorDataService } from '@/lib/oracles/services/reflectorDataService';
@@ -12,11 +12,11 @@ import { getWINkLinkRealDataService } from '@/lib/oracles/services/winklinkRealD
 import { SafeChainSchema, SafeProviderSchema, SafeSymbolSchema } from '@/lib/security/validation';
 import { Blockchain, OracleProvider, type AnyOnChainData } from '@/types/oracle';
 
-async function fetchReflectorData(
+export async function fetchReflectorData(
   symbol: string,
   signal: AbortSignal
 ): Promise<AnyOnChainData | null> {
-  const contractId = REFLECTOR_ASSET_CONTRACT_MAP[symbol];
+  const contractId = await getReflectorContractIdAsync(symbol);
   if (!contractId) return null;
 
   const service = getReflectorDataService();

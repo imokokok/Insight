@@ -151,7 +151,10 @@ export async function readPublicFeedPrice(request: PublicFeedPriceRequest): Prom
       },
       // The shared load has its own deadline. One caller's cancellation only
       // stops that caller waiting; it cannot cancel another caller's read.
-      load: () => load(AbortSignal.timeout(10_000)),
+      // Chainlink's client budgets 30s to iterate all RPC fallback endpoints;
+      // a shorter shared deadline would abort before a secondary endpoint is
+      // ever tried when the first one hangs.
+      load: () => load(AbortSignal.timeout(30_000)),
     });
     const result = request.signal ? await waitForRead(promise, request.signal) : await promise;
     if (result.cacheStatus === 'deferred' || result.decision.status === 'stale') {

@@ -48,4 +48,32 @@ describe('WINkLinkRealDataService source timestamps', () => {
     expect(price?.dataAge).toBeLessThanOrEqual(1);
     expect(price?.metadataFallback).toBeUndefined();
   });
+
+  it('does not cache a price whose source timestamp is unknown', async () => {
+    const first = await service.getPriceFromContract('BTC', undefined, undefined, feedAddress);
+    const second = await service.getPriceFromContract('BTC', undefined, undefined, feedAddress);
+
+    expect(first?.metadataFallback).toBe(true);
+    expect(second?.metadataFallback).toBe(true);
+    expect(rpcSpy).toHaveBeenCalledTimes(6);
+  });
+
+  it('keys cache by exact contract identity', async () => {
+    rpcSpy.mockImplementation(async (_address: string, method: string) => {
+      if (method === 'decimals') return '0x8';
+      if (method === 'latestAnswer') return '0x5f5e100';
+      if (method === 'latestTimestamp') return `0x${Math.floor(Date.now() / 1000).toString(16)}`;
+      return null;
+    });
+
+    await service.getPriceFromContract('BTC', undefined, undefined, feedAddress);
+    await service.getPriceFromContract(
+      'BTC',
+      undefined,
+      undefined,
+      'TQoijQ1iZKRgJsAAWNPMu6amgtCJ3WMUV8'
+    );
+
+    expect(rpcSpy).toHaveBeenCalledTimes(6);
+  });
 });

@@ -117,12 +117,6 @@ class WINkLinkRealDataService {
     signal?: AbortSignal,
     contractAddressOverride?: string
   ): Promise<PriceData | null> {
-    const cacheKey = `real-price:${symbol}${chain ? `:${chain}` : ''}`;
-    const cached = this.cache.get<PriceData>(cacheKey);
-    if (cached) {
-      return cached;
-    }
-
     if (signal?.aborted) {
       return null;
     }
@@ -137,6 +131,14 @@ class WINkLinkRealDataService {
           availablePairs: Object.keys(WINKLINK_PRICE_FEEDS),
         });
         return null;
+      }
+
+      // Cache key must pin the exact registered contract identity: a Registry
+      // feed rotation must never reuse a price from the previous contract.
+      const cacheKey = `real-price:${symbol}:${contractAddress}${chain ? `:${chain}` : ''}`;
+      const cached = this.cache.get<PriceData>(cacheKey);
+      if (cached) {
+        return cached;
       }
 
       logger.info('Fetching price from WINkLink contract', { symbol, contractAddress });
@@ -175,6 +177,8 @@ class WINkLinkRealDataService {
       const rawStr = priceRaw.toString();
       const priceValue = stringToPrice(rawStr, decPlaces);
 
+      // Unknown source time stays unknown: Date.now() is only an ingestion
+      // fallback for the response envelope, never a source update timestamp.
       const timestamp = timestampRaw ? Number(timestampRaw) * 1000 : Date.now();
       const timestampIsEstimated = !timestampRaw;
       const dataAge = timestampIsEstimated
@@ -231,7 +235,11 @@ class WINkLinkRealDataService {
         verification: buildTronVerification(contractAddress, 'latestAnswer'),
       };
 
-      this.setCache(cacheKey, priceData, 30000);
+      // A price without a trusted source timestamp must not be reused from
+      // cache: TTL starts at ingestion, so reuse would extend an unknown age.
+      if (!timestampIsEstimated) {
+        this.setCache(cacheKey, priceData, 30000);
+      }
       logger.info('Successfully fetched price from WINkLink', { symbol, price: priceValue });
       return priceData;
     } catch (error) {
