@@ -26,8 +26,6 @@ import {
   X402_SOLANA_PERP_GUARD_ROUTE,
   X402_SOLANA_SWAP_GUARD_ROUTE,
   X402_BNB_PERP_GUARD_ROUTE,
-  X402_PREDICTION_GUARD_ROUTE,
-  X402_SETTLEMENT_EVIDENCE_GRADE_ROUTE,
   X402_ORACLE_CONFIG_SNAPSHOT_ROUTE,
   X402_LOOPSCALE_VAULT_DEPOSIT_ROUTE,
   X402_EXECUTION_PREFLIGHT_ROUTE,
@@ -593,40 +591,6 @@ export const BAZAAR_BNB_PERP_GUARD_DISCOVERY_EXTENSION = declareDiscoveryExtensi
         liquidationBufferPct: 80,
         conservativeMaxSizeUsd: 112_500,
       },
-    },
-  },
-});
-
-/** Marketplace contract for the chain-neutral Polymarket prediction gate. */
-export const BAZAAR_PREDICTION_GUARD_DISCOVERY_EXTENSION = declareDiscoveryExtension({
-  input: {
-    protocolId: 'polymarket-prediction-mainnet',
-    action: 'buy_up',
-    marketSlug: 'will-eth-reach-5000',
-  },
-  inputSchema: {
-    type: 'object',
-    properties: {
-      protocolId: {
-        type: 'string',
-        enum: ['polymarket-prediction-mainnet'],
-        description: 'Reviewed prediction venue identifier',
-      },
-      action: { type: 'string', enum: ['buy_up', 'buy_down', 'buy_yes', 'buy_no'] },
-      marketSlug: {
-        type: 'string',
-        description: 'Required for Polymarket; machine-parseable Gamma market slug',
-      },
-    },
-    required: ['protocolId', 'action'],
-  },
-  output: {
-    example: {
-      schema: 'insight.polymarket-guard.v2',
-      verdict: 'CAUTION',
-      protocolId: 'polymarket-prediction-mainnet',
-      action: 'buy_up',
-      reasons: [],
     },
   },
 });
@@ -1321,17 +1285,9 @@ export async function buildX402HttpServer(
       cfg,
       'BNB Perp Guard: a read-only, pre-trade decision gate for opening an Aster Perps USDT-margined perpetual position on BNB Smart Chain (reviewed BTC and ETH markets). GET separately evaluates the underlying and USDT margin cross-oracle consensus integrity on canonical mainnet feeds, binds the declared leverage to a reviewed static profile capped by the live Aster required-margin ratio, and attaches disclosed venue evidence (Aster mark/index divergence, funding rate, open interest, market status, consensus-vs-index deviation). POST binds one exact unsigned Aster order. It never signs, submits, or authorizes an order.'
     ),
-    [X402_PREDICTION_GUARD_ROUTE]: routeConfigFor(
-      cfg,
-      'Prediction Guard: a read-only screening gate for one reviewed Polymarket market entry. Assessments use a fresh CLOB top-of-book quote for the selected outcome and fail closed when the quote is unavailable or stale. Cross-oracle consensus is deliberately not applied to event markets; settlement evidence limits are disclosed. It never signs, submits, or authorizes an order.'
-    ),
     [X402_LOOPSCALE_VAULT_DEPOSIT_ROUTE]: routeConfigWithoutDiscovery(
       cfg,
       'Loopscale Vault Deposit Guard: a read-only, pre-signing preparation for one official Loopscale Solana lending-vault deposit. POST validates live vault metadata and principal mint, accepts only a single returned message with no preliminary transactions, resolves address lookup tables, simulates the exact unsigned message, and may return an Insight Ed25519 decision attestation. It never authorizes or broadcasts a transaction.'
-    ),
-    [X402_SETTLEMENT_EVIDENCE_GRADE_ROUTE]: routeConfigWithoutDiscovery(
-      cfg,
-      'Settlement Evidence Grade (legacy): an on-demand, idempotent historical record of one settled Polymarket price contract. POST takes a market slug only; the declared outcome is always read from the Insight watch list, never from the caller. Returns a signed EIP-712 evidence pack carrying derived analytics: declared versus independently observed outcome, bps deltas, and coverage statistics. The grade describes a market that has already resolved. It is NOT a safety assessment, NOT a recommendation, and NOT a verdict about any live configuration. Retained for existing integrations. For a signed, advisory, independently recomputable record of an oracle configuration and its source state, use POST /api/v1/oracle-config/snapshot instead. Existing packs are returned cached and are never downgraded.'
     ),
     [X402_ORACLE_CONFIG_SNAPSHOT_ROUTE]: routeConfigWithoutDiscovery(
       cfg,

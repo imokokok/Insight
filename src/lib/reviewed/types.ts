@@ -12,7 +12,7 @@
  */
 
 /** Guard family a reviewed profile belongs to. */
-export type ReviewedProfileFamily = 'lending' | 'swap' | 'perp' | 'prediction';
+export type ReviewedProfileFamily = 'lending' | 'swap' | 'perp';
 
 /**
  * Admission / freshness state of a descriptor.

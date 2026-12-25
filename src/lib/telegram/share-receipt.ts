@@ -1,29 +1,10 @@
 import { hashTypedData, verifyTypedData } from 'viem';
 
-import {
-  HYPERLIQUID_OUTCOME_DOMAIN,
-  HYPERLIQUID_OUTCOME_TYPES,
-} from '../../../telegram-bot/src/hyperliquid-outcome-assessment';
-import {
-  MULTI_OUTCOME_ASSESSMENT_DOMAIN,
-  MULTI_OUTCOME_ASSESSMENT_TYPES,
-} from '../../../telegram-bot/src/multi-outcome-assessment';
-
-import { insightTelegramShareStartUrl, type TelegramShareScenario } from './botLink';
-import {
-  INSIGHT_POLYMARKET_GUARD_DOMAIN,
-  INSIGHT_POLYMARKET_GUARD_TYPES,
-} from './polymarket-guard-verification';
-import {
-  INSIGHT_POLYMARKET_MARKET_ASSESSMENT_DOMAIN,
-  INSIGHT_POLYMARKET_MARKET_ASSESSMENT_TYPES,
-} from './polymarket-market-verification';
+import { insightTelegramShareStartUrl } from './botLink';
 
 const SCENARIO_SHARE_SCHEMA = 'insight.telegram-scenario-share.v1';
-const PREDICTION_SHARE_SCHEMA = 'insight.telegram-prediction-market-share.v1';
 const SCENARIOS = ['base_lending', 'hyperliquid_perps', 'dex_swap'] as const;
 const SCENARIO_VALIDITY_SECONDS = 30 * 86_400;
-const MARKET_VALIDITY_SECONDS = 60;
 const SCENARIO_DOMAIN = { name: 'Insight Telegram Read-only Assessment', version: '1' } as const;
 const SCENARIO_TYPES = {
   TelegramScenarioAssessment: [
@@ -37,11 +18,6 @@ const SCENARIO_TYPES = {
 } as const;
 
 type JsonRecord = Record<string, unknown>;
-export type PredictionMarketShareFamily =
-  | 'polymarket_guard'
-  | 'polymarket_outcome'
-  | 'hip4_outcome'
-  | 'multi_outcome';
 
 type ScenarioReceipt = {
   schema: typeof SCENARIO_SHARE_SCHEMA;
@@ -62,21 +38,8 @@ type ScenarioReceipt = {
   };
 };
 
-type PredictionMarketReceipt = {
-  schema: typeof PREDICTION_SHARE_SCHEMA;
-  family: PredictionMarketShareFamily;
-  attestation: {
-    type: string;
-    schemaVersion: 1;
-    uid: string;
-    attester: string;
-    signature: string;
-    data: JsonRecord;
-  };
-};
-
 export type TelegramScenarioShareReceipt = ScenarioReceipt;
-export type TelegramShareReceipt = ScenarioReceipt | PredictionMarketReceipt;
+export type TelegramShareReceipt = ScenarioReceipt;
 
 export type TelegramScenarioShareVerification = {
   signatureValid: true;
@@ -85,87 +48,13 @@ export type TelegramScenarioShareVerification = {
   expired: boolean;
   assessmentHash: string;
   scenario: (typeof SCENARIOS)[number] | null;
-  family: PredictionMarketShareFamily | null;
+  family: null;
   subject: string;
   action: string | null;
   verdict: 0 | 1 | 2;
   issuedAt: number;
   validUntil: number;
   attester: string;
-};
-
-const MARKET_FAMILY_CONFIG: Record<
-  PredictionMarketShareFamily,
-  {
-    type: string;
-    dataFields: readonly string[];
-    label: { en: string; zh: string };
-  }
-> = {
-  polymarket_guard: {
-    type: 'PolymarketGuardDecision',
-    dataFields: [
-      'assessmentHash',
-      'protocolId',
-      'marketSlug',
-      'action',
-      'verdict',
-      'issuedAt',
-      'validUntil',
-      'schemaVersion',
-    ],
-    label: {
-      en: 'Polymarket binary market structure and quote check',
-      zh: 'Polymarket 二元市场结构与报价检查',
-    },
-  },
-  polymarket_outcome: {
-    type: 'PolymarketMarketAssessment',
-    dataFields: [
-      'assessmentHash',
-      'marketId',
-      'outcome',
-      'verdict',
-      'issuedAt',
-      'validUntil',
-      'schemaVersion',
-    ],
-    label: { en: 'Polymarket market and outcome check', zh: 'Polymarket 市场与结果检查' },
-  },
-  hip4_outcome: {
-    type: 'HyperliquidOutcomeDecision',
-    dataFields: [
-      'assessmentHash',
-      'protocolId',
-      'outcomeId',
-      'action',
-      'verdict',
-      'issuedAt',
-      'validUntil',
-      'schemaVersion',
-    ],
-    label: {
-      en: 'Hyperliquid HIP-4 market structure and quote check',
-      zh: 'Hyperliquid HIP-4 市场结构与报价检查',
-    },
-  },
-  multi_outcome: {
-    type: 'MultiOutcomeMarketAssessment',
-    dataFields: [
-      'assessmentHash',
-      'venue',
-      'network',
-      'groupId',
-      'verdict',
-      'issuedAt',
-      'validUntil',
-      'schemaVersion',
-    ],
-    label: {
-      en: 'Prediction-market group structure and quote check',
-      zh: '预测市场结果组结构与报价检查',
-    },
-  },
 };
 
 function isRecord(value: unknown): value is JsonRecord {
@@ -228,79 +117,6 @@ function isScenarioReceipt(value: unknown): value is ScenarioReceipt {
   );
 }
 
-function validPredictionData(family: PredictionMarketShareFamily, data: JsonRecord): boolean {
-  const { dataFields } = MARKET_FAMILY_CONFIG[family];
-  if (
-    !exactKeys(data, dataFields) ||
-    data.schemaVersion !== 1 ||
-    !isHex(data.assessmentHash, 32) ||
-    !Number.isSafeInteger(data.verdict) ||
-    ![0, 1, 2].includes(Number(data.verdict)) ||
-    !validTimestampPair(data, MARKET_VALIDITY_SECONDS)
-  )
-    return false;
-
-  if (family === 'polymarket_guard')
-    return (
-      data.protocolId === 'polymarket-prediction-mainnet' &&
-      typeof data.marketSlug === 'string' &&
-      /^[a-z0-9][a-z0-9-]{0,199}$/i.test(data.marketSlug) &&
-      ['buy_up', 'buy_down'].includes(String(data.action))
-    );
-  if (family === 'polymarket_outcome')
-    return (
-      typeof data.marketId === 'string' &&
-      data.marketId.length > 0 &&
-      data.marketId.length <= 256 &&
-      typeof data.outcome === 'string' &&
-      data.outcome.trim().length > 0 &&
-      data.outcome.length <= 256
-    );
-  if (family === 'hip4_outcome')
-    return (
-      ['hyperliquid-hip4-outcomes-mainnet', 'hyperliquid-hip4-outcomes-testnet'].includes(
-        String(data.protocolId)
-      ) &&
-      Number.isSafeInteger(data.outcomeId) &&
-      Number(data.outcomeId) >= 0 &&
-      ['buy_side_0', 'buy_side_1', 'sell_side_0', 'sell_side_1'].includes(String(data.action))
-    );
-  return (
-    ['polymarket', 'hyperliquid_hip4'].includes(String(data.venue)) &&
-    ['polygon-mainnet', 'hyperliquid-mainnet', 'hyperliquid-testnet'].includes(
-      String(data.network)
-    ) &&
-    typeof data.groupId === 'string' &&
-    data.groupId.length > 0 &&
-    data.groupId.length <= 256
-  );
-}
-
-function isPredictionReceipt(value: unknown): value is PredictionMarketReceipt {
-  if (
-    !isRecord(value) ||
-    !exactKeys(value, ['schema', 'family', 'attestation']) ||
-    value.schema !== PREDICTION_SHARE_SCHEMA ||
-    typeof value.family !== 'string' ||
-    !Object.hasOwn(MARKET_FAMILY_CONFIG, value.family) ||
-    !isRecord(value.attestation)
-  )
-    return false;
-  const family = value.family as PredictionMarketShareFamily;
-  const attestation = value.attestation;
-  const data = isRecord(attestation.data) ? attestation.data : null;
-  return Boolean(
-    exactKeys(attestation, ['type', 'schemaVersion', 'uid', 'attester', 'signature', 'data']) &&
-    data &&
-    attestation.type === MARKET_FAMILY_CONFIG[family].type &&
-    attestation.schemaVersion === 1 &&
-    isHex(attestation.uid, 32) &&
-    isHex(attestation.attester, 20) &&
-    isHex(attestation.signature, 65) &&
-    validPredictionData(family, data)
-  );
-}
-
 function base64UrlEncode(value: string): string {
   const bytes = new TextEncoder().encode(value);
   let binary = '';
@@ -320,48 +136,6 @@ function unwrapDecision(value: unknown): JsonRecord | null {
   const candidate = isRecord(value.decision) ? value.decision : value;
   if (candidate.success === true && isRecord(candidate.data)) return candidate.data;
   return candidate;
-}
-
-function compactAttestation(decision: JsonRecord): JsonRecord | null {
-  if (!isRecord(decision.attestation)) return null;
-  const envelope = decision.attestation;
-  return isRecord(envelope.attestation) ? envelope.attestation : envelope;
-}
-
-function createPredictionReceipt(value: unknown): PredictionMarketReceipt | null {
-  const decision = unwrapDecision(value);
-  if (!decision) return null;
-  const attestation = compactAttestation(decision);
-  const data = attestation && isRecord(attestation.data) ? attestation.data : null;
-  if (!attestation || !data) return null;
-
-  let family: PredictionMarketShareFamily | null = null;
-  if (decision.schema === 'insight.polymarket-guard-decision.v1') family = 'polymarket_guard';
-  else if (decision.schema === 'insight.hyperliquid-hip4-outcome-decision.v1')
-    family = 'hip4_outcome';
-  else if (isRecord(decision.assessment) && isRecord(decision.attestation)) {
-    if (decision.attestation.schema === 'insight.multi-outcome-market-assessment-attestation.v1')
-      family = 'multi_outcome';
-    else if (decision.attestation.schema === 'insight.polymarket-market-assessment-attestation.v1')
-      family = 'polymarket_outcome';
-  }
-  if (!family) return null;
-
-  const receipt: PredictionMarketReceipt = {
-    schema: PREDICTION_SHARE_SCHEMA,
-    family,
-    attestation: {
-      type: attestation.type as string,
-      schemaVersion: 1,
-      uid: attestation.uid as string,
-      attester: attestation.attester as string,
-      signature: attestation.signature as string,
-      data: Object.fromEntries(
-        MARKET_FAMILY_CONFIG[family].dataFields.map((key) => [key, data[key]])
-      ),
-    },
-  };
-  return isPredictionReceipt(receipt) ? receipt : null;
 }
 
 function createScenarioReceipt(decision: unknown): ScenarioReceipt | null {
@@ -391,10 +165,7 @@ function createScenarioReceipt(decision: unknown): ScenarioReceipt | null {
 }
 
 function receiptFromValue(value: unknown): TelegramShareReceipt | null {
-  const decision = unwrapDecision(value);
-  if (decision?.schema === 'insight.telegram-scenario-assessment.v2')
-    return createScenarioReceipt(decision);
-  return createPredictionReceipt(value);
+  return createScenarioReceipt(unwrapDecision(value));
 }
 
 /** Build a compact receipt that exposes only fixed, signed decision fields. */
@@ -414,7 +185,7 @@ export function decodeTelegramShareReceipt(encoded: string): TelegramShareReceip
   if (!encoded || encoded.length > 4_096 || !/^[A-Za-z0-9_-]+$/.test(encoded)) return null;
   try {
     const receipt: unknown = JSON.parse(base64UrlDecode(encoded));
-    if (isScenarioReceipt(receipt) || isPredictionReceipt(receipt)) return receipt;
+    if (isScenarioReceipt(receipt)) return receipt;
     return null;
   } catch {
     return null;
@@ -433,23 +204,23 @@ function scenarioLabel(scenario: string, locale: 'en' | 'zh'): string {
 }
 
 function receiptText(receipt: TelegramShareReceipt, locale: 'en' | 'zh'): string {
-  const attestation = receipt.attestation;
-  const verdict = ['ALLOW', 'CAUTION', 'BLOCK'][Number(attestation.data.verdict)] ?? 'UNKNOWN';
-  const scenario: TelegramShareScenario =
-    receipt.schema === SCENARIO_SHARE_SCHEMA
-      ? receipt.attestation.data.scenario
-      : 'prediction_market';
-  const botUrl = insightTelegramShareStartUrl(scenario);
-  if (receipt.schema === SCENARIO_SHARE_SCHEMA) {
-    const scenario = scenarioLabel(receipt.attestation.data.scenario, locale);
-    return locale === 'zh'
-      ? `Insight ${scenario} 已签名评估：${verdict}。可验证签名和报告摘要。\n打开 Bot 评估你的场景：${botUrl}`
-      : `Insight ${scenario} signed assessment: ${verdict}. Verify the signature and report hash.\nOpen the bot to assess your scenario: ${botUrl}`;
-  }
-  const config = MARKET_FAMILY_CONFIG[receipt.family];
+  const verdict =
+    ['ALLOW', 'CAUTION', 'BLOCK'][Number(receipt.attestation.data.verdict)] ?? 'UNKNOWN';
+  const scenario = scenarioLabel(receipt.attestation.data.scenario, locale);
+  const botUrl = insightTelegramShareStartUrl(receipt.attestation.data.scenario);
   return locale === 'zh'
-    ? `Insight ${config.label.zh}：${verdict}。仅为市场结构与报价快照，不预测结果或判断结算。\n打开 Bot 查看市场结构与报价：${botUrl}`
-    : `Insight ${config.label.en}: ${verdict}. A market-structure and quote snapshot, not an outcome or settlement decision.\nOpen the bot for market structure and quote checks: ${botUrl}`;
+    ? 'Insight ' +
+        scenario +
+        ' 已签名评估：' +
+        verdict +
+        '。可验证签名和报告摘要。\n打开 Bot 评估你的场景：' +
+        botUrl
+    : 'Insight ' +
+        scenario +
+        ' signed assessment: ' +
+        verdict +
+        '. Verify the signature and report hash.\nOpen the bot to assess your scenario: ' +
+        botUrl;
 }
 
 export function buildTelegramVerifyUrl(
@@ -532,86 +303,19 @@ function trustedKey(
 
 function typedDataForReceipt(receipt: TelegramShareReceipt) {
   const data = receipt.attestation.data as JsonRecord;
-  if (receipt.schema === SCENARIO_SHARE_SCHEMA) {
-    return {
-      domain: SCENARIO_DOMAIN,
-      types: SCENARIO_TYPES,
-      primaryType: 'TelegramScenarioAssessment' as const,
-      message: {
-        assessmentHash: data.assessmentHash as `0x${string}`,
-        scenario: String(data.scenario),
-        verdict: Number(data.verdict) as 0 | 1 | 2,
-        issuedAt: BigInt(Number(data.issuedAt)),
-        validUntil: BigInt(Number(data.validUntil)),
-        schemaVersion: 2n,
-      },
-    };
-  }
-  switch (receipt.family) {
-    case 'polymarket_guard':
-      return {
-        domain: INSIGHT_POLYMARKET_GUARD_DOMAIN,
-        types: INSIGHT_POLYMARKET_GUARD_TYPES,
-        primaryType: 'PolymarketGuardDecision' as const,
-        message: {
-          assessmentHash: data.assessmentHash as `0x${string}`,
-          protocolId: String(data.protocolId),
-          marketSlug: String(data.marketSlug),
-          action: String(data.action),
-          verdict: Number(data.verdict) as 0 | 1 | 2,
-          issuedAt: BigInt(Number(data.issuedAt)),
-          validUntil: BigInt(Number(data.validUntil)),
-          schemaVersion: 1n,
-        },
-      };
-    case 'polymarket_outcome':
-      return {
-        domain: INSIGHT_POLYMARKET_MARKET_ASSESSMENT_DOMAIN,
-        types: INSIGHT_POLYMARKET_MARKET_ASSESSMENT_TYPES,
-        primaryType: 'PolymarketMarketAssessment' as const,
-        message: {
-          assessmentHash: data.assessmentHash as `0x${string}`,
-          marketId: String(data.marketId),
-          outcome: String(data.outcome),
-          verdict: Number(data.verdict) as 0 | 1 | 2,
-          issuedAt: BigInt(Number(data.issuedAt)),
-          validUntil: BigInt(Number(data.validUntil)),
-          schemaVersion: 1n,
-        },
-      };
-    case 'hip4_outcome':
-      return {
-        domain: HYPERLIQUID_OUTCOME_DOMAIN,
-        types: HYPERLIQUID_OUTCOME_TYPES,
-        primaryType: 'HyperliquidOutcomeDecision' as const,
-        message: {
-          assessmentHash: data.assessmentHash as `0x${string}`,
-          protocolId: String(data.protocolId),
-          outcomeId: BigInt(Number(data.outcomeId)),
-          action: String(data.action),
-          verdict: Number(data.verdict) as 0 | 1 | 2,
-          issuedAt: BigInt(Number(data.issuedAt)),
-          validUntil: BigInt(Number(data.validUntil)),
-          schemaVersion: 1n,
-        },
-      };
-    case 'multi_outcome':
-      return {
-        domain: MULTI_OUTCOME_ASSESSMENT_DOMAIN,
-        types: MULTI_OUTCOME_ASSESSMENT_TYPES,
-        primaryType: 'MultiOutcomeMarketAssessment' as const,
-        message: {
-          assessmentHash: data.assessmentHash as `0x${string}`,
-          venue: String(data.venue),
-          network: String(data.network),
-          groupId: String(data.groupId),
-          verdict: Number(data.verdict) as 0 | 1 | 2,
-          issuedAt: BigInt(Number(data.issuedAt)),
-          validUntil: BigInt(Number(data.validUntil)),
-          schemaVersion: 1n,
-        },
-      };
-  }
+  return {
+    domain: SCENARIO_DOMAIN,
+    types: SCENARIO_TYPES,
+    primaryType: 'TelegramScenarioAssessment' as const,
+    message: {
+      assessmentHash: data.assessmentHash as `0x${string}`,
+      scenario: String(data.scenario),
+      verdict: Number(data.verdict) as 0 | 1 | 2,
+      issuedAt: BigInt(Number(data.issuedAt)),
+      validUntil: BigInt(Number(data.validUntil)),
+      schemaVersion: 2n,
+    },
+  };
 }
 
 /** Verify only signed identifiers, verdict, report commitment, and issuer key. */
@@ -620,8 +324,7 @@ export async function verifyTelegramShareReceipt(
   keyRegistry: unknown,
   now = Math.floor(Date.now() / 1_000)
 ): Promise<TelegramScenarioShareVerification> {
-  if (!isScenarioReceipt(receiptInput) && !isPredictionReceipt(receiptInput))
-    throw new TypeError('TELEGRAM_SHARE_RECEIPT_INVALID');
+  if (!isScenarioReceipt(receiptInput)) throw new TypeError('TELEGRAM_SHARE_RECEIPT_INVALID');
   const receipt = receiptInput;
   const { attestation } = receipt;
   const data = attestation.data as JsonRecord;
@@ -640,33 +343,16 @@ export async function verifyTelegramShareReceipt(
   const issuedAt = Number(data.issuedAt);
   const validUntil = Number(data.validUntil);
   const key = trustedKey(keyRegistry, attestation.attester, issuedAt);
-  const subject =
-    receipt.schema === SCENARIO_SHARE_SCHEMA
-      ? scenarioLabel(String(data.scenario), 'en')
-      : receipt.family === 'polymarket_guard'
-        ? String(data.marketSlug)
-        : receipt.family === 'polymarket_outcome'
-          ? `${String(data.marketId)} · ${String(data.outcome)}`
-          : receipt.family === 'hip4_outcome'
-            ? `HIP-4 #${String(data.outcomeId)} · ${String(data.protocolId).endsWith('testnet') ? 'testnet' : 'mainnet'}`
-            : `${String(data.venue)} · ${String(data.groupId)}`;
-  const action =
-    receipt.schema !== PREDICTION_SHARE_SCHEMA ||
-    !('action' in data) ||
-    typeof data.action !== 'string'
-      ? null
-      : data.action;
+  const subject = scenarioLabel(String(data.scenario), 'en');
+  const action = null;
   return {
     signatureValid: true,
     trustedSigner: key !== null,
     keyId: key?.keyId ?? null,
     expired: now >= validUntil,
     assessmentHash: String(data.assessmentHash),
-    scenario:
-      receipt.schema === SCENARIO_SHARE_SCHEMA
-        ? (String(data.scenario) as (typeof SCENARIOS)[number])
-        : null,
-    family: receipt.schema === PREDICTION_SHARE_SCHEMA ? receipt.family : null,
+    scenario: String(data.scenario) as (typeof SCENARIOS)[number],
+    family: null,
     subject,
     action,
     verdict: Number(data.verdict) as 0 | 1 | 2,

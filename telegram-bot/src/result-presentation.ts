@@ -1,31 +1,5 @@
 export type TelegramLocale = 'en' | 'zh';
 
-export function predictionMarketConclusion(verdict: unknown, locale: TelegramLocale): string {
-  if (verdict === 'ALLOW')
-    return locale === 'zh'
-      ? '市场结构与报价检查未发现已配置检查项的阻断。这不评估预言机风险、现实事件概率或最终结算。'
-      : 'Market structure and quote checks found no configured blocking condition. This does not assess oracle risk, real-world event probability, or final settlement.';
-  if (verdict === 'CAUTION')
-    return locale === 'zh'
-      ? '市场规则、结构或报价有需要复核的事项；这不是事件结果预测或结算判断。'
-      : 'Market rules, structure, or quotes need review. This is not an outcome forecast or settlement determination.';
-  if (verdict === 'BLOCK')
-    return locale === 'zh'
-      ? '本次市场结构与报价检查未通过已配置的检查项；这不代表对事件结果作出判断。'
-      : 'This market structure and quote check did not pass the configured checks. It makes no determination about the event outcome.';
-  return locale === 'zh'
-    ? '信息不足，无法评估该市场结构或报价；未判断事件结果或最终结算。'
-    : 'There is not enough information to assess this market structure or quote. No event-outcome or settlement determination was made.';
-}
-
-export function multiOutcomeQuoteCaveat(venue: unknown, locale: TelegramLocale): string {
-  if (venue === 'hyperliquid_hip4')
-    return locale === 'zh'
-      ? 'HIP-4 数值来自批量上下文中间价，没有逐 outcome 时间戳和买卖价差；它不是可成交报价。'
-      : 'HIP-4 values are bulk context midpoints without per-outcome timestamps or bid/ask spreads; they are not executable quotes.';
-  return '';
-}
-
 export function lendingBasisSummary(accountReadStatus: unknown, locale: TelegramLocale): string {
   if (accountReadStatus === 'observed')
     return locale === 'zh'

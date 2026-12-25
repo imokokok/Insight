@@ -36,7 +36,7 @@ const labels = {
     issuedAt: 'Issued at (UTC)',
     validUntil: 'Verification window ends (UTC)',
     limitations:
-      'The signature proves that the signer committed to the displayed assessment scope, verdict, and report hash. The underlying report, reasons, and source data are not included here, so this card cannot verify or display those details. Prediction-market checks cover venue structure and quotes only; they do not assess oracle risk, forecast event outcomes, or determine final settlement. The verification window is not a data-freshness guarantee or transaction authorization.',
+      'The signature proves that the signer committed to the displayed assessment scope, verdict, and report hash. The underlying report, reasons, and source data are not included here, so this card cannot verify or display those details. The verification window is not a data-freshness guarantee or transaction authorization.',
     noRegistry:
       'The signature is valid, but the published key registry could not establish signer trust. Do not treat this as a fully trusted Insight receipt.',
     scenarios: {
@@ -44,13 +44,6 @@ const labels = {
       hyperliquid_perps: 'Perpetual risk scenario',
       dex_swap: 'DEX quote scenario',
     },
-    families: {
-      polymarket_guard: 'Polymarket binary market structure and quote check',
-      polymarket_outcome: 'Polymarket market structure and selected-outcome quote check',
-      hip4_outcome: 'Hyperliquid HIP-4 market structure and quote check',
-      multi_outcome: 'Prediction-market group structure and quote check',
-    },
-    action: 'Signed market action',
     verdicts: ['ALLOW', 'CAUTION', 'BLOCK'],
   },
   zh: {
@@ -72,7 +65,7 @@ const labels = {
     issuedAt: '签发时间（UTC）',
     validUntil: '核验窗口截止（UTC）',
     limitations:
-      '签名证明签名方承诺了所展示的评估范围、判断和报告摘要。此处不含底层报告、原因和来源数据，因此这张卡片无法核验或展示这些细节。预测市场检查仅覆盖平台结构与报价，不评估预言机风险、不预测事件结果，也不判断最终结算。核验窗口不代表数据持续新鲜，也不构成交易授权。',
+      '签名证明签名方承诺了所展示的评估范围、判断和报告摘要。此处不含底层报告、原因和来源数据，因此这张卡片无法核验或展示这些细节。核验窗口不代表数据持续新鲜，也不构成交易授权。',
     noRegistry:
       '签名本身有效，但公开密钥注册表无法确认签名方可信。请勿将其视为已完整信任的 Insight 收据。',
     scenarios: {
@@ -80,13 +73,6 @@ const labels = {
       hyperliquid_perps: '永续风险情景',
       dex_swap: 'DEX 报价情景',
     },
-    families: {
-      polymarket_guard: 'Polymarket 二元市场结构与报价检查',
-      polymarket_outcome: 'Polymarket 市场结构与所选结果报价检查',
-      hip4_outcome: 'Hyperliquid HIP-4 市场结构与报价检查',
-      multi_outcome: '预测市场结果组结构与报价检查',
-    },
-    action: '签名市场动作',
     verdicts: ['允许', '提示', '阻断'],
   },
 } as const;
@@ -192,17 +178,7 @@ export default function TelegramShareReceiptPanel({
 
             <dl className="grid gap-px border border-slate-200 bg-slate-200 sm:grid-cols-2">
               <ReceiptDetail label={copy.scenario}>
-                {result.scenario
-                  ? copy.scenarios[result.scenario]
-                  : result.family
-                    ? copy.families[result.family]
-                    : '—'}
-                {result.family && (
-                  <span className="mt-1 block break-all font-mono text-xs text-slate-500">
-                    {result.subject}
-                    {result.action ? ` · ${copy.action}: ${result.action}` : ''}
-                  </span>
-                )}
+                {result.scenario ? copy.scenarios[result.scenario] : '—'}
               </ReceiptDetail>
               <ReceiptDetail label={copy.verdict}>{copy.verdicts[result.verdict]}</ReceiptDetail>
               <ReceiptDetail label={copy.issuedAt}>{fmtTime(result.issuedAt)}</ReceiptDetail>

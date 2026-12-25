@@ -585,8 +585,6 @@ export async function routeSearchRegistry(
         { protocol: requireValue(query, 'query', 'for kind=protocol_params') },
         context
       );
-    case 'settlement_evidence':
-      return callLegacy('get_settlement_evidence', { slug: query, limit: args.limit }, context);
     case 'setup_recommendation':
       return callLegacy(
         'recommend_oracle_setup',

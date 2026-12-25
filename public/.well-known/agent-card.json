@@ -1,7 +1,7 @@
 {
   "protocolVersion": "0.2.9",
   "name": "Insight",
-  "description": "Decision-input integrity for onchain AI agents: is the price or action trustworthy before it is signed? Oracle-manipulation-aware PASS/CAUTION/DANGER/BLOCK verdicts, pre-signing guard families (lending, swaps, perps, prediction) across Base, BNB Chain, multichain EVM, Solana, and Hyperliquid, and Position Lifecycle evidence bundles, with verifiable EIP-712 attestations. Every guard verdict is enforced against a reviewed-profile registry with evidence-graded fail-closed semantics: a venue whose activity premise fails first-hand on-chain verification (for example a frozen AMM) is marked STALE and hard-BLOCKs by default. The MCP catalog exposes three product tools: trade_guard, trade_proof, and position_lifecycle. Per-operation MCP pricing and enabled settlement rails are advertised in the live 402 challenge. Pay-per-call via x402 v2 or MPP; settlement happens only after the check succeeds. Endpoint is MCP over Streamable HTTP.",
+  "description": "Decision-input integrity for onchain AI agents: is the price or action trustworthy before it is signed? Oracle-manipulation-aware PASS/CAUTION/DANGER/BLOCK verdicts, pre-signing guard families (lending, swaps, perps) across Base, BNB Chain, multichain EVM, Solana, and Hyperliquid, and Position Lifecycle evidence bundles, with verifiable EIP-712 attestations. Every guard verdict is enforced against a reviewed-profile registry with evidence-graded fail-closed semantics: a venue whose activity premise fails first-hand on-chain verification (for example a frozen AMM) is marked STALE and hard-BLOCKs by default. The MCP catalog exposes three product tools: trade_guard, trade_proof, and position_lifecycle. Per-operation MCP pricing and enabled settlement rails are advertised in the live 402 challenge. Pay-per-call via x402 v2 or MPP; settlement happens only after the check succeeds. Endpoint is MCP over Streamable HTTP.",
   "url": "https://www.oracleinsight.xyz/api/mcp",
   "provider": {
     "organization": "Insight",
@@ -124,16 +124,7 @@
         "Verify the quoted price impact and TWAP for a 0.25 WETH\u2192USDC swap before signing"
       ]
     },
-    {
-      "id": "prediction_guard",
-      "name": "Prediction market screen (Polymarket)",
-      "description": "Chain-agnostic pre-signing metadata screen for one Polymarket event position (buy_up or buy_down on a market slug): screens Gamma price-contract metadata, market lifecycle, resolution timing, quoted-probability integrity, and post-hoc settlement verifiability, and returns an entry-chain x settlement-chain evidence map (for example, a Jupiter-embedded Polymarket entry is on Solana while settlement remains primarily on Polygon). Applies no cross-oracle consensus, does not judge the truth of event outcomes, and is not execution risk control. x402 metered; the live 402 challenge carries the price.",
-      "tags": ["prediction", "polymarket", "risk", "pre-signing", "agent-safety"],
-      "examples": [
-        "Screen this Polymarket market before my agent buys YES: is the metadata, resolution timing and settlement path sane?",
-        "Before my Solana agent enters a Polymarket position through Jupiter, tell me where entry and settlement actually happen"
-      ]
-    },
+
     {
       "id": "position_lifecycle_bundle",
       "name": "Position Lifecycle Bundle (24h)",

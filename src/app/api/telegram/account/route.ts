@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 
 import { getWalletBalance } from '@/lib/billing/creditWallet';
-import { getEndpointCreditCost } from '@/lib/billing/productPricing';
+import { CREDIT_COST } from '@/lib/billing/metering';
 import { createServiceRoleClient } from '@/lib/supabase/server';
 import {
   isTelegramServiceRequest,
@@ -41,11 +41,7 @@ export async function POST(request: Request) {
       {
         success: true,
         linked: false,
-        assessmentCostCredits: getEndpointCreditCost('/api/v1/safety/prediction-guard/attestation'),
-        sourceEvidenceCostCredits: getEndpointCreditCost('/api/v1/polymarket/evidence'),
-        scenarioAssessmentCostCredits: getEndpointCreditCost(
-          '/api/v1/safety/prediction-guard/attestation'
-        ),
+        scenarioAssessmentCostCredits: CREDIT_COST.C3,
       },
       { headers: { 'Cache-Control': 'no-store' } }
     );
@@ -72,11 +68,7 @@ export async function POST(request: Request) {
       ready: true,
       balance: wallet.balance,
       frozen: wallet.frozen,
-      assessmentCostCredits: getEndpointCreditCost('/api/v1/safety/prediction-guard/attestation'),
-      sourceEvidenceCostCredits: getEndpointCreditCost('/api/v1/polymarket/evidence'),
-      scenarioAssessmentCostCredits: getEndpointCreditCost(
-        '/api/v1/safety/prediction-guard/attestation'
-      ),
+      scenarioAssessmentCostCredits: CREDIT_COST.C3,
     },
     { headers: { 'Cache-Control': 'no-store' } }
   );

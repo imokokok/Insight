@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 
 import { getWalletBalance } from '@/lib/billing/creditWallet';
-import { getEndpointCreditCost } from '@/lib/billing/productPricing';
+import { CREDIT_COST } from '@/lib/billing/metering';
 import { createServiceRoleClient } from '@/lib/supabase/server';
 import {
   createTelegramScenarioAssessment,
@@ -17,7 +17,7 @@ import {
 
 export const runtime = 'nodejs';
 export const maxDuration = 30;
-const COST = getEndpointCreditCost('/api/v1/safety/prediction-guard/attestation');
+const COST = CREDIT_COST.C3;
 const SAFE_DIAGNOSTIC_TEXT_LIMIT = 240;
 
 function isRecord(value: unknown): value is Record<string, unknown> {

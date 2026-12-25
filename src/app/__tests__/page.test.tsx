@@ -22,7 +22,8 @@ describe('HomePage', () => {
       screen.getByRole('heading', { name: /evidence, risk, and decision context/i })
     ).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Lending' })).toBeInTheDocument();
-    expect(screen.getByText('Limited Beta')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Perpetuals' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'DEX swaps' })).toBeInTheDocument();
     expect(document.querySelector('a[href="/developers"]')).toBeInTheDocument();
     expect(document.querySelector('a[href="/pricing"]')).toBeInTheDocument();
     expect(document.querySelector('a[href^="/platform"]')).not.toBeInTheDocument();

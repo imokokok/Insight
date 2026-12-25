@@ -750,23 +750,8 @@ export const X402_SOLANA_PERP_GUARD_ROUTE = '/api/v1/safety/solana-perp-guard';
  */
 export const X402_BNB_PERP_GUARD_ROUTE = '/api/v1/safety/bnb-perp-guard';
 
-/**
- * Chain-neutral prediction-market screening gate for the reviewed Polymarket
- * adapter. The assessment carries no execution authority, so x402
- * quotes bind to the merchant-configured payment rail rather than a chain.
- */
-export const X402_PREDICTION_GUARD_ROUTE = '/api/v1/safety/prediction-guard';
-
 /** Official-API-built Loopscale Solana lending-vault deposit gate. */
 export const X402_LOOPSCALE_VAULT_DEPOSIT_ROUTE = '/api/v1/safety/loopscale-vault-deposit';
-
-/**
- * On-demand signed settlement-evidence grade (POST). Chain-neutral: the
- * graded fact is a prediction-market outcome, so x402 quotes bind to the
- * merchant-configured payment rail. The declared side of the comparison is
- * always server-authoritative; the caller only names the market.
- */
-export const X402_SETTLEMENT_EVIDENCE_GRADE_ROUTE = '/api/v1/markets/settlement-evidence/grade';
 
 /**
  * Oracle Config Snapshot (POST): an advisory, signed record of one oracle
@@ -818,11 +803,9 @@ export const X402_PAID_REST_ROUTE_PATHS = [
   X402_SOLANA_PERP_GUARD_ROUTE,
   X402_SOLANA_SWAP_GUARD_ROUTE,
   X402_BNB_PERP_GUARD_ROUTE,
-  X402_PREDICTION_GUARD_ROUTE,
   X402_LOOPSCALE_VAULT_DEPOSIT_ROUTE,
   X402_SWAP_INTENT_ROUTE,
   X402_POSITION_LIFECYCLE_ROUTE,
-  X402_SETTLEMENT_EVIDENCE_GRADE_ROUTE,
   X402_ORACLE_CONFIG_SNAPSHOT_ROUTE,
 ] as const;
 

@@ -14,16 +14,11 @@ export const TELEGRAM_START_SOURCES = [
   'share_base_lending',
   'share_hyperliquid_perps',
   'share_dex_swap',
-  'share_prediction_market',
   'direct',
 ] as const;
 
 export type TelegramStartSource = (typeof TELEGRAM_START_SOURCES)[number];
-export type TelegramAssessmentHistoryScenario =
-  | 'base_lending'
-  | 'hyperliquid_perps'
-  | 'dex_swap'
-  | 'prediction_market';
+export type TelegramAssessmentHistoryScenario = 'base_lending' | 'hyperliquid_perps' | 'dex_swap';
 export type TelegramAssessmentHistoryVerdict = 'ALLOW' | 'CAUTION' | 'BLOCK' | 'UNKNOWN';
 
 export type TelegramAssessmentHistoryCursor = {
@@ -153,13 +148,13 @@ export function initializeTelegramAssessmentHistoryTables(sql: TelegramAssessmen
   sql.exec(`CREATE TABLE IF NOT EXISTS telegram_start_attribution (
     update_id INTEGER PRIMARY KEY,
     telegram_user_id TEXT NOT NULL UNIQUE,
-    source TEXT NOT NULL CHECK (source IN ('share_base_lending', 'share_hyperliquid_perps', 'share_dex_swap', 'share_prediction_market', 'direct')),
+    source TEXT NOT NULL CHECK (source IN ('share_base_lending', 'share_hyperliquid_perps', 'share_dex_swap', 'direct')),
     created_at INTEGER NOT NULL
   )`);
   sql.exec(`CREATE TABLE IF NOT EXISTS telegram_assessment_reminders (
     reminder_id TEXT PRIMARY KEY,
     telegram_user_id TEXT NOT NULL,
-    scenario TEXT NOT NULL CHECK (scenario IN ('base_lending', 'hyperliquid_perps', 'dex_swap', 'prediction_market')),
+    scenario TEXT NOT NULL CHECK (scenario IN ('base_lending', 'hyperliquid_perps', 'dex_swap')),
     locale TEXT NOT NULL CHECK (locale IN ('en', 'zh')),
     due_at INTEGER NOT NULL,
     attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 3),
@@ -195,12 +190,7 @@ type ScenarioAssessmentRow = {
 
 const HISTORY_SCHEMA = 'insight.telegram-assessment-history.v1';
 const START_SOURCE_SET = new Set<string>(TELEGRAM_START_SOURCES);
-const SCENARIO_SET = new Set<string>([
-  'base_lending',
-  'hyperliquid_perps',
-  'dex_swap',
-  'prediction_market',
-]);
+const SCENARIO_SET = new Set<string>(['base_lending', 'hyperliquid_perps', 'dex_swap']);
 const VERDICT_SET = new Set<string>(['ALLOW', 'CAUTION', 'BLOCK', 'UNKNOWN']);
 const VERDICT_NUMBER: Record<TelegramAssessmentHistoryVerdict, number | null> = {
   ALLOW: 0,
@@ -212,69 +202,15 @@ const SCENARIO_LABEL: Record<TelegramAssessmentHistoryScenario, string> = {
   base_lending: '借贷',
   hyperliquid_perps: '永续合约',
   dex_swap: 'DEX 交易',
-  prediction_market: '预测市场',
 };
 const SCENARIO_LABEL_EN: Record<TelegramAssessmentHistoryScenario, string> = {
   base_lending: 'lending',
   hyperliquid_perps: 'perpetuals',
   dex_swap: 'DEX swap',
-  prediction_market: 'prediction market',
 };
 const MAX_RECEIPT_URL_LENGTH = 8_192;
 const MAX_RECEIPT_VALUE_LENGTH = 4_096;
 const SCENARIO_RECEIPT_SCHEMA = 'insight.telegram-scenario-share.v1';
-const PREDICTION_RECEIPT_SCHEMA = 'insight.telegram-prediction-market-share.v1';
-const PREDICTION_RECEIPT_FIELDS: Record<string, readonly string[]> = {
-  kalshi_guard: [
-    'assessmentHash',
-    'protocolId',
-    'marketTicker',
-    'action',
-    'verdict',
-    'issuedAt',
-    'validUntil',
-    'schemaVersion',
-  ],
-  polymarket_guard: [
-    'assessmentHash',
-    'protocolId',
-    'marketSlug',
-    'action',
-    'verdict',
-    'issuedAt',
-    'validUntil',
-    'schemaVersion',
-  ],
-  polymarket_outcome: [
-    'assessmentHash',
-    'marketId',
-    'outcome',
-    'verdict',
-    'issuedAt',
-    'validUntil',
-    'schemaVersion',
-  ],
-  hip4_outcome: [
-    'assessmentHash',
-    'protocolId',
-    'outcomeId',
-    'action',
-    'verdict',
-    'issuedAt',
-    'validUntil',
-    'schemaVersion',
-  ],
-  multi_outcome: [
-    'assessmentHash',
-    'venue',
-    'network',
-    'groupId',
-    'verdict',
-    'issuedAt',
-    'validUntil',
-    'schemaVersion',
-  ],
-};
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -377,86 +313,6 @@ function isSafeScenarioReceipt(
   );
 }
 
-function isSafePredictionFamily(
-  family: string,
-  attestation: Record<string, unknown>,
-  data: Record<string, unknown>
-): boolean {
-  switch (family) {
-    case 'kalshi_guard':
-      return (
-        attestation.type === 'KalshiGuardDecision' &&
-        data.protocolId === 'kalshi-prediction-mainnet' &&
-        typeof data.marketTicker === 'string' &&
-        /^[A-Za-z0-9._:-]{1,256}$/.test(data.marketTicker) &&
-        ['buy_yes', 'buy_no'].includes(String(data.action))
-      );
-    case 'polymarket_guard':
-      return (
-        attestation.type === 'PolymarketGuardDecision' &&
-        data.protocolId === 'polymarket-prediction-mainnet' &&
-        typeof data.marketSlug === 'string' &&
-        /^[a-z0-9][a-z0-9-]{0,199}$/i.test(data.marketSlug) &&
-        ['buy_up', 'buy_down'].includes(String(data.action))
-      );
-    case 'polymarket_outcome':
-      return (
-        attestation.type === 'PolymarketMarketAssessment' &&
-        typeof data.marketId === 'string' &&
-        data.marketId.length > 0 &&
-        data.marketId.length <= 256 &&
-        typeof data.outcome === 'string' &&
-        data.outcome.trim().length > 0 &&
-        data.outcome.length <= 256
-      );
-    case 'hip4_outcome':
-      return (
-        attestation.type === 'HyperliquidOutcomeDecision' &&
-        ['hyperliquid-hip4-outcomes-mainnet', 'hyperliquid-hip4-outcomes-testnet'].includes(
-          String(data.protocolId)
-        ) &&
-        isSafeIntegerAtLeast(data.outcomeId, 0) &&
-        ['buy_side_0', 'buy_side_1', 'sell_side_0', 'sell_side_1'].includes(String(data.action))
-      );
-    case 'multi_outcome':
-      return (
-        attestation.type === 'MultiOutcomeMarketAssessment' &&
-        ['polymarket', 'kalshi', 'hyperliquid_hip4'].includes(String(data.venue)) &&
-        [
-          'polygon-mainnet',
-          'kalshi-mainnet',
-          'hyperliquid-mainnet',
-          'hyperliquid-testnet',
-        ].includes(String(data.network)) &&
-        typeof data.groupId === 'string' &&
-        data.groupId.length > 0 &&
-        data.groupId.length <= 256
-      );
-    default:
-      return false;
-  }
-}
-
-function isSafePredictionReceipt(
-  value: Record<string, unknown>,
-  attestation: Record<string, unknown>,
-  data: Record<string, unknown>
-): boolean {
-  if (
-    !hasExactKeys(value, ['schema', 'family', 'attestation']) ||
-    typeof value.family !== 'string' ||
-    !PREDICTION_RECEIPT_FIELDS[value.family] ||
-    attestation.schemaVersion !== 1 ||
-    data.schemaVersion !== 1 ||
-    !hasExactKeys(data, PREDICTION_RECEIPT_FIELDS[value.family]) ||
-    !isTimestampPair(data, 60) ||
-    typeof attestation.type !== 'string' ||
-    !/^[A-Za-z][A-Za-z0-9]{0,63}$/.test(attestation.type)
-  )
-    return false;
-  return isSafePredictionFamily(value.family, attestation, data);
-}
-
 function isSafeCompactReceipt(value: unknown): value is Record<string, unknown> {
   if (!isRecord(value) || !isRecord(value.attestation)) return false;
   const attestation = value.attestation;
@@ -464,8 +320,6 @@ function isSafeCompactReceipt(value: unknown): value is Record<string, unknown> 
   if (!data || !hasSafeAttestationEnvelope(attestation, data)) return false;
   if (value.schema === SCENARIO_RECEIPT_SCHEMA)
     return isSafeScenarioReceipt(value, attestation, data);
-  if (value.schema === PREDICTION_RECEIPT_SCHEMA)
-    return isSafePredictionReceipt(value, attestation, data);
   return false;
 }
 
@@ -516,16 +370,12 @@ function safeReceiptReference(
     const attestation = receipt && isRecord(receipt.attestation) ? receipt.attestation : null;
     const data = attestation && isRecord(attestation.data) ? attestation.data : null;
     if (!receipt || !data || data.verdict !== VERDICT_NUMBER[verdict]) return null;
-    if (receipt.schema === SCENARIO_RECEIPT_SCHEMA) {
-      if (
-        scenario === 'prediction_market' ||
-        data.scenario !== scenario ||
-        data.validUntil !== validUntil
-      )
-        return null;
-    } else if (scenario !== 'prediction_market' || data.validUntil !== validUntil) {
+    if (
+      receipt.schema !== SCENARIO_RECEIPT_SCHEMA ||
+      data.scenario !== scenario ||
+      data.validUntil !== validUntil
+    )
       return null;
-    }
     return url.toString();
   } catch {
     return null;
@@ -786,7 +636,6 @@ function legacyUserHasActivity(
     return true;
   const indexedChecks: Array<[string, string]> = [
     ['user_preferences', 'telegram_user_id'],
-    ['polymarket_trials', 'telegram_user_id'],
     ['scenario_assessments', 'telegram_user_id'],
     ['action_handoffs', 'telegram_user_id'],
   ];
@@ -1163,10 +1012,7 @@ export function buildTelegramAssessmentReminderNotification(
     throw new TypeError('Invalid Telegram assessment reminder notification');
   if (reminder.locale !== 'en' && reminder.locale !== 'zh')
     throw new TypeError('Invalid Telegram assessment reminder locale');
-  const sceneCallback =
-    reminder.scenario === 'prediction_market'
-      ? 'scenario:prediction'
-      : `scene:${reminder.scenario}`;
+  const sceneCallback = `scene:${reminder.scenario}`;
   const scenarioLabel =
     reminder.locale === 'zh'
       ? SCENARIO_LABEL[reminder.scenario]

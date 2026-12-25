@@ -41,16 +41,6 @@ const SCENARIO_COVERAGE = [
       'Coverage is limited to reviewed direct routes. Arbitrary aggregators and smart-account calls are outside the profile.',
     href: '/solutions/dex-swaps',
   },
-  {
-    index: '04',
-    title: 'Prediction markets',
-    status: 'Limited Beta',
-    scope: 'Polymarket and Hyperliquid HIP-4 profiles',
-    checks:
-      'Supported market identity and rules, lifecycle, venue quotes, available order-book context, and timing.',
-    boundary: 'A venue quote is not an event forecast. Insight does not decide final settlement.',
-    href: '/solutions/prediction-markets',
-  },
 ] as const;
 
 const PAGE_SECTIONS = [
@@ -155,11 +145,6 @@ export function CoverageEvidencePage() {
                 <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.15em] text-blue-700">
                   {scenario.index} / {scenario.status}
                 </p>
-                {scenario.status === 'Limited Beta' ? (
-                  <span className="border-l-2 border-amber-500 bg-amber-50 px-2 py-1 font-mono text-[9px] font-semibold uppercase tracking-[0.1em] text-amber-900">
-                    Limited Beta
-                  </span>
-                ) : null}
               </div>
               <h3 className="mt-5 font-display text-2xl font-semibold tracking-[-0.04em] text-slate-950">
                 {scenario.title}

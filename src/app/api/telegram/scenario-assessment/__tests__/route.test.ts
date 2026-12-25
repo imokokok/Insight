@@ -13,9 +13,6 @@ jest.mock('@/lib/telegram/serviceAuth', () => {
     telegramAssessmentMeteringKey: async () => 'telegram:test-metering-key',
   };
 });
-jest.mock('@/lib/billing/productPricing', () => ({
-  getEndpointCreditCost: () => 5,
-}));
 jest.mock('@/lib/billing/creditWallet', () => ({
   getWalletBalance: (...args: unknown[]) => mockGetWalletBalance(...args),
 }));
@@ -81,7 +78,7 @@ describe('POST /api/telegram/scenario-assessment', () => {
       assessment: { verdict: 'ALLOW', reasons: [] },
     });
     mockFrom.mockImplementation(() => linkedAccountLookup());
-    mockRpc.mockResolvedValue({ data: { ok: true, balance: 95 }, error: null });
+    mockRpc.mockResolvedValue({ data: { ok: true, balance: 80 }, error: null });
   });
 
   it('rejects an untrusted bot request before reading account or billing data', async () => {
@@ -104,7 +101,7 @@ describe('POST /api/telegram/scenario-assessment', () => {
     expect(response.status).toBe(402);
     await expect(response.json()).resolves.toMatchObject({
       code: 'CREDIT_EXHAUSTED',
-      costCredits: 5,
+      costCredits: 20,
       availableCredits: 4,
     });
     expect(mockCreateTelegramScenarioAssessment).not.toHaveBeenCalled();
@@ -206,7 +203,7 @@ describe('POST /api/telegram/scenario-assessment', () => {
     });
     mockRpc.mockImplementation(async () => {
       calls.push('charge');
-      return { data: { ok: true, balance: 95 }, error: null };
+      return { data: { ok: true, balance: 80 }, error: null };
     });
 
     const response = await post(request());
@@ -215,14 +212,14 @@ describe('POST /api/telegram/scenario-assessment', () => {
     await expect(response.json()).resolves.toMatchObject({
       success: true,
       data: { scenario: 'base_lending', assessment: { verdict: 'ALLOW' } },
-      billing: { chargedCredits: 5, balanceAfter: 95, chargeConfirmed: true },
+      billing: { chargedCredits: 20, balanceAfter: 80, chargeConfirmed: true },
     });
     expect(calls).toEqual(['assessment', 'charge']);
     expect(mockRpc).toHaveBeenCalledWith(
       'consume_telegram_credits',
       expect.objectContaining({
         p_telegram_user_id: '123',
-        p_cost: 5,
+        p_cost: 20,
         p_metering_key: 'telegram:test-metering-key',
         p_meta: expect.objectContaining({ channel: 'telegram', product: 'base_lending' }),
       })

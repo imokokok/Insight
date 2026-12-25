@@ -160,7 +160,7 @@ const quickCards = [
   {
     icon: Gauge,
     title: 'Scenario Coverage',
-    description: 'Lending, perpetuals, DEX swaps, and prediction markets',
+    description: 'Lending, perpetuals, DEX swaps',
     tone: 'amber',
   },
   {

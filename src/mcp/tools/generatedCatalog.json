@@ -229,7 +229,6 @@
             "protocols",
             "stablecoins",
             "protocol_params",
-            "settlement_evidence",
             "setup_recommendation"
           ],
           "description": "Registry/evidence family to search"

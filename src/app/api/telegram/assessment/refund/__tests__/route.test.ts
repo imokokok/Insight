@@ -10,9 +10,6 @@ jest.mock('@/lib/telegram/serviceAuth', () => {
     telegramAssessmentMeteringKey: async () => 'telegram:test-metering-key',
   };
 });
-jest.mock('@/lib/billing/productPricing', () => ({
-  getEndpointCreditCost: () => 5,
-}));
 jest.mock('@/lib/billing/creditWallet', () => ({
   topUpCredits: (...args: unknown[]) => mockTopUpCredits(...args),
 }));
@@ -48,12 +45,12 @@ describe('POST /api/telegram/assessment/refund', () => {
     mockFrom.mockImplementation(() =>
       chargeLookup({
         user_id: 'user-1',
-        delta: -5,
+        delta: -20,
         kind: 'usage',
         reason: 'telegram_base_lending_assessment',
       })
     );
-    mockTopUpCredits.mockResolvedValue(95);
+    mockTopUpCredits.mockResolvedValue(100);
   });
 
   it('does not create a refund when the update has no ledger charge', async () => {
@@ -77,12 +74,12 @@ describe('POST /api/telegram/assessment/refund', () => {
     await expect(response.json()).resolves.toMatchObject({
       success: true,
       refunded: true,
-      balance: 95,
+      balance: 100,
     });
     expect(mockFrom).toHaveBeenCalledWith('credit_ledger');
     expect(mockTopUpCredits).toHaveBeenCalledWith({
       userId: 'user-1',
-      amount: 5,
+      amount: 20,
       meteringKey: 'refund:telegram:test-metering-key',
       kind: 'refund',
       ref: 'telegram:test-metering-key',

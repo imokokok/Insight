@@ -27,8 +27,7 @@ const CAPABILITY_CARDS = [
   {
     eyebrow: '03 / Scenarios',
     title: 'Action-specific assessment',
-    description:
-      'Apply reviewed checks to supported lending, perpetual, swap, and prediction-market inputs.',
+    description: 'Apply reviewed checks to supported lending, perpetual, swap inputs.',
   },
 ];
 
@@ -158,7 +157,7 @@ export function HomePageContent() {
           title="Bring better context to the next decision."
           description="Choose a supported scenario, then connect its evidence and assessment to the application or agent that owns your policy."
           actions={[
-            { href: '/solutions', label: 'Explore the four scenarios' },
+            { href: '/solutions', label: 'Explore the three scenarios' },
             { href: '/developers', label: 'View developer integrations' },
           ]}
         />

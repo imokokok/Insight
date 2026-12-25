@@ -10,13 +10,9 @@ import {
 export const runtime = 'nodejs';
 
 const ASSESSMENT_REASONS = [
-  'telegram_polymarket_assessment',
-  'telegram_polymarket_assessment_assessment',
-  'telegram_kalshi_assessment',
   'telegram_base_lending_assessment',
   'telegram_hyperliquid_perps_assessment',
   'telegram_dex_swap_assessment',
-  'telegram_polymarket_source_evidence',
 ];
 const MAX_USAGE_ROWS = 10;
 
@@ -75,8 +71,6 @@ export async function POST(request: Request) {
         ? (row.meta as Record<string, unknown>)
         : null;
     const verdict = meta?.verdict;
-    const marketVenue = meta?.marketVenue;
-    const marketGroupId = meta?.marketGroupId;
     if (
       !createdAt ||
       !Number.isFinite(Date.parse(createdAt)) ||
@@ -93,16 +87,6 @@ export async function POST(request: Request) {
           ? { requestId: row.request_id }
           : {}),
         ...(verdict === 'ALLOW' || verdict === 'CAUTION' || verdict === 'BLOCK' ? { verdict } : {}),
-        ...(meta?.assessmentKind === 'multi_outcome_market' &&
-        (marketVenue === 'polymarket' ||
-          marketVenue === 'kalshi' ||
-          marketVenue === 'hyperliquid_hip4')
-          ? {
-              assessmentKind: 'multi_outcome_market',
-              marketVenue,
-              ...(typeof marketGroupId === 'string' ? { marketGroupId } : {}),
-            }
-          : {}),
       },
     ];
   });

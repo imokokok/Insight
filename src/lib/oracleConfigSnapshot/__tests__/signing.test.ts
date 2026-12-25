@@ -1,7 +1,6 @@
 import { privateKeyToAccount } from 'viem/accounts';
 
 import type { AttesterAccount } from '@/lib/attestations/attesterAccount';
-import { SETTLEMENT_EVIDENCE_DOMAIN } from '@/lib/settlementEvidence/signing';
 
 import { buildPayload, canonicalJson, computePayloadHash } from '../engine';
 import {
@@ -34,10 +33,6 @@ function testSigner(): AttesterAccount {
 }
 
 describe('oracle config snapshot signing', () => {
-  it('uses a distinct EIP-712 domain so receipts cannot be replayed', () => {
-    expect(ORACLE_CONFIG_SNAPSHOT_DOMAIN.name).not.toBe(SETTLEMENT_EVIDENCE_DOMAIN.name);
-  });
-
   it('signs and independently verifies a snapshot', async () => {
     const bucket = 1_800_000_000_000;
     const payload = buildPayload(input, sources, bucket, bucket);
