@@ -1,4 +1,3 @@
-import { createLogger } from '@/lib/utils/logger';
 import { OracleProvider, type Blockchain, type PriceData } from '@/types/oracle';
 
 import { getFeedHeartbeatFromCatalog } from './constants/chainlinkCatalogLoader';
@@ -8,8 +7,7 @@ import { extractFeedSourceTime } from './feedSourceTime';
 
 const observations = new FeedObservationCache<PriceData>();
 const metrics = new FeedReadMetrics();
-const logger = createLogger('feed-reads');
-let lastReportAtMs = Date.now();
+let lastReportAtMs = 0;
 
 export interface PublicFeedPriceRequest {
   provider: OracleProvider;
@@ -35,7 +33,16 @@ function reportIfEnabled(): void {
   const now = Date.now();
   if (process.env.FEED_READ_METRICS_LOGGING !== 'true' || now - lastReportAtMs < 60_000) return;
   lastReportAtMs = now;
-  logger.info('Feed read interval metrics', { metrics: metrics.drain() });
+  // Emit a bounded structured event even when the production logger suppresses info.
+  // The first read in a new isolate is included so short-lived isolates are observable.
+  // eslint-disable-next-line no-console
+  console.info(
+    JSON.stringify({
+      event: 'feed_read_interval',
+      at: new Date(now).toISOString(),
+      metrics: metrics.drain(),
+    })
+  );
 }
 
 /** Read registered public reference prices. User positions and quotes do not use this cache. */

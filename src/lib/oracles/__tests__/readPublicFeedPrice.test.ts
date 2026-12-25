@@ -190,3 +190,35 @@ it('checks Chainlink source age without a catalog heartbeat and does not cache i
   await readPublicFeedPrice(input);
   expect(load).toHaveBeenCalledTimes(3);
 });
+
+it('emits bounded structured interval metrics when enabled', async () => {
+  const previous = process.env.FEED_READ_METRICS_LOGGING;
+  process.env.FEED_READ_METRICS_LOGGING = 'true';
+  const output = jest.spyOn(console, 'info').mockImplementation(() => {});
+  try {
+    const input = request('logging-interval', async () => price());
+    await readPublicFeedPrice(input);
+    await readPublicFeedPrice(input);
+    expect(output).toHaveBeenCalledTimes(1);
+    const event = JSON.parse(String(output.mock.calls[0][0]));
+    expect(event.event).toBe('feed_read_interval');
+    expect(event.metrics.pull_oracle.adapterLoads).toBeGreaterThanOrEqual(1);
+    jest.advanceTimersByTime(60_000);
+    const updated = price();
+    updated.publishTime = (now + 60_000) / 1000 - 1;
+    updated.timestamp = now + 59_000;
+    updated.verification = { ...updated.verification!, sourceTimestamp: updated.publishTime };
+    await readPublicFeedPrice({
+      ...input,
+      freshnessDeadlineMs: now + 120_000,
+      registryVersionHash: 'logging-next',
+      bypass: true,
+      load: async () => updated,
+    });
+    expect(output).toHaveBeenCalledTimes(2);
+  } finally {
+    if (previous === undefined) delete process.env.FEED_READ_METRICS_LOGGING;
+    else process.env.FEED_READ_METRICS_LOGGING = previous;
+    output.mockRestore();
+  }
+});

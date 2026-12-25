@@ -7,7 +7,7 @@ name: D1 Feed Registry Publish
 # providers remain explicitly omitted.
 on:
   schedule:
-    - cron: '17 * * * *'
+    - cron: '17,47 * * * *'
   workflow_dispatch: {}
 
 permissions:
@@ -42,5 +42,10 @@ jobs:
           set -euo pipefail
           test -n "$CLOUDFLARE_API_TOKEN"
           test -n "$CLOUDFLARE_ACCOUNT_ID"
+      - name: Check publication age
+        id: due
+        if: github.event_name == 'schedule'
+        run: node --experimental-strip-types scripts/feed-registry-publication-due.mts
       - name: Publish reviewed feed registry snapshot
+        if: github.event_name == 'workflow_dispatch' || steps.due.outputs.publish == 'true'
         run: node .github/cron-dist/publish-feed-registry.mjs
