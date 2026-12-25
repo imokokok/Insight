@@ -256,6 +256,15 @@ function resolveStaleAgeThreshold(provider: OracleProvider, priceData: PriceData
   return heartbeatSeconds ? Math.max(300, heartbeatSeconds * 2) : null;
 }
 
+function canCountTowardQuorum(price: PriceData | undefined): boolean {
+  if (!price || price.countsTowardOracleQuorum === false) return false;
+  // Public observations with unknown source time are display-only.
+  return (
+    !price.feedObservation ||
+    (price.feedObservation.status === 'fresh' && resolveOracleAgeSeconds(price) !== null)
+  );
+}
+
 function buildProviderPrice(
   result: FetchProviderPriceResult,
   consensusPrice: number,
@@ -297,16 +306,18 @@ function buildProviderPrice(
     timestampProvenance:
       !priceData || dataAgeSeconds === null
         ? 'unknown'
-        : typeof priceData.dataAge === 'number' && priceData.dataAge >= 0
-          ? 'provider_age'
-          : 'provider_timestamp',
+        : priceData.feedObservation
+          ? 'provider_timestamp'
+          : typeof priceData.dataAge === 'number' && priceData.dataAge >= 0
+            ? 'provider_age'
+            : 'provider_timestamp',
     dataAgeSeconds,
     staleAgeThresholdSeconds,
     feedId: priceData?.feedId ?? priceData?.priceId ?? priceData?.verification?.feedHash,
     source: priceData?.source,
     verification: priceData?.verification,
     verificationLevel: priceData?.verificationLevel,
-    countsTowardOracleQuorum: priceData?.countsTowardOracleQuorum !== false,
+    countsTowardOracleQuorum: canCountTowardQuorum(priceData),
     reputationScore: reputations.get(result.provider) ?? null,
     status: result.status,
     isStale,
@@ -412,7 +423,7 @@ export async function getConsensusPrice(
         r.status === 'success' &&
         r.priceData &&
         r.priceData.price > 0 &&
-        r.priceData.countsTowardOracleQuorum !== false
+        canCountTowardQuorum(r.priceData)
       )
     )
     .map((r) => ({
@@ -471,10 +482,7 @@ export async function getConsensusPrice(
   );
 
   const quorumExcludedProviders = fetchResults
-    .filter(
-      (result) =>
-        result.status === 'success' && result.priceData?.countsTowardOracleQuorum === false
-    )
+    .filter((result) => result.status === 'success' && !canCountTowardQuorum(result.priceData))
     .map((result) => result.provider);
   const excludedProviders = [
     ...new Set([...consensus.excludedProviders, ...quorumExcludedProviders]),

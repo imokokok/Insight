@@ -320,3 +320,40 @@ describe('getConsensusPrice provider scoping', () => {
     expect(result.participantCount).toBe(1);
   });
 });
+
+it('keeps observations with unknown source time out of consensus', async () => {
+  getAllActiveFeedsByProviderWithStatus.mockResolvedValue({
+    feeds: new Map([[OracleProvider.PYTH, [{ symbol: 'SOL/USD', chain_id: 0 }]]]),
+    errored: false,
+  });
+  isSymbolSupported.mockReturnValue(true);
+  const now = Date.now();
+  mockFetchPriceWithDatabase.mockResolvedValue({
+    provider: OracleProvider.PYTH,
+    symbol: 'SOL',
+    price: 151.23,
+    timestamp: now,
+    dataAge: 0,
+    feedObservation: {
+      sourceType: 'pull_oracle',
+      sourceUpdatedAtMs: null,
+      observedAtMs: now,
+      status: 'unknown',
+    },
+  });
+  const result = await getConsensusPrice(
+    'SOL',
+    Blockchain.SOLANA,
+    undefined,
+    [OracleProvider.PYTH],
+    {
+      allowUnavailable: true,
+    }
+  );
+  expect(result.participantCount).toBe(0);
+  expect(result.providers[0]).toMatchObject({
+    countsTowardOracleQuorum: false,
+    dataAgeSeconds: null,
+    timestampProvenance: 'unknown',
+  });
+});

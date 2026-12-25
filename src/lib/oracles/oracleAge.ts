@@ -16,6 +16,22 @@ export function resolveOracleAgeSeconds(
   priceData: PriceData,
   now: number = Date.now()
 ): number | null {
+  // A reader that checked source time takes precedence over a provider's
+  // retrieval timestamp. Unknown source time must remain unknown.
+  if (priceData.feedObservation) {
+    const { sourceUpdatedAtMs, observedAtMs } = priceData.feedObservation;
+    if (
+      sourceUpdatedAtMs === null ||
+      !Number.isSafeInteger(sourceUpdatedAtMs) ||
+      !Number.isSafeInteger(observedAtMs) ||
+      sourceUpdatedAtMs <= 0 ||
+      sourceUpdatedAtMs > observedAtMs ||
+      observedAtMs > now
+    )
+      return null;
+    return Math.floor((now - sourceUpdatedAtMs) / 1000);
+  }
+
   let age: number | null = null;
 
   if (typeof priceData.dataAge === 'number' && priceData.dataAge >= 0) {

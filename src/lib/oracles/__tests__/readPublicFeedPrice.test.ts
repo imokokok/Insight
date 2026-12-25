@@ -80,6 +80,49 @@ describe('public feed reads', () => {
     expect(load).toHaveBeenCalledTimes(2);
   });
 
+  it('rejects stale first reads, shared reads and explicit bypasses without extending validity', async () => {
+    const stale = price();
+    stale.publishTime = now / 1000 - 15;
+    stale.timestamp = stale.publishTime * 1000;
+    stale.verification = { ...stale.verification!, sourceTimestamp: stale.publishTime };
+    const load = jest.fn(async () => stale);
+    const input = request('stale-first', load);
+    const reads = await Promise.allSettled([
+      readPublicFeedPrice(input),
+      readPublicFeedPrice(input),
+    ]);
+    expect(reads.map((read) => read.status)).toEqual(['rejected', 'rejected']);
+    expect(load).toHaveBeenCalledTimes(1);
+    await expect(readPublicFeedPrice(input)).rejects.toThrow('stale');
+    expect(load).toHaveBeenCalledTimes(1);
+    await expect(readPublicFeedPrice({ ...input, bypass: true })).rejects.toThrow('stale');
+    expect(load).toHaveBeenCalledTimes(2);
+    jest.advanceTimersByTime(5_000);
+    await expect(readPublicFeedPrice(input)).rejects.toThrow('stale');
+    expect(load).toHaveBeenCalledTimes(3);
+  });
+
+  it('preserves source and observation times on reuse and marks unknown source time', async () => {
+    const input = request(
+      'observation-time',
+      jest.fn(async () => price())
+    );
+    const first = await readPublicFeedPrice(input);
+    jest.advanceTimersByTime(2_000);
+    const reused = await readPublicFeedPrice(input);
+    expect(reused.feedObservation).toEqual(first.feedObservation);
+    expect(reused.feedObservation).toEqual({
+      sourceType: 'pull_oracle',
+      sourceUpdatedAtMs: now - 1_000,
+      observedAtMs: now,
+      status: 'fresh',
+    });
+    const unknown = await readPublicFeedPrice(
+      request('observation-unknown', async () => ({ ...price(), verification: undefined }))
+    );
+    expect(unknown.feedObservation).toMatchObject({ sourceUpdatedAtMs: null, status: 'unknown' });
+  });
+
   it('coalesces callers without letting one cancellation cancel the shared load', async () => {
     let finish!: (value: PriceData) => void;
     const load = jest.fn(
@@ -115,4 +158,35 @@ describe('public feed reads', () => {
     expect(after.adapterErrors - before.adapterErrors).toBe(1);
     expect(after.reads.hit - before.reads.hit).toBe(1);
   });
+});
+
+it('checks Chainlink source age without a catalog heartbeat and does not cache it', async () => {
+  const value: PriceData = {
+    ...price(),
+    provider: OracleProvider.CHAINLINK,
+    symbol: 'UNLISTED_TEST/USD',
+    timestamp: now - 301_000,
+    roundId: '1',
+    answeredInRound: '1',
+    verification: {
+      type: 'on-chain',
+      contractAddress: 'feed',
+      chainId: 1,
+      explorerUrl: 'example',
+      method: 'latestRoundData',
+      sourceTimestamp: (now - 301_000) / 1000,
+    },
+  };
+  const load = jest.fn(async () => value);
+  const input = {
+    ...request('missing-heartbeat', load),
+    provider: OracleProvider.CHAINLINK,
+    feedSymbol: 'UNLISTED_TEST/USD',
+  };
+  await expect(readPublicFeedPrice(input)).rejects.toThrow('stale');
+  value.timestamp = now - 1_000;
+  value.verification = { ...value.verification!, sourceTimestamp: (now - 1_000) / 1000 };
+  await readPublicFeedPrice(input);
+  await readPublicFeedPrice(input);
+  expect(load).toHaveBeenCalledTimes(3);
 });
