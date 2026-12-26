@@ -1,4 +1,4 @@
-import { env } from 'cloudflare:workers';
+import { env, waitUntil } from 'cloudflare:workers';
 
 import { installCoverageSloWorkerBindingResolver } from '@/lib/d1/coverageSloRepository';
 import {
@@ -18,6 +18,10 @@ import { installProtocolRiskWorkerBindingResolver } from '@/lib/d1/protocolRiskP
 import { installReputationD1BindingResolver } from '@/lib/d1/reputationRepository';
 import { installManipCostBindingResolver } from '@/lib/manipCost/baseline';
 import { installMarketReferenceWorkerBindingResolver } from '@/lib/marketReference/client';
+import {
+  installFeedCriticalSinkRuntime,
+  type FeedCriticalSinkD1Database,
+} from '@/lib/oracles/feedCriticalEventSink';
 import { collectPythForwardOnlyFeedRegistrySnapshot } from '@/lib/oracles/services/feedDiscovery/pythForwardOnlyFeedRegistrySource';
 import { createLogger } from '@/lib/utils/logger';
 
@@ -36,6 +40,11 @@ installManipCostBindingResolver(() => env.INSIGHT_TIMESERIES);
 installMarketReferenceWorkerBindingResolver(() => env.INSIGHT_TIMESERIES);
 installReputationD1BindingResolver(() => env.INSIGHT_TIMESERIES);
 installCoverageSloWorkerBindingResolver(() => env.INSIGHT_TIMESERIES);
+installFeedCriticalSinkRuntime({
+  getDatabase: () =>
+    (env as unknown as { INSIGHT_TIMESERIES?: FeedCriticalSinkD1Database }).INSIGHT_TIMESERIES,
+  waitUntil: (promise) => waitUntil(promise),
+});
 
 export async function scheduled(
   controller: ScheduledController,
