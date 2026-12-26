@@ -1,6 +1,10 @@
 import { Blockchain, OracleProvider, type PriceData } from '@/types/oracle';
 
 import {
+  installFeedCriticalSinkRuntime,
+  resetFeedCriticalSinkForTests,
+} from '../feedCriticalEventSink';
+import {
   classifyFeedReadFailure,
   getFeedReadTelemetrySnapshot,
   recordFeedReadFailure,
@@ -28,12 +32,14 @@ const basePrice = (): PriceData => ({
 
 describe('feed read telemetry', () => {
   beforeEach(() => {
+    resetFeedCriticalSinkForTests();
     resetFeedReadTelemetryForTests();
     jest.restoreAllMocks();
     jest.spyOn(console, 'warn').mockImplementation(() => {});
   });
 
   afterEach(() => {
+    resetFeedCriticalSinkForTests();
     jest.restoreAllMocks();
   });
 
@@ -107,5 +113,47 @@ describe('feed read telemetry', () => {
     expect(snap.rejectionsByReason.block_mismatch).toBe(1);
     expect(snap.rejectionsByProvider.chainlink.block_mismatch).toBe(1);
     expect(snap.recentRejections.at(-1)?.reason).toBe('block_mismatch');
+  });
+
+  it('forwards only critical identity/block failures to the durable D1 sink', async () => {
+    const tasks: Array<Promise<unknown>> = [];
+    const runMock = jest.fn(async () => ({ success: true, meta: { changes: 1 } }));
+    const preparedSql: string[] = [];
+    installFeedCriticalSinkRuntime({
+      getDatabase: () => ({
+        prepare: (sql: string) => {
+          preparedSql.push(sql);
+          return {
+            bind() {
+              return this;
+            },
+            run: runMock,
+            all: async () => ({ success: true, results: [] }),
+          };
+        },
+      }),
+      waitUntil: (p) => {
+        tasks.push(p);
+      },
+    });
+
+    recordFeedReadFailure({
+      provider: 'chainlink',
+      error: new Error('Feed identity does not match registry'),
+      feedSymbol: 'ETH/USD',
+    });
+    recordFeedReadFailure({
+      provider: 'pyth',
+      error: new Error('Feed observation is stale'),
+    });
+    recordFeedReadFailure({
+      provider: 'chainlink',
+      error: new Error('socket hang up'),
+    });
+    await Promise.all(tasks);
+
+    const insertStatements = preparedSql.filter((sql) => /^\s*INSERT\b/i.test(sql));
+    expect(insertStatements).toHaveLength(1);
+    expect(preparedSql.some((sql) => /^\s*SELECT\b/i.test(sql))).toBe(false);
   });
 });

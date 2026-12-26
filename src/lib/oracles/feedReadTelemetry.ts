@@ -7,10 +7,13 @@
  * Cardinality is fixed: provider is bucketed to the 13 OracleProvider values
  * plus `other`, and reason is a closed union. A bounded ring buffer keeps the
  * latest 100 rejection events for operator inspection (never for business
- * logic). Fleet-wide alerting consumes the rate-limited structured
- * `feed_read_rejection` warn events emitted below.
+ * logic). Critical identity/block rejections are also persisted cross-isolate
+ * in D1 via feedCriticalEventSink (Workers Logs head sampling drops most warn
+ * events, so logs alone are not a complete alert channel).
  */
 import { OracleProvider } from '@/types/oracle';
+
+import { scheduleFeedCriticalRejectionPersistence } from './feedCriticalEventSink';
 
 export const FEED_READ_REJECTION_REASONS = [
   'identity_mismatch',
@@ -144,12 +147,23 @@ export function recordFeedReadFailure(input: {
   recentRejections = [...recentRejections, event].slice(-MAX_RECENT_REJECTIONS);
 
   if (HIGH_SEVERITY_REASONS.has(reason)) {
+    scheduleFeedCriticalRejectionPersistence({
+      provider,
+      reason,
+      atMs: now,
+      ...(bounded(input.feedSymbol, 64) !== undefined
+        ? { feedSymbol: bounded(input.feedSymbol, 64) }
+        : {}),
+      ...(bounded(input.feedAddress, 80) !== undefined
+        ? { feedAddress: bounded(input.feedAddress, 80) }
+        : {}),
+    });
     const warnKey = `${provider}:${reason}`;
     const lastWarn = lastWarnAtMs.get(warnKey) ?? -Infinity;
     if (now - lastWarn >= WARN_INTERVAL_MS) {
       lastWarnAtMs.set(warnKey, now);
-      // Structured warn survives log-level info suppression and can be alerted on
-      // directly by Vercel log drains / Logflare without extra storage spend.
+      // Best-effort local log signal (Workers Logs sampling may drop invocations);
+      // durable cross-isolate evidence lives in feed_read_critical_events.
       console.warn(
         JSON.stringify({
           event: 'feed_read_rejection',

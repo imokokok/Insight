@@ -1,6 +1,10 @@
 import { NextResponse } from 'next/server';
 
 import {
+  installFeedCriticalSinkRuntime,
+  resetFeedCriticalSinkForTests,
+} from '@/lib/oracles/feedCriticalEventSink';
+import {
   resetFeedReadTelemetryForTests,
   recordFeedReadFailure,
 } from '@/lib/oracles/feedReadTelemetry';
@@ -16,6 +20,7 @@ jest.mock('@/lib/api/cronAuth', () => ({
 describe('GET /api/ops/feed-read-metrics', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    resetFeedCriticalSinkForTests();
     resetFeedReadTelemetryForTests();
     jest.spyOn(console, 'warn').mockImplementation(() => {});
     mockVerifyCronSecret.mockReturnValue(null);
@@ -32,6 +37,7 @@ describe('GET /api/ops/feed-read-metrics', () => {
   });
 
   afterEach(() => {
+    resetFeedCriticalSinkForTests();
     jest.restoreAllMocks();
   });
 
@@ -60,5 +66,57 @@ describe('GET /api/ops/feed-read-metrics', () => {
       await GET(new Request('https://www.oracleinsight.xyz/api/ops/feed-read-metrics'))
     ).json();
     expect(second.telemetry.rejectionsByReason.identity_mismatch).toBe(1);
+    expect(body.criticalSink).toMatchObject({ persistedToD1: expect.any(Number) });
+    expect(body.persistedCritical).toBeUndefined();
+  });
+
+  it('reads durable cross-isolate critical events from D1 only when persisted=1', async () => {
+    const allMock = jest.fn(async () => ({
+      success: true,
+      results: [
+        {
+          provider: 'chainlink',
+          reason: 'identity_mismatch',
+          created_at_ms: 1_766_000_000_000,
+          feed_symbol: 'ETH/USD',
+          feed_address: '0xabc',
+        },
+      ],
+    }));
+    installFeedCriticalSinkRuntime({
+      getDatabase: () => ({
+        prepare: () => ({
+          bind() {
+            return this;
+          },
+          run: async () => ({ success: true, meta: { changes: 1 } }),
+          all: allMock,
+        }),
+      }),
+      waitUntil: (p) => {
+        void p;
+      },
+    });
+
+    const defaultBody = await (
+      await GET(new Request('https://www.oracleinsight.xyz/api/ops/feed-read-metrics'))
+    ).json();
+    expect(defaultBody.persistedCritical).toBeUndefined();
+    expect(allMock).not.toHaveBeenCalled();
+
+    const persistedBody = await (
+      await GET(new Request('https://www.oracleinsight.xyz/api/ops/feed-read-metrics?persisted=1'))
+    ).json();
+    expect(persistedBody.persistedCritical.available).toBe(true);
+    expect(persistedBody.persistedCritical.events).toEqual([
+      {
+        provider: 'chainlink',
+        reason: 'identity_mismatch',
+        createdAtMs: 1_766_000_000_000,
+        feedSymbol: 'ETH/USD',
+        feedAddress: '0xabc',
+      },
+    ]);
+    expect(allMock).toHaveBeenCalledTimes(1);
   });
 });
