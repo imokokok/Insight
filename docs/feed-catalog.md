@@ -473,3 +473,11 @@ ezETH 已有 Ethereum RedStone 基本面流，暂不重复计票。DIA WTI/Brent
 此前研究过的商业订阅数据源不再作为推荐项。[DIA 油价评估接口](https://www.diadata.org/app/rwa/WTI)仅供测试，未确认免费生产许可，故不纳入生产。FRED 的 [SP500](https://fred.stlouisfed.org/series/SP500) 有指数版权限制，也不作为免费生产来源。SP500、XYZ100、CL、BRENTOIL 的免费实时独立基准仍未核实齐全。
 
 本轮没有新增付费订阅、生产采集或 D1 写入。
+
+### 2026-12-26 剩余缺口核对与补齐（基于 origin/main f0a57b7c）
+
+- **架构不变量（文档第二十节）**：已在 `origin/main`（#1233–#1239）完成，涵盖 `verifyRegisteredPriceIdentity`、`feedCacheKey`、`feedObservation` 未知来源时间边界、禁止静态身份回退、同区块读价契约及 D1 critical rejection sink。
+- **SP500 / CL / BRENTOIL**：新增 `src/lib/perps/xyzExtendedReference.ts`，将 Extended 公开接口 `SPX500m-USD`、`WTI-USD` 与 `XBR-USD` 合并为单次 HTTP GET 请求，携带必需的 `User-Agent` 头，保留 `isOffHours` / `tradingHours` / `status` 状态与来源身份。仅作条件外部参考（`affectsVerdict: false`），休市时标记 `off_hours_conditional`。`CL`/`BRENTOIL` 标记 `basis: 'roll-schedule-unverified'`，`SP500` 标记 `basis: 'futures-converted-index'`。
+- **WHYPE / WBNB / WPOL / WMATIC**：在 `src/lib/lending/sameBlockOraclePrice.ts` 补充按部署链与规范合约地址限定的包装/迁移别名（`WBNB`→`BNB` 仅 chain 56、`WHYPE`→`HYPE` 仅 chain 999、`WPOL`/`WMATIC`→`POL` 仅 chain 137），跨链不触发别名回退；同时在 `src/lib/lending/multichainEvmLendingGuard.ts` 将 Polygon（chain 137）的 `WMATIC`/`WPOL` 读价符号统一为 `POL`。
+- **BTCB**：复用现有 `twap-token` 30 分钟 PancakeSwap V3 `BTCB/USDT` 池级参考（`0x46cf1cf8c69595804ba91dfdd8d6b960c9b0a7c4`），无需新增采集任务。
+- **XYZ100**：继续保留权威基准缺项（`unavailable:xyz100`），不以 Nasdaq-100 替代；另在 `xyzExtendedReference.ts` 提供 `readXyzExtendedNasdaq100Indicative()`（`TECH100m-USD`），显式标记 `indicativeOnly: true`、`substitutesFor: null`、`affectsVerdict: false`，仅作参考上下文。

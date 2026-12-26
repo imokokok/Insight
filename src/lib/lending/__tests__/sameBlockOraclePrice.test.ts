@@ -39,6 +39,14 @@ describe('sameBlockOraclePrice symbol resolution and fail-closed policy', () => 
     expect(chainlinkSymbolCandidates('WETH')).toEqual(['WETH', 'ETH']);
     expect(chainlinkSymbolCandidates('wbtc')).toEqual(['wbtc', 'BTC']);
     expect(chainlinkSymbolCandidates('ETH/USD')).toEqual(['ETH/USD']);
+    // Chain-scoped aliases only activate on their verified deployment chain.
+    expect(chainlinkSymbolCandidates('WBNB', 56)).toEqual(['WBNB', 'BNB']);
+    expect(chainlinkSymbolCandidates('WBNB', 1)).toEqual(['WBNB']);
+    expect(chainlinkSymbolCandidates('WHYPE', 999)).toEqual(['WHYPE', 'HYPE']);
+    expect(chainlinkSymbolCandidates('WHYPE', 1)).toEqual(['WHYPE']);
+    expect(chainlinkSymbolCandidates('WPOL', 137)).toEqual(['WPOL', 'POL']);
+    expect(chainlinkSymbolCandidates('WMATIC', 137)).toEqual(['WMATIC', 'POL']);
+    expect(chainlinkSymbolCandidates('WMATIC', 1)).toEqual(['WMATIC']);
   });
 
   it('falls back from WETH to ETH only when Registry has no WETH Chainlink feed', async () => {

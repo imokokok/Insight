@@ -503,11 +503,13 @@ const FLUID_VAULT_T1_VIEW_ABI = [
 function lowerAddress(value: string): `0x${string}` {
   return value.toLowerCase() as `0x${string}`;
 }
-function oracleSymbol(value: string): string {
+function oracleSymbol(value: string, chainId?: number): string {
   const normalized = value.trim().toUpperCase();
   if (normalized === 'WETH') return 'ETH';
   if (normalized === 'WBNB') return 'BNB';
-  if (normalized === 'WMATIC' || normalized === 'WPOL') return 'MATIC';
+  if (normalized === 'WMATIC' || normalized === 'WPOL') {
+    return chainId === 137 ? 'POL' : 'MATIC';
+  }
   if (normalized === 'WBTC' || normalized === 'BTCB') return 'BTC';
   return normalized;
 }
@@ -1448,14 +1450,14 @@ export async function assessMultichainEvmLendingGuard(
   const checkOracle = dependencies.checkOracle ?? preTradeSafetyCheck;
   const [collateralResult, loanResult, collateralBlockPrice, loanBlockPrice] = await Promise.all([
     checkOracle({
-      asset: oracleSymbol(input.collateralSymbol),
+      asset: oracleSymbol(input.collateralSymbol, input.chainId),
       chainId: input.chainId,
       action: input.action === 'borrow' ? 'borrow' : 'lend',
       tradeAmountUsd: input.collateralValueUsd,
       schemaVersion: 3,
     }),
     checkOracle({
-      asset: oracleSymbol(input.loanSymbol),
+      asset: oracleSymbol(input.loanSymbol, input.chainId),
       chainId: input.chainId,
       action: input.action === 'borrow' ? 'borrow' : 'lend',
       tradeAmountUsd: Math.max(input.debtValueUsd, 1),
@@ -1463,13 +1465,13 @@ export async function assessMultichainEvmLendingGuard(
     }),
     readLegBlockPriceSafely(
       dependencies.readSameBlockOraclePrice ?? readChainlinkPriceAtBlock,
-      oracleSymbol(input.collateralSymbol),
+      oracleSymbol(input.collateralSymbol, input.chainId),
       input.chainId,
       context.blockNumber
     ),
     readLegBlockPriceSafely(
       dependencies.readSameBlockOraclePrice ?? readChainlinkPriceAtBlock,
-      oracleSymbol(input.loanSymbol),
+      oracleSymbol(input.loanSymbol, input.chainId),
       input.chainId,
       context.blockNumber
     ),

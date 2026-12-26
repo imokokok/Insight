@@ -48,8 +48,53 @@ const WRAPPED_CHAINLINK_BASE_ALIASES: Readonly<Record<string, string>> = {
   WBTC: 'BTC',
 };
 
-export function chainlinkSymbolCandidates(symbol: string): string[] {
+/**
+ * Chain-scoped wrapped/migration aliases tied to verified canonical contracts.
+ * These only resolve on their exact reviewed deployment chain to prevent
+ * cross-chain symbol collisions.
+ */
+export interface ChainScopedWrappedAlias {
+  underlying: string;
+  chainId: number;
+  canonicalContract: `0x${string}`;
+  note: string;
+}
+
+export const CHAIN_SCOPED_WRAPPED_CHAINLINK_ALIASES: Readonly<
+  Record<string, ChainScopedWrappedAlias>
+> = {
+  WBNB: {
+    underlying: 'BNB',
+    chainId: 56,
+    canonicalContract: '0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c',
+    note: 'Canonical WBNB on BNB Smart Chain (chain 56).',
+  },
+  WHYPE: {
+    underlying: 'HYPE',
+    chainId: 999,
+    canonicalContract: '0x5555555555555555555555555555555555555555',
+    note: 'Canonical WHYPE on HyperEVM (chain 999).',
+  },
+  WPOL: {
+    underlying: 'POL',
+    chainId: 137,
+    canonicalContract: '0x0d500b1d8e8ef31e21c99d1db9a6444d3adf1270',
+    note: 'Canonical WPOL (formerly WMATIC) on Polygon PoS (chain 137).',
+  },
+  WMATIC: {
+    underlying: 'POL',
+    chainId: 137,
+    canonicalContract: '0x0d500b1d8e8ef31e21c99d1db9a6444d3adf1270',
+    note: 'Polygon PoS (chain 137) migrated WMATIC contract mapped conditionally to POL.',
+  },
+};
+
+export function chainlinkSymbolCandidates(symbol: string, chainId?: number): string[] {
   const base = symbol.split('/')[0]?.trim().toUpperCase() || symbol.trim().toUpperCase();
+  const scoped = CHAIN_SCOPED_WRAPPED_CHAINLINK_ALIASES[base];
+  if (scoped && chainId === scoped.chainId && scoped.underlying !== base) {
+    return [symbol, scoped.underlying];
+  }
   const alias = WRAPPED_CHAINLINK_BASE_ALIASES[base];
   return alias && alias !== base ? [symbol, alias] : [symbol];
 }
@@ -76,7 +121,7 @@ export const readChainlinkPriceAtBlock: ReadSameBlockOraclePriceFn = async (
     );
   }
   try {
-    const candidates = chainlinkSymbolCandidates(symbol);
+    const candidates = chainlinkSymbolCandidates(symbol, chainId);
     let price: Awaited<ReturnType<typeof fetchPriceWithDatabase>> | null = null;
     let lastUnsupported: unknown = null;
     for (const candidate of candidates) {
