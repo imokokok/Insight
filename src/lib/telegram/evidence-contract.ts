@@ -388,7 +388,12 @@ function sourceIdentityMatchesRequest(
   if (isAaveWethUsdcRequest(input) && source.marketId === aaveMarketId) {
     return aaveSourceIdentityMatches(observation, weth, usdc);
   }
-  if (input.protocolId === 'aave-v3-base')
+  // Generic lending requests do not carry explicit marketId/assetIds; keep the
+  // selected-identity path for callers that supply them explicitly.
+  if (
+    input.protocolId === 'aave-v3-base' &&
+    (typeof input.marketId !== 'string' || !Array.isArray(input.assetIds))
+  )
     return genericBaseLendingSourceIdentityMatches(observation, input);
   if (request.scenario === 'hyperliquid_perps')
     return perpSourceIdentityMatches(observation, input);
