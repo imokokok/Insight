@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import { commandOf } from '../src/command-parser.ts';
 import { privateBetaStartMessage } from '../src/start-access.ts';
+import { parseTelegramAccountStatus } from '../src/telegram-account-status.ts';
 
 test('scenario commands and market previews are recognized', () => {
   for (const command of ['lending', 'perp', 'swap', 'market'] as const) {
@@ -24,5 +25,46 @@ test('private beta /start denial text is localized and includes the chat ID', ()
   assert.equal(
     privateBetaStartMessage('zh', 222),
     '此聊天尚未获准使用 Insight Bot 测试版。请联系 Bot 团队并提供此 Chat ID：222。'
+  );
+});
+
+test('account status accepts the current /api/telegram/account response without retired price fields', () => {
+  assert.deepEqual(
+    parseTelegramAccountStatus({
+      success: true,
+      linked: false,
+      scenarioAssessmentCostCredits: 20,
+    }),
+    { linked: false, scenarioAssessmentCostCredits: 20 }
+  );
+  assert.deepEqual(
+    parseTelegramAccountStatus({
+      success: true,
+      linked: true,
+      ready: true,
+      balance: 2400,
+      frozen: 0,
+      scenarioAssessmentCostCredits: 20,
+    }),
+    { linked: true, ready: true, balance: 2400, frozen: 0, scenarioAssessmentCostCredits: 20 }
+  );
+  assert.throws(() =>
+    parseTelegramAccountStatus({
+      success: true,
+      linked: true,
+      ready: true,
+      balance: 2400,
+      frozen: 0,
+    })
+  );
+  assert.throws(() =>
+    parseTelegramAccountStatus({
+      success: true,
+      linked: true,
+      ready: true,
+      balance: 2400,
+      frozen: 2401,
+      scenarioAssessmentCostCredits: 20,
+    })
   );
 });

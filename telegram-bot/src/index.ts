@@ -54,6 +54,10 @@ import {
   parseHypercoreSpotPreview,
 } from './spot-preview.ts';
 import { privateBetaStartMessage } from './start-access.ts';
+import {
+  parseTelegramAccountStatus,
+  type TelegramAccountStatus,
+} from './telegram-account-status.ts';
 import { assertTelegramDexGuardBinding } from './telegram-dex-binding.js';
 import { formatTelegramEvidenceSummary } from './telegram-evidence-summary.js';
 import {
@@ -1112,16 +1116,6 @@ function encodeBase64(value: Uint8Array): string {
   return btoa(binary);
 }
 
-type TelegramAccountStatus = {
-  linked: boolean;
-  ready?: boolean;
-  balance?: number;
-  frozen?: number;
-  assessmentCostCredits?: number;
-  scenarioAssessmentCostCredits?: number;
-  sourceEvidenceCostCredits?: number;
-};
-
 function accountOverviewText(locale: 'en' | 'zh', account: TelegramAccountStatus): string {
   const sharedCredits =
     locale === 'zh'
@@ -1136,16 +1130,15 @@ function accountOverviewText(locale: 'en' | 'zh', account: TelegramAccountStatus
   const balance = account.balance ?? 0;
   const frozen = account.frozen ?? 0;
   const available = Math.max(0, balance - frozen);
-  const marketCost = account.assessmentCostCredits;
   const scenarioCost = account.scenarioAssessmentCostCredits;
   const prices =
-    typeof marketCost === 'number'
+    Number.isSafeInteger(scenarioCost) && scenarioCost > 0
       ? locale === 'zh'
-        ? `市场评估每次 ${marketCost} 积分${typeof scenarioCost === 'number' ? `；借贷、永续和 DEX 场景评估每次 ${scenarioCost} 积分` : ''}。`
-        : `Market assessments cost ${marketCost} credits${typeof scenarioCost === 'number' ? `; lending, perpetuals, and DEX assessments cost ${scenarioCost} credits` : ''}.`
+        ? `借贷、永续和 DEX 场景评估每次 ${scenarioCost} 积分。`
+        : `Lending, perpetuals, and DEX assessments cost ${scenarioCost} credits each.`
       : locale === 'zh'
-        ? '当前无法读取评估费用。'
-        : 'Current assessment prices are unavailable.';
+        ? '当前无法读取场景评估费用。'
+        : 'Current scenario assessment price is unavailable.';
 
   return locale === 'zh'
     ? `Insight 账户已绑定。积分：总额 ${balance}，冻结 ${frozen}，可用 ${available}。${prices}\n仅在生成并验证有效评估后扣费。${sharedCredits}`
@@ -1208,44 +1201,7 @@ async function telegramAccountStatus(
     },
     16 * 1024
   );
-  if (!isRecord(response) || response.success !== true || typeof response.linked !== 'boolean') {
-    throw new Error('TELEGRAM_ACCOUNT_SERVICE_UNAVAILABLE');
-  }
-  for (const field of [
-    'assessmentCostCredits',
-    ...(response.linked ? ['balance', 'frozen'] : []),
-  ]) {
-    const value = response[field];
-    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0)
-      throw new Error('TELEGRAM_ACCOUNT_SERVICE_UNAVAILABLE');
-  }
-  if (
-    response.scenarioAssessmentCostCredits !== undefined &&
-    (!Number.isSafeInteger(response.scenarioAssessmentCostCredits) ||
-      (response.scenarioAssessmentCostCredits as number) <= 0)
-  )
-    throw new Error('TELEGRAM_ACCOUNT_SERVICE_UNAVAILABLE');
-  if (
-    response.sourceEvidenceCostCredits !== undefined &&
-    (!Number.isSafeInteger(response.sourceEvidenceCostCredits) ||
-      (response.sourceEvidenceCostCredits as number) <= 0)
-  )
-    throw new Error('TELEGRAM_ACCOUNT_SERVICE_UNAVAILABLE');
-  if (response.linked && (response.frozen as number) > (response.balance as number))
-    throw new Error('TELEGRAM_ACCOUNT_SERVICE_UNAVAILABLE');
-  return {
-    linked: response.linked,
-    ...(typeof response.ready === 'boolean' ? { ready: response.ready } : {}),
-    ...(typeof response.balance === 'number' ? { balance: response.balance } : {}),
-    ...(typeof response.frozen === 'number' ? { frozen: response.frozen } : {}),
-    assessmentCostCredits: response.assessmentCostCredits as number,
-    ...(typeof response.sourceEvidenceCostCredits === 'number'
-      ? { sourceEvidenceCostCredits: response.sourceEvidenceCostCredits }
-      : {}),
-    ...(typeof response.scenarioAssessmentCostCredits === 'number'
-      ? { scenarioAssessmentCostCredits: response.scenarioAssessmentCostCredits }
-      : {}),
-  };
+  return parseTelegramAccountStatus(response);
 }
 
 function evidenceTimestamp(value: unknown): string | null {
