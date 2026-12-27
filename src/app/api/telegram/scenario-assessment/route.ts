@@ -16,7 +16,11 @@ import {
 } from '@/lib/telegram/serviceAuth';
 
 export const runtime = 'nodejs';
-export const maxDuration = 30;
+// Guarded lending/perp scenarios run two parallel preTradeSafetyCheck calls;
+// /api/v1/safety/pre-trade documents ~45s worst-case degraded upstream latency
+// and reserves 60s for the same reason. Keep this route on the same budget so
+// transient provider retries do not turn a verifiable assessment into a 504.
+export const maxDuration = 60;
 const COST = CREDIT_COST.C3;
 const SAFE_DIAGNOSTIC_TEXT_LIMIT = 240;
 

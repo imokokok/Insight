@@ -112,10 +112,11 @@ const MAX_BODY_BYTES = 32 * 1024;
 const MAX_RESPONSE_BYTES = 512 * 1024;
 const SCENARIO_QUOTE_TTL_SECONDS = 10 * 60;
 const DEFAULT_INSIGHT_REQUEST_TIMEOUT_MS = 15_000;
-// Insight's scenario-assessment route has a 30s execution budget. Keep the
-// caller deadline below it while allowing the full risk/oracle assessment to
-// finish when it exceeds the bot's shorter default upstream budget.
-const INSIGHT_SCENARIO_ASSESSMENT_TIMEOUT_MS = 25_000;
+// Insight's scenario-assessment route has a 60s execution budget, matching the
+// pre-trade route's worst-case oracle fanout. Guarded lending/perp scenarios run
+// two parallel pre-trade checks each, so the caller deadline must allow the
+// route's full budget instead of aborting the bot before a valid result returns.
+const INSIGHT_SCENARIO_ASSESSMENT_TIMEOUT_MS = 55_000;
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
