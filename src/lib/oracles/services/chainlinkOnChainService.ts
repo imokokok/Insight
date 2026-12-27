@@ -865,6 +865,8 @@ class ChainlinkOnChainService {
   clearCache(): void {
     this.cache.clear();
     clearRpcMetadataCache();
+    this.pinnedBlockHeaders.clear();
+    this.pendingMetadata.clear();
   }
 
   resetEndpointHealth(): void {

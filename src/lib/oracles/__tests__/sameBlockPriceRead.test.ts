@@ -100,6 +100,10 @@ describe('Chainlink on-chain blockTag reads (§88)', () => {
 
   it('rejects a block header that does not match the requested block number', async () => {
     arrangeChainlink();
+    // Earlier tests in this file verified a valid header for the same
+    // (chain, block); mined headers are cached as immutable, so drop the
+    // cache to exercise the mismatch path against the mocked RPC.
+    chainlinkOnChainService.clearCache();
     service.rpcClient.rpcCallWithFallback = async () => ({
       number: '0x1',
       timestamp: `0x${(1_800_000_005).toString(16)}`,
