@@ -9,6 +9,7 @@ import {
 import { getSafeRedirectPath } from '@/app/auth/shared/isValidRedirectPath';
 import { sanitizeString, sanitizeUuid } from '@/lib/security/inputSanitizer';
 import { validatePassword } from '@/lib/security/passwordValidation';
+import { getAuthRedirectOrigin } from '@/lib/utils/appUrl';
 import { type UserProfile } from '@/types/analytics';
 
 import { supabase } from './client';
@@ -122,7 +123,7 @@ export async function resetPassword(
   email: string,
   redirectTo?: string
 ): Promise<{ error: AuthError | null }> {
-  const baseRedirect = `${window.location.origin}/auth/reset-password`;
+  const baseRedirect = `${getAuthRedirectOrigin()}/auth/reset-password`;
   const { error } = await supabase.auth.resetPasswordForEmail(email, {
     redirectTo: redirectTo
       ? `${baseRedirect}?redirect=${encodeURIComponent(redirectTo)}`
@@ -157,11 +158,25 @@ export async function resendVerification(
     type: 'signup',
     email: email.trim(),
     options: {
-      emailRedirectTo: redirectTo ?? `${window.location.origin}/auth/verify-email`,
+      emailRedirectTo: redirectTo ?? `${getAuthRedirectOrigin()}/auth/verify-email`,
     },
   });
 
   return { error };
+}
+
+/**
+ * Exchange a PKCE authorization code delivered by a Supabase confirmation email.
+ * The previous verify-email page only waited 500ms and showed a success card
+ * without ever creating a session.
+ */
+export async function exchangeAuthCode(code: string): Promise<AuthResponse> {
+  const { data, error } = await supabase.auth.exchangeCodeForSession(code);
+  return {
+    user: data.user,
+    session: data.session,
+    error,
+  };
 }
 
 export async function getSession(): Promise<{ session: Session | null; error: AuthError | null }> {

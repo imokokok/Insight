@@ -10,3 +10,29 @@ export function getAppUrl(): string {
   const configured = (process.env.NEXT_PUBLIC_APP_URL ?? '').trim();
   return configured.replace(/\/+$/, '') || 'https://www.oracleinsight.xyz';
 }
+
+const AUTH_PRODUCTION_ORIGIN = 'https://www.oracleinsight.xyz';
+const LOCAL_HOSTNAMES = new Set(['localhost', '127.0.0.1', '0.0.0.0', '[::1]']);
+
+/**
+ * Origin used for Supabase email confirmation / recovery callbacks.
+ *
+ * Unlike getAppUrl(), a local dev origin must never be emitted into an email
+ * sent by the production Supabase project: GoTrue's redirect allowlist rejects
+ * localhost, and a link pointing at a developer's machine is unusable for the
+ * recipient. When running on localhost we therefore send the recipient to the
+ * configured production origin instead.
+ */
+export function getAuthRedirectOrigin(): string {
+  const configured = (process.env.NEXT_PUBLIC_APP_URL ?? '').trim().replace(/\/+$/, '');
+  if (typeof window !== 'undefined') {
+    let hostname = '';
+    try {
+      hostname = new URL(window.location.origin).hostname.toLowerCase();
+    } catch {
+      hostname = '';
+    }
+    if (!LOCAL_HOSTNAMES.has(hostname)) return window.location.origin;
+  }
+  return configured || AUTH_PRODUCTION_ORIGIN;
+}
