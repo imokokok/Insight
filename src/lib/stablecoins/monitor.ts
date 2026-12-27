@@ -1,5 +1,6 @@
 import { ORACLE_CACHE_TTL } from '@/lib/oracles/base';
 import { fetchPriceWithDatabase } from '@/lib/oracles/base/databaseOperations';
+import { BLOCKCHAIN_TO_CHAIN_ID } from '@/lib/oracles/constants/chainMapping';
 import { curvePoolService } from '@/lib/oracles/services/curvePoolService';
 import { twapOnChainService } from '@/lib/oracles/services/twapOnChainService';
 import { findAffectedProtocols } from '@/lib/risk/findAffectedProtocols';
@@ -260,9 +261,9 @@ function calculateCompositeRisk(
 
 export async function calculateStablecoinDepegSnapshot(
   symbol: StablecoinSymbol,
-  options: { signal?: AbortSignal } = {}
+  options: { signal?: AbortSignal; chain?: Blockchain } = {}
 ): Promise<StablecoinDepegSnapshot> {
-  const cacheKey = `snapshot:${symbol}`;
+  const cacheKey = `snapshot:${symbol}:${options.chain ?? 'all'}`;
   const cached = snapshotCache.get<StablecoinDepegSnapshot>(cacheKey);
   if (cached) {
     return cached;
@@ -292,25 +293,35 @@ export async function calculateStablecoinDepegSnapshot(
 
 async function loadStablecoinDepegSnapshot(
   symbol: StablecoinSymbol,
-  options: { signal?: AbortSignal }
+  options: { signal?: AbortSignal; chain?: Blockchain }
 ): Promise<StablecoinDepegSnapshot> {
-  const cacheKey = `snapshot:${symbol}`;
+  const cacheKey = `snapshot:${symbol}:${options.chain ?? 'all'}`;
 
   const config = getStablecoinConfig(symbol);
   if (!config) {
     throw new Error(`Stablecoin not configured: ${symbol}`);
   }
+  // A chain-scoped pre-trade assessment only needs peg evidence on the chain
+  // being traded. Evaluating every configured chain fans a single check into
+  // dozens of RPC subrequests and exceeds the Worker subrequest budget.
+  const chainId = options.chain ? BLOCKCHAIN_TO_CHAIN_ID[options.chain] : null;
+  const sources =
+    chainId === null
+      ? config.sources
+      : config.sources.filter((source) => BLOCKCHAIN_TO_CHAIN_ID[source.chain] === chainId);
+  const dexPools =
+    chainId === null ? config.dexPools : config.dexPools.filter((pool) => pool.chainId === chainId);
 
   // === Step 0: Kick off the DEX market fetch (Step 2 below) as a prefetch.
   // DEX quotes do not depend on the oracle medians computed in Step 1, so the
   // two fan-outs overlap instead of paying their latencies back to back —
   // these snapshots sit behind a short cache TTL, so high-frequency stablecoin
   // pre-trade checks re-pay both hops on every miss.
-  const dexPromise = fetchDexPrices(symbol, config.dexPools, options.signal);
+  const dexPromise = fetchDexPrices(symbol, dexPools, options.signal);
 
   // === Step 1: Fetch Oracle prices (existing logic) ===
   const fetchResults = await Promise.all(
-    config.sources.map(async (source) => {
+    sources.map(async (source) => {
       try {
         const priceData = await fetchPriceWithDatabase(
           source.provider,
@@ -470,12 +481,17 @@ export async function calculateAllStablecoinSnapshots(
     /** Limit a request-path evaluation to the stablecoins it actually touches. */
     symbols?: readonly string[];
     signal?: AbortSignal;
+    /** Optional chain scope for bounded request-path evaluation. */
+    chain?: Blockchain;
   } = {}
 ): Promise<StablecoinDepegSnapshot[]> {
   const selectedSymbols = options.symbols
     ? [...new Set(options.symbols.map((symbol) => symbol.toUpperCase()))].sort()
     : null;
-  const cacheKey = selectedSymbols ? `snapshots:${selectedSymbols.join(',')}` : 'all-snapshots';
+  const chainSuffix = options.chain ? `:${options.chain}` : '';
+  const cacheKey = selectedSymbols
+    ? `snapshots:${selectedSymbols.join(',')}${chainSuffix}`
+    : `all-snapshots${chainSuffix}`;
   const cached = snapshotCache.get<StablecoinDepegSnapshot[]>(cacheKey);
   if (cached) {
     return cached;
@@ -486,7 +502,12 @@ export async function calculateAllStablecoinSnapshots(
     ? STABLECOINS.filter((coin) => selectedSymbols.includes(coin.symbol))
     : STABLECOINS;
   const results = await Promise.allSettled(
-    selectedCoins.map((coin) => calculateStablecoinDepegSnapshot(coin.symbol, options))
+    selectedCoins.map((coin) =>
+      calculateStablecoinDepegSnapshot(coin.symbol, {
+        ...(options.signal ? { signal: options.signal } : {}),
+        ...(options.chain ? { chain: options.chain } : {}),
+      })
+    )
   );
 
   const snapshots: StablecoinDepegSnapshot[] = [];

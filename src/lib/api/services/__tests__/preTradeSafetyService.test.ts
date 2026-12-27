@@ -571,7 +571,11 @@ describe('preTradeSafetyCheck — agreement & depeg rules', () => {
     expect(result.verdict).toBe('BLOCK');
     expect(result.depegWarnings).toHaveLength(1);
     expect(result.contributingFactors.find((f) => f.rule === 'stablecoin_depeg_pct')).toBeDefined();
-    expect(mockedSnapshots).toHaveBeenCalledWith({ symbols: ['USDT'], signal: undefined });
+    expect(mockedSnapshots).toHaveBeenCalledWith({
+      symbols: ['USDT'],
+      signal: undefined,
+      chain: 'ethereum',
+    });
   });
 
   it('ignores depeg deviations below the 0.3% caution threshold', async () => {
