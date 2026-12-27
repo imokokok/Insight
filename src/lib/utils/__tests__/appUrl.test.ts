@@ -79,6 +79,14 @@ describe('getAuthRedirectOrigin', () => {
     expect(getAuthRedirectOrigin()).toBe('https://www.oracleinsight.xyz');
   });
 
+  it('never emits a preview deployment origin into email callbacks', () => {
+    delete process.env.NEXT_PUBLIC_APP_URL;
+    (globalThis as { window?: unknown }).window = {
+      location: { origin: 'https://insight-git-fix-account.vercel.app' },
+    };
+    expect(getAuthRedirectOrigin()).toBe('https://www.oracleinsight.xyz');
+  });
+
   it('uses the configured origin on the server', () => {
     delete (globalThis as { window?: unknown }).window;
     process.env.NEXT_PUBLIC_APP_URL = 'https://oracleinsight.xyz';

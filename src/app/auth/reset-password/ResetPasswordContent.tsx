@@ -31,6 +31,7 @@ function ResetPasswordForm() {
   const { isLoading, isSuccess, error, submit, clearError, setError } = useAuthFormSubmit();
   const [isValidSession, setIsValidSession] = useState<boolean | null>(null);
   const rawRedirect = searchParams.get('redirect') || undefined;
+  const codeParam = searchParams.get('code');
   const redirectPath = getSafeRedirectPath(rawRedirect);
   const passwordChecks = [
     { label: '8–128 characters', met: password.length >= 8 && password.length <= 128 },
@@ -40,17 +41,29 @@ function ResetPasswordForm() {
   ];
 
   useEffect(() => {
+    let active = true;
     const checkSession = async () => {
       try {
-        const { getSession } = await import('@/lib/supabase/auth');
+        const { exchangeAuthCode, getSession } = await import('@/lib/supabase/auth');
+        // Supabase email recovery links use the PKCE flow: GoTrue redirects to
+        // this page with `?code=...`. Without exchanging that code first there
+        // is no session, and a valid reset link would be reported as expired.
+        if (codeParam) {
+          const { error: exchangeError } = await exchangeAuthCode(codeParam);
+          if (active) setIsValidSession(!exchangeError);
+          return;
+        }
         const { session } = await getSession();
-        setIsValidSession(!!session);
+        if (active) setIsValidSession(!!session);
       } catch {
-        setIsValidSession(false);
+        if (active) setIsValidSession(false);
       }
     };
     checkSession();
-  }, []);
+    return () => {
+      active = false;
+    };
+  }, [codeParam]);
 
   useEffect(() => {
     if (isSuccess) {

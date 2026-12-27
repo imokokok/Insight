@@ -14,8 +14,10 @@ import {
   AuthPageSuspense,
   GoToLoginButton,
 } from '@/app/auth/shared/AuthComponents';
+import { getAuthErrorMessage } from '@/app/auth/shared/authErrorMessages';
 import { getSafeRedirectPath } from '@/app/auth/shared/isValidRedirectPath';
 import { useAuthFormSubmit } from '@/app/auth/shared/useAuthFormSubmit';
+import { getAuthRedirectOrigin } from '@/lib/utils/appUrl';
 import { useAuthActions } from '@/stores/authStore';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -42,7 +44,7 @@ function ResendVerificationForm() {
     await submit(() =>
       resendVerification(
         email.trim(),
-        `${window.location.origin}/auth/verify-email?redirect=${encodeURIComponent(redirectPath)}`
+        `${getAuthRedirectOrigin()}/auth/verify-email?redirect=${encodeURIComponent(redirectPath)}`
       )
     );
   };
@@ -81,7 +83,7 @@ function ResendVerificationForm() {
         </p>
       </div>
 
-      {error && <AuthErrorAlert message={error} />}
+      {error && <AuthErrorAlert message={getAuthErrorMessage(error) ?? error} />}
 
       <form onSubmit={handleSubmit} className="space-y-5">
         <div>

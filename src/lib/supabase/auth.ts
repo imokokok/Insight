@@ -97,7 +97,7 @@ export async function signInWithOAuth(provider: Provider): Promise<{ error: Auth
     };
   }
 
-  const callbackUrl = new URL('/api/auth/callback', window.location.origin);
+  const callbackUrl = new URL('/api/auth/callback', getAuthRedirectOrigin());
   callbackUrl.searchParams.set('state', state);
   const requestedRedirect = new URL(window.location.href).searchParams.get('redirect');
   if (requestedRedirect !== null) {

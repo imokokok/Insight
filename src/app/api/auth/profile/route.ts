@@ -61,6 +61,22 @@ export const GET = createApiHandler(
     }
 
     if (!profile) {
+      // GET returns 200 with a synthetic default profile when no row exists,
+      // so the client's 404-driven profile creation branch never fires. Create
+      // the real row here so display_name / avatar updates have a target.
+      try {
+        const created = await getUserQueries(context.auth.accessToken).upsertUserProfile(
+          userId,
+          {}
+        );
+        if (created) {
+          return NextResponse.json({ profile: created });
+        }
+      } catch (error) {
+        if (!(error instanceof UserProfileStoreUnavailableError)) throw error;
+        return profileStoreUnavailableResponse(context.requestId);
+      }
+
       return NextResponse.json({
         profile: {
           id: userId,
