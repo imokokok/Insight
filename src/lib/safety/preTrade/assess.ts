@@ -479,7 +479,8 @@ function buildProviderPrices(
 async function fetchDepegWarnings(
   asset: string,
   destinationAsset: string | undefined,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  chain?: Blockchain
 ): Promise<{ warnings: DepegWarning[]; available: boolean }> {
   try {
     // A pre-trade check only needs peg evidence for the assets it evaluates.
@@ -496,6 +497,7 @@ async function fetchDepegWarnings(
     const snapshots = await calculateAllStablecoinSnapshots({
       symbols: evaluatedStablecoins,
       signal,
+      ...(chain ? { chain } : {}),
     });
     throwIfAborted(signal);
     // The monitor deliberately resolves partial results after per-coin failures.
@@ -517,6 +519,14 @@ async function fetchDepegWarnings(
     // Non-blocking: depeg data unavailable should not fail the safety check.
     return { warnings: [], available: false };
   }
+}
+
+function startDepegPrefetch(
+  input: PreTradeSafetyInput,
+  signal: AbortSignal | undefined,
+  chain: Blockchain | undefined
+) {
+  return fetchDepegWarnings(input.asset, input.destinationAsset, signal, chain);
 }
 
 function fetchConsensusForPreTrade(
@@ -1784,7 +1794,7 @@ export async function preTradeSafetyCheck(
   // prefetch is safe, and the consensus-failure short-circuit below still
   // awaits it before reading `depeg.available`.
   const depegStartedAt = Date.now();
-  const depegPromise = fetchDepegWarnings(input.asset, input.destinationAsset, options.signal);
+  const depegPromise = startDepegPrefetch(input, options.signal, chain);
 
   // 1. Cross-oracle consensus price (also embeds reputation + agreement).
   let consensus: ConsensusPriceResponse | undefined;

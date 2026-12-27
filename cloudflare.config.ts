@@ -39,14 +39,6 @@ export default defineConfig({
     workersDev: false,
     entrypoint: 'src/worker.ts',
     compatibilityDate: '2026-11-20',
-    // Guarded Telegram lending/perp scenarios run two parallel pre-trade
-    // safety checks, each fanning out across oracle providers and RPC
-    // fallbacks. The default 50-subrequest Worker budget is exhausted before
-    // consensus can complete (2026-12-28 incident), so raise the per-request
-    // ceiling while leaving provider fanout and cache policy unchanged.
-    limits: {
-      subrequests: 1000,
-    },
     observability: {
       enabled: true,
       headSamplingRate: 0.1,
