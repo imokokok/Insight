@@ -17,6 +17,7 @@ import { SPARKLEND_ETHEREUM_MARKET } from '../lending/multichainEvmLendingProtoc
 import { XYZ_REFERENCES } from '../perps/perpBenchmarks.ts';
 import { isXyzMacroAsset } from '../perps/xyzMacroMarkets.ts';
 
+import { genericBaseLendingSourceIdentityMatches } from './genericLendingEvidence.ts';
 import { SOLANA_KAMINO_PILOT_IDENTITY } from './solana-kamino-identity.ts';
 
 const isoDateTime = z.string().datetime({ offset: true });
@@ -387,6 +388,13 @@ function sourceIdentityMatchesRequest(
   if (isAaveWethUsdcRequest(input) && source.marketId === aaveMarketId) {
     return aaveSourceIdentityMatches(observation, weth, usdc);
   }
+  // Generic lending requests do not carry explicit marketId/assetIds; keep the
+  // selected-identity path for callers that supply them explicitly.
+  if (
+    input.protocolId === 'aave-v3-base' &&
+    (typeof input.marketId !== 'string' || !Array.isArray(input.assetIds))
+  )
+    return genericBaseLendingSourceIdentityMatches(observation, input);
   if (request.scenario === 'hyperliquid_perps')
     return perpSourceIdentityMatches(observation, input);
   return selectedSourceIdentityMatches(observation, input);
