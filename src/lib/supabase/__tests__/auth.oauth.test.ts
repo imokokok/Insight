@@ -31,7 +31,7 @@ describe('signInWithOAuth', () => {
     oauthSignIn.mockResolvedValue({ error: null });
 
     const result = await signInWithOAuth('google');
-    const callbackUrl = new URL('/api/auth/callback', window.location.origin);
+    const callbackUrl = new URL('/api/auth/callback', 'https://www.oracleinsight.xyz');
     callbackUrl.searchParams.set('state', 'server-generated-state');
     callbackUrl.searchParams.set('redirect', '/settings?tab=billing');
 

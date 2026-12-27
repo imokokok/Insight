@@ -14,6 +14,7 @@ import {
   AuthPageSuspense,
   GoToLoginButton,
 } from '@/app/auth/shared/AuthComponents';
+import { getAuthErrorMessage } from '@/app/auth/shared/authErrorMessages';
 import { getSafeRedirectPath } from '@/app/auth/shared/isValidRedirectPath';
 import { useAuthFormSubmit } from '@/app/auth/shared/useAuthFormSubmit';
 import { useAuthActions } from '@/stores/authStore';
@@ -68,7 +69,9 @@ function ForgotPasswordForm() {
         <p>We’ll send a reset link to your account email.</p>
       </div>
 
-      {error && <AuthErrorAlert message={error} id="forgot-password-error" />}
+      {error && (
+        <AuthErrorAlert message={getAuthErrorMessage(error) ?? error} id="forgot-password-error" />
+      )}
 
       <form onSubmit={handleSubmit} className="space-y-5">
         <div>

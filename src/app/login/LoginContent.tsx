@@ -49,6 +49,17 @@ function LoginForm() {
   const parseError = (errorMessage: string): ErrorInfo => {
     const lowerError = errorMessage.toLowerCase();
 
+    if (
+      lowerError.includes('over_email_send_rate_limit') ||
+      lowerError.includes('email rate limit exceeded')
+    ) {
+      return {
+        message:
+          'Email sending is temporarily rate limited. Please wait a few minutes before requesting another email.',
+        type: 'default',
+      };
+    }
+
     if (lowerError.includes('email not confirmed') || lowerError.includes('email_not_confirmed')) {
       return {
         message: 'Please verify your email address before logging in.',
