@@ -59,6 +59,7 @@ import {
   evaluateTelegramEvidenceVerdictGate,
   summarizeTelegramAssessmentEvidence,
 } from '@/lib/telegram/evidence-contract';
+import { buildGenericBaseLendingSourceEvidence } from '@/lib/telegram/genericLendingEvidence';
 import {
   getTelegramLendingProtocol,
   getTelegramPerpVenue,
@@ -1754,6 +1755,15 @@ async function evaluateLendingScenario(input: z.infer<typeof lending>, chainId: 
     null;
   endBlock = (await resolveChainBlock(chainId, hasLocalRead)) ?? endBlock;
 
+  const decisionRecord: Record<string, unknown> = isRecord(decision) ? decision : {};
+  if (!Array.isArray(decisionRecord.sourceEvidence)) {
+    const genericEvidence = buildGenericBaseLendingSourceEvidence({
+      input,
+      assessment: decisionRecord,
+    });
+    if (genericEvidence) decisionRecord.sourceEvidence = genericEvidence;
+  }
+
   return {
     aavePilot,
     aavePilotVerified,
@@ -1762,7 +1772,7 @@ async function evaluateLendingScenario(input: z.infer<typeof lending>, chainId: 
     kaminoPilot,
     startBlock,
     endBlock,
-    decisionRecord: isRecord(decision) ? decision : {},
+    decisionRecord,
   };
 }
 

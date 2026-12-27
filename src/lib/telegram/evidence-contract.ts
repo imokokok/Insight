@@ -17,6 +17,7 @@ import { SPARKLEND_ETHEREUM_MARKET } from '../lending/multichainEvmLendingProtoc
 import { XYZ_REFERENCES } from '../perps/perpBenchmarks.ts';
 import { isXyzMacroAsset } from '../perps/xyzMacroMarkets.ts';
 
+import { genericBaseLendingSourceIdentityMatches } from './genericLendingEvidence.ts';
 import { SOLANA_KAMINO_PILOT_IDENTITY } from './solana-kamino-identity.ts';
 
 const isoDateTime = z.string().datetime({ offset: true });
@@ -387,6 +388,8 @@ function sourceIdentityMatchesRequest(
   if (isAaveWethUsdcRequest(input) && source.marketId === aaveMarketId) {
     return aaveSourceIdentityMatches(observation, weth, usdc);
   }
+  if (input.protocolId === 'aave-v3-base')
+    return genericBaseLendingSourceIdentityMatches(observation, input);
   if (request.scenario === 'hyperliquid_perps')
     return perpSourceIdentityMatches(observation, input);
   return selectedSourceIdentityMatches(observation, input);

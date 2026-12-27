@@ -414,9 +414,15 @@ async function logAudit(
     });
     if (error) throw error;
   } catch (error) {
-    logger.warn('Failed to write pre_trade_checks audit row', {
-      error: error instanceof Error ? error.message : String(error),
-    });
+    // Supabase/Postgrest errors are plain objects, so String(error) would log
+    // "[object Object]" and hide the real failure during incidents.
+    const errorDetail =
+      error instanceof Error
+        ? error.message
+        : typeof error === 'object' && error !== null && 'message' in error
+          ? JSON.stringify(error)
+          : String(error);
+    logger.warn('Failed to write pre_trade_checks audit row', { error: errorDetail });
     throw new Error('Pre-trade audit persistence failed', { cause: error });
   }
 }
