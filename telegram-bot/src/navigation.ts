@@ -59,17 +59,13 @@ function backButton(
 
 export function homeText(locale: TelegramLocale): string {
   return locale === 'zh'
-    ? 'Insight 市场助手\n选择评估场景，查看风险、市场结构或报价。账户与设置可查看积分、历史记录和提醒。\n评估只读；Bot 不连接钱包、不签署交易、不下单。'
-    : 'Insight Market Assistant\nChoose an assessment for risk, market structure, or quotes. Account & settings has credits, history, and reminders.\nChecks are read-only. The bot never connects a wallet, signs transactions, or places trades.';
+    ? 'Insight 市场助手\n打开风险评估，检查借贷、永续或 DEX 报价。账户与设置可查看积分、历史记录和提醒。\n评估只读；Bot 不连接钱包、不签署交易、不下单。'
+    : 'Insight Market Assistant\nOpen Risk assessment to review lending, perpetuals, or DEX quotes. Account & settings has credits, history, and reminders.\nChecks are read-only. The bot never connects a wallet, signs transactions, or places trades.';
 }
 
 export function homeKeyboard(locale: TelegramLocale): Record<string, unknown> {
   return keyboard([
-    [
-      button(locale === 'zh' ? '借贷风险' : 'Lending risk', 'scene:base_lending'),
-      button(locale === 'zh' ? '永续合约' : 'Perpetuals', 'scene:hyperliquid_perps'),
-    ],
-    [button(locale === 'zh' ? 'DEX 交易' : 'DEX swaps', 'scene:dex_swap')],
+    [button(locale === 'zh' ? '风险评估' : 'Risk assessment', 'product:insight')],
     [button(locale === 'zh' ? '账户与设置' : 'Account & settings', 'product:account')],
     [
       button(
@@ -81,23 +77,33 @@ export function homeKeyboard(locale: TelegramLocale): Record<string, unknown> {
 }
 
 function insightText(locale: TelegramLocale): string {
-  return locale === 'zh' ? '开始分析\n选择分析类型：' : 'Analysis\nChoose what you want to assess:';
+  return locale === 'zh'
+    ? 'Insight 风险评估\n在同一表单选择借贷、永续或 DEX，填写参数后查看费用并确认。结果会说明判断依据、数据时效和限制。'
+    : 'Insight risk assessment\nChoose lending, perpetuals, or DEX in one form. Review the cost before confirming. Results explain the evidence, timing, and limitations.';
 }
 
-function insightKeyboard(
+function assessmentKeyboard(
   locale: TelegramLocale,
-  available: ScenarioAvailability
+  urls: Partial<Record<InsightScenario, string | null>>
 ): Record<string, unknown> {
-  const scene = (key: InsightScenario, label: string) =>
-    button(label, available[key] === false ? `scene-unavailable:${key}` : `scene:${key}`);
-  return keyboard([
-    [
-      scene('base_lending', locale === 'zh' ? '借贷协议' : 'Lending protocols'),
-      scene('hyperliquid_perps', locale === 'zh' ? '永续合约' : 'Perpetuals'),
+  const configuredUrl = Object.values(urls).find((url): url is string => typeof url === 'string');
+  if (!configuredUrl) return keyboard([[backButton(locale)]]);
+  const url = new URL(configuredUrl);
+  url.searchParams.delete('scenario');
+  url.searchParams.set('tgLaunch', 'keyboard');
+  return {
+    keyboard: [
+      [
+        {
+          text: locale === 'zh' ? '打开风险评估' : 'Open risk assessment',
+          web_app: { url: url.toString() },
+        },
+      ],
+      [{ text: locale === 'zh' ? '返回场景列表' : 'Back to scenarios' }],
     ],
-    [scene('dex_swap', locale === 'zh' ? 'DEX 兑换' : 'DEX swap')],
-    [backButton(locale)],
-  ]);
+    resize_keyboard: true,
+    one_time_keyboard: true,
+  };
 }
 
 function scenarioEntryPage(
@@ -217,7 +223,7 @@ export function navigationPage(
     case 'product:insight':
       return {
         text: insightText(locale),
-        replyMarkup: insightKeyboard(locale, options.scenarioAvailability ?? {}),
+        replyMarkup: assessmentKeyboard(locale, options.scenarioUrls ?? {}),
       };
     case 'scene:base_lending':
       return scenarioEntryPage('base_lending', locale, options.scenarioUrls?.base_lending ?? null);
