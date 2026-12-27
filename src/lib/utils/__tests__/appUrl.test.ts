@@ -6,7 +6,7 @@
  * exercised directly. The client branch is simulated by installing a fake `window`.
  */
 
-import { getAppUrl } from '../appUrl';
+import { getAppUrl, getAuthRedirectOrigin } from '../appUrl';
 
 describe('getAppUrl', () => {
   const originalEnv = process.env.NEXT_PUBLIC_APP_URL;
@@ -40,5 +40,48 @@ describe('getAppUrl', () => {
   it('trims surrounding whitespace and strips multiple trailing slashes', () => {
     process.env.NEXT_PUBLIC_APP_URL = '  https://app.example.com//  ';
     expect(getAppUrl()).toBe('https://app.example.com');
+  });
+});
+
+describe('getAuthRedirectOrigin', () => {
+  const originalEnv = process.env.NEXT_PUBLIC_APP_URL;
+
+  afterEach(() => {
+    if (originalEnv === undefined) {
+      delete process.env.NEXT_PUBLIC_APP_URL;
+    } else {
+      process.env.NEXT_PUBLIC_APP_URL = originalEnv;
+    }
+    delete (globalThis as { window?: unknown }).window;
+  });
+
+  it('never emits a localhost origin into email callbacks', () => {
+    delete process.env.NEXT_PUBLIC_APP_URL;
+    (globalThis as { window?: unknown }).window = {
+      location: { origin: 'http://localhost:3000' },
+    };
+    expect(getAuthRedirectOrigin()).toBe('https://www.oracleinsight.xyz');
+  });
+
+  it('prefers the configured production origin on localhost', () => {
+    process.env.NEXT_PUBLIC_APP_URL = 'https://oracleinsight.xyz/';
+    (globalThis as { window?: unknown }).window = {
+      location: { origin: 'http://localhost:3000' },
+    };
+    expect(getAuthRedirectOrigin()).toBe('https://oracleinsight.xyz');
+  });
+
+  it('keeps a non-local browser origin', () => {
+    delete process.env.NEXT_PUBLIC_APP_URL;
+    (globalThis as { window?: unknown }).window = {
+      location: { origin: 'https://www.oracleinsight.xyz' },
+    };
+    expect(getAuthRedirectOrigin()).toBe('https://www.oracleinsight.xyz');
+  });
+
+  it('uses the configured origin on the server', () => {
+    delete (globalThis as { window?: unknown }).window;
+    process.env.NEXT_PUBLIC_APP_URL = 'https://oracleinsight.xyz';
+    expect(getAuthRedirectOrigin()).toBe('https://oracleinsight.xyz');
   });
 });

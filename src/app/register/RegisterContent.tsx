@@ -13,6 +13,7 @@ import { PasswordInput } from '@/components/ui/PasswordInput';
 import { CREDIT_PACKS, PLANS } from '@/lib/billing/plans';
 import { announceNavigationStart } from '@/lib/navigation/progress';
 import { validatePassword, getPasswordStrength } from '@/lib/security/passwordValidation';
+import { getAuthRedirectOrigin } from '@/lib/utils/appUrl';
 import { useUser, useSession, useAuthActions, useAuthError } from '@/stores/authStore';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -83,7 +84,7 @@ export default function RegisterContent() {
       email,
       password,
       displayName || undefined,
-      `${window.location.origin}/auth/verify-email?redirect=${encodeURIComponent(redirectPath)}`
+      `${getAuthRedirectOrigin()}/auth/verify-email?redirect=${encodeURIComponent(redirectPath)}`
     );
 
     if (signUpError) {

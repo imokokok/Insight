@@ -15,6 +15,7 @@ import {
 } from '@/app/auth/shared/AuthComponents';
 import { getSafeRedirectPath } from '@/app/auth/shared/isValidRedirectPath';
 import { announceNavigationStart } from '@/lib/navigation/progress';
+import { exchangeAuthCode } from '@/lib/supabase/auth';
 import { useUser, useSession } from '@/stores/authStore';
 
 function getErrorMessage(error: string): string {
@@ -59,14 +60,22 @@ function VerifyEmailForm() {
   const [verifyResult, setVerifyResult] = useState<'success' | 'error' | null>(initialState.result);
 
   useEffect(() => {
-    if (codeParam && verifyResult === null && isVerifying) {
-      const timer = setTimeout(() => {
-        setVerifyResult('success');
+    if (!codeParam || verifyResult !== null || !isVerifying) return;
+    let active = true;
+    void exchangeAuthCode(codeParam)
+      .then(({ error }) => {
+        if (!active) return;
+        setVerifyResult(error ? 'error' : 'success');
         setIsVerifying(false);
-      }, 500);
-
-      return () => clearTimeout(timer);
-    }
+      })
+      .catch(() => {
+        if (!active) return;
+        setVerifyResult('error');
+        setIsVerifying(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [codeParam, verifyResult, isVerifying]);
 
   useEffect(() => {
