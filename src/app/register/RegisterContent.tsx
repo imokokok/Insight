@@ -8,6 +8,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Mail, User, UserPlus, Loader2, CheckCircle, AlertCircle, Coins } from 'lucide-react';
 
 import { AuthPageLayout, AuthResultCard, GoToLoginButton } from '@/app/auth/shared/AuthComponents';
+import { getAuthErrorMessage } from '@/app/auth/shared/authErrorMessages';
 import { getSafeRedirectPath } from '@/app/auth/shared/isValidRedirectPath';
 import { PasswordInput } from '@/components/ui/PasswordInput';
 import { CREDIT_PACKS, PLANS } from '@/lib/billing/plans';
@@ -96,7 +97,7 @@ export default function RegisterContent() {
     }
   };
 
-  const displayError = localError || authError?.message;
+  const displayError = localError || getAuthErrorMessage(authError?.message);
   const passwordStrength = getPasswordStrength(password);
 
   if (isSuccess) {

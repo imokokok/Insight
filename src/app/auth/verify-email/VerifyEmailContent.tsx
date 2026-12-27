@@ -34,6 +34,11 @@ function getErrorMessage(error: string): string {
       return 'Authentication failed. Please try again.';
     case 'server_error':
       return 'A server error occurred. Please try again later.';
+    case 'rate_limited':
+    case 'email_rate_limit_exceeded':
+      return 'Too many email requests. Please wait a few minutes and try again.';
+    case 'profile_creation_failed':
+      return 'Your account is confirmed, but the profile could not be created. Please sign in and retry.';
     default:
       return 'Verification failed. Please try again.';
   }
