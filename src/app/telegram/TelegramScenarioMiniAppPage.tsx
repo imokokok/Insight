@@ -58,18 +58,19 @@ const copy = {
     englishLabel: 'English',
     chineseLabel: '简体中文',
     eyebrow: 'INSIGHT TELEGRAM',
-    title: 'Set up an assessment',
+    title: 'Risk assessment',
     intro:
-      'Choose a scenario and enter your assumptions. The bot will show the inputs and credit cost before running the assessment.',
+      'Choose what you want to check. Enter the proposed action to review risk limits or a live quote, then confirm the cost in the bot.',
     mode: 'Read-only assessment',
     noWallet:
       'No wallet connection or transaction signing. If you opt in, a public position is read only after you confirm; you enter the address then.',
     lending: 'Lending',
-    lendingSub: 'Check a hypothetical supply or borrow against current protocol limits.',
+    lendingSub:
+      'Check projected collateral and debt against protocol limits and review the basis of the result.',
     perp: 'Perpetuals',
-    perpSub: 'Review supported venues, leverage, oracle prices, funding, and market data.',
+    perpSub: 'Check a proposed position against venue limits and review price and market evidence.',
     swap: 'DEX swap',
-    swapSub: 'Review a live quote and price impact for a supported route.',
+    swapSub: 'Review the live quote, price impact, and route checks for your proposed swap.',
     scenario: 'Scenario',
     protocol: 'Protocol',
     network: 'Network',
@@ -173,16 +174,17 @@ const copy = {
     englishLabel: 'English',
     chineseLabel: '简体中文',
     eyebrow: 'INSIGHT TELEGRAM',
-    title: '填写评估信息',
-    intro: '选择评估场景并填写你的假设参数。Bot 会先展示参数和积分费用，确认后才运行评估。',
+    title: '风险评估',
+    intro:
+      '选择要检查的操作并填写参数，查看风险限制或实时报价。Bot 会先展示积分费用，确认后才运行评估。',
     mode: '只读评估',
     noWallet: '不连接钱包、不签署交易。若你选择读取公开仓位，确认评估后再输入地址。',
     lending: '借贷',
-    lendingSub: '根据协议当前风险参数，评估假设中的存入或借款操作。',
+    lendingSub: '对照协议限制检查预计抵押与债务，查看评估依据。',
     perp: '永续合约',
-    perpSub: '查看支持的平台、杠杆、预言机价格、资金费率和市场数据。',
+    perpSub: '检查拟议仓位与平台限制，查看价格及市场证据。',
     swap: 'DEX 兑换',
-    swapSub: '查看支持路线的实时报价和价格影响。',
+    swapSub: '查看拟议兑换的实时报价、价格影响和路线检查。',
     scenario: '场景',
     protocol: '协议',
     network: '网络',
@@ -312,6 +314,7 @@ function ethereumFixedPairPilotHelp(language: 'en' | 'zh', protocolId: string): 
 export function TelegramScenarioMiniAppPage() {
   const [language, setLanguage] = useState<'en' | 'zh'>('en');
   const [scenario, setScenario] = useState<Scenario>('base_lending');
+  const [scenarioChosen, setScenarioChosen] = useState(false);
   const [accountReadToken, setAccountReadToken] = useState<string | null>(null);
   const [protocolId, setProtocolId] = useState('aave-v3-base');
   const [chainId, setChainId] = useState(8453);
@@ -380,6 +383,9 @@ export function TelegramScenarioMiniAppPage() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const requested = params.get('scenario');
+    setScenarioChosen(
+      requested === 'base_lending' || requested === 'hyperliquid_perps' || requested === 'dex_swap'
+    );
     setScenario(
       requested === 'hyperliquid_perps' || requested === 'dex_swap' ? requested : 'base_lending'
     );
@@ -781,11 +787,12 @@ export function TelegramScenarioMiniAppPage() {
                 return (
                   <button
                     type="button"
-                    className={`telegram-scenario-card${scenario === item ? ' is-selected' : ''}`}
-                    aria-pressed={scenario === item}
+                    className={`telegram-scenario-card${scenarioChosen && scenario === item ? ' is-selected' : ''}`}
+                    aria-pressed={scenarioChosen && scenario === item}
                     key={item}
                     onClick={() => {
                       setScenario(item);
+                      setScenarioChosen(true);
                       setIncludeAccountRead(false);
                       setNotice('');
                     }}
@@ -796,7 +803,10 @@ export function TelegramScenarioMiniAppPage() {
                 );
               })}
             </section>
-            <section className="telegram-scenario-panel lending-form telegram-scenario-form">
+            <section
+              hidden={!scenarioChosen}
+              className="telegram-scenario-panel lending-form telegram-scenario-form"
+            >
               {scenario === 'base_lending' && (
                 <>
                   <h2>{t.lending}</h2>

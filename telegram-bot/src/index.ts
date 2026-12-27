@@ -1280,6 +1280,24 @@ function assessmentConclusion(verdict: unknown, locale: 'en' | 'zh'): string {
     : 'There is not enough information for a usable conclusion. This check does not authorize proceeding.';
 }
 
+function assessmentNextStep(verdict: unknown, locale: 'en' | 'zh'): string {
+  if (verdict === 'BLOCK')
+    return locale === 'zh'
+      ? '下一步：查看阻断原因；如输入有误可修正后重新评估。数据不足时请等待来源恢复。'
+      : 'Next: Review the blocking reasons. Correct any input errors before reassessing, or wait for missing data to recover.';
+  if (verdict === 'CAUTION')
+    return locale === 'zh'
+      ? '下一步：人工复核下方原因、数据时效和未覆盖项。'
+      : 'Next: Review the reasons, data age, and gaps manually.';
+  if (verdict === 'ALLOW')
+    return locale === 'zh'
+      ? '下一步：核对本次输入和数据时间。结果仅适用于本次检查范围。'
+      : 'Next: Check the inputs and data timestamps. The result applies only to the scope of this check.';
+  return locale === 'zh'
+    ? '下一步：结果信息不完整，请查看证据后再决定是否重新评估。'
+    : 'Next: The result is incomplete. Review the evidence before deciding whether to reassess.';
+}
+
 function scenarioEvidenceSummary(value: unknown, locale: 'en' | 'zh'): string | null {
   return formatTelegramEvidenceSummary(value, locale);
 }
@@ -1536,6 +1554,7 @@ async function assessLinkedScenario(
           ),
         ]
       : []),
+    assessmentNextStep(combinedVerdict, locale),
     `${locale === 'zh' ? '主要原因' : 'Main reasons'}:\n${reasonLines.join('\n')}`,
     `${locale === 'zh' ? '本次检查' : 'This check'}: ${scenarioLabel}`,
     `${locale === 'zh' ? '输入摘要' : 'Input summary'}: ${inputSummary}`,

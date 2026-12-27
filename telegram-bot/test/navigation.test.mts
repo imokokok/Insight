@@ -22,24 +22,27 @@ function assertNoDashPunctuation(value: string): void {
   assert.doesNotMatch(value, /[\u2012-\u2015\u2E3A\u2E3B]/u);
 }
 
-test('home and analysis menus expose the three supported scenarios', () => {
+test('home offers one assessment entry with a shared scenario form', () => {
   assertNoDashPunctuation(homeText('en'));
   assert.deepEqual(callbackDataRows(homeKeyboard('en')), [
-    'scene:base_lending',
-    'scene:hyperliquid_perps',
-    'scene:dex_swap',
+    'product:insight',
     'product:account',
     'language:zh',
   ]);
   const page = navigationPage('product:insight', 'zh', {
-    scenarioAvailability: { dex_swap: false },
-  });
-  assert.ok(page);
+    scenarioUrls: {
+      base_lending: 'https://www.oracleinsight.xyz/telegram?scenario=base_lending&lang=zh',
+    },
+  })!;
   assertNoDashPunctuation(page.text);
-  assert.deepEqual(callbackDataRows(page.replyMarkup), [
-    'scene:base_lending',
-    'scene:hyperliquid_perps',
-    'scene-unavailable:dex_swap',
+  const rows = page.replyMarkup.keyboard as Array<Array<Record<string, unknown>>>;
+  const app = rows[0]?.[0]?.web_app as { url: string };
+  const url = new URL(app.url);
+  assert.equal(url.searchParams.has('scenario'), false);
+  assert.equal(url.searchParams.get('lang'), 'zh');
+  assert.equal(url.searchParams.get('tgLaunch'), 'keyboard');
+  assert.equal(page.replyMarkup.one_time_keyboard, true);
+  assert.deepEqual(callbackDataRows(navigationPage('product:insight', 'en')!.replyMarkup), [
     'navigation:home',
   ]);
 });
