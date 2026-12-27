@@ -180,6 +180,19 @@ class ChainlinkOnChainService {
    * of each issuing their own latestRoundData/decimals calls.
    */
   private pendingReads = new Map<string, Promise<ChainlinkPriceData | null>>();
+  /**
+   * In-flight metadata coalescing. A guarded assessment reads the same feed at
+   * a pinned block (same-block oracle) and at latest (consensus) concurrently;
+   * both paths miss the metadata cache on a cold instance and would otherwise
+   * duplicate the three decimals/description/version reads per feed.
+   */
+  private pendingMetadata = new Map<string, Promise<FeedMetadata>>();
+  /**
+   * Verified pinned-block headers. A mined block's header is immutable, so one
+   * `eth_getBlockByNumber` verification per (chain, block) serves every leg of
+   * the same assessment instead of re-verifying per feed read.
+   */
+  private pinnedBlockHeaders = new Map<string, number>();
 
   private async ethCall(
     chainId: number,
@@ -209,6 +222,9 @@ class ChainlinkOnChainService {
     if (!config) throw new Error(`No RPC config for chain ${chainId}`);
     const expectedBlockNumber =
       typeof blockTag === 'number' ? blockTag : Number(BigInt(blockTag as string));
+    const headerKey = `${chainId}:${expectedBlockNumber}`;
+    const cachedHeader = this.pinnedBlockHeaders.get(headerKey);
+    if (cachedHeader !== undefined) return cachedHeader;
     const param = typeof blockTag === 'number' ? `0x${blockTag.toString(16)}` : blockTag;
     const header = await this.rpcClient.rpcCallWithFallback<{
       number: string;
@@ -220,8 +236,13 @@ class ChainlinkOnChainService {
     if (Number(BigInt(header.number)) !== expectedBlockNumber) {
       throw new Error('Chainlink block header number does not match requested target block');
     }
-    const blockTimestampSeconds = Number(BigInt(header.timestamp));
-    return blockTimestampSeconds * 1000;
+    const blockTimestampMs = Number(BigInt(header.timestamp)) * 1000;
+    if (this.pinnedBlockHeaders.size >= 256) {
+      const oldest = this.pinnedBlockHeaders.keys().next().value;
+      if (oldest !== undefined) this.pinnedBlockHeaders.delete(oldest);
+    }
+    this.pinnedBlockHeaders.set(headerKey, blockTimestampMs);
+    return blockTimestampMs;
   }
 
   /**
@@ -273,6 +294,25 @@ class ChainlinkOnChainService {
     // Metadata is therefore address-scoped, not symbol-scoped.
     const cached = forceRefresh ? null : getRpcMetadata('chainlink', chainId, feedAddress);
     if (cached) return { ...cached, version: BigInt(cached.version), decimalsIsFallback: false };
+    // A force refresh (phase change) must observe post-change contract state,
+    // so it bypasses coalescing with any in-flight pre-change fetch.
+    if (forceRefresh) return this.fetchFeedMetadata(chainId, feedAddress, signal, blockTag);
+    const coalesceKey = `${chainId}:${feedAddress.toLowerCase()}`;
+    const pending = this.pendingMetadata.get(coalesceKey);
+    if (pending) return pending;
+    const request = this.fetchFeedMetadata(chainId, feedAddress, signal, blockTag).finally(() => {
+      this.pendingMetadata.delete(coalesceKey);
+    });
+    this.pendingMetadata.set(coalesceKey, request);
+    return request;
+  }
+
+  private async fetchFeedMetadata(
+    chainId: number,
+    feedAddress: `0x${string}`,
+    signal?: AbortSignal,
+    blockTag?: RpcBlockTag
+  ): Promise<FeedMetadata> {
     const checkedAt = Date.now();
 
     const [decimalsData, descriptionData, versionData] = await Promise.all([
