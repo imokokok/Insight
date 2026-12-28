@@ -142,27 +142,44 @@ function describeError(error: unknown): Error {
  * "not halted" from "could not verify". Successful reads are served from and
  * refreshed into a 60s TTL cache; see the cache note above the declaration.
  */
+/**
+ * In-flight coalescing for concurrent cache misses. The pre-trade path reads
+ * the control state from several legs of the same assessment; on a cold cache
+ * each leg would otherwise issue its own Supabase query (one extra subrequest
+ * per duplicate read). Callers never see rejections: failures resolve to
+ * UNREADABLE inside the shared promise.
+ */
+let pendingRead: Promise<IssuanceControlSnapshot> | null = null;
+
 export async function readIssuanceControl(): Promise<IssuanceControlSnapshot> {
   const cached = issuanceControlCache.get<IssuanceControlSnapshot>(ISSUANCE_CONTROL_CACHE_KEY);
   if (cached) return cached;
+  if (pendingRead) return pendingRead;
+  pendingRead = (async () => {
+    try {
+      const { data, error } = await createServiceRoleClient()
+        .from('ops_issuance_control')
+        .select('halted, reason, changed_by, changed_by_email, changed_at, revision')
+        .eq('id', 1)
+        .maybeSingle();
+      if (error) throw new Error(error.message);
+      const row = (data ?? null) as IssuanceControlRow | null;
+      if (!row) return UNREADABLE;
+      const snapshot: IssuanceControlSnapshot = { state: toState(row), errored: false };
+      issuanceControlCache.set(ISSUANCE_CONTROL_CACHE_KEY, snapshot, ISSUANCE_CONTROL_CACHE_TTL_MS);
+      return snapshot;
+    } catch (error) {
+      logger.error(
+        'Failed to read ops_issuance_control; issuance is treated as NOT halted until it is readable again',
+        describeError(error)
+      );
+      return UNREADABLE;
+    }
+  })();
   try {
-    const { data, error } = await createServiceRoleClient()
-      .from('ops_issuance_control')
-      .select('halted, reason, changed_by, changed_by_email, changed_at, revision')
-      .eq('id', 1)
-      .maybeSingle();
-    if (error) throw new Error(error.message);
-    const row = (data ?? null) as IssuanceControlRow | null;
-    if (!row) return UNREADABLE;
-    const snapshot: IssuanceControlSnapshot = { state: toState(row), errored: false };
-    issuanceControlCache.set(ISSUANCE_CONTROL_CACHE_KEY, snapshot, ISSUANCE_CONTROL_CACHE_TTL_MS);
-    return snapshot;
-  } catch (error) {
-    logger.error(
-      'Failed to read ops_issuance_control; issuance is treated as NOT halted until it is readable again',
-      describeError(error)
-    );
-    return UNREADABLE;
+    return await pendingRead;
+  } finally {
+    pendingRead = null;
   }
 }
 
@@ -172,6 +189,7 @@ export async function readIssuanceControl(): Promise<IssuanceControlSnapshot> {
  */
 export function resetIssuanceControlCacheForTests(): void {
   issuanceControlCache.clear();
+  pendingRead = null;
 }
 
 /**
