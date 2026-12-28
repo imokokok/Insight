@@ -7,6 +7,9 @@
  * directly from each pinned aggregator over public EVM RPC. RedStone Push
  * aggregators are Chainlink-compatible and require no gateway API key.
  *
+ * Base (8453) market feeds (ETH, USDC, BTC, cbBTC, AERO, wstETH) were pinned
+ * from the same catalog and verified on-chain on 2026-12-28.
+ *
  * Every entry keeps the exact provider feed name and expected on-chain
  * description so identity is verified before a reading is projected. The
  * deployment chain is recorded in metadata/networkId; rows are projected with
@@ -110,6 +113,78 @@ export const REVIEWED_REDSTONE_PUSH_FEEDS: readonly ReviewedRedstonePushFeed[] =
     quote: 'BTC',
     quoteType: 'exchange-rate',
     category: 'reference-rate',
+    decimals: 8,
+    heartbeatSeconds: 86_400,
+  },
+  {
+    chainId: 8453,
+    address: '0xe8D9FbC10e00ecc9f0694617075fDAF657a76FB2',
+    feedName: 'ETH',
+    expectedDescription: 'RedStone Price Feed for ETH',
+    base: 'ETH',
+    quote: 'USD',
+    quoteType: 'price',
+    category: 'crypto',
+    decimals: 8,
+    heartbeatSeconds: 86_400,
+  },
+  {
+    chainId: 8453,
+    address: '0xDd87FD0FD6F68AcB6897d05fCf31F3AB1165a49F',
+    feedName: 'USDC',
+    expectedDescription: 'RedStone Price Feed for USDC',
+    base: 'USDC',
+    quote: 'USD',
+    quoteType: 'price',
+    category: 'crypto',
+    decimals: 8,
+    heartbeatSeconds: 86_400,
+  },
+  {
+    chainId: 8453,
+    address: '0x24eDD61cdA334bFf871A80DEB135073a7d7a9187',
+    feedName: 'BTC',
+    expectedDescription: 'RedStone Price Feed for BTC',
+    base: 'BTC',
+    quote: 'USD',
+    quoteType: 'price',
+    category: 'crypto',
+    decimals: 8,
+    heartbeatSeconds: 86_400,
+  },
+  {
+    chainId: 8453,
+    address: '0x8B4736f5eaD8ed579Ecf65a13F9c1E8B44dEdF20',
+    feedName: 'cbBTC',
+    expectedDescription: 'RedStone Price Feed for cbBTC',
+    base: 'CBBTC',
+    quote: 'USD',
+    quoteType: 'price',
+    category: 'crypto',
+    decimals: 8,
+    heartbeatSeconds: 86_400,
+  },
+  {
+    chainId: 8453,
+    address: '0xBf3bA2b090188B40eF83145Be0e9F30C6ca63689',
+    feedName: 'AERO',
+    expectedDescription: 'RedStone Price Feed for AERO',
+    base: 'AERO',
+    quote: 'USD',
+    quoteType: 'price',
+    category: 'crypto',
+    decimals: 8,
+    heartbeatSeconds: 43_200,
+  },
+  {
+    chainId: 8453,
+    address: '0xddE3b77040cee3387C0cA661d1b619C3acA203b0',
+    feedName: 'wstETH',
+    expectedDescription: 'RedStone Price Feed for wstETH',
+    base: 'WSTETH',
+    quote: 'USD',
+    quoteType: 'price',
+    category: 'crypto',
     decimals: 8,
     heartbeatSeconds: 86_400,
   },

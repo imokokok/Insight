@@ -34,6 +34,15 @@ jest.mock('@/lib/oracles/services/redstoneGateway', () => ({
   fetchRedStoneFeedSnapshot: jest.fn(),
 }));
 
+// These tests exercise the authenticated gateway path. Reviewed Push
+// aggregators are covered by redstonePushOnChain.test.ts; keep the gateway
+// fixture symbols off the reviewed catalog so the client routes to the
+// gateway exactly as these tests expect.
+jest.mock('@/lib/oracles/constants/reviewedRedstonePushFeedCatalog', () => ({
+  ...jest.requireActual('@/lib/oracles/constants/reviewedRedstonePushFeedCatalog'),
+  findReviewedRedstonePushFeedBySymbol: jest.fn(() => null),
+}));
+
 const mockFetchSnapshot = jest.mocked(fetchRedStoneFeedSnapshot);
 
 const createMockResponse = (

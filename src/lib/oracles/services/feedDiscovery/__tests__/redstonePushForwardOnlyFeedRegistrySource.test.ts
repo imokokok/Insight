@@ -51,6 +51,12 @@ const testAnswers: Record<string, bigint> = {
   LBTC_FUNDAMENTAL: 100_697_411n,
   USDT0: 99_890_841n,
   beHYPE_MAIN_FUNDAMENTAL: 102_676_252n,
+  ETH: 155_315_488_860n,
+  USDC: 99_981_451n,
+  BTC: 4_828_433_400_023n,
+  cbBTC: 4_829_679_421_521n,
+  AERO: 39_572_767n,
+  wstETH: 194_468_532_906n,
 };
 
 function buildBatchResponse(
@@ -263,14 +269,18 @@ describe('collectRedstonePushForwardOnlyFeedRegistrySnapshot', () => {
     });
 
     const result = await collectRedstonePushForwardOnlyFeedRegistrySnapshot({ nowMs });
-    expect(result.activeRows).toHaveLength(REVIEWED_REDSTONE_PUSH_FEEDS.length - 1);
-    expect(result.excludedCandidates).toEqual([
-      {
-        providerId: 'redstone',
-        networkId: 'evm:8453',
-        naturalKey: '0x5c4c8d6f6bf79b718f3e8399aabdfed01cb7e48f',
-        reasonCode: 'source_unavailable',
-      },
-    ]);
+    const baseFeeds = REVIEWED_REDSTONE_PUSH_FEEDS.filter((feed) => feed.chainId === 8453);
+    expect(result.activeRows).toHaveLength(REVIEWED_REDSTONE_PUSH_FEEDS.length - baseFeeds.length);
+    expect(result.excludedCandidates).toHaveLength(baseFeeds.length);
+    expect(result.excludedCandidates).toEqual(
+      expect.arrayContaining(
+        baseFeeds.map((feed) => ({
+          providerId: 'redstone',
+          networkId: 'evm:8453',
+          naturalKey: feed.address.toLowerCase(),
+          reasonCode: 'source_unavailable',
+        }))
+      )
+    );
   });
 });
