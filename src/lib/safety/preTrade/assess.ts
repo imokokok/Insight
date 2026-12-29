@@ -127,6 +127,7 @@ import { buildAssessmentScope, buildSizingBasis } from './diagnostics';
 import { evaluateDepegRule } from './marketAlertPolicy';
 import { computeMaxDeviation, computeSpread, computeStaleRisk } from './marketMetricsPolicy';
 import { evaluateProtocolBufferRule } from './protocolBufferPolicy';
+import { coverageFromAbort, type AbortedCoverage } from './providerCoverage';
 import { evaluateStalenessRules } from './stalenessPolicy';
 import {
   clamp01,
@@ -207,6 +208,13 @@ export interface PreTradeSafetyResult {
   recommendedMaxPositionUsd: number;
   participantCount: number;
   providerPrices: Record<string, ProviderPriceDetail>;
+  /**
+   * Why no price provider could be consulted for this leg, when the fan-out
+   * never started (for example the feed registry was unavailable, or no
+   * registered feed covers the asset on this chain). Empty on a normal read.
+   * Observability only: it never changes the verdict.
+   */
+  providerCoverageErrors?: string[];
   depegWarnings: DepegWarning[];
   warnings: string[];
   contributingFactors: ContributingFactor[];
@@ -1258,10 +1266,12 @@ function buildUnavailableSafetyResult(
   depegAvailable: boolean,
   warnings: string[],
   contributingFactors: ContributingFactor[],
-  startedAt: number
+  startedAt: number,
+  providerPrices: Record<string, ProviderPriceDetail> = {},
+  providerCoverageErrors: string[] = []
 ): PreTradeSafetyResult {
   return {
-    assessmentScope: buildAssessmentScope(input, {}, null, null, depegAvailable),
+    assessmentScope: buildAssessmentScope(input, providerPrices, null, null, depegAvailable),
     sizingBasis: buildSizingBasis(null),
     verdict: 'BLOCK',
     consensusPrice: 0,
@@ -1271,7 +1281,8 @@ function buildUnavailableSafetyResult(
     crossProviderAgreement: 0,
     recommendedMaxPositionUsd: 0,
     participantCount: 0,
-    providerPrices: {},
+    providerPrices,
+    ...(providerCoverageErrors.length > 0 ? { providerCoverageErrors } : {}),
     depegWarnings,
     warnings,
     contributingFactors,
@@ -1690,6 +1701,21 @@ async function attachTokenSecurityEvidence(
  * @param input Trade intent (asset, chain, action, amount).
  * @param meta  Optional audit metadata (api key id for attribution).
  */
+/**
+ * The factor recorded when no oracle feed covers the requested asset on the
+ * requested chain. Kept out of the evaluation body so the reason code stays
+ * in one place.
+ */
+function zeroOracleCoverageFactor(asset: string, chainId: number): ContributingFactor {
+  return {
+    rule: 'oracle_coverage',
+    value: 0,
+    threshold: 1,
+    triggeredVerdict: 'BLOCK',
+    message: `No active oracle feeds found for ${asset} on chain ${chainId}.`,
+  };
+}
+
 async function buildUnavailablePreTradeResult(
   input: PreTradeSafetyInput,
   meta: AuditMeta,
@@ -1703,7 +1729,8 @@ async function buildUnavailablePreTradeResult(
   reviewedUniswapV3Promise: Promise<ReviewedUniswapV3PreTradeEvidence | null> | undefined,
   reviewedAerodromeSlipstreamPromise:
     | Promise<ReviewedAerodromeSlipstreamPreTradeEvidence | null>
-    | undefined
+    | undefined,
+  abortedCoverage: AbortedCoverage = { providerPrices: {}, coverageErrors: [] }
 ): Promise<PreTradeSafetyResult> {
   const result = buildUnavailableSafetyResult(
     input,
@@ -1711,7 +1738,9 @@ async function buildUnavailablePreTradeResult(
     depegAvailable,
     warnings,
     contributingFactors,
-    startedAt
+    startedAt,
+    abortedCoverage.providerPrices,
+    abortedCoverage.coverageErrors
   );
   try {
     result.attestation = await issueAttestation(
@@ -1799,6 +1828,7 @@ export async function preTradeSafetyCheck(
   // 1. Cross-oracle consensus price (also embeds reputation + agreement).
   let consensus: ConsensusPriceResponse | undefined;
   let consensusFailed = false;
+  let abortedCoverage: AbortedCoverage = { providerPrices: {}, coverageErrors: [] };
   try {
     consensus = await timeStep('consensus', () =>
       fetchConsensusForPreTrade(input, chain, options.signal)
@@ -1807,18 +1837,15 @@ export async function preTradeSafetyCheck(
     throwIfAborted(options.signal);
     if (error instanceof UnsupportedSymbolError) {
       // No oracle coverage for this asset/chain — cannot verify, treat as BLOCK.
+      // The observed fan-out is kept so the evaluation can report how many
+      // providers were consulted and why each one declined.
       consensusFailed = true;
       consensus = undefined;
+      abortedCoverage = coverageFromAbort(error);
       warnings.push(
         `No oracle coverage for ${input.asset} on chain ${input.chainId}. Cannot verify price integrity.`
       );
-      contributingFactors.push({
-        rule: 'oracle_coverage',
-        value: 0,
-        threshold: 1,
-        triggeredVerdict: 'BLOCK',
-        message: `No active oracle feeds found for ${input.asset} on chain ${input.chainId}.`,
-      });
+      contributingFactors.push(zeroOracleCoverageFactor(input.asset, input.chainId));
     } else {
       throw error;
     }
@@ -1849,7 +1876,8 @@ export async function preTradeSafetyCheck(
       startedAt,
       decisionInputReferenceEvidence,
       reviewedUniswapV3Evidence,
-      reviewedAerodromeSlipstreamEvidence
+      reviewedAerodromeSlipstreamEvidence,
+      abortedCoverage
     );
   }
 

@@ -20,7 +20,6 @@ import {
 } from '../../src/lib/telegram/share-receipt.ts';
 
 import { finishAssessmentDelivery } from './assessment-delivery.js';
-import { assessmentHistoryUserId } from './assessment-history-actor.js';
 import { localizeAssessmentProse } from './assessment-localization.ts';
 import { verifyInsightBaseAgentSwapGuardDecision } from './base-agent-swap-guard-assessment.js';
 import { commandOf, type BotCommand } from './command-parser.ts';
@@ -64,6 +63,8 @@ import {
 } from './telegram-account-status.ts';
 import { assertTelegramDexGuardBinding } from './telegram-dex-binding.js';
 import {
+  formatAssessmentRequirementSummary,
+  formatAssessmentScenarioExplanation,
   formatAssessmentThreeDimensionalSummary,
   formatTelegramEvidenceSummary,
 } from './telegram-evidence-summary.js';
@@ -1461,6 +1462,8 @@ async function assessLinkedScenario(
   }
   const sourceSummary = scenarioEvidenceSummary(evidenceContract, locale);
   const dimensionSummary = formatAssessmentThreeDimensionalSummary(assessment, locale);
+  const requirementSummary = formatAssessmentRequirementSummary(assessment, locale);
+  const scenarioExplanation = formatAssessmentScenarioExplanation(assessment, locale);
   const inputSummary = scenarioInputSummary(
     scenario,
     serviceRequest,
@@ -1531,6 +1534,8 @@ async function assessLinkedScenario(
             : 'Evidence source and collection time were not provided.',
         ]),
     ...(dimensionSummary ? [dimensionSummary] : []),
+    ...(requirementSummary ? [requirementSummary] : []),
+    ...(scenarioExplanation ? [scenarioExplanation] : []),
     `${locale === 'zh' ? '评估完成时间（UTC）' : 'Assessment completed (UTC)'}: ${evidenceTimestamp(assessment.evaluatedAt) ?? 'n/a'}`,
     ...(typeof scope?.protocolId === 'string'
       ? [`${locale === 'zh' ? '协议' : 'Protocol'}: ${safeField(scope.protocolId, 100)}`]
@@ -3050,7 +3055,7 @@ export default {
               env,
               object,
               message.chat.id,
-              assessmentHistoryUserId(message, callback),
+              message.from?.id,
               evidenceDocument.recordId,
               isRecord(evidenceDocument.value) ? evidenceDocument.value.decision : undefined,
               locale

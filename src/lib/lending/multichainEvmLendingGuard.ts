@@ -51,6 +51,7 @@ import {
   VENUS_CORE_POOL_COMPTROLLER,
   type MultichainEvmLendingChainId,
 } from './multichainEvmLendingProtocols';
+import { summarizeProviderFanout, type ProviderFanout } from './providerFanout';
 import {
   readChainlinkPriceAtBlock,
   readLegBlockPriceSafely,
@@ -201,6 +202,8 @@ interface OracleCheckSummary {
   participantCount: number;
   attestationUid: string | null;
   attester: string | null;
+  /** The price providers that were actually consulted for this leg. */
+  providerFanout: ProviderFanout;
 }
 
 export interface MultichainEvmLendingGuardResult {
@@ -524,6 +527,7 @@ function summarize(result: PreTradeSafetyResult): OracleCheckSummary {
     participantCount: result.participantCount,
     attestationUid: result.attestation?.uid ?? null,
     attester: result.attestation?.attester ?? null,
+    providerFanout: summarizeProviderFanout(result),
   };
 }
 function aaveReserve(value: unknown) {

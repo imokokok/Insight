@@ -25,6 +25,19 @@ export type FixtureObservation = {
   chainId?: number | null;
   requiredForAllow?: boolean;
   payload?: string | null;
+  freshnessSeconds?: number | null;
+  maxAgeSeconds?: number | null;
+  verification?: {
+    method?:
+      | 'none'
+      | 'chain_state_replay'
+      | 'api_payload_replay'
+      | 'independent_benchmark'
+      | 'provider_attestation';
+    status?: 'not_attempted' | 'passed' | 'failed';
+    reference?: string | null;
+    independent?: boolean;
+  };
 };
 
 function stableStringify(value: unknown): string {
@@ -47,7 +60,7 @@ export function makeObservation(overrides: FixtureObservation): Record<string, u
     status: overrides.status ?? 'VERIFIED',
     retrievedAt: FIXTURE_RETRIEVED_AT,
     observedAt: overrides.observedAt === undefined ? FIXTURE_OBSERVED_AT : overrides.observedAt,
-    freshnessSeconds: 1,
+    freshnessSeconds: overrides.freshnessSeconds === undefined ? 1 : overrides.freshnessSeconds,
     chain:
       overrides.chainId === null || overrides.chainId === undefined
         ? null
@@ -69,15 +82,23 @@ export function makeObservation(overrides: FixtureObservation): Record<string, u
       digestAlgorithm: 'keccak256',
       digest: keccak256(toBytes(payload)),
     },
-    maxAgeSeconds: 900,
-    verification: { method: 'none', status: 'not_attempted', reference: null, independent: false },
+    maxAgeSeconds: overrides.maxAgeSeconds === undefined ? 900 : overrides.maxAgeSeconds,
+    verification: {
+      method: overrides.verification?.method ?? 'none',
+      status: overrides.verification?.status ?? 'not_attempted',
+      reference: overrides.verification?.reference ?? null,
+      independent: overrides.verification?.independent ?? false,
+    },
     requiredForAllow: overrides.requiredForAllow ?? false,
   };
 }
 
 export function makeV3Contract(
   observations: Array<Record<string, unknown>>,
-  request: Record<string, unknown> = { scenario: 'base_lending', input: {} }
+  request: Record<string, unknown> = { scenario: 'base_lending', input: {} },
+  inputSources: Array<{ path: string; kind: string }> = [
+    { path: '/input/protocolId', kind: 'reviewed_configuration' },
+  ]
 ): Record<string, unknown> {
   return {
     schema: 'insight.telegram-assessment-evidence.v3',
@@ -85,7 +106,7 @@ export function makeV3Contract(
     requestHash: keccak256(toBytes(stableStringify(request))),
     request,
     evaluatedAt: FIXTURE_RETRIEVED_AT,
-    inputSources: [{ path: '/input/protocolId', kind: 'reviewed_configuration' }],
+    inputSources,
     observations,
     accountState: 'not_read',
     transactionAuthority: 'none',

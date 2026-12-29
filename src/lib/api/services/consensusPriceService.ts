@@ -402,11 +402,11 @@ export async function getConsensusPrice(
             options.freshRead
           )
       );
-      return { providers: boundedProviders, fetchResults };
+      return { providers: boundedProviders, fetchResults, registryErrored: registry.errored };
     })(),
     reputationService.getReputations(),
   ]);
-  const { providers, fetchResults } = prices;
+  const { providers, fetchResults, registryErrored } = prices;
 
   const reputationScoreMap = new Map<OracleProvider, number>();
   for (const rep of reputationsList) {
@@ -414,7 +414,13 @@ export async function getConsensusPrice(
   }
 
   if (providers.length === 0 && !options.allowUnavailable) {
-    throw UnsupportedSymbolError.create(baseSymbol, [], undefined);
+    // Zero providers means the fan-out never started. Say WHY: an unavailable
+    // registry and "no registered feed covers this asset" are different
+    // failures, and a silent zero would read as "nothing was attempted".
+    const coverageReason = registryErrored
+      ? 'Feed registry unavailable; no oracle provider could be selected'
+      : `No active oracle feed covers ${baseSymbol} on ${resolvedChain ?? 'any chain'}`;
+    throw UnsupportedSymbolError.create(baseSymbol, [], undefined, undefined, coverageReason);
   }
 
   const successfulInputs = fetchResults
@@ -461,7 +467,19 @@ export async function getConsensusPrice(
 
   if (successfulInputs.length === 0) {
     if (fetchResults.every((result) => result.status === 'unsupported')) {
-      throw UnsupportedSymbolError.create(baseSymbol, [], undefined);
+      // Carry the fan-out detail on the error: the caller still needs to know
+      // which providers were consulted and that every one of them declined the
+      // asset, instead of an abort that looks like nothing was attempted.
+      throw UnsupportedSymbolError.create(
+        baseSymbol,
+        [],
+        undefined,
+        fetchResults.map((result) => ({
+          provider: result.provider,
+          status: result.status as 'unsupported' | 'error',
+          ...(result.errorMessage ? { errorMessage: result.errorMessage } : {}),
+        }))
+      );
     }
 
     const failures = fetchResults

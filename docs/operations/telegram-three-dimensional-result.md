@@ -72,6 +72,6 @@
 
 ## 后续阶段
 
-第二阶段以 Base Aave WETH/USDC 借款为样例，逐项核对协议参数、协议使用的价格、参考价格与资产关系的来源、时间和适用性。第三阶段评估其他 EVM 借贷市场能否复用同一目录，并分别验证 Hyperliquid 的价格偏差说明与 Aerodrome 的仅报价范围说明。
+第二阶段与第三阶段已经落地，见 `docs/operations/telegram-market-data-requirements.md`：市场需求逐项核对、其他 EVM 借贷市场复用数据目录的结论、Hyperliquid 与 Aerodrome 的分场景说明，以及按市场记录的真实用量。
 
 涉及签名、回放与授权的变更需要单独的安全评审，本阶段不涉及。

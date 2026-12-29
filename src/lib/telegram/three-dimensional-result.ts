@@ -5,6 +5,7 @@ import type {
   TelegramAssessmentEvidenceReview,
 } from './evidence-contract';
 import type { MarketConfig, MarketIdentityCheck, MarketScenario } from './market-config';
+import type { MarketDataRequirementsReport } from './market-data-requirements';
 
 /**
  * Three-dimensional result presentation (phase 1 of the data architecture plan).
@@ -74,6 +75,19 @@ export type ThreeDimensionalResult = {
     reasons: ReasonDetail[];
   };
   sameSourceDuplicateCount: number;
+  /** Item-by-item market data reconciliation, when a market configuration is registered. */
+  requirements: {
+    status: string;
+    satisfied: number;
+    total: number;
+    missing: number;
+    stale: number;
+    conflict: number;
+    inapplicable: number;
+    unbound: number;
+    requiredTotal: number;
+    requiredSatisfied: number;
+  } | null;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -272,6 +286,7 @@ export function buildThreeDimensionalResult(args: {
   marketConfig?: MarketConfig | null;
   marketIdentityCheck?: MarketIdentityCheck | null;
   dataCatalog?: DataCatalogSummary | null;
+  marketDataRequirements?: MarketDataRequirementsReport | null;
 }): ThreeDimensionalResult {
   const { assessment, evidenceContract, evidenceReview } = args;
   const evidence =
@@ -326,6 +341,32 @@ export function buildThreeDimensionalResult(args: {
   if (quoteOnlyScope(args)) pushReason('SCOPE_QUOTE_ONLY');
   if (!evidenceReview.allowEligible) pushReason('INSUFFICIENT_EVIDENCE_COVERAGE');
 
+  // Item-by-item reconciliation failures are surfaced as reason codes too, so
+  // a missing requirement is never only visible in the nested report.
+  const requirementReport = args.marketDataRequirements ?? null;
+  if (requirementReport) {
+    for (const check of requirementReport.checks) {
+      if (!check.required) continue;
+      const provider = check.actual.provider ?? undefined;
+      if (check.status === 'MISSING') pushReason('DATA_UNAVAILABLE', provider);
+      if (check.status === 'STALE') pushReason('DATA_STALE', provider);
+      if (check.status === 'CONFLICT') {
+        pushReason(
+          check.reasonCode === 'PRICE_DEVIATION' ? 'PRICE_DEVIATION' : 'SOURCE_CONFLICT',
+          provider
+        );
+      }
+      if (check.status === 'INAPPLICABLE') {
+        pushReason(
+          check.reasonCode === 'WRONG_CHAIN_PARAMETERS'
+            ? 'WRONG_CHAIN_PARAMETERS'
+            : 'ASSET_OR_MARKET_UNMAPPED',
+          provider
+        );
+      }
+    }
+  }
+
   const priceCheckPassedButCoverageIncomplete =
     priceChecksPassed(assessment) && !evidenceReview.allowEligible;
   const noteZh = priceCheckPassedButCoverageIncomplete
@@ -363,6 +404,20 @@ export function buildThreeDimensionalResult(args: {
       reasons,
     },
     sameSourceDuplicateCount: args.dataCatalog?.independentSources.duplicateChannelCount ?? 0,
+    requirements: requirementReport
+      ? {
+          status: requirementReport.summary.status,
+          satisfied: requirementReport.summary.satisfied,
+          total: requirementReport.summary.total,
+          missing: requirementReport.summary.missing,
+          stale: requirementReport.summary.stale,
+          conflict: requirementReport.summary.conflict,
+          inapplicable: requirementReport.summary.inapplicable,
+          unbound: requirementReport.summary.unbound,
+          requiredTotal: requirementReport.summary.requiredTotal,
+          requiredSatisfied: requirementReport.summary.requiredSatisfied,
+        }
+      : null,
   };
 }
 

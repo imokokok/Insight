@@ -14,7 +14,16 @@ export const TELEGRAM_SUMMARY_BUDGET = 3_900;
 
 const TAIL_PRESERVE_CHARS = 320;
 
-const OPTIONAL_LINE_PREFIXES = ['数据可用性：', 'Data availability:'];
+const OPTIONAL_LINE_PREFIXES = [
+  '数据可用性：',
+  'Data availability:',
+  '逐项核对：',
+  'Requirement check:',
+  '协议参数与价格数据 ·',
+  '场所市场数据 ·',
+  '池报价数据 ·',
+  'market data ·',
+];
 
 function isOptionalBlock(part: string): boolean {
   return OPTIONAL_LINE_PREFIXES.some((prefix) => part.startsWith(prefix));

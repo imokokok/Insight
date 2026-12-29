@@ -25,6 +25,7 @@ import {
   type VaultCall,
   type VaultDecodeReasonCode,
 } from './erc4626VaultDecoder';
+import { summarizeProviderFanout, type ProviderFanout } from './providerFanout';
 import {
   readChainlinkPriceAtBlock,
   readLegBlockPriceSafely,
@@ -258,6 +259,8 @@ interface OracleCheckSummary {
   /** A reference to the separately verifiable Oracle Safety attestation, if configured. */
   attestationUid: string | null;
   attester: string | null;
+  /** The price providers that were actually consulted for this leg. */
+  providerFanout: ProviderFanout;
 }
 
 function normalizeSymbol(symbol: string): string {
@@ -272,6 +275,7 @@ function summarize(result: PreTradeSafetyResult): OracleCheckSummary {
     participantCount: result.participantCount,
     attestationUid: result.attestation?.uid ?? null,
     attester: result.attestation?.attester ?? null,
+    providerFanout: summarizeProviderFanout(result),
   };
 }
 

@@ -81,6 +81,39 @@ describe('data catalog', () => {
     expect(stale?.availability).toBe('STALE');
   });
 
+  it('does not report a price channel as available when it carried no price', () => {
+    const contract = makeV3Contract([
+      makeObservation({
+        kind: 'protocol_parameters',
+        provider: 'on-chain',
+        chainId: 8453,
+        contractAddress: BASE_POOL,
+      }),
+      makeObservation({
+        kind: 'oracle_assessment',
+        provider: 'insight-oracle:collateral',
+        chainId: 8453,
+        payload: JSON.stringify({ leg: 'collateral', verdict: 'BLOCK', participantCount: 0 }),
+      }),
+      makeObservation({
+        kind: 'oracle_assessment',
+        provider: 'insight-oracle:loan',
+        chainId: 8453,
+        payload: JSON.stringify({ leg: 'loan', verdict: 'CAUTION', participantCount: 2 }),
+      }),
+    ]);
+
+    const catalog = buildDataCatalog(contract);
+    // The signed BLOCK carries no price, so the catalog must not count it as
+    // available reference data even though the row itself is verified.
+    expect(catalog?.availability).toMatchObject({ total: 3, available: 2, missing: 1, stale: 0 });
+    const noPrice = catalog?.entries.find((row) => row.provider === 'insight-oracle:collateral');
+    expect(noPrice?.evidenceStatus).toBe('VERIFIED');
+    expect(noPrice?.availability).toBe('MISSING');
+    const withPrice = catalog?.entries.find((row) => row.provider === 'insight-oracle:loan');
+    expect(withPrice?.availability).toBe('AVAILABLE');
+  });
+
   it('does not count two channels of one upstream as two independent sources', () => {
     const contract = makeV3Contract([
       makeObservation({
