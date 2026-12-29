@@ -50,5 +50,20 @@ test('dynamic explanations retain values and evidence identifiers', () => {
     ),
     /证据准入.*UNMAPPED: provider/
   );
-  assert.match(localizeAssessmentProse('New service explanation', 'zh'), /New service explanation/);
+  assert.match(localizeAssessmentProse('New service explanation', 'zh'), /尚未翻译/);
+  assert.match(
+    localizeAssessmentProse(
+      'Live protocol risk parameters are unavailable or inconsistent: upstream error',
+      'zh'
+    ),
+    /实时协议风险参数不可用或不一致/
+  );
+  assert.match(
+    localizeAssessmentProse(
+      'The pinned Aave WETH/USDC pilot read or replay was unavailable for this assessment',
+      'zh'
+    ),
+    /专项数据不可用/
+  );
+  assert.equal(localizeAssessmentProse('New service explanation', 'en'), 'New service explanation');
 });

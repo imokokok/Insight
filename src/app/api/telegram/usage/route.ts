@@ -50,7 +50,7 @@ export async function POST(request: Request) {
 
   const { data: rows, error } = await client
     .from('credit_ledger')
-    .select('created_at, delta, meta, request_id')
+    .select('created_at, delta, meta, request_id, metering_key')
     .eq('user_id', link.user_id)
     .eq('kind', 'usage')
     .in('reason', ASSESSMENT_REASONS)
@@ -61,6 +61,33 @@ export async function POST(request: Request) {
       { success: false, message: 'Account usage is temporarily unavailable' },
       { status: 503 }
     );
+  }
+
+  // At most MAX_USAGE_ROWS unique indexed refund keys, fetched in one query.
+  const refundKeys = (rows ?? []).flatMap((row) =>
+    typeof row.metering_key === 'string' && row.metering_key.length <= 256
+      ? [`refund:${row.metering_key}`]
+      : []
+  );
+  const refunds = new Map<string, number>();
+  if (refundKeys.length) {
+    const { data: refundRows, error: refundError } = await client
+      .from('credit_ledger')
+      .select('metering_key, delta')
+      .eq('user_id', link.user_id)
+      .eq('kind', 'refund')
+      .in('metering_key', refundKeys);
+    if (refundError) {
+      return NextResponse.json(
+        { success: false, message: 'Account usage is temporarily unavailable' },
+        { status: 503 }
+      );
+    }
+    for (const refund of refundRows ?? []) {
+      const amount = Number(refund.delta);
+      if (typeof refund.metering_key === 'string' && Number.isSafeInteger(amount) && amount > 0)
+        refunds.set(refund.metering_key, amount);
+    }
   }
 
   const assessments = (rows ?? []).flatMap((row) => {
@@ -83,6 +110,7 @@ export async function POST(request: Request) {
       {
         assessedAt: createdAt,
         chargedCredits,
+        refundedCredits: Math.min(chargedCredits, refunds.get(`refund:${row.metering_key}`) ?? 0),
         ...(typeof row.request_id === 'string' && /^[A-Za-z0-9:_-]{1,100}$/.test(row.request_id)
           ? { requestId: row.request_id }
           : {}),

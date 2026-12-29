@@ -19,6 +19,7 @@ import {
   encodeTelegramShareReceipt,
 } from '../../src/lib/telegram/share-receipt.ts';
 
+import { finishAssessmentDelivery } from './assessment-delivery.js';
 import { localizeAssessmentProse } from './assessment-localization.ts';
 import { verifyInsightBaseAgentSwapGuardDecision } from './base-agent-swap-guard-assessment.js';
 import { commandOf, type BotCommand } from './command-parser.ts';
@@ -1705,6 +1706,7 @@ async function telegramUsage(
   Array<{
     assessedAt: string;
     chargedCredits: number;
+    refundedCredits: number;
     requestId?: string;
     verdict?: GuardVerdict;
   }>
@@ -1728,11 +1730,16 @@ async function telegramUsage(
     Number.isFinite(Date.parse(row.assessedAt)) &&
     typeof row.chargedCredits === 'number' &&
     Number.isSafeInteger(row.chargedCredits) &&
-    row.chargedCredits > 0
+    row.chargedCredits > 0 &&
+    typeof row.refundedCredits === 'number' &&
+    Number.isSafeInteger(row.refundedCredits) &&
+    row.refundedCredits >= 0 &&
+    row.refundedCredits <= row.chargedCredits
       ? [
           {
             assessedAt: row.assessedAt,
             chargedCredits: row.chargedCredits,
+            refundedCredits: row.refundedCredits,
             ...(typeof row.requestId === 'string' && /^[A-Za-z0-9:_-]{1,100}$/.test(row.requestId)
               ? { requestId: row.requestId }
               : {}),
@@ -2917,10 +2924,10 @@ export default {
       try {
         const usage = await telegramUsage(env, message.chat.id);
         reply = usage.length
-          ? `${locale === 'zh' ? '近期已计费评估（时间为 UTC）：' : 'Recent billed assessments (UTC):'}\n${usage.map((item) => `${new Date(item.assessedAt).toISOString()} · ${item.verdict ?? (locale === 'zh' ? '未知' : 'unknown')} · ${item.chargedCredits} ${locale === 'zh' ? '积分' : 'credits'}${item.requestId ? ` · ${locale === 'zh' ? '回执' : 'receipt'} ${item.requestId}` : ''}`).join('\n')}\n\n${locale === 'zh' ? 'Bot 与 API 共用账户积分。完整流水（含充值、扣费和退款）请使用下方“充值与完整账单”打开 Insight 网页。' : 'Bot and API usage share account credits. For the full ledger, including top-ups, charges, and refunds, open Insight billing using the button below.'}`
+          ? `${locale === 'zh' ? '近期评估用量（时间为 UTC）：' : 'Recent assessment usage (UTC):'}\n${usage.map((item) => `${new Date(item.assessedAt).toISOString()} · ${item.verdict ?? (locale === 'zh' ? '未知' : 'unknown')} · ${locale === 'zh' ? `扣费 ${item.chargedCredits} · 退款 ${item.refundedCredits} · 净扣 ${item.chargedCredits - item.refundedCredits} 积分` : `charged ${item.chargedCredits} · refunded ${item.refundedCredits} · net ${item.chargedCredits - item.refundedCredits} credits`}${item.requestId ? ` · ${locale === 'zh' ? '回执' : 'receipt'} ${item.requestId}` : ''}`).join('\n')}\n\n${locale === 'zh' ? 'Bot 与 API 共用账户积分。完整流水（含充值、扣费和退款）请使用下方“充值与完整账单”打开 Insight 网页。' : 'Bot and API usage share account credits. For the full ledger, including top-ups, charges, and refunds, open Insight billing using the button below.'}`
           : locale === 'zh'
-            ? '暂无已计费的评估记录。Bot 与 API 共用账户积分；完整积分流水可在 Insight 网页查看。'
-            : 'No billed assessments yet. Bot and API usage share account credits; view the full credit ledger on the Insight website.';
+            ? '暂无评估用量记录。Bot 与 API 共用账户积分；完整积分流水可在 Insight 网页查看。'
+            : 'No assessment usage yet. Bot and API usage share account credits; view the full credit ledger on the Insight website.';
       } catch {
         reply =
           locale === 'zh'
@@ -3035,38 +3042,42 @@ export default {
         64 * 1024,
         shareMarkup
       );
-      if (reportDelivered && shareMarkup) {
-        try {
-          await recordAssessmentHistory(
-            env,
-            object,
-            message.chat.id,
-            message.from?.id,
-            evidenceDocument.recordId,
-            evidenceDocument.value,
-            locale
-          );
-        } catch {
-          console.warn(JSON.stringify({ event: 'telegram_assessment_history_write_failed' }));
-        }
-      }
-      if (!reportDelivered) {
-        if (linkedAssessmentForRefund) {
+      const deliveryOutcome = await finishAssessmentDelivery(reportDelivered, {
+        recordHistory: async () => {
+          try {
+            await recordAssessmentHistory(
+              env,
+              object,
+              message.chat.id,
+              message.from?.id,
+              evidenceDocument.recordId,
+              isRecord(evidenceDocument.value) ? evidenceDocument.value.decision : undefined,
+              locale
+            );
+          } catch {
+            console.warn(JSON.stringify({ event: 'telegram_assessment_history_write_failed' }));
+          }
+        },
+        refund: async () => {
+          if (!linkedAssessmentForRefund) return;
           try {
             await refundUndeliveredAssessment(
               env,
               linkedAssessmentForRefund.telegramUserId,
               linkedAssessmentForRefund.updateId
             );
-            linkedAssessmentForRefund = null;
           } catch (error) {
-            const reason = safeOperationalErrorCode(error);
             console.error(
-              JSON.stringify({ event: 'telegram_scenario_report_refund_failed', code: reason })
+              JSON.stringify({
+                event: 'telegram_scenario_report_refund_failed',
+                code: safeOperationalErrorCode(error),
+              })
             );
+            throw error;
           }
-        }
-      }
+        },
+      });
+      if (deliveryOutcome !== 'refund_pending') linkedAssessmentForRefund = null;
       delivered =
         reportDelivered ||
         (await sendTelegramMessage(
