@@ -53,6 +53,7 @@ import { importPosition } from '@/lib/protocols/importer';
 import { getBlockNumber } from '@/lib/protocols/importer/rpcClient';
 import { getProtocolById } from '@/lib/protocols/protocolRegistry';
 import { collectAaveEthereumPilotEvidence } from '@/lib/telegram/aave-ethereum-pilot';
+import { enrichAssessmentWithDimensions } from '@/lib/telegram/assessment-dimensions';
 import {
   applyTelegramEvidenceVerdictGate,
   createTelegramAssessmentEvidenceContract,
@@ -60,6 +61,7 @@ import {
   summarizeTelegramAssessmentEvidence,
 } from '@/lib/telegram/evidence-contract';
 import { buildGenericBaseLendingSourceEvidence } from '@/lib/telegram/genericLendingEvidence';
+import { type MarketScenario } from '@/lib/telegram/market-config';
 import {
   getTelegramLendingProtocol,
   getTelegramPerpVenue,
@@ -1779,6 +1781,7 @@ async function evaluateLendingScenario(input: z.infer<typeof lending>, chainId: 
 export async function createTelegramScenarioAssessment(raw: unknown) {
   const request = TelegramScenarioInputSchema.parse(raw);
   const safeRequest = publicScenarioRequest(request);
+  const assessmentStartedAtMs = Date.now();
   let assessment: Record<string, unknown>;
   if (request.scenario === 'base_lending') {
     const input = request.input;
@@ -2007,6 +2010,14 @@ export async function createTelegramScenarioAssessment(raw: unknown) {
   } else {
     assessment = { ...assessment, evidenceReview, verdict: evidenceGatedVerdict };
   }
+  assessment = enrichAssessmentWithDimensions({
+    scenario: request.scenario as MarketScenario,
+    input: normalizedInput,
+    assessment,
+    evidenceReview,
+    evidenceGate,
+    startedAtMs: assessmentStartedAtMs,
+  });
   delete assessment.sourceEvidence;
   const verdict = assessment.verdict;
   const account = await getAttesterAccount();
