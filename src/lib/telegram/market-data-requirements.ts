@@ -347,28 +347,92 @@ function declaredInput(
   return { present: false, kind: null };
 }
 
-/** The protocol price the guard actually used, when the assessment exposes it. */
-function protocolPriceValue(
+type ProtocolPriceBinding = {
+  value: number;
+  aligned: boolean;
+  sourceTime: string | null;
+  sourceProvider: string | null;
+  contractAddress: string | null;
+  method: string | null;
+  chainId: number | null;
+};
+
+const EVM_ADDRESS = /^0x[\da-fA-F]{40}$/;
+
+/**
+ * The protocol price the guard actually used, plus the source identity bound
+ * into the signed same-block oracle summary when available.
+ *
+ * Base lending now carries `SameBlockOraclePriceSummary` objects in
+ * `assessment.sameBlockOracle`; older fixtures carry bare numbers. Both shapes
+ * are read, but only a bound feed contract plus aligned source time can turn
+ * the requirement from UNBOUND into SATISFIED.
+ */
+function protocolPriceBinding(
   scenario: MarketScenario,
   assessment: Record<string, unknown>,
   leg: RequirementLeg
-): number | null {
+): ProtocolPriceBinding | null {
   const finite = (value: unknown): number | null =>
     typeof value === 'number' && Number.isFinite(value) ? value : null;
+  const plain = (value: number): ProtocolPriceBinding => ({
+    value,
+    aligned: true,
+    sourceTime: null,
+    sourceProvider: null,
+    contractAddress: null,
+    method: null,
+    chainId: null,
+  });
   if (scenario === 'base_lending') {
     const sameBlock = isRecord(assessment.sameBlockOracle) ? assessment.sameBlockOracle : null;
     if (!sameBlock) return null;
-    return finite(sameBlock[leg]);
+    const entry = sameBlock[leg];
+    if (!isRecord(entry)) {
+      const value = finite(entry);
+      return value === null ? null : plain(value);
+    }
+    const value = finite(entry.price);
+    if (value === null || value <= 0) return null;
+    const aligned =
+      entry.aligned !== false && entry.observedBlockNumber === entry.targetBlockNumber;
+    const ms = entry.sourceUpdatedAtMs;
+    const sourceTime =
+      typeof ms === 'number' && Number.isFinite(ms) && ms > 0 && ms < 8.64e15
+        ? new Date(ms).toISOString()
+        : null;
+    const source = isRecord(entry.source) ? entry.source : null;
+    const address =
+      typeof source?.contractAddress === 'string' ? source.contractAddress.trim() : '';
+    return {
+      value,
+      aligned,
+      sourceTime,
+      sourceProvider:
+        typeof source?.provider === 'string' && source.provider.length > 0
+          ? source.provider.trim().slice(0, 40)
+          : null,
+      contractAddress: EVM_ADDRESS.test(address) ? address.toLowerCase() : null,
+      method:
+        typeof source?.method === 'string' && source.method.length > 0
+          ? source.method.trim().slice(0, 60)
+          : null,
+      chainId:
+        typeof source?.chainId === 'number' && Number.isSafeInteger(source.chainId)
+          ? source.chainId
+          : null,
+    };
   }
   if (scenario === 'hyperliquid_perps') {
     const venue = isRecord(assessment.venue) ? assessment.venue : null;
-    return venue ? finite(venue.markPrice) : null;
+    const value = venue ? finite(venue.markPrice) : null;
+    return value === null ? null : plain(value);
   }
   const quote = isRecord(assessment.quote) ? assessment.quote : null;
   if (!quote) return null;
   for (const key of ['priceUsd', 'priceOutUsd', 'amountOutUsd']) {
     const value = finite(quote[key]);
-    if (value !== null) return value;
+    if (value !== null) return plain(value);
   }
   return null;
 }
@@ -792,8 +856,9 @@ function applyPriceLegOutcome(
 }
 
 /**
- * A protocol price that exists only as a number in the assessment is reported
- * as unbound: the value is real, but its source identity is not part of the
+ * A protocol price is satisfied only when the assessment binds both a usable
+ * value and a verified feed identity with aligned source time. A bare numeric
+ * value stays UNBOUND: it is real, but its provenance is not part of the
  * signed evidence.
  */
 function applyUnboundFallback(
@@ -803,8 +868,29 @@ function applyUnboundFallback(
   assessment: Record<string, unknown>
 ): void {
   if (check.status !== 'MISSING' || spec.category !== 'protocol_used_price') return;
-  const value = protocolPriceValue(scenario, assessment, spec.leg);
-  if (value === null) return;
+  const binding = protocolPriceBinding(scenario, assessment, spec.leg);
+  if (!binding) return;
+  if (binding.aligned && binding.sourceTime && binding.contractAddress) {
+    const provider = binding.sourceProvider ?? 'chainlink';
+    check.status = 'SATISFIED';
+    check.reasonCode = null;
+    check.detail = boundedDetail(
+      `协议价格已取得，来源 ${provider} 合约 ${binding.contractAddress} 已绑定并同块对齐。`
+    );
+    check.actual = {
+      ...check.actual,
+      provider,
+      upstreamSource: provider,
+      upstreamGroup: `${provider}:${binding.chainId ?? 'unknown'}:${binding.contractAddress}`,
+      sourceTime: binding.sourceTime,
+      quoteUnit: 'USD',
+      chainScope: binding.chainId !== null ? `eip155:${binding.chainId}` : check.actual.chainScope,
+      contractAddress: binding.contractAddress,
+      verificationMethod: binding.method,
+      independence: 'independent',
+    };
+    return;
+  }
   check.status = 'UNBOUND';
   check.reasonCode = 'SOURCE_NOT_BOUND';
   check.detail = boundedDetail(

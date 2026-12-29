@@ -275,6 +275,86 @@ describe('market data requirement reconciliation', () => {
     expect(check(missing, 'base_aave_v3.protocol_price.collateral').status).toBe('MISSING');
   });
 
+  it('satisfies a protocol price only when feed identity and aligned source time are bound', () => {
+    const feed = '0x71041dddad3595f9ced3dccfbe3d1f4b0a16bb70';
+    const bound = build({
+      observations: [
+        protocolParametersObservation(),
+        oracleObservation('collateral'),
+        oracleObservation('loan'),
+      ],
+      assessment: {
+        verdict: 'ALLOW',
+        sameBlockOracle: {
+          collateral: {
+            aligned: true,
+            targetBlockNumber: 30_000_000,
+            observedBlockNumber: 30_000_000,
+            price: 3000,
+            sourceUpdatedAtMs: 1_800_000_000_000,
+            reason: null,
+            source: {
+              provider: 'chainlink',
+              contractAddress: feed,
+              method: 'latestRoundData',
+              chainId: 8453,
+            },
+          },
+          loan: {
+            aligned: true,
+            targetBlockNumber: 30_000_000,
+            observedBlockNumber: 30_000_000,
+            price: 1,
+            sourceUpdatedAtMs: 1_800_000_000_000,
+            reason: null,
+            source: {
+              provider: 'chainlink',
+              contractAddress: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913',
+              method: 'latestRoundData',
+              chainId: 8453,
+            },
+          },
+        },
+      },
+    });
+    const price = check(bound, 'base_aave_v3.protocol_price.collateral');
+    expect(price.status).toBe('SATISFIED');
+    expect(price.reasonCode).toBeNull();
+    expect(price.actual.contractAddress).toBe(feed);
+    expect(price.actual.provider).toBe('chainlink');
+    expect(price.actual.sourceTime).toBe(new Date(1_800_000_000_000).toISOString());
+    expect(price.actual.chainScope).toBe('eip155:8453');
+    expect(price.actual.independence).toBe('independent');
+
+    const unaligned = build({
+      observations: [
+        protocolParametersObservation(),
+        oracleObservation('collateral'),
+        oracleObservation('loan'),
+      ],
+      assessment: {
+        verdict: 'ALLOW',
+        sameBlockOracle: {
+          collateral: {
+            aligned: false,
+            targetBlockNumber: 30_000_000,
+            observedBlockNumber: 29_999_999,
+            price: 3000,
+            sourceUpdatedAtMs: 1_800_000_000_000,
+            reason: 'block mismatch',
+            source: {
+              provider: 'chainlink',
+              contractAddress: feed,
+              method: 'latestRoundData',
+              chainId: 8453,
+            },
+          },
+        },
+      },
+    });
+    expect(check(unaligned, 'base_aave_v3.protocol_price.collateral').status).toBe('UNBOUND');
+  });
+
   it('requires a declared caller value to be registered as user declared', () => {
     const report = build({
       observations: [
