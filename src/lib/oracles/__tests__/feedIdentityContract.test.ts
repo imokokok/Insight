@@ -209,6 +209,36 @@ const registeredCases: Array<{
     }),
   },
   {
+    name: 'RedStone Push chain-agnostic row on a different EVM request chain',
+    identity: {
+      provider: OracleProvider.REDSTONE,
+      chainId: 56,
+      feedSymbol: 'ETH/USD',
+      feedAddress: '0xdddddddddddddddddddddddddddddddddddddddd',
+      feedDecimals: 8,
+      registeredSourceId: '0xdddddddddddddddddddddddddddddddddddddddd',
+      metadata: { deploymentChainId: 8453 },
+    },
+    valid: basePrice(OracleProvider.REDSTONE, {
+      verification: {
+        type: 'on-chain',
+        contractAddress: '0xDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD',
+        chainId: 8453,
+        explorerUrl: 'example',
+        method: 'aggregator-v3-latestRoundData',
+      },
+    }),
+    invalid: basePrice(OracleProvider.REDSTONE, {
+      verification: {
+        type: 'on-chain',
+        contractAddress: '0xDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD',
+        chainId: 1,
+        explorerUrl: 'example',
+        method: 'aggregator-v3-latestRoundData',
+      },
+    }),
+  },
+  {
     name: 'WINkLink TRON aggregator address',
     identity: {
       provider: OracleProvider.WINKLINK,
