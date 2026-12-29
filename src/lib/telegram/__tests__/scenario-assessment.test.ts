@@ -1110,3 +1110,65 @@ describe('HyperCore Earn candidate', () => {
     ).toBe(false);
   });
 });
+
+describe('Three-dimensional result integration', () => {
+  const baseLendingRequest = () =>
+    TelegramScenarioInputSchema.parse({
+      scenario: 'base_lending',
+      input: {
+        chainId: 8453,
+        protocolId: 'aave-v3-base',
+        action: 'borrow',
+        collateralSymbol: 'WETH',
+        loanSymbol: 'USDC',
+        collateralValueUsd: 5_000,
+        debtValueUsd: 1_200,
+      },
+    });
+
+  it('binds the market configuration, data catalog, and three-dimensional result to the signed assessment', async () => {
+    const request = baseLendingRequest();
+    const decision = await createTelegramScenarioAssessment(request);
+    const assessment = decision.assessment as unknown as Record<string, unknown>;
+
+    expect(assessment.marketConfig).toMatchObject({
+      configId: 'aave-v3-base-weth-usdc',
+      chainId: 8453,
+    });
+    const catalog = assessment.dataCatalog as Record<string, unknown>;
+    expect(catalog.schema).toBe('insight.telegram-data-catalog.v1');
+    expect(Array.isArray(catalog.entries)).toBe(true);
+    expect((catalog.entries as unknown[]).length).toBeGreaterThan(0);
+
+    const result = assessment.threeDimensionalResult as Record<string, unknown>;
+    expect(result.schema).toBe('insight.telegram-three-dimensional-result.v1');
+    expect(result.dataAvailability).toMatchObject({ total: expect.any(Number) });
+    expect(result.evidenceCoverage).toMatchObject({
+      verified: expect.any(Number),
+      required: expect.any(Number),
+    });
+    expect(result.riskConclusion).toMatchObject({
+      verdict: assessment.verdict,
+    });
+
+    const metrics = assessment.runtimeMetrics as Record<string, unknown>;
+    expect(metrics.schema).toBe('insight.telegram-assessment-metrics.v1');
+    expect(metrics.marketConfigId).toBe('aave-v3-base-weth-usdc');
+  });
+
+  it('keeps the signed assessment verifiable after the new fields are added', async () => {
+    const request = baseLendingRequest();
+    const decision = await createTelegramScenarioAssessment(request);
+    const signer = privateKeyToAccount(`0x${'47'.repeat(32)}`);
+    const verified = await verifyInsightTelegramScenarioAssessment({
+      request,
+      decision,
+      keyRegistry: buildKeyRegistryConfig(signer.address),
+      verifyEvidenceReplay: async () => true,
+    });
+    expect(verified.decision.assessment).toMatchObject({
+      verdict: 'BLOCK',
+      evidenceReview: { status: 'UNMAPPED', allowEligible: false },
+    });
+  });
+});

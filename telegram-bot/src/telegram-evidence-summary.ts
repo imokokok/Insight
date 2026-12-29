@@ -2,6 +2,7 @@ import {
   summarizeTelegramAssessmentEvidence,
   type TelegramAssessmentEvidenceStatus,
 } from '../../src/lib/telegram/evidence-contract.ts';
+import { formatThreeDimensionalResult } from '../../src/lib/telegram/three-dimensional-result.ts';
 
 type JsonRecord = Record<string, unknown>;
 const MAX_TELEGRAM_EVIDENCE_SUMMARY_LENGTH = 3_000;
@@ -175,6 +176,15 @@ export function formatTelegramEvidenceSummary(value: unknown, locale: 'en' | 'zh
         : ` · ${omitted} more evidence rows omitted due to message length`
       : '';
   return `${prefix}${shownRows.join('; ')}${omission}`;
+}
+
+/** Render the signed three-dimensional result separately from raw evidence rows. */
+export function formatAssessmentThreeDimensionalSummary(
+  assessment: unknown,
+  locale: 'en' | 'zh'
+): string | null {
+  if (!isRecord(assessment)) return null;
+  return formatThreeDimensionalResult(assessment.threeDimensionalResult, locale);
 }
 
 function TelegramStatus(value: unknown): TelegramAssessmentEvidenceStatus | null {
