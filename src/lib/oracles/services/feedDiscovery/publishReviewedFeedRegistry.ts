@@ -1,4 +1,5 @@
 import type { FeedPriceObservation } from '@/lib/d1/feedCadence';
+import { recordFeedPriceObservations } from '@/lib/d1/feedCadence';
 import {
   beginFeedRegistryRun,
   failFeedRegistryRun,
@@ -43,9 +44,13 @@ import { collectWinklinkForwardOnlyFeedRegistrySnapshot } from './winklinkForwar
  * retains the exact upstream response bytes that produced its active rows;
  * providers without a verified source remain explicitly omitted.
  */
-export async function publishReviewedFeedRegistry(
-  database: ForwardOnlyD1Database
-): Promise<ForwardOnlyPublishReceipt & { hourlyWritten: number }> {
+export async function publishReviewedFeedRegistry(database: ForwardOnlyD1Database): Promise<
+  ForwardOnlyPublishReceipt & {
+    hourlyWritten: number;
+    observationsInserted: number;
+    observationsReplayed: number;
+  }
+> {
   const startedAtMs = Date.now();
   const scheduledForUtc = new Date(startedAtMs).toISOString();
   const run: FeedRegistryRunIdentity = {
@@ -133,9 +138,21 @@ export async function publishReviewedFeedRegistry(
     run,
     publishedAtMs: Date.now(),
   });
+  // Only verified oracle-update timestamps can contribute to cadence baselines.
+  const persisted = await recordFeedPriceObservations(
+    database,
+    observations
+      .filter((observation) => observation.sourceTimestampIsOracleUpdate)
+      .map((observation) => ({ ...observation, registryVersion: receipt.version }))
+  );
   const hourlyWritten = await writeHourlySnapshotsFromObservations(
     database as unknown as Database,
     observations
   );
-  return { ...receipt, hourlyWritten };
+  return {
+    ...receipt,
+    hourlyWritten,
+    observationsInserted: persisted.inserted,
+    observationsReplayed: persisted.replayed,
+  };
 }

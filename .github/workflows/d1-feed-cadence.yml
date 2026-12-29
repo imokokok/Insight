@@ -30,15 +30,22 @@ jobs:
           url="$base"
           previous=-1
           total=0
+          usable=0
           for ((page=0; page<625; page++)); do
             result="$(curl --silent --show-error --fail --max-time 30 --request POST \
               --header "Authorization: Bearer $CRON_SECRET" "$url")"
             jq -e '.updated | type == "number" and . >= 0 and . <= 16' <<< "$result" > /dev/null
+            jq -e '.usable | type == "number" and . >= 0' <<< "$result" > /dev/null
+            jq -e '.usable <= .updated' <<< "$result" > /dev/null
+            usable=$((usable + $(jq -r '.usable' <<< "$result")))
             count="$(jq -r '.updated' <<< "$result")"
             total=$((total + count))
             next="$(jq -r '.nextOrdinal' <<< "$result")"
             if [[ "$next" == null ]]; then
-              echo "Cadence refresh completed for $total feeds"
+              echo "Cadence refresh completed for $total feeds, $usable usable baselines"
+              if (( usable == 0 )); then
+                echo "::warning::No usable cadence baselines were produced"
+              fi
               exit 0
             fi
             version="$(jq -r '.registryVersion' <<< "$result")"
