@@ -38,6 +38,8 @@ export async function main(): Promise<void> {
       activated: receipt.activated,
       idempotent_replay: receipt.idempotentReplay,
       hourly_written: receipt.hourlyWritten,
+      observations_inserted: receipt.observationsInserted,
+      observations_replayed: receipt.observationsReplayed,
     })
   );
 }

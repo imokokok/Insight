@@ -1,3 +1,6 @@
+/** @jest-environment node */
+import { DatabaseSync } from 'node:sqlite';
+
 import { resolveInsightTimeseriesD1Database } from '@/lib/d1/insightTimeseriesD1';
 import {
   isCadenceStale,
@@ -195,4 +198,52 @@ describe('getFeedStalenessBaselineMap (D1 registry baselines)', () => {
       new Map([['pyth', 900]]),
     ]);
   });
+});
+
+it('uses a prior baseline only for the same active feed, symbol and source', async () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.exec(`
+      CREATE TABLE feed_registry_state (registry_key TEXT PRIMARY KEY, active_version TEXT);
+      CREATE TABLE feed_registry_rows (
+        registry_key TEXT, version TEXT, row_ordinal INTEGER, provider_id TEXT, network_id TEXT,
+        natural_key TEXT, projection_json TEXT, PRIMARY KEY(registry_key,version,row_ordinal),
+        UNIQUE(registry_key,version,provider_id,network_id,natural_key)
+      );
+      CREATE TABLE feed_cadence_baselines (
+        provider_id TEXT, network_id TEXT, natural_key TEXT, registry_version TEXT,
+        p90_seconds INTEGER, calculated_at_ms INTEGER, PRIMARY KEY(provider_id,network_id,natural_key)
+      );
+      INSERT INTO feed_registry_state VALUES ('active-oracle-feeds','v2');
+    `);
+    const insert = db.prepare('INSERT INTO feed_registry_rows VALUES (?,?,?,?,?,?,?)');
+    const projection = JSON.stringify({ symbol: 'ETH', source: 'oracle-a' });
+    insert.run('active-oracle-feeds', 'v1', 0, 'chainlink', 'eth', 'feed', projection);
+    insert.run('active-oracle-feeds', 'v2', 0, 'chainlink', 'eth', 'feed', projection);
+    db.prepare('INSERT INTO feed_cadence_baselines VALUES (?,?,?,?,?,?)').run(
+      'chainlink',
+      'eth',
+      'feed',
+      'v1',
+      900,
+      Date.now()
+    );
+    mockedResolve.mockResolvedValue({
+      prepare: (sql: string) => ({
+        bind: (...values: (string | number)[]) => ({
+          all: async () => ({ success: true, results: db.prepare(sql).all(...values) }),
+        }),
+      }),
+    } as never);
+    expect((await getFeedStalenessBaselineMap('ETH')).get('chainlink')).toBe(900);
+    db.prepare("UPDATE feed_registry_rows SET projection_json=? WHERE version='v2'").run(
+      JSON.stringify({ symbol: 'ETH', source: 'oracle-b' })
+    );
+    resetFeedStalenessBaselineCacheForTests();
+    expect((await getFeedStalenessBaselineMap('ETH')).get('chainlink')).toBeNull();
+    resetFeedStalenessBaselineCacheForTests();
+    expect(await getFeedStalenessBaselineMap('BTC')).toEqual(new Map());
+  } finally {
+    db.close();
+  }
 });

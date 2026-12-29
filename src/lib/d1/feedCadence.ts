@@ -86,11 +86,10 @@ function text(value: string, name: string, max: number): string {
   return value;
 }
 
-/** Store one observation for an active registry identity. Retries must reuse observedAtMs. */
-export async function recordFeedPriceObservation(
+function prepareFeedPriceObservation(
   database: ForwardOnlyD1Database,
   input: FeedPriceObservation
-): Promise<'inserted' | 'replayed'> {
+): { statement: ReturnType<ForwardOnlyD1Database['prepare']>; verifyReplay: () => Promise<void> } {
   const key = feedKey(input);
   const registryVersion = version(input.registryVersion);
   const symbol = text(input.symbol, 'symbol', 256);
@@ -120,7 +119,7 @@ export async function recordFeedPriceObservation(
     `AND json_extract(r.projection_json, '$.symbol') = ? AND json_extract(r.projection_json, '$.source') = ?)`,
     'ON CONFLICT(feed_key, observed_at_ms) DO NOTHING',
   ].join(' ');
-  const result = await database
+  const statement = database
     .prepare(sql)
     .bind(
       input.providerId,
@@ -144,48 +143,86 @@ export async function recordFeedPriceObservation(
       input.naturalKey,
       symbol,
       source
-    )
-    .run();
+    );
+  const verifyReplay = async () => {
+    const existing = await database
+      .prepare(
+        [
+          'SELECT provider, symbol, chain, price_e8, timestamp_ms, confidence_e4, source, ttl_ms,',
+          'data_age_seconds, registry_version FROM price_records WHERE feed_key = ? AND observed_at_ms = ?',
+        ].join(' ')
+      )
+      .bind(key, observedMs)
+      .first<{
+        provider: string;
+        symbol: string;
+        chain: string;
+        price_e8: string;
+        timestamp_ms: number;
+        confidence_e4: number | null;
+        source: string;
+        ttl_ms: number;
+        data_age_seconds: number | null;
+        registry_version: string;
+      }>();
+    if (
+      !existing ||
+      existing.provider !== input.providerId ||
+      existing.symbol !== symbol ||
+      existing.chain !== input.networkId ||
+      existing.price_e8 !== input.priceE8 ||
+      existing.timestamp_ms !== sourceMs ||
+      existing.confidence_e4 !== confidence ||
+      existing.source !== source ||
+      existing.ttl_ms !== ttlMs ||
+      existing.data_age_seconds !== age ||
+      existing.registry_version !== registryVersion
+    ) {
+      throw new Error('Observation is not active or conflicts with an existing observation');
+    }
+  };
+  return { statement, verifyReplay };
+}
+
+/** Store one observation. A retry must reuse the original observation time. */
+export async function recordFeedPriceObservation(
+  database: ForwardOnlyD1Database,
+  input: FeedPriceObservation
+): Promise<'inserted' | 'replayed'> {
+  const prepared = prepareFeedPriceObservation(database, input);
+  const result = await prepared.statement.run();
   if (result.success !== true) throw new Error('D1 observation write failed');
   if (result.meta?.changes === 1) return 'inserted';
   if (result.meta?.changes !== 0) throw new Error('D1 observation write result is unknown');
-
-  const existing = await database
-    .prepare(
-      [
-        'SELECT provider, symbol, chain, price_e8, timestamp_ms, confidence_e4, source, ttl_ms,',
-        'data_age_seconds, registry_version FROM price_records WHERE feed_key = ? AND observed_at_ms = ?',
-      ].join(' ')
-    )
-    .bind(key, observedMs)
-    .first<{
-      provider: string;
-      symbol: string;
-      chain: string;
-      price_e8: string;
-      timestamp_ms: number;
-      confidence_e4: number | null;
-      source: string;
-      ttl_ms: number;
-      data_age_seconds: number | null;
-      registry_version: string;
-    }>();
-  if (
-    !existing ||
-    existing.provider !== input.providerId ||
-    existing.symbol !== symbol ||
-    existing.chain !== input.networkId ||
-    existing.price_e8 !== input.priceE8 ||
-    existing.timestamp_ms !== sourceMs ||
-    existing.confidence_e4 !== confidence ||
-    existing.source !== source ||
-    existing.ttl_ms !== ttlMs ||
-    existing.data_age_seconds !== age ||
-    existing.registry_version !== registryVersion
-  ) {
-    throw new Error('Observation is not active or conflicts with an existing observation');
-  }
+  await prepared.verifyReplay();
   return 'replayed';
+}
+
+/** Persist a bounded snapshot in small D1 batches. Replays must match the stored row. */
+export async function recordFeedPriceObservations(
+  database: ForwardOnlyD1Database,
+  inputs: readonly FeedPriceObservation[]
+): Promise<{ inserted: number; replayed: number }> {
+  if (inputs.length > 10_000) throw new Error('Too many feed observations');
+  const prepared = inputs.map((input) => prepareFeedPriceObservation(database, input));
+  let inserted = 0;
+  let replayed = 0;
+  for (let offset = 0; offset < prepared.length; offset += 50) {
+    const page = prepared.slice(offset, offset + 50);
+    const results = await database.batch(page.map((entry) => entry.statement));
+    if (results.length !== page.length)
+      throw new Error('D1 observation batch result is incomplete');
+    for (let i = 0; i < page.length; i++) {
+      const result = results[i];
+      if (result.success !== true) throw new Error('D1 observation batch failed');
+      if (result.meta?.changes === 1) inserted++;
+      else if (result.meta?.changes === 0) {
+        await page[i].verifyReplay();
+        replayed++;
+      } else throw new Error('D1 observation batch result is unknown');
+    }
+  }
+  return { inserted, replayed };
 }
 
 function percentile90(values: number[]): number | null {
@@ -201,6 +238,7 @@ export interface CadencePage {
   registryVersion: string;
   nextOrdinal: number | null;
   updated: number;
+  usable: number;
 }
 
 /**
@@ -247,6 +285,7 @@ export async function refreshFeedCadencePage(
   const start = now - WINDOW_MS;
   const writes: ReturnType<ForwardOnlyD1Database['prepare']>[] = [];
   let previous = after;
+  let usable = 0;
   for (const row of rows) {
     if (
       !Number.isSafeInteger(row.row_ordinal) ||
@@ -275,6 +314,8 @@ export async function refreshFeedCadencePage(
       throw new Error('Cadence sample limit exceeded or query failed');
     }
     const ages = samples.results.map((sample) => integer(sample.data_age_seconds, 'sample age'));
+    const p90 = percentile90(ages);
+    if (p90 !== null && p90 > 0) usable++;
     writes.push(
       database
         .prepare(
@@ -295,7 +336,7 @@ export async function refreshFeedCadencePage(
           feed.networkId,
           feed.naturalKey,
           active,
-          percentile90(ages),
+          p90,
           ages.length,
           start,
           now,
@@ -317,6 +358,7 @@ export async function refreshFeedCadencePage(
     registryVersion: active,
     nextOrdinal: page.results.length > PAGE_SIZE ? previous : null,
     updated: rows.length,
+    usable,
   };
 }
 
