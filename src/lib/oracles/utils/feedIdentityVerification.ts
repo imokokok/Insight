@@ -134,12 +134,22 @@ export function verifyRegisteredPriceIdentity(
       }
       // TRON (728126428) and Stellar (-1) use their own chain-id conventions
       // and non-EVM addresses, so they are excluded above. Chain-agnostic
-      // Registry rows (chain_id=0) carry their deployment chain in metadata.
+      // Registry rows (chain_id=0), such as RedStone Push aggregators read on
+      // every supported EVM chain, pin their actual deployment chain in
+      // metadata.deploymentChainId; compare the proof against that pinned chain
+      // rather than the request chain.
+      const deploymentChainId = identity.metadata?.deploymentChainId;
+      const expectedChainId =
+        typeof deploymentChainId === 'number' &&
+        Number.isSafeInteger(deploymentChainId) &&
+        deploymentChainId > 0
+          ? deploymentChainId
+          : identity.chainId;
       if (
         identity.chainId !== 0 &&
         verification.chainId !== undefined &&
         verification.chainId !== -1 &&
-        verification.chainId !== identity.chainId
+        verification.chainId !== expectedChainId
       ) {
         throw new Error('Feed identity does not match registry');
       }
