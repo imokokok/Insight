@@ -69,6 +69,12 @@ export function localizeAssessmentProse(text: string, locale: TelegramLocale): s
       price === 'oracle price' ? '预言机价格' : price === 'index price' ? '指数价格' : '标记价格';
     return `Insight 跨预言机共识与 ${venue} ${priceLabel}的偏差为 ${deviation}%，${comparison === 'above the reviewed' ? '超过' : '达到或超过'}已审核的 ${threshold}% ${band === 'advisory band' ? '建议区间' : '保护阈值'}。`;
   }
-  // Preserve unfamiliar explanations so that no substantive detail is lost.
-  return `服务补充说明（英文原文）：${text}`;
+  if (text.startsWith('The pinned Aave WETH/USDC pilot read or replay was unavailable')) {
+    return '本次 Aave WETH/USDC 专项数据不可用，已使用常规检查。专项证据缺失，无法给出通过结论。';
+  }
+  if (text.startsWith('Live protocol risk parameters are unavailable or inconsistent:')) {
+    return '实时协议风险参数不可用或不一致，无法给出通过结论。';
+  }
+  // Full service details remain available in the evidence attachment.
+  return '服务返回了尚未翻译的补充说明，请查看完整证据附件。';
 }
