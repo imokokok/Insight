@@ -47,6 +47,22 @@ export function localizeAssessmentProse(text: string, locale: TelegramLocale): s
   const exact = ZH_PROSE[text];
   if (exact) return exact;
 
+  const venueBands =
+    /^Leverage bands come from a static reviewed profile capped by the freshly observed (venue margin requirement|on-chain margin ratios); (.+?) market parameters can change\. Verify live venue configuration before execution\.$/.exec(
+      text
+    );
+  if (venueBands) {
+    const source =
+      venueBands[1] === 'venue margin requirement' ? '平台保证金要求' : '链上保证金比率';
+    return (
+      '杠杆区间来自已审核的静态配置，并受最新观测到的' +
+      source +
+      '约束。' +
+      venueBands[2] +
+      ' 市场参数可能变化，操作前请核对实时配置。'
+    );
+  }
+
   const gate = /^Evidence gate: ([A-Z_]+) critical observations cannot support ALLOW(.*)$/.exec(
     text
   );

@@ -67,3 +67,10 @@ test('dynamic explanations retain values and evidence identifiers', () => {
   );
   assert.equal(localizeAssessmentProse('New service explanation', 'en'), 'New service explanation');
 });
+
+test('localizes venue-specific leverage explanations', () => {
+  const original =
+    'Leverage bands come from a static reviewed profile capped by the freshly observed venue margin requirement; Aster market parameters can change. Verify live venue configuration before execution.';
+  assert.match(localizeAssessmentProse(original, 'zh'), /Aster.*市场参数可能变化/);
+  assert.equal(localizeAssessmentProse(original, 'en'), original);
+});

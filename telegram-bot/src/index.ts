@@ -20,7 +20,10 @@ import {
 } from '../../src/lib/telegram/share-receipt.ts';
 
 import { finishAssessmentDelivery } from './assessment-delivery.js';
-import { localizeAssessmentProse } from './assessment-localization.ts';
+import {
+  assessmentExplanationInline,
+  assessmentExplanationPresentation,
+} from './assessment-explanation-presentation.ts';
 import { verifyInsightBaseAgentSwapGuardDecision } from './base-agent-swap-guard-assessment.js';
 import { commandOf, type BotCommand } from './command-parser.ts';
 import { createInsightFetcher } from './insight-fetch.js';
@@ -1035,6 +1038,37 @@ async function sendTelegramEvidenceRecord(
   }
 }
 
+async function sendTelegramExplanationDocument(
+  env: Env,
+  chatId: number,
+  recordId: number,
+  content: string,
+  locale: 'en' | 'zh'
+): Promise<boolean> {
+  if (!env.TELEGRAM_BOT_TOKEN) return false;
+  try {
+    const form = new FormData();
+    form.set('chat_id', String(chatId));
+    form.set('caption', locale === 'zh' ? '完整评估说明' : 'Full assessment explanation');
+    form.set(
+      'document',
+      new Blob([content], { type: 'text/plain;charset=utf-8' }),
+      'insight-assessment-explanation-' + recordId + '.txt'
+    );
+    const response = await fetch(
+      'https://api.telegram.org/bot' + env.TELEGRAM_BOT_TOKEN + '/sendDocument',
+      { method: 'POST', body: form, signal: AbortSignal.timeout(10_000) }
+    );
+    if (!response.ok) return false;
+    const body = await readBoundedStream(response.body, 8 * 1024);
+    if (body === null) return false;
+    const result: unknown = JSON.parse(body);
+    return isRecord(result) && result.ok === true;
+  } catch {
+    return false;
+  }
+}
+
 async function fetchJson(
   env: Env,
   url: string,
@@ -1270,7 +1304,7 @@ async function assessLinkedScenario(
   updateId: number,
   request: Record<string, unknown>,
   locale: 'en' | 'zh'
-): Promise<{ text: string; evidence: Record<string, unknown> }> {
+): Promise<{ text: string; explanation: string | null; evidence: Record<string, unknown> }> {
   const { callerPolicy, accountReadRequested, ...serviceRequest } = request;
   const apiRequest = isRecord(callerPolicy) ? { ...serviceRequest, callerPolicy } : serviceRequest;
   const base = insightBase(env);
@@ -1367,28 +1401,18 @@ async function assessLinkedScenario(
         : locale === 'zh'
           ? 'DEX 报价评估'
           : 'DEX quote assessment';
-  const detail = (value: unknown, limit: number) =>
-    Array.isArray(value)
-      ? value
-          .filter((item): item is string => typeof item === 'string')
-          .slice(0, limit)
-          .map((item) => {
-            const localized = localizeAssessmentProse(safeField(item, 4_000), locale);
-            if (localized.length <= 400) return localized;
-            return locale === 'zh'
-              ? '该项说明过长，请查看完整证据附件。'
-              : 'This explanation is too long to display here; see the evidence attachment.';
-          })
-      : [];
-  const notes = detail(
+  const explanation = assessmentExplanationPresentation(
     assessment.reasons,
+    assessment.limitations,
+    locale,
     scenario === 'hyperliquid_perps' &&
       isRecord(request.input) &&
       request.input.protocolId === 'hyperliquid-hip3-perps-mainnet'
       ? 5
       : 3
   );
-  const limitations = detail(assessment.limitations, 3);
+  const notes = explanation.reasons;
+  const limitations = explanation.limitations;
   const requestInput = isRecord(request.input) ? request.input : null;
   const scope = isRecord(assessment.scope) ? assessment.scope : null;
   const market = isRecord(assessment.market) ? assessment.market : null;
@@ -1690,6 +1714,7 @@ async function assessLinkedScenario(
   const summary = fitTelegramSummary(summaryParts);
   return {
     text: summary,
+    explanation: explanation.fullText,
     evidence: {
       ...decision,
       ...(callerPolicyResult
@@ -2618,6 +2643,7 @@ export default {
     let replyMarkup: Record<string, unknown> | undefined;
     let evidenceDocument: { recordId: number; value: unknown } | undefined;
     let expandableAssessmentResult = false;
+    let assessmentExplanation: string | null = null;
 
     let linkedAssessmentForRefund: {
       telegramUserId: number;
@@ -2702,6 +2728,7 @@ export default {
         reply = `${assessed.text}\n${locale === 'zh' ? '本报告中的市场数据是评估时的快照，不是实时报价。' : 'The market data in this report is a snapshot at the assessment time, not a live quote.'}`;
         evidenceDocument = { recordId: update.update_id, value: report };
         expandableAssessmentResult = true;
+        assessmentExplanation = assessed.explanation;
       } catch (error) {
         const code = safeOperationalErrorCode(error);
         console.error(
@@ -3086,6 +3113,30 @@ export default {
         },
       });
       if (deliveryOutcome !== 'refund_pending') linkedAssessmentForRefund = null;
+      if (reportDelivered && assessmentExplanation) {
+        const inline = assessmentExplanationInline(assessmentExplanation, locale);
+        const explanationDelivered = inline
+          ? await sendTelegramMessage(env, message.chat.id, inline, undefined, 'HTML')
+          : await sendTelegramExplanationDocument(
+              env,
+              message.chat.id,
+              evidenceDocument.recordId,
+              assessmentExplanation,
+              locale
+            );
+        if (!explanationDelivered) {
+          console.warn(
+            JSON.stringify({ event: 'telegram_assessment_explanation_delivery_failed' })
+          );
+          await sendTelegramMessage(
+            env,
+            message.chat.id,
+            locale === 'zh'
+              ? '完整评估说明发送失败。结果和证据已发送，请联系支持获取说明，无需重新付费评估。'
+              : 'The full explanation could not be sent. The report and evidence were delivered. Contact support for the explanation without purchasing another assessment.'
+          );
+        }
+      }
       delivered =
         reportDelivered ||
         (await sendTelegramMessage(
