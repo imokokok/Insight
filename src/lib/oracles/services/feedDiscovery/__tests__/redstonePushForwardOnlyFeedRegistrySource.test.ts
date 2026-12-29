@@ -283,6 +283,44 @@ describe('collectRedstonePushForwardOnlyFeedRegistrySnapshot', () => {
     );
   });
 
+  it('retries a chain on the next endpoint when a batch partially rate-limits', async () => {
+    const nowMs = Date.parse('2026-12-23T18:00:00.000Z');
+    const nowSeconds = Math.floor(nowMs / 1000);
+    const rateLimitedFeeds = new Set(
+      REVIEWED_REDSTONE_PUSH_FEEDS.filter(
+        (feed) => feed.chainId === 8453 && (feed.feedName === 'USDC' || feed.feedName === 'cbBTC')
+      ).map((feed) => feed.address.toLowerCase())
+    );
+    let baseAttempts = 0;
+    const fetchMock = installFetch((_url, init) => {
+      const calls = JSON.parse(String(init?.body)) as BatchCall[];
+      const chainId = inferBatchChainId(calls);
+      if (chainId === null) return jsonResponse([]);
+      const response = buildBatchResponse(calls, { nowSeconds, chainId }).map((entry) =>
+        entry.id === 'chainId' ? { ...entry, result: `0x${chainId.toString(16)}` } : entry
+      );
+      if (chainId === 8453) {
+        baseAttempts += 1;
+        if (baseAttempts === 1) {
+          return jsonResponse(
+            response.map((entry) =>
+              rateLimitedFeeds.has(entry.id.split(':')[0]!)
+                ? { jsonrpc: '2.0', id: entry.id, error: { code: -32007, message: 'rate limited' } }
+                : entry
+            )
+          );
+        }
+      }
+      return jsonResponse(response);
+    });
+
+    const result = await collectRedstonePushForwardOnlyFeedRegistrySnapshot({ nowMs });
+    expect(baseAttempts).toBe(2);
+    expect(fetchMock).toHaveBeenCalledTimes(7);
+    expect(result.activeRows).toHaveLength(REVIEWED_REDSTONE_PUSH_FEEDS.length);
+    expect(result.excludedCandidates).toHaveLength(0);
+  });
+
   it('marks a chain source_unavailable when every reviewed endpoint fails', async () => {
     const nowMs = Date.parse('2026-12-23T18:00:00.000Z');
     const nowSeconds = Math.floor(nowMs / 1000);

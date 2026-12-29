@@ -54,6 +54,12 @@ function feedNaturalKey(feed: ReviewedRedstonePushFeed): string {
   return feed.address.toLowerCase();
 }
 
+function hasCompleteReading(results: Map<string, RpcBatchResponse>, key: string): boolean {
+  return (['description', 'decimals', 'latestRoundData'] as const).every((field) =>
+    results.has(`${key}:${field}`)
+  );
+}
+
 function excludedFor(
   feed: ReviewedRedstonePushFeed,
   reasonCode: 'source_unavailable' | 'stale_or_unusable'
@@ -131,7 +137,13 @@ export async function collectRedstonePushForwardOnlyFeedRegistrySnapshot(
       }),
     ];
 
-    let resultsById: Map<string, RpcBatchResponse> | null = null;
+    // Public endpoints can accept a batch's eth_chainId yet rate-limit
+    // individual eth_call items (e.g. "25/second request limit reached").
+    // Accumulate usable per-feed results across reviewed endpoints until every
+    // feed has a complete identity + latestRoundData triple, so a partial
+    // batch failure never turns a healthy feed into a false exclusion.
+    const merged = new Map<string, RpcBatchResponse>();
+    let chainVerified = false;
     const endpoints = redstonePushRpcEndpoints(chainId).slice(0, MAX_RPC_ENDPOINTS_PER_CHAIN);
     for (let attempt = 0; attempt < endpoints.length; attempt++) {
       try {
@@ -148,15 +160,26 @@ export async function collectRedstonePushForwardOnlyFeedRegistrySnapshot(
         const chainIdItem = map.get('chainId');
         if (!chainIdItem || chainIdItem.error != null) continue;
         if (!isChainIdResult(chainIdItem.result, chainId)) continue;
-        resultsById = map;
-        break;
+        chainVerified = true;
+        for (const feed of chainFeeds) {
+          const key = feedNaturalKey(feed);
+          for (const field of ['description', 'decimals', 'latestRoundData'] as const) {
+            const id = `${key}:${field}`;
+            if (merged.has(id)) continue;
+            const item = map.get(id);
+            if (item && item.error == null && typeof item.result === 'string') {
+              merged.set(id, item);
+            }
+          }
+        }
+        if (chainFeeds.every((feed) => hasCompleteReading(merged, feedNaturalKey(feed)))) break;
       } catch {
         // Try the next reviewed endpoint; per-feed exclusions are recorded if
         // every endpoint fails.
       }
     }
 
-    if (!resultsById) {
+    if (!chainVerified) {
       for (const feed of chainFeeds) {
         excludedCandidates.push(excludedFor(feed, 'source_unavailable'));
       }
@@ -165,9 +188,9 @@ export async function collectRedstonePushForwardOnlyFeedRegistrySnapshot(
 
     for (const feed of chainFeeds) {
       const key = feedNaturalKey(feed);
-      const description = resultsById.get(`${key}:description`);
-      const decimals = resultsById.get(`${key}:decimals`);
-      const latest = resultsById.get(`${key}:latestRoundData`);
+      const description = merged.get(`${key}:description`);
+      const decimals = merged.get(`${key}:decimals`);
+      const latest = merged.get(`${key}:latestRoundData`);
       if (
         !description ||
         !decimals ||
