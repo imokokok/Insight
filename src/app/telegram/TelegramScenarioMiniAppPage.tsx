@@ -17,6 +17,8 @@ import {
   type TelegramDexNetwork,
   type TelegramDexProfileId,
 } from '@/lib/telegram/scenario-profiles';
+
+import { scenarioAmountMessage } from './telegram-scenario-form';
 import './base-lending-telegram.css';
 import './telegram-defi-mini-app.css';
 
@@ -124,8 +126,8 @@ const copy = {
       'Enter an amount greater than zero. USD values are your estimates; no wallet is read.',
     quoteSlippage: 'Jupiter quote slippage (bps)',
     quoteSlippageHint:
-      'This value is used for the Jupiter quote only. No transaction is submitted.',
-    slippageHint: 'Enter a whole-number slippage limit within the supported range.',
+      'Required whole number from 1 to 1000 bps. Used for the Jupiter quote only. No transaction is submitted.',
+    slippageHint: 'Enter a whole-number slippage limit from 0 to 1000 bps.',
     lendHint:
       'Enter your estimates for total collateral and debt after the action. These describe a hypothetical position. Where supported, you can request a public position separately.',
     kaminoPilotHint:
@@ -232,8 +234,8 @@ const copy = {
     sent: '参数已发送到 Insight Bot。请在聊天中核对参数和积分费用；只有点击确认后才会开始评估。',
     amountHint: '请输入大于 0 的数值。美元估值由你填写；系统不会读取钱包。',
     quoteSlippage: 'Jupiter 报价滑点（bps）',
-    quoteSlippageHint: '此参数仅用于 Jupiter 报价，不会提交交易。',
-    slippageHint: '请输入支持范围内的整数滑点上限。',
+    quoteSlippageHint: '必填整数，范围 1–1000 bps。仅用于 Jupiter 报价，不会提交交易。',
+    slippageHint: '请输入 0–1000 bps 范围内的整数滑点上限。',
     lendHint:
       '填写你估计的操作后抵押品总值和债务总额。这些数值用于假设仓位。支持的协议可单独选择读取公开仓位。',
     kaminoPilotHint:
@@ -414,7 +416,7 @@ export function TelegramScenarioMiniAppPage() {
   function buildDexSwapPayload(): Record<string, unknown> | null {
     const slippage = Number(maxSlippageBps);
     if (positive(amountIn) === null) {
-      setNotice(t.amountHint);
+      setNotice(scenarioAmountMessage(language, 'swap'));
       return null;
     }
     if (
@@ -424,7 +426,7 @@ export function TelegramScenarioMiniAppPage() {
         slippage < (profileId === 'solana-jupiter-sol-usdc' ? 1 : 0) ||
         slippage > 1000)
     ) {
-      setNotice(t.slippageHint);
+      setNotice(profileId === 'solana-jupiter-sol-usdc' ? t.quoteSlippageHint : t.slippageHint);
       return null;
     }
     const policyInputValues: Record<string, string> = {
@@ -525,15 +527,15 @@ export function TelegramScenarioMiniAppPage() {
     const margin = positive(marginValueUsd);
     const maxNotionalUsd = selectedPerpVenue.maxNotionalUsd;
     if (!selectedPerpAssetSymbol) {
-      setNotice(t.amountHint);
+      setNotice(language === 'zh' ? '请选择交易对。' : 'Select a market.');
       return null;
     }
-    if (
-      size === null ||
-      margin === null ||
-      (maxNotionalUsd !== undefined && (size > maxNotionalUsd || margin > maxNotionalUsd))
-    ) {
-      setNotice(t.amountHint);
+    if (size === null || (maxNotionalUsd !== undefined && size > maxNotionalUsd)) {
+      setNotice(scenarioAmountMessage(language, 'position', maxNotionalUsd));
+      return null;
+    }
+    if (margin === null || (maxNotionalUsd !== undefined && margin > maxNotionalUsd)) {
+      setNotice(scenarioAmountMessage(language, 'margin', maxNotionalUsd));
       return null;
     }
     const hasLeveragePolicy = maxEffectiveLeverage.trim().length > 0;
@@ -602,8 +604,12 @@ export function TelegramScenarioMiniAppPage() {
     } else if (scenario === 'base_lending') {
       const collateral = positive(collateralValueUsd);
       const debt = debtValueUsd === '0' ? 0 : positive(debtValueUsd);
-      if (collateral === null || debt === null) {
-        setNotice(t.amountHint);
+      if (collateral === null) {
+        setNotice(scenarioAmountMessage(language, 'collateral'));
+        return;
+      }
+      if (debt === null) {
+        setNotice(scenarioAmountMessage(language, 'debt'));
         return;
       }
       const ltvPolicy = maxProjectedLtvPct.trim() ? boundedNumber(maxProjectedLtvPct, 0, 95) : null;
@@ -696,7 +702,10 @@ export function TelegramScenarioMiniAppPage() {
                 aria-label={t.englishLabel}
                 aria-pressed={language === 'en'}
                 className={language === 'en' ? 'is-active' : undefined}
-                onClick={() => setLanguage('en')}
+                onClick={() => {
+                  setLanguage('en');
+                  setNotice('');
+                }}
               >
                 {t.englishLabel}
               </button>
@@ -705,7 +714,10 @@ export function TelegramScenarioMiniAppPage() {
                 aria-label={t.chineseLabel}
                 aria-pressed={language === 'zh'}
                 className={language === 'zh' ? 'is-active' : undefined}
-                onClick={() => setLanguage('zh')}
+                onClick={() => {
+                  setLanguage('zh');
+                  setNotice('');
+                }}
               >
                 {t.chineseLabel}
               </button>
@@ -1202,11 +1214,13 @@ export function TelegramScenarioMiniAppPage() {
                       {t.direction}
                       <select
                         value={direction}
-                        onChange={(event) =>
+                        onChange={(event) => {
                           setDirection(
                             event.target.value as 'token0-to-token1' | 'token1-to-token0'
-                          )
-                        }
+                          );
+                          setAmountIn('');
+                          setNotice('');
+                        }}
                       >
                         <option value="token0-to-token1">
                           {token0} → {token1}
@@ -1229,6 +1243,7 @@ export function TelegramScenarioMiniAppPage() {
                         {dexExecutionMode === 'quote_only' ? t.quoteSlippage : t.slippage}
                         <input
                           inputMode="numeric"
+                          aria-required="true"
                           min={profileId === 'solana-jupiter-sol-usdc' ? '1' : '0'}
                           max="1000"
                           value={maxSlippageBps}

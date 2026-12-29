@@ -9,6 +9,12 @@ import {
 } from '../../src/lib/perps/xyzMarketCatalogPreview.ts';
 import { previewRobinhoodStockQuote } from '../../src/lib/robinhood/stockQuotePreview.ts';
 
+import {
+  formatPreviewDecimal,
+  marketContractLabel,
+  marketSessionLabel,
+} from './market-preview-format.ts';
+
 export type MarketPreviewRequest =
   | { kind: 'xyz'; symbol: XyzPreviewSymbol }
   | { kind: 'robinhood'; symbol: string }
@@ -68,7 +74,7 @@ export async function marketPreviewMessage(
     );
     return locale === 'zh'
       ? [
-          `Variational · ${result.ticker} · ${result.contractType}`,
+          `Variational · ${result.ticker} · ${marketContractLabel(result.contractType)}`,
           `参考报价（${result.quote.size}）：买 ${result.quote.bid} / 卖 ${result.quote.ask} USDC`,
           `报价更新时间：${result.quote.updatedAt}，距今约 ${Math.round(result.quote.ageSeconds)} 秒`,
           '仅为发行平台的指示性报价，不保证成交，也不提供风险评级。',
@@ -91,20 +97,20 @@ export async function marketPreviewMessage(
     return locale === 'zh'
       ? [
           `xyz ${market.symbol} · ${market.status === 'listed' ? '已挂牌' : '已下架'}`,
-          `场内标记价：${market.markPrice}，场内预言机价：${market.venueOraclePrice}`,
-          `24h 名义成交额：${market.volume24hUsd}，未平仓数量：${market.openInterestBase}`,
+          `场内标记价：${formatPreviewDecimal(String(market.markPrice), 8)}，场内预言机价：${formatPreviewDecimal(String(market.venueOraclePrice), 8)}`,
+          `24h 名义成交额：${formatPreviewDecimal(String(market.volume24hUsd), 2)}，未平仓数量：${formatPreviewDecimal(String(market.openInterestBase), 4)}`,
           `读取时间：${result.retrievedAt}`,
           ...(result.cashSession
             ? [
-                `NYSE 常规时段：${result.cashSession.status}，最近计划收盘：${result.cashSession.lastScheduledClose ?? '未知'}`,
+                `NYSE 常规时段：${marketSessionLabel(result.cashSession.status)}，最近计划收盘：${result.cashSession.lastScheduledClose ?? '未知'}`,
               ]
             : []),
           '以上为场内报告值，尚未独立核验，不提供风险评级。',
         ].join('\n')
       : [
           `xyz ${market.symbol} · ${market.status}`,
-          `Venue mark: ${market.markPrice}, venue oracle: ${market.venueOraclePrice}`,
-          `24h notional volume: ${market.volume24hUsd}, open interest (base): ${market.openInterestBase}`,
+          `Venue mark: ${formatPreviewDecimal(String(market.markPrice), 8)}, venue oracle: ${formatPreviewDecimal(String(market.venueOraclePrice), 8)}`,
+          `24h notional volume: ${formatPreviewDecimal(String(market.volume24hUsd), 2)}, open interest (base): ${formatPreviewDecimal(String(market.openInterestBase), 4)}`,
           `Retrieved: ${result.retrievedAt}`,
           ...(result.cashSession
             ? [
@@ -118,15 +124,15 @@ export async function marketPreviewMessage(
   return locale === 'zh'
     ? [
         `Robinhood · ${result.symbol}`,
-        `每代币报价估算：买价 ${result.tokenBidUsd} / 卖价 ${result.tokenAskUsd} USD`,
-        `当前乘数：${result.multiplier}，停牌标记：${result.isTradingHalt ? '是' : '否'}`,
+        `每代币报价估算：买价 ${formatPreviewDecimal(String(result.tokenBidUsd), 8)} / 卖价 ${formatPreviewDecimal(String(result.tokenAskUsd), 8)} USD`,
+        `当前乘数：${formatPreviewDecimal(String(result.multiplier), 8)}，停牌标记：${result.isTradingHalt ? '是' : '否'}`,
         `发行方生成时间：${result.generatedAt}`,
         '发行方报告值，尚未独立核验，不提供风险评级。',
       ].join('\n')
     : [
         `Robinhood · ${result.symbol}`,
-        `Estimated per-token bid: ${result.tokenBidUsd} / ask: ${result.tokenAskUsd} USD`,
-        `Current multiplier: ${result.multiplier}, halt flag: ${result.isTradingHalt}`,
+        `Estimated per-token bid: ${formatPreviewDecimal(String(result.tokenBidUsd), 8)} / ask: ${formatPreviewDecimal(String(result.tokenAskUsd), 8)} USD`,
+        `Current multiplier: ${formatPreviewDecimal(String(result.multiplier), 8)}, halt flag: ${result.isTradingHalt}`,
         `Issuer generation time: ${result.generatedAt}`,
         'Issuer-reported data. Independent confirmation and risk rating are unavailable.',
       ].join('\n');

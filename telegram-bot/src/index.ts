@@ -28,6 +28,7 @@ import { assessmentHistoryUserId } from './assessment-history-actor.ts';
 import { verifyInsightBaseAgentSwapGuardDecision } from './base-agent-swap-guard-assessment.js';
 import { commandOf, type BotCommand } from './command-parser.ts';
 import { createInsightFetcher } from './insight-fetch.js';
+import { marketUsage } from './market-preview-format.ts';
 import { isMarketPreview, marketPreviewMessage, parseMarketPreview } from './market-preview.ts';
 import { fitTelegramSummary } from './message-budget.js';
 import {
@@ -2375,7 +2376,7 @@ export default {
                 ? '永续合约'
                 : 'perpetuals'
               : locale === 'zh'
-                ? 'DEX Swap'
+                ? 'DEX 兑换'
                 : 'DEX swap';
         if (!Number.isSafeInteger(cost) || !cost || cost < 1) {
           await sendTelegramMessage(
@@ -2658,10 +2659,7 @@ export default {
     } else if (command.command === 'market' && isMarketPreview(command.args)) {
       const request = parseMarketPreview(command.args);
       if (!request) {
-        reply =
-          locale === 'zh'
-            ? '用法：/market xyz-catalog SP500、/market robinhood-stock AAPL 或 /market variational BTC-PERP perpetual size_1k'
-            : 'Usage: /market xyz-catalog SP500, /market robinhood-stock AAPL or /market variational BTC-PERP perpetual size_1k';
+        reply = marketUsage(locale);
       } else {
         try {
           reply = await marketPreviewMessage(request, locale);
@@ -2690,10 +2688,7 @@ export default {
         }
       }
     } else if (command.command === 'market') {
-      reply =
-        locale === 'zh'
-          ? '用法：/market xyz-catalog SP500、/market robinhood-stock AAPL 或 /market hypercore-spot HYPE buy 1'
-          : 'Usage: /market xyz-catalog SP500, /market robinhood-stock AAPL or /market hypercore-spot HYPE buy 1';
+      reply = marketUsage(locale);
     } else if (command.command === 'scenario-run' && confirmedScenario) {
       let duplicateUpdate = false;
       let refundConfirmed = false;
@@ -2852,7 +2847,9 @@ export default {
                   ? locale === 'zh'
                     ? '永续合约'
                     : 'Perpetuals'
-                  : 'DEX swap';
+                  : locale === 'zh'
+                    ? 'DEX 兑换'
+                    : 'DEX swap';
             const inputSummary = scenarioInputSummary(
               scenarioCommand.scenario,
               scenarioCommand.request,
