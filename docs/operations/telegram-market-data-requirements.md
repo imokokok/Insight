@@ -126,7 +126,9 @@
 | B12  | 扇出为零仍有原因       | 没有提供方被咨询时，`failureReasons` 记录扇出未开始的原因，不为空                 |
 | B13  | 无价格不记为可用       | 共识参与者为 0 的价格通道在目录里记为 `MISSING`，不因行已验证就算可用参考价       |
 
-对应自动化用例：`src/lib/telegram/__tests__/market-data-requirements.test.ts`、`generic-lending-evidence.test.ts`、`market-config.test.ts`、`assessment-metrics.test.ts`、`data-catalog.test.ts`、`src/lib/safety/preTrade/__tests__/providerCoverage.test.ts`、`src/lib/lending/__tests__/providerFanout.test.ts`，以及 `telegram-bot/test/message-budget.test.mts`。
+对应自动化用例：`src/lib/telegram/__tests__/market-data-requirements.test.ts`、`scenario-data-explanation.test.ts`、`generic-lending-evidence.test.ts`、`market-config.test.ts`、`assessment-metrics.test.ts`、`data-catalog.test.ts`、`src/lib/safety/preTrade/__tests__/providerCoverage.test.ts`、`src/lib/lending/__tests__/providerFanout.test.ts`，以及 `telegram-bot/test/message-budget.test.mts`。
+
+分场景说明的字段上限是渲染上限，不是读数过滤器：永续场景共九项，其中「共识与场所价格偏差」排在末位，早期的八项上限会把这一项静默丢掉，于是该场景最需要单独报告的数字反而缺失。上限已提到十项，并用用例锁定该字段存在。
 
 ## 安全评审边界
 
