@@ -65,6 +65,42 @@ describe('sameBlockOraclePrice symbol resolution and fail-closed policy', () => 
     expect(mockFetchPrice.mock.calls.map((call) => call[1])).toEqual(['WETH', 'ETH']);
   });
 
+  it('binds the verified feed identity into the same-block summary', async () => {
+    const feed = '0x71041dddad3595F9CEd3DcCFBe3D1F4b0a16Bb70';
+    mockFetchPrice.mockResolvedValueOnce({
+      ...priceAt(TARGET),
+      verification: {
+        contractAddress: feed,
+        chainId: 8453,
+        method: 'latestRoundData',
+      },
+    });
+
+    const result = await readChainlinkPriceAtBlock('WETH', 8453, TARGET);
+    expect(result.aligned).toBe(true);
+    expect(result.source).toEqual({
+      provider: OracleProvider.CHAINLINK,
+      contractAddress: feed.toLowerCase(),
+      method: 'latestRoundData',
+      chainId: 8453,
+    });
+  });
+
+  it('does not bind an invalid contract address as provenance', async () => {
+    mockFetchPrice.mockResolvedValueOnce({
+      ...priceAt(TARGET),
+      verification: {
+        contractAddress: 'not-an-address',
+        chainId: 8453,
+        method: 'latestRoundData',
+      },
+    });
+
+    const result = await readChainlinkPriceAtBlock('WETH', 8453, TARGET);
+    expect(result.aligned).toBe(true);
+    expect(result.source?.contractAddress).toBeNull();
+  });
+
   it('does not mask block-mismatch or RPC failures by retrying the alias', async () => {
     mockFetchPrice.mockRejectedValueOnce(
       new Error('Feed observation block does not match target block')

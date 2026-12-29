@@ -11,6 +11,16 @@ import { Blockchain, OracleProvider } from '@/types/oracle';
  * directly from the D1-registered Chainlink aggregator at the guard's fixed
  * blockTag and verified by readPublicFeedPrice.assertTargetBlock.
  */
+/** Bounded source identity bound into the signed same-block price summary. */
+export interface SameBlockOraclePriceSource {
+  provider: string;
+  /** Verified on-chain feed contract, lowercase EVM address when known. */
+  contractAddress: string | null;
+  /** On-chain read method used for this observation. */
+  method: string | null;
+  chainId: number | null;
+}
+
 export interface SameBlockOraclePriceSummary {
   aligned: boolean;
   targetBlockNumber: number;
@@ -18,6 +28,8 @@ export interface SameBlockOraclePriceSummary {
   price: number | null;
   sourceUpdatedAtMs: number | null;
   reason: string | null;
+  /** Optional so older signed decisions without source identity still verify. */
+  source?: SameBlockOraclePriceSource | null;
 }
 
 export type ReadSameBlockOraclePriceFn = (
@@ -29,6 +41,33 @@ export type ReadSameBlockOraclePriceFn = (
 function boundedReason(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
   return text.slice(0, 240) || 'Unknown same-block oracle read error';
+}
+
+const EVM_ADDRESS = /^0x[\da-fA-F]{40}$/;
+
+/** Read the verified feed identity already carried by the price observation. */
+function boundedPriceSource(price: {
+  provider: string;
+  verification?: unknown;
+}): SameBlockOraclePriceSource | null {
+  const verification =
+    typeof price.verification === 'object' && price.verification !== null
+      ? (price.verification as Record<string, unknown>)
+      : null;
+  const rawAddress =
+    typeof verification?.contractAddress === 'string' ? verification.contractAddress.trim() : '';
+  const rawMethod =
+    typeof verification?.method === 'string' ? verification.method.trim().slice(0, 60) : '';
+  const chainId =
+    typeof verification?.chainId === 'number' && Number.isSafeInteger(verification.chainId)
+      ? verification.chainId
+      : null;
+  return {
+    provider: price.provider.trim().slice(0, 40) || 'unknown',
+    contractAddress: EVM_ADDRESS.test(rawAddress) ? rawAddress.toLowerCase() : null,
+    method: rawMethod || null,
+    chainId,
+  };
 }
 
 function unalignedSummary(blockNumber: number, reason: string): SameBlockOraclePriceSummary {
@@ -163,6 +202,7 @@ export const readChainlinkPriceAtBlock: ReadSameBlockOraclePriceFn = async (
       reason: aligned
         ? null
         : 'Oracle observation block or verified source timestamp did not match target block',
+      source: boundedPriceSource(price),
     };
   } catch (error) {
     return unalignedSummary(blockNumber, boundedReason(error));

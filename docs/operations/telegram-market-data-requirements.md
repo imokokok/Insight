@@ -18,13 +18,13 @@
 
 市场配置逐项声明五类数据需求，每一项在评估时被对照签名证据契约核对：
 
-| 类别                  | 含义                                | Base Aave 的实际来源                                   |
-| --------------------- | ----------------------------------- | ------------------------------------------------------ |
-| `protocol_parameters` | 协议参数（储备配置、LTV、清算阈值） | 目标区块上的链上读取，绑定池或储备合约                 |
-| `protocol_used_price` | 协议自己使用的价格                  | 同区块预言机读数；当前只记录数值，来源身份未绑定进签名 |
-| `reference_price`     | 参考价格                            | 已登记 feed 的共识层，属于派生层，不是独立来源         |
-| `asset_relationship`  | 资产关系（原生、包装、可兑换）      | 证据中绑定的资产地址与配置声明的关系一致即算满足       |
-| `user_declared_value` | 调用方申报的估值                    | 输入来源中登记为 `user_declared` 的字段                |
+| 类别                  | 含义                                | Base Aave 的实际来源                                               |
+| --------------------- | ----------------------------------- | ------------------------------------------------------------------ |
+| `protocol_parameters` | 协议参数（储备配置、LTV、清算阈值） | 目标区块上的链上读取，绑定池或储备合约                             |
+| `protocol_used_price` | 协议自己使用的价格                  | 同区块预言机读数；已验证 feed 合约、读取方法与源时间绑定进签名摘要 |
+| `reference_price`     | 参考价格                            | 已登记 feed 的共识层，属于派生层，不是独立来源                     |
+| `asset_relationship`  | 资产关系（原生、包装、可兑换）      | 证据中绑定的资产地址与配置声明的关系一致即算满足                   |
+| `user_declared_value` | 调用方申报的估值                    | 输入来源中登记为 `user_declared` 的字段                            |
 
 每项输出六种状态之一，以及独立的「来源独立性」维度：
 
@@ -110,23 +110,24 @@
 
 ## 验收清单
 
-| 编号 | 用例                   | 通过条件                                                                          |
-| ---- | ---------------------- | --------------------------------------------------------------------------------- |
-| B1   | 正常数据               | 每项核对给出状态、来源、源时间、获取时间与报价单位，通过情况随实际数据变化        |
-| B2   | 来源缺失               | 对应项判为 `MISSING` 与 `DATA_UNAVAILABLE`，整体状态不是 `SATISFIED`              |
-| B3   | 数据过期               | 对应项判为 `STALE` 与 `DATA_STALE`                                                |
-| B4   | 同源重复               | 同一上游的多个渠道标记 `duplicateChannel`，独立性不记为 `independent`             |
-| B5   | 资产不匹配             | 对应项判为 `INAPPLICABLE`，不按相同名称自动映射                                   |
-| B6   | 价格冲突               | 对应项判为 `CONFLICT`；来源报告价格冲突与偏差越限分别使用不同原因码               |
-| B7   | 价格输入失败与偏差分开 | 偏差为零且来源报告失败时判为 `DATA_UNAVAILABLE`，不误报为价格偏差                 |
-| B8   | 链级隔离               | Polygon 与 Arbitrum 共用池地址时仍判为 `INAPPLICABLE` 与 `WRONG_CHAIN_PARAMETERS` |
-| B9   | 永续偏差说明           | 永续场景给出场所市场数据与共识偏差数值，偏差单独报告                              |
-| B10  | 仅报价范围             | DEX 场景给出池报价数据与仅报价范围说明，报价比较不表述为交易许可                  |
-| B11  | 真实用量               | 指标记录真实提供方扇出与失败原因，复用计数与独立上游计数分开给出                  |
-| B12  | 扇出为零仍有原因       | 没有提供方被咨询时，`failureReasons` 记录扇出未开始的原因，不为空                 |
-| B13  | 无价格不记为可用       | 共识参与者为 0 的价格通道在目录里记为 `MISSING`，不因行已验证就算可用参考价       |
+| 编号 | 用例                   | 通过条件                                                                           |
+| ---- | ---------------------- | ---------------------------------------------------------------------------------- |
+| B1   | 正常数据               | 每项核对给出状态、来源、源时间、获取时间与报价单位，通过情况随实际数据变化         |
+| B2   | 来源缺失               | 对应项判为 `MISSING` 与 `DATA_UNAVAILABLE`，整体状态不是 `SATISFIED`               |
+| B3   | 数据过期               | 对应项判为 `STALE` 与 `DATA_STALE`                                                 |
+| B4   | 同源重复               | 同一上游的多个渠道标记 `duplicateChannel`，独立性不记为 `independent`              |
+| B5   | 资产不匹配             | 对应项判为 `INAPPLICABLE`，不按相同名称自动映射                                    |
+| B6   | 价格冲突               | 对应项判为 `CONFLICT`；来源报告价格冲突与偏差越限分别使用不同原因码                |
+| B7   | 价格输入失败与偏差分开 | 偏差为零且来源报告失败时判为 `DATA_UNAVAILABLE`，不误报为价格偏差                  |
+| B8   | 链级隔离               | Polygon 与 Arbitrum 共用池地址时仍判为 `INAPPLICABLE` 与 `WRONG_CHAIN_PARAMETERS`  |
+| B9   | 永续偏差说明           | 永续场景给出场所市场数据与共识偏差数值，偏差单独报告                               |
+| B10  | 仅报价范围             | DEX 场景给出池报价数据与仅报价范围说明，报价比较不表述为交易许可                   |
+| B11  | 真实用量               | 指标记录真实提供方扇出与失败原因，复用计数与独立上游计数分开给出                   |
+| B12  | 扇出为零仍有原因       | 没有提供方被咨询时，`failureReasons` 记录扇出未开始的原因，不为空                  |
+| B13  | 无价格不记为可用       | 共识参与者为 0 的价格通道在目录里记为 `MISSING`，不因行已验证就算可用参考价        |
+| B14  | 协议价格来源绑定       | 同块对齐且 feed 合约、方法与源时间已绑定时判 `SATISFIED`，仅有数值时仍判 `UNBOUND` |
 
-对应自动化用例：`src/lib/telegram/__tests__/market-data-requirements.test.ts`、`scenario-data-explanation.test.ts`、`generic-lending-evidence.test.ts`、`market-config.test.ts`、`assessment-metrics.test.ts`、`data-catalog.test.ts`、`src/lib/safety/preTrade/__tests__/providerCoverage.test.ts`、`src/lib/safety/preTrade/__tests__/abortedFanoutIsNotEvidence.test.ts`、`src/lib/lending/__tests__/providerFanout.test.ts`，以及 `telegram-bot/test/message-budget.test.mts`。
+对应自动化用例：`src/lib/telegram/__tests__/market-data-requirements.test.ts`、`scenario-data-explanation.test.ts`、`generic-lending-evidence.test.ts`、`market-config.test.ts`、`assessment-metrics.test.ts`、`data-catalog.test.ts`、`src/lib/safety/preTrade/__tests__/providerCoverage.test.ts`、`src/lib/safety/preTrade/__tests__/abortedFanoutIsNotEvidence.test.ts`、`src/lib/lending/__tests__/providerFanout.test.ts`、`src/lib/lending/__tests__/sameBlockOraclePrice.test.ts`，以及 `telegram-bot/test/message-budget.test.mts`。
 
 分场景说明的字段上限是渲染上限，不是读数过滤器：永续场景共九项，其中「共识与场所价格偏差」排在末位，早期的八项上限会把这一项静默丢掉，于是该场景最需要单独报告的数字反而缺失。上限已提到十项，并用用例锁定该字段存在。
 
@@ -149,3 +150,17 @@
 | 对外暴露   | 未新增暴露面。`pre-trade` API 早已整体返回 `providerPrices`（含 `errorMessage`）；扇出明细只是其中的子集，额外经 MCP 工具的 `JSON.stringify(result)` 暴露，与既有事实一致。错误文本上限 4 条、每条 120 字符，控制字符已剔除。                             |
 
 回归防线：`src/lib/safety/preTrade/__tests__/abortedFanoutIsNotEvidence.test.ts` 锁定三条不变量——失败提供方产生零偏差、零价差、零过期判定，不产生过期阻断因子，且不把预言机维度记为已评估。
+
+### 单独评审：协议价格来源身份绑定
+
+`sameBlockOracle` 在调用方显式 pin `targetBlockNumber` 且同块价格未对齐时会把守卫判为 `BLOCK`，因此它是裁决相关输入。此前 `SameBlockOraclePriceSummary` 只有数值、块号与源时间，没有 feed 身份，且核对层按裸数值读取时只能把协议价格项留在 `MISSING`，生产上连 `UNBOUND` 都没有机会表达。本轮把 `fetchPriceWithDatabase` 已经拿到的 `verification.contractAddress` / `method` / `chainId` 以有界字段绑定进签名摘要，并让核对层据此把「同块对齐 + 已验证合约 + 源时间」的协议价格判为 `SATISFIED`，否则维持 `UNBOUND`。
+
+| 检查项     | 结论                                                                                                                                                                  |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 签名载荷   | 仅在 `SameBlockOraclePriceSummary` 增加可选 `source` 身份字段；`assessmentHash` 覆盖整个评估体，签发与校验两侧同一 canonical 序列化，旧决策仍按原对象重算并通过验证。 |
+| 证据观察行 | 数量、提供方白名单与 `evidenceReview` 口径均不变；不新增观察行，不把协议价格伪装成独立的签名证据观察。                                                                |
+| 裁决计算   | 未变。`applyBlockAlignmentPolicy` 的输入与 `BLOCK` 条件不变；绑定只影响描述性的 `marketDataRequirements` 状态，不参与 verdict。                                       |
+| 字段边界   | 合约地址须匹配 `0x` + 40 位十六进制并转小写，方法与提供方分别限长 60 / 40 字符；源时间仅接受有限毫秒值并转 ISO。地址不合法时不绑定身份。                              |
+| 授权与回放 | 未变。鉴权、密钥注册表、防重放窗口、有效期均未改动。                                                                                                                  |
+
+回归防线：`src/lib/lending/__tests__/sameBlockOraclePrice.test.ts` 与 `src/lib/telegram/__tests__/market-data-requirements.test.ts` 分别锁定「身份从已验证观察绑定、非法地址不绑定」和「仅数值保持 `UNBOUND`、同块对齐且有身份才 `SATISFIED`」。
