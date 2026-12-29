@@ -1,5 +1,6 @@
 import { webcrypto } from 'node:crypto';
 
+import { recordFeedPriceObservations } from '@/lib/d1/feedCadence';
 import {
   beginFeedRegistryRun,
   failFeedRegistryRun,
@@ -22,6 +23,7 @@ import { collectSupraForwardOnlyFeedRegistrySnapshot } from '../supraForwardOnly
 import { collectTwapTokenForwardOnlyFeedRegistrySnapshot } from '../twapTokenForwardOnlyFeedRegistrySource';
 import { collectWinklinkForwardOnlyFeedRegistrySnapshot } from '../winklinkForwardOnlyFeedRegistrySource';
 
+jest.mock('@/lib/d1/feedCadence', () => ({ recordFeedPriceObservations: jest.fn() }));
 jest.mock('@/lib/d1/forwardOnlyFeedRegistryPublisher', () => ({
   beginFeedRegistryRun: jest.fn(),
   failFeedRegistryRun: jest.fn(),
@@ -277,12 +279,27 @@ describe('publishReviewedFeedRegistry', () => {
       .mockImplementation(async () => sourceFixture('reflector') as never);
     jest.mocked(publishForwardOnlyFeedRegistrySnapshot).mockResolvedValue(fakeReceipt as never);
     jest.mocked(writeHourlySnapshotsFromObservations).mockResolvedValue(8);
+    jest.mocked(recordFeedPriceObservations).mockResolvedValue({ inserted: 11, replayed: 0 });
   });
 
   it('publishes all verified providers and writes their observation sets', async () => {
     const receipt = await publishReviewedFeedRegistry(fakeDb);
 
-    expect(receipt).toMatchObject({ ...fakeReceipt, hourlyWritten: 8 });
+    expect(receipt).toMatchObject({
+      ...fakeReceipt,
+      hourlyWritten: 8,
+      observationsInserted: 11,
+      observationsReplayed: 0,
+    });
+    expect(recordFeedPriceObservations).toHaveBeenCalledWith(
+      fakeDb,
+      expect.arrayContaining([
+        expect.objectContaining({
+          registryVersion: fakeReceipt.version,
+          sourceTimestampIsOracleUpdate: true,
+        }),
+      ])
+    );
     expect(beginFeedRegistryRun).toHaveBeenCalledWith(
       fakeDb,
       expect.objectContaining({ taskName: 'forward-only-feed-registry' }),

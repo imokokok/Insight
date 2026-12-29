@@ -133,11 +133,19 @@ async function loadFeedStalenessBaselineMap(symbol: string): Promise<Map<string,
     .prepare(
       [
         'SELECT r.provider_id AS provider_id, b.p90_seconds AS p90_seconds, b.calculated_at_ms AS calculated_at_ms',
-        'FROM feed_registry_rows r',
-        'JOIN feed_registry_state s ON s.registry_key = ? AND s.active_version = r.version',
+        'FROM feed_registry_state s',
+        'JOIN feed_registry_rows r ON r.registry_key = s.registry_key AND r.version = s.active_version',
         'LEFT JOIN feed_cadence_baselines b ON b.provider_id = r.provider_id',
         '  AND b.network_id = r.network_id AND b.natural_key = r.natural_key',
-        "  AND b.registry_version = r.version AND CAST(json_extract(r.projection_json, '$.symbol') AS TEXT) = ?",
+        '  AND (b.registry_version = r.version OR EXISTS (',
+        '    SELECT 1 FROM feed_registry_rows previous',
+        '    WHERE previous.registry_key = s.registry_key AND previous.version = b.registry_version',
+        '      AND previous.provider_id = r.provider_id AND previous.network_id = r.network_id',
+        '      AND previous.natural_key = r.natural_key',
+        "      AND json_extract(previous.projection_json, '$.symbol') = json_extract(r.projection_json, '$.symbol')",
+        "      AND json_extract(previous.projection_json, '$.source') = json_extract(r.projection_json, '$.source')",
+        '  ))',
+        "WHERE s.registry_key = ? AND CAST(json_extract(r.projection_json, '$.symbol') AS TEXT) = ?",
       ].join(' ')
     )
     .bind(FEED_REGISTRY_KEY, symbol)
