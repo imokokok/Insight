@@ -24,6 +24,7 @@ import {
   assessmentExplanationInline,
   assessmentExplanationPresentation,
 } from './assessment-explanation-presentation.ts';
+import { assessmentHistoryUserId } from './assessment-history-actor.ts';
 import { verifyInsightBaseAgentSwapGuardDecision } from './base-agent-swap-guard-assessment.js';
 import { commandOf, type BotCommand } from './command-parser.ts';
 import { createInsightFetcher } from './insight-fetch.js';
@@ -3084,7 +3085,7 @@ export default {
               env,
               object,
               message.chat.id,
-              message.from?.id,
+              assessmentHistoryUserId(message, callback),
               evidenceDocument.recordId,
               isRecord(evidenceDocument.value) ? evidenceDocument.value.decision : undefined,
               locale
