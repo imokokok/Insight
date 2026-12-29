@@ -1,5 +1,8 @@
+import { encodeFunctionResult } from 'viem';
+
 import { SupraClient } from '@/lib/oracles/clients/supra';
 import { getSupraDataService } from '@/lib/oracles/services/supraDataService';
+import { SUPRA_PUSH_SVALUE_ABI } from '@/lib/oracles/services/supraPushOnChain';
 import { roundTo } from '@/lib/utils/format';
 import { OracleProvider, Blockchain } from '@/types/oracle';
 
@@ -161,6 +164,10 @@ describe('SupraClient', () => {
       change24h: 1.5,
       timestamp: Date.now(),
     };
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
 
     it('should return correct PriceData with provider=SUPRA and source=supra-api', async () => {
       mockFetchLatestPrice.mockResolvedValue(mockPriceData);
@@ -511,5 +518,90 @@ describe('SupraClient', () => {
 
       expect(mockFetchLatestPrice).toHaveBeenCalledTimes(2);
     });
+  });
+});
+
+describe('SupraClient BNB on-chain push path', () => {
+  let client: SupraClient;
+  const mockPriceData = {
+    price: 68000.5,
+    high24h: 69000,
+    low24h: 67000,
+    change24h: 1.5,
+    timestamp: Date.now(),
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (getSupraDataService as jest.Mock).mockReturnValue(mockSupraDataService);
+    client = new SupraClient();
+    mockFetchLatestPrice.mockReset();
+    mockFetchHistoricalPrices.mockReset();
+  });
+
+  afterEach(() => {
+    client.clearCache();
+    jest.restoreAllMocks();
+  });
+
+  it('reads reviewed BNB S-Value feeds on-chain as quorum-counting push data', async () => {
+    const time = Date.now() - 60_000;
+    const fetchMock = jest.fn(async (_url: string, init?: RequestInit) => {
+      const calls = JSON.parse(String(init?.body)) as Array<{ id: string }>;
+      return {
+        ok: true,
+        status: 200,
+        json: async () =>
+          calls.map((call) =>
+            call.id === 'chainId'
+              ? { jsonrpc: '2.0', id: 'chainId', result: '0x38' }
+              : {
+                  jsonrpc: '2.0',
+                  id: call.id,
+                  result: encodeFunctionResult({
+                    abi: SUPRA_PUSH_SVALUE_ABI,
+                    functionName: 'getSvalue',
+                    result: {
+                      round: 5n,
+                      decimals: 8n,
+                      time: BigInt(time),
+                      price: 3_000_00000000n,
+                    },
+                  }),
+                }
+          ),
+      };
+    });
+    Object.defineProperty(globalThis, 'fetch', { value: fetchMock, configurable: true });
+
+    const result = await client.getPrice('ETH', Blockchain.BNB_CHAIN);
+
+    expect(result).toMatchObject({
+      provider: OracleProvider.SUPRA,
+      symbol: 'ETH',
+      price: 3000,
+      chain: Blockchain.BNB_CHAIN,
+      source: 'supra-push-onchain',
+      countsTowardOracleQuorum: true,
+      pairIndex: 19,
+      roundId: '5',
+      answeredInRound: '5',
+      feedId: '0xd02cc7a670047b6b012556a88e275c685d25e0c9:19',
+    });
+    expect(result.timestamp).toBe(time);
+    expect(result.verification).toMatchObject({
+      type: 'on-chain',
+      chainId: 56,
+      contractAddress: '0xD02cc7a670047b6b012556A88e275c685d25e0c9',
+      method: 'getSvalue(uint256)+freshness-gate',
+      sourceTimestamp: Math.floor(time / 1000),
+    });
+    expect(mockFetchLatestPrice).not.toHaveBeenCalled();
+
+    // Chains without a reviewed push deployment keep the display-only DORA path.
+    mockFetchLatestPrice.mockResolvedValue({ ...mockPriceData, pairIndex: 18, decimals: 8 });
+    const dora = await client.getPrice('BTC', Blockchain.ETHEREUM);
+    expect(dora.source).toBe('supra-dora');
+    expect(dora.countsTowardOracleQuorum).toBe(false);
   });
 });

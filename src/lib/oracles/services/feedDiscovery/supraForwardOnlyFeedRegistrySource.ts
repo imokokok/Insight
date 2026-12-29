@@ -4,10 +4,23 @@ import { decodeAbiParameters } from 'viem';
 
 import type { FeedPriceObservation } from '@/lib/d1/feedCadence';
 import {
+  REVIEWED_SUPRA_PUSH_FEEDS,
+  SUPRA_PUSH_METHOD,
+  SUPRA_PUSH_SOURCE,
+  supraPushNaturalKey,
+  supraPushProjectedSymbol,
+} from '@/lib/oracles/constants/reviewedSupraPushFeedCatalog';
+import {
   REVIEWED_SUPRA_PRICE_PAIRS,
   REVIEWED_SUPRA_RATE_PAIRS,
   SUPRA_DORA_REST_URL,
 } from '@/lib/oracles/constants/supraConstants';
+import {
+  parseSupraPushSvalue,
+  supraPushRpcEndpoints,
+  supraPushSvalueCallData,
+  type SupraPushReading,
+} from '@/lib/oracles/services/supraPushOnChain';
 
 import { EvidenceBundle, fetchBoundedJson, priceE8FromInteger } from './forwardOnlyEvidenceBundle';
 
@@ -18,9 +31,12 @@ import type {
 } from './forwardOnlyFeedSourceContract';
 
 const NETWORK_ID = 'supra:mainnet-dora-2';
-const SOURCE_IDENTITY = 'supra.dora-rest/get_proof/reviewed-pair-indexes';
+const PUSH_NETWORK_ID = 'evm:56';
+const SOURCE_IDENTITY = 'supra.dora-rest-and-evm-rpc/reviewed-feeds';
 const MAX_AGE_SECONDS = 600;
 const MAX_FUTURE_SKEW_SECONDS = 300;
+const PUSH_RPC_BATCH_SIZE = 5;
+const MAX_PUSH_RPC_ENDPOINTS = 4;
 
 // Mirrors supra-oracle-sdk/src/abi/oracleProof.json's OracleProofV2 tuple.
 export const SUPRA_PROOF_PARAMETER = {
@@ -129,6 +145,85 @@ function decodeProofFeeds(
   return feeds;
 }
 
+interface RpcBatchResponse {
+  id?: unknown;
+  result?: unknown;
+  error?: unknown;
+}
+
+function isChainIdResult(result: unknown, chainId: number): boolean {
+  if (typeof result !== 'string') return false;
+  try {
+    return BigInt(result) === BigInt(chainId);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Read the reviewed Supra S-Value push feeds on BNB Smart Chain directly from
+ * the pinned storage contract. Public BSC RPCs can reject or rate-limit large
+ * JSON-RPC batches, so calls are sent in small chunks and missing feeds are
+ * retried across reviewed endpoints until each has a verified reading.
+ */
+async function collectSupraPushReadings(
+  evidence: EvidenceBundle,
+  startedAtMs: number
+): Promise<{ chainVerified: boolean; readings: Map<string, SupraPushReading> }> {
+  const readings = new Map<string, SupraPushReading>();
+  const endpoints = supraPushRpcEndpoints(56).slice(0, MAX_PUSH_RPC_ENDPOINTS);
+  let chainVerified = false;
+  let pending = [...REVIEWED_SUPRA_PUSH_FEEDS];
+  for (let attempt = 0; attempt < endpoints.length && pending.length > 0; attempt++) {
+    const endpoint = endpoints[attempt]!;
+    const calls = [
+      { jsonrpc: '2.0', id: 'chainId', method: 'eth_chainId', params: [] },
+      ...pending.map((feed) => ({
+        jsonrpc: '2.0',
+        id: `svalue:${feed.pairIndex}`,
+        method: 'eth_call',
+        params: [
+          { to: feed.contractAddress, data: supraPushSvalueCallData(feed.pairIndex) },
+          'latest',
+        ],
+      })),
+    ];
+    const results = new Map<string, RpcBatchResponse>();
+    for (let offset = 0; offset < calls.length; offset += PUSH_RPC_BATCH_SIZE) {
+      const chunk = calls.slice(offset, offset + PUSH_RPC_BATCH_SIZE);
+      try {
+        const parsed = await fetchBoundedJson(evidence, {
+          identity: `supra:evm:56:rpc:${attempt}:${offset}`,
+          endpoint,
+          body: chunk,
+        });
+        if (!Array.isArray(parsed)) continue;
+        for (const item of parsed as RpcBatchResponse[]) {
+          if (typeof item?.id === 'string') results.set(item.id, item);
+        }
+      } catch {
+        // Try the next chunk or reviewed endpoint; unresolved feeds are
+        // recorded as exclusions after all endpoints are exhausted.
+      }
+    }
+    const chainIdItem = results.get('chainId');
+    if (!chainIdItem || chainIdItem.error != null || !isChainIdResult(chainIdItem.result, 56)) {
+      continue;
+    }
+    chainVerified = true;
+    for (const feed of pending) {
+      const key = supraPushNaturalKey(feed);
+      if (readings.has(key)) continue;
+      const item = results.get(`svalue:${feed.pairIndex}`);
+      if (!item || item.error != null || typeof item.result !== 'string') continue;
+      const reading = parseSupraPushSvalue(feed, item.result, startedAtMs);
+      if (reading) readings.set(key, reading);
+    }
+    pending = pending.filter((feed) => !readings.has(supraPushNaturalKey(feed)));
+  }
+  return { chainVerified, readings };
+}
+
 /**
  * Collect exact Supra DORA proof price feeds bound to the reviewed reserve-plan
  * asset set by pinned pair index. The single proof response is retained as
@@ -229,12 +324,77 @@ export async function collectSupraForwardOnlyFeedRegistrySnapshot(
       sourceTimestampIsOracleUpdate: true,
     });
   }
+  const pushResult = await collectSupraPushReadings(evidence, startedAtMs);
+  for (const feed of REVIEWED_SUPRA_PUSH_FEEDS) {
+    const naturalKey = supraPushNaturalKey(feed);
+    const reading = pushResult.readings.get(naturalKey);
+    if (!reading) {
+      excludedCandidates.push({
+        providerId: 'supra',
+        networkId: PUSH_NETWORK_ID,
+        naturalKey,
+        reasonCode: pushResult.chainVerified ? 'stale_or_unusable' : 'source_unavailable',
+      });
+      continue;
+    }
+    const symbol = supraPushProjectedSymbol(feed);
+    const contractAddress = feed.contractAddress.toLowerCase();
+    activeRows.push({
+      providerId: 'supra',
+      networkId: PUSH_NETWORK_ID,
+      naturalKey,
+      projection: {
+        provider: 'supra',
+        symbol,
+        chain_id: feed.chainId,
+        address: contractAddress,
+        name: `Supra ${feed.pair} (S-Value pair ${feed.pairIndex}, BNB)`,
+        decimals: 8,
+        category: feed.category,
+        is_active: true,
+        source: SUPRA_PUSH_SOURCE,
+        metadata: {
+          base: feed.base,
+          quote: feed.quote,
+          quoteType: feed.quoteType,
+          pair: feed.pair,
+          pairQuote: feed.pairQuote,
+          pairIndex: feed.pairIndex,
+          contractAddress,
+          method: SUPRA_PUSH_METHOD,
+          maxAgeSeconds: feed.maxAgeSeconds,
+          updatedAtUtc: new Date(reading.timestampMs).toISOString(),
+          observedAtUtc: new Date(startedAtMs).toISOString(),
+        },
+      },
+    });
+    observations.push({
+      providerId: 'supra',
+      networkId: PUSH_NETWORK_ID,
+      naturalKey,
+      symbol,
+      source: SUPRA_PUSH_SOURCE,
+      priceE8: reading.priceE8,
+      sourceTimestampMs: reading.timestampMs,
+      observedAtMs: startedAtMs,
+      ttlMs: feed.maxAgeSeconds * 1000,
+      sourceTimestampIsOracleUpdate: true,
+    });
+  }
+  const candidateCount = pairs.length + REVIEWED_SUPRA_PUSH_FEEDS.length;
+  if (activeRows.length + excludedCandidates.length !== candidateCount) {
+    throw new Error('Supra candidate accounting does not match the reviewed feed list');
+  }
   if (activeRows.length === 0) {
     throw new Error('No verifiable Supra feed; refusing an empty source projection');
   }
   const asOfUtc = new Date(startedAtMs).toISOString();
+  const reviewedFeedSet = [
+    ...pairs.map((pair) => `pair:${pair.pairIndex}`),
+    ...REVIEWED_SUPRA_PUSH_FEEDS.map((feed) => `evm:${feed.chainId}:${supraPushNaturalKey(feed)}`),
+  ];
   const sourceRevision = `feedset-${bytesToHex(
-    sha256(new TextEncoder().encode(pairs.map((pair) => pair.pairIndex).join('|')))
+    sha256(new TextEncoder().encode(reviewedFeedSet.join('|')))
   )}`;
   return {
     providerId: 'supra',
@@ -245,7 +405,7 @@ export async function collectSupraForwardOnlyFeedRegistrySnapshot(
       sourceRevision,
       observedAtUtc: asOfUtc,
       sourceCutoffUtc: asOfUtc,
-      candidateCount: pairs.length,
+      candidateCount,
       responseBytes: evidence.encode(),
     },
     activeRows,

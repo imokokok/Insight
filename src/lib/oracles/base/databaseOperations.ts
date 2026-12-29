@@ -47,6 +47,27 @@ function getTargetChainId(chain: Blockchain | undefined, defaultChain: Blockchai
  * falls back to the provider's curated symbol list and fetches the bare
  * symbol, which is the correct USD feed.
  */
+/**
+ * Pick the most specific matching Registry row when both a chain-agnostic
+ * row (`chain_id = 0`, e.g. Supra DORA / RedStone) and an exact-chain row
+ * exist for the same symbol. An exact-chain row is authoritative for that
+ * chain; mixed-case symbols still win within the same specificity because
+ * providers such as RedStone are case-sensitive.
+ */
+function preferFeedMatch(
+  candidate: OracleFeed,
+  current: OracleFeed | null,
+  chainId: number
+): boolean {
+  if (!current) return true;
+  const candidateSpecific = candidate.chain_id === chainId;
+  const currentSpecific = current.chain_id === chainId;
+  if (candidateSpecific !== currentSpecific) return candidateSpecific;
+  const candidateCanonical = candidate.symbol !== candidate.symbol.toUpperCase();
+  const currentCanonical = current.symbol !== current.symbol.toUpperCase();
+  return candidateCanonical && !currentCanonical;
+}
+
 function findUsdDenominatedFeed(
   feedsMap: Map<string, OracleFeed>,
   baseSymbol: string,
@@ -59,19 +80,16 @@ function findUsdDenominatedFeed(
   // Discovery can upsert both spellings of one feed (`XAUt` and `XAUT`).
   // RedStone's API rejects the upper-cased form with HTTP 500, so when both
   // are present the variant that still has lower-case letters must win.
-  let upperCasedMatch: OracleFeed | null = null;
+  let exactMatch: OracleFeed | null = null;
   for (const feed of feedsMap.values()) {
     if (feed.symbol.toUpperCase() !== baseSymbol || !matchesChainId(feed, chainId)) {
       continue;
     }
-    if (feed.symbol !== feed.symbol.toUpperCase()) {
-      return feed;
-    }
-    if (!upperCasedMatch) upperCasedMatch = feed;
+    if (preferFeedMatch(feed, exactMatch, chainId)) exactMatch = feed;
   }
-  if (upperCasedMatch) return upperCasedMatch;
+  if (exactMatch) return exactMatch;
 
-  let upperCasedPair: OracleFeed | null = null;
+  let pairMatch: OracleFeed | null = null;
   const pairPrefix = `${baseSymbol}/`;
   for (const feed of feedsMap.values()) {
     const upper = feed.symbol.toUpperCase();
@@ -81,13 +99,10 @@ function findUsdDenominatedFeed(
     if (!isUsdDenominatedFeedSymbol(feed.symbol)) {
       continue;
     }
-    if (feed.symbol !== feed.symbol.toUpperCase()) {
-      return feed;
-    }
-    if (!upperCasedPair) upperCasedPair = feed;
+    if (preferFeedMatch(feed, pairMatch, chainId)) pairMatch = feed;
   }
 
-  return upperCasedPair;
+  return pairMatch;
 }
 
 /** Native source ID from the Registry row, used to verify adapter responses. */
@@ -133,13 +148,17 @@ async function checkSymbolActive(
   const registry = await getActiveFeedsMapWithVersion(provider);
   const activeFeeds = Array.from(registry.feeds.values());
   const matchedFeed = exactFeedSymbol
-    ? (activeFeeds.find(
-        (feed) =>
-          feed.symbol === exactFeedSymbol &&
-          matchesChainId(feed, chainId) &&
-          extractBaseSymbol(feed.symbol).toUpperCase() === baseSymbol &&
-          isUsdDenominatedFeedSymbol(feed.symbol)
-      ) ?? null)
+    ? activeFeeds.reduce<OracleFeed | null>((best, feed) => {
+        if (
+          feed.symbol !== exactFeedSymbol ||
+          !matchesChainId(feed, chainId) ||
+          extractBaseSymbol(feed.symbol).toUpperCase() !== baseSymbol ||
+          !isUsdDenominatedFeedSymbol(feed.symbol)
+        ) {
+          return best;
+        }
+        return preferFeedMatch(feed, best, chainId) ? feed : best;
+      }, null)
     : findUsdDenominatedFeed(registry.feeds, baseSymbol, chainId);
   return {
     supported: matchedFeed !== null,

@@ -293,6 +293,64 @@ describe('Registry publish-side native identity fail-closed gate', () => {
     expect(snapshot.activeRows.length).toBe(rows.length);
   });
 
+  it('accepts the Supra BNB S-Value push row shape and rejects mismatched metadata', async () => {
+    const contract = '0xd02cc7a670047b6b012556a88e275c685d25e0c9';
+    const pushRow: ForwardOnlyFeedRow = {
+      providerId: 'supra',
+      networkId: 'evm:56',
+      naturalKey: `${contract}:19`,
+      projection: {
+        ...validRow().projection,
+        provider: 'supra',
+        symbol: 'ETH/USD',
+        chain_id: 56,
+        address: contract,
+        source: 'supra-push-onchain',
+        metadata: {
+          base: 'ETH',
+          quote: 'USD',
+          quoteType: 'price',
+          pairIndex: 19,
+          contractAddress: contract,
+          method: 'getSvalue(uint256)+freshness-gate',
+          maxAgeSeconds: 3600,
+        },
+      },
+    };
+    const snapshot = await buildSnapshot([pushRow]);
+    expect(snapshot.activeRows).toHaveLength(1);
+
+    await expect(
+      buildSnapshot([
+        {
+          ...pushRow,
+          projection: {
+            ...pushRow.projection,
+            metadata: {
+              ...(pushRow.projection.metadata as Record<string, unknown>),
+              method: 'dora-rest',
+            },
+          },
+        },
+      ])
+    ).rejects.toMatchObject({ code: 'invalid-native-identity' });
+
+    await expect(
+      buildSnapshot([
+        {
+          ...pushRow,
+          projection: {
+            ...pushRow.projection,
+            metadata: {
+              ...(pushRow.projection.metadata as Record<string, unknown>),
+              contractAddress: `0x${'b'.repeat(40)}`,
+            },
+          },
+        },
+      ])
+    ).rejects.toMatchObject({ code: 'invalid-native-identity' });
+  });
+
   it('rejects empty address or missing native metadata at evidence bundle build', async () => {
     await expect(
       buildSnapshot([

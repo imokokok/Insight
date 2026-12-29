@@ -14,6 +14,7 @@
  */
 
 import type { FeedPriceObservation } from '@/lib/d1/feedCadence';
+import { SUPRA_PUSH_METHOD } from '@/lib/oracles/constants/reviewedSupraPushFeedCatalog';
 
 // Mirrors the 13-provider runtime discovery list on current main. Band is
 // included here because runtime discovery lists it, while the scheduled
@@ -671,9 +672,18 @@ const NATIVE_IDENTITY_CHECKERS: Readonly<Record<string, NativeIdentityChecker>> 
     if (typeof pairIndex !== 'number' || !Number.isSafeInteger(pairIndex) || pairIndex < 0) {
       return 'Supra row requires non-negative integer metadata.pairIndex';
     }
-    return naturalKey === `pair:${pairIndex}` && address === naturalKey
-      ? null
-      : 'Supra naturalKey and address must equal pair:<pairIndex>';
+    if (naturalKey === `pair:${pairIndex}` && address === naturalKey) return null;
+    if (
+      EVM_NATIVE_ADDRESS_PATTERN.test(address) &&
+      typeof meta.contractAddress === 'string' &&
+      EVM_NATIVE_ADDRESS_PATTERN.test(meta.contractAddress) &&
+      meta.contractAddress.toLowerCase() === address.toLowerCase() &&
+      meta.method === SUPRA_PUSH_METHOD &&
+      naturalKey === `${address.toLowerCase()}:${pairIndex}`
+    ) {
+      return null;
+    }
+    return 'Supra row requires naturalKey/address pair:<pairIndex> (DORA) or <lowercase contractAddress>:<pairIndex> with matching EVM contractAddress and metadata.method (on-chain push)';
   },
   reflector: (address, naturalKey, meta) =>
     meta.contractId === address &&

@@ -20,6 +20,17 @@ import {
   REVIEWED_CHAINLINK_SOLANA_FEEDS,
   REVIEWED_CHAINLINK_SOLANA_OWNER,
 } from '@/lib/oracles/constants/reviewedChainlinkSolanaFeedCatalog';
+import {
+  REVIEWED_SUPRA_PUSH_FEEDS,
+  SUPRA_PUSH_METHOD,
+  SUPRA_PUSH_SOURCE,
+  supraPushNaturalKey,
+} from '@/lib/oracles/constants/reviewedSupraPushFeedCatalog';
+import {
+  REVIEWED_SUPRA_PRICE_PAIRS,
+  REVIEWED_SUPRA_RATE_PAIRS,
+} from '@/lib/oracles/constants/supraConstants';
+import { SUPRA_PUSH_SVALUE_ABI } from '@/lib/oracles/services/supraPushOnChain';
 
 import { collectApi3ForwardOnlyFeedRegistrySnapshot } from '../api3ForwardOnlyFeedRegistrySource';
 import { collectBandForwardOnlyFeedRegistrySnapshot } from '../bandForwardOnlyFeedRegistrySource';
@@ -261,6 +272,188 @@ describe('collectSupraForwardOnlyFeedRegistrySnapshot', () => {
       metadata: { base: 'EZETH', quote: 'WETH', quoteType: 'reference-rate' },
     });
     expect(result.evidence.responseBytes?.byteLength).toBeGreaterThan(0);
+  });
+
+  it('collects BNB S-Value push rows in small RPC batches and excludes stale slots', async () => {
+    const nowMs = Date.parse('2026-12-23T06:00:00.000Z');
+    const proofHex = encodeAbiParameters(
+      [SUPRA_PROOF_PARAMETER],
+      [
+        {
+          data: [
+            {
+              committee_id: 1n,
+              root: '0x' + '0'.repeat(64),
+              sigs: [1n, 2n],
+              committee_data: {
+                committee_feed: [
+                  {
+                    pair: 18,
+                    price: 47_000_000_000_000_000_000_000n,
+                    timestamp: BigInt(nowMs - 5_000),
+                    decimals: 18,
+                    round: 1n,
+                  },
+                ],
+                proof: [],
+                flags: [],
+              },
+            },
+          ],
+        },
+      ]
+    );
+    const rpcBatchSizes: number[] = [];
+    installFetch((url, init) => {
+      if (url.includes('/get_proof')) {
+        return jsonResponse({ proof_bytes: proofHex.slice(2) });
+      }
+      const calls = JSON.parse(String(init?.body)) as Array<{ id: string }>;
+      rpcBatchSizes.push(calls.length);
+      return jsonResponse(
+        calls.map((call) => {
+          if (call.id === 'chainId') {
+            return { jsonrpc: '2.0', id: call.id, result: '0x38' };
+          }
+          const pairIndex = Number(call.id.split(':')[1]);
+          const feed = REVIEWED_SUPRA_PUSH_FEEDS.find((entry) => entry.pairIndex === pairIndex);
+          if (!feed) throw new Error(`unexpected pair ${pairIndex}`);
+          const stale = pairIndex === 19;
+          return {
+            jsonrpc: '2.0',
+            id: call.id,
+            result: encodeFunctionResult({
+              abi: SUPRA_PUSH_SVALUE_ABI,
+              functionName: 'getSvalue',
+              result: {
+                round: 9n,
+                decimals: BigInt(feed.decimals),
+                time: BigInt(stale ? nowMs - 2 * 3600 * 1000 : nowMs - 60_000),
+                price: 100n * 10n ** BigInt(feed.decimals),
+              },
+            }),
+          };
+        })
+      );
+    });
+
+    const result = await collectSupraForwardOnlyFeedRegistrySnapshot({ nowMs });
+    expect(rpcBatchSizes.length).toBeGreaterThan(0);
+    expect(Math.max(...rpcBatchSizes)).toBeLessThanOrEqual(5);
+
+    const pushRows = result.activeRows.filter((row) => row.networkId === 'evm:56');
+    expect(pushRows).toHaveLength(REVIEWED_SUPRA_PUSH_FEEDS.length - 1);
+    const ethKey = supraPushNaturalKey(REVIEWED_SUPRA_PUSH_FEEDS.find((f) => f.base === 'ETH')!);
+    expect(pushRows.some((row) => row.naturalKey === ethKey)).toBe(false);
+    expect(result.excludedCandidates).toContainEqual({
+      providerId: 'supra',
+      networkId: 'evm:56',
+      naturalKey: ethKey,
+      reasonCode: 'stale_or_unusable',
+    });
+    const btcKey = supraPushNaturalKey(REVIEWED_SUPRA_PUSH_FEEDS.find((f) => f.base === 'BTC')!);
+    expect(pushRows.find((row) => row.naturalKey === btcKey)?.projection).toMatchObject({
+      provider: 'supra',
+      symbol: 'BTC/USD',
+      chain_id: 56,
+      address: '0xd02cc7a670047b6b012556a88e275c685d25e0c9',
+      is_active: true,
+      source: SUPRA_PUSH_SOURCE,
+      metadata: {
+        base: 'BTC',
+        quote: 'USD',
+        quoteType: 'price',
+        pairIndex: 18,
+        contractAddress: '0xd02cc7a670047b6b012556a88e275c685d25e0c9',
+        method: SUPRA_PUSH_METHOD,
+        maxAgeSeconds: 3600,
+      },
+    });
+    expect(result.evidence.candidateCount).toBe(
+      REVIEWED_SUPRA_PRICE_PAIRS.length +
+        REVIEWED_SUPRA_RATE_PAIRS.length +
+        REVIEWED_SUPRA_PUSH_FEEDS.length
+    );
+    expect(result.activeRows.length + result.excludedCandidates.length).toBe(
+      result.evidence.candidateCount
+    );
+  });
+
+  it('retries missing push reads on the next reviewed BSC endpoint', async () => {
+    const nowMs = Date.parse('2026-12-23T06:00:00.000Z');
+    const proofHex = encodeAbiParameters(
+      [SUPRA_PROOF_PARAMETER],
+      [
+        {
+          data: [
+            {
+              committee_id: 1n,
+              root: '0x' + '0'.repeat(64),
+              sigs: [1n, 2n],
+              committee_data: {
+                committee_feed: [
+                  {
+                    pair: 18,
+                    price: 47_000_000_000_000_000_000_000n,
+                    timestamp: BigInt(nowMs - 5_000),
+                    decimals: 18,
+                    round: 1n,
+                  },
+                ],
+                proof: [],
+                flags: [],
+              },
+            },
+          ],
+        },
+      ]
+    );
+    const rpcEndpoints: string[] = [];
+    installFetch((url, init) => {
+      if (url.includes('/get_proof')) {
+        return jsonResponse({ proof_bytes: proofHex.slice(2) });
+      }
+      rpcEndpoints.push(url);
+      const calls = JSON.parse(String(init?.body)) as Array<{ id: string }>;
+      const firstEndpoint = rpcEndpoints.length <= 3;
+      return jsonResponse(
+        calls.map((call) => {
+          if (call.id === 'chainId') {
+            return { jsonrpc: '2.0', id: call.id, result: '0x38' };
+          }
+          if (firstEndpoint) {
+            return {
+              jsonrpc: '2.0',
+              id: call.id,
+              error: { code: -32007, message: 'rate limited' },
+            };
+          }
+          const pairIndex = Number(call.id.split(':')[1]);
+          const feed = REVIEWED_SUPRA_PUSH_FEEDS.find((entry) => entry.pairIndex === pairIndex)!;
+          return {
+            jsonrpc: '2.0',
+            id: call.id,
+            result: encodeFunctionResult({
+              abi: SUPRA_PUSH_SVALUE_ABI,
+              functionName: 'getSvalue',
+              result: {
+                round: 9n,
+                decimals: BigInt(feed.decimals),
+                time: BigInt(nowMs - 60_000),
+                price: 100n * 10n ** BigInt(feed.decimals),
+              },
+            }),
+          };
+        })
+      );
+    });
+
+    const result = await collectSupraForwardOnlyFeedRegistrySnapshot({ nowMs });
+    expect(result.activeRows.filter((row) => row.networkId === 'evm:56')).toHaveLength(
+      REVIEWED_SUPRA_PUSH_FEEDS.length
+    );
+    expect(result.excludedCandidates.filter((row) => row.networkId === 'evm:56')).toHaveLength(0);
+    expect(new Set(rpcEndpoints).size).toBeGreaterThan(1);
   });
 });
 

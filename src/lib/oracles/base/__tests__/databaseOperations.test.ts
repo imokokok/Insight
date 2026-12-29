@@ -1,6 +1,6 @@
 import { PriceFetchError, UnsupportedSymbolError } from '@/lib/errors';
 import { getDefaultFactory } from '@/lib/oracles/factory';
-import { OracleProvider, type Blockchain, type PriceData } from '@/types/oracle';
+import { Blockchain, OracleProvider, type PriceData } from '@/types/oracle';
 
 import { fetchPriceWithDatabase, fetchHistoricalPricesWithDatabase } from '../databaseOperations';
 
@@ -210,6 +210,58 @@ describe('databaseOperations (D1-only, legacy stores retired)', () => {
         UnsupportedSymbolError
       );
       expect(mockClientGetPrice).not.toHaveBeenCalled();
+    });
+
+    it('prefers an exact-chain Supra row over a chain-agnostic DORA row on BNB', async () => {
+      const contract = '0xd02cc7a670047b6b012556a88e275c685d25e0c9';
+      mockGetActiveFeedsMap.mockResolvedValue(
+        new Map([
+          [
+            'ETH/USD-0',
+            {
+              symbol: 'ETH/USD',
+              chain_id: 0,
+              address: 'pair:19',
+              decimals: 8,
+              metadata: { pairIndex: 19 },
+            },
+          ],
+          [
+            'ETH/USD-56',
+            {
+              symbol: 'ETH/USD',
+              chain_id: 56,
+              address: contract,
+              decimals: 8,
+              metadata: {
+                pairIndex: 19,
+                contractAddress: contract,
+                method: 'getSvalue(uint256)+freshness-gate',
+              },
+            },
+          ],
+        ])
+      );
+      mockClientGetPrice.mockResolvedValue(
+        createMockPriceData({
+          provider: OracleProvider.SUPRA,
+          symbol: 'ETH',
+          feedId: `${contract}:19`,
+          pairIndex: 19,
+        } as Partial<PriceData>)
+      );
+
+      const result = await fetchPriceWithDatabase(
+        OracleProvider.SUPRA,
+        'ETH',
+        Blockchain.BNB_CHAIN
+      );
+      expect(result.feedObservation?.sourceType).toBe('push_oracle');
+      expect(mockClientGetPrice).toHaveBeenCalledWith(
+        'ETH',
+        Blockchain.BNB_CHAIN,
+        expect.anything()
+      );
     });
 
     it('clears the client cache only on forced refresh', async () => {
