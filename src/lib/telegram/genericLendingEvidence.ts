@@ -1,6 +1,12 @@
 import { AaveV3Base } from '@aave-dao/aave-address-book';
 import { keccak256, toBytes } from 'viem';
 
+import {
+  aaveV3EvmMarket,
+  aaveV3EvmUnderlyingForSymbol,
+  type AaveV3EvmProtocolId,
+} from '../lending/multichainEvmLendingProtocols.ts';
+
 import type { TelegramAssessmentEvidenceContractV3 } from './evidence-contract';
 
 type JsonRecord = Record<string, unknown>;
@@ -15,6 +21,29 @@ function validDate(value: unknown): string | null {
   return new Date(value).toISOString();
 }
 
+/**
+ * The symbol aliases the multichain guard resolves, so the identity binding
+ * accepts exactly the same underlying the guard reviewed.
+ */
+const GUARD_SYMBOL_ALIASES = ['ETH', 'BNB', 'MATIC', 'POL', 'BTC', 'USDC'] as const;
+
+/**
+ * Underlyings of one Aave V3 EVM deployment, keyed by every symbol the guard
+ * accepts. The same ticker on two chains never resolves to the same address.
+ */
+function aaveEvmUnderlyings(protocolId: AaveV3EvmProtocolId): Record<string, string> {
+  const market = aaveV3EvmMarket(protocolId);
+  const underlyings: Record<string, string> = {};
+  for (const [symbol, asset] of Object.entries(market.assets)) {
+    underlyings[symbol.toUpperCase()] = asset.UNDERLYING.toLowerCase();
+  }
+  for (const alias of GUARD_SYMBOL_ALIASES) {
+    const resolved = aaveV3EvmUnderlyingForSymbol(protocolId, alias);
+    if (resolved) underlyings[alias] = resolved;
+  }
+  return underlyings;
+}
+
 // Generic EVM lending markets with a reviewed on-chain deployment identity.
 // Only markets listed here may emit identity-bound source descriptors; every
 // other generic market stays UNMAPPED and therefore fails closed at the gate.
@@ -24,6 +53,8 @@ const GENERIC_BASE_LENDING_DEPLOYMENTS: Readonly<
     {
       chainId: number;
       pool: string;
+      /** The contract the parameter read actually touched. */
+      contract: string;
       parameterProvider: string;
       method: string;
       schemaVersion: string;
@@ -34,6 +65,7 @@ const GENERIC_BASE_LENDING_DEPLOYMENTS: Readonly<
   'aave-v3-base': {
     chainId: 8453,
     pool: AaveV3Base.POOL.toLowerCase(),
+    contract: AaveV3Base.POOL.toLowerCase(),
     parameterProvider: 'on-chain',
     method: 'Aave V3 Pool.getConfiguration(address) at pinned block',
     schemaVersion: 'base-lending-protocol-params-v1',
@@ -44,10 +76,46 @@ const GENERIC_BASE_LENDING_DEPLOYMENTS: Readonly<
       ])
     ),
   },
+  // Polygon and Arbitrum share the same Aave V3 Pool address. The deployment
+  // identity is therefore always chain scoped: the pool address alone never
+  // identifies the upstream, and parameters of one chain can never stand in
+  // for the other.
+  'aave-v3-polygon': {
+    chainId: 137,
+    pool: aaveV3EvmMarket('aave-v3-polygon').pool.toLowerCase(),
+    contract: aaveV3EvmMarket('aave-v3-polygon').uiPoolDataProvider.toLowerCase(),
+    parameterProvider: 'aave-live',
+    method: 'UiPoolDataProvider.getReservesData(address) at pinned block',
+    schemaVersion: 'aave-v3-evm-reserves-v1',
+    underlyings: aaveEvmUnderlyings('aave-v3-polygon'),
+  },
+  'aave-v3-arbitrum': {
+    chainId: 42161,
+    pool: aaveV3EvmMarket('aave-v3-arbitrum').pool.toLowerCase(),
+    contract: aaveV3EvmMarket('aave-v3-arbitrum').uiPoolDataProvider.toLowerCase(),
+    parameterProvider: 'aave-live',
+    method: 'UiPoolDataProvider.getReservesData(address) at pinned block',
+    schemaVersion: 'aave-v3-evm-reserves-v1',
+    underlyings: aaveEvmUnderlyings('aave-v3-arbitrum'),
+  },
+  'aave-v3-bnb': {
+    chainId: 56,
+    pool: aaveV3EvmMarket('aave-v3-bnb').pool.toLowerCase(),
+    contract: aaveV3EvmMarket('aave-v3-bnb').uiPoolDataProvider.toLowerCase(),
+    parameterProvider: 'aave-live',
+    method: 'UiPoolDataProvider.getReservesData(address) at pinned block',
+    schemaVersion: 'aave-v3-evm-reserves-v1',
+    underlyings: aaveEvmUnderlyings('aave-v3-bnb'),
+  },
 };
 const GENERIC_ORACLE_METHOD = 'Insight pre-trade consensus attestation (schema v2)';
 const GENERIC_ORACLE_SCHEMA_VERSION = 'insight-pretrade-consensus-v2';
 const GENERIC_EVIDENCE_MAX_AGE_SECONDS = 900;
+
+/** True when a protocol has a reviewed, identity-bound deployment registry. */
+export function hasGenericBaseLendingDeployment(protocolId: string): boolean {
+  return Object.hasOwn(GENERIC_BASE_LENDING_DEPLOYMENTS, protocolId);
+}
 
 function resolveGenericBaseLendingIdentity(
   input: JsonRecord,
@@ -90,7 +158,7 @@ export function genericBaseLendingSourceIdentityMatches(
     return (
       source.sourceType === 'evm_rpc' &&
       source.sourceId === deployment.parameterProvider &&
-      source.contractAddress?.toLowerCase() === deployment.pool &&
+      source.contractAddress?.toLowerCase() === deployment.contract &&
       source.method === deployment.method &&
       source.schemaVersion === deployment.schemaVersion &&
       source.marketId === identity.marketId &&
@@ -167,7 +235,7 @@ export function buildGenericBaseLendingSourceEvidence(args: {
         sourceType: 'evm_rpc',
         sourceId: deployment.parameterProvider,
         endpoint: null,
-        contractAddress: deployment.pool,
+        contractAddress: deployment.contract,
         method: deployment.method,
         schemaVersion: deployment.schemaVersion,
         marketId: identity.marketId,

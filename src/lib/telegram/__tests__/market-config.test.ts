@@ -89,11 +89,44 @@ describe('market configuration', () => {
   it('fails closed for a market without a registered configuration', () => {
     const check = assertMarketConfigIdentity({
       scenario: 'base_lending',
-      input: { ...BASE_INPUT, protocolId: 'aave-v3-polygon' },
+      input: { ...BASE_INPUT, protocolId: 'morpho-blue-base' },
     });
     expect(check.ok).toBe(false);
     if (!check.ok) expect(check.reasonCode).toBe('ASSET_OR_MARKET_UNMAPPED');
-    expect(resolveMarketConfig('base_lending', { protocolId: 'aave-v3-polygon' })).toBeNull();
+    expect(resolveMarketConfig('base_lending', { protocolId: 'morpho-blue-base' })).toBeNull();
+  });
+
+  it('registers the other reviewed Aave V3 EVM deployments with chain-scoped identities', () => {
+    const polygon = resolveMarketConfig('base_lending', { protocolId: 'aave-v3-polygon' });
+    const arbitrum = resolveMarketConfig('base_lending', { protocolId: 'aave-v3-arbitrum' });
+    const bnb = resolveMarketConfig('base_lending', { protocolId: 'aave-v3-bnb' });
+    expect(polygon?.chainId).toBe(137);
+    expect(arbitrum?.chainId).toBe(42161);
+    expect(bnb?.chainId).toBe(56);
+    // Polygon and Arbitrum share one Aave V3 Pool address, so the chain scope
+    // is the only thing that separates the two markets.
+    expect(polygon?.poolOrReserveIdentity.id).toBe(arbitrum?.poolOrReserveIdentity.id);
+    expect(polygon?.configId).not.toBe(arbitrum?.configId);
+  });
+
+  it('rejects parameters of another chain for a registered market', () => {
+    const check = assertMarketConfigIdentity({
+      scenario: 'base_lending',
+      input: { chainId: 137, protocolId: 'aave-v3-polygon' },
+      assessment: {
+        evidenceContract: {
+          observations: [
+            {
+              kind: 'protocol_parameters',
+              provider: 'aave-live',
+              source: { contractAddress: AaveV3Base.POOL.toLowerCase() },
+            },
+          ],
+        },
+      },
+    });
+    expect(check.ok).toBe(false);
+    if (!check.ok) expect(check.reasonCode).toBe('WRONG_CHAIN_PARAMETERS');
   });
 
   it('registers the reviewed Aerodrome pools as quote-only scope', () => {

@@ -1,4 +1,4 @@
-import { TelegramAssessmentEvidenceContractSchema } from './evidence-contract';
+import { TelegramAssessmentEvidenceContractSchema } from './evidence-contract.ts';
 
 import type { TelegramAssessmentEvidenceStatus } from './evidence-contract';
 
@@ -124,6 +124,31 @@ function normalizeProvider(provider: string): string {
  * deployments of the same protocol stay independent sources, and never
  * substitute for each other.
  */
+export type ProviderFamilyResolution = {
+  /** Registered upstream family, or null when the provider family is unknown. */
+  family: string | null;
+  applicability: DataApplicability;
+  /** True when the channel relays or derives another provider's price. */
+  derived: boolean;
+};
+
+/**
+ * Resolve the registered upstream family of a provider channel.
+ *
+ * An unregistered family stays unknown and can never be counted as an
+ * independent source; a relayed channel of one upstream is reported as
+ * derived, never as a second source.
+ */
+export function resolveProviderFamily(provider: string): ProviderFamilyResolution {
+  const family = PROVIDER_FAMILIES.find((entry) => entry.match.test(normalizeProvider(provider)));
+  if (!family) return { family: null, applicability: 'unknown', derived: false };
+  return {
+    family: family.family,
+    applicability: family.applicability,
+    derived: family.family === 'insight-consensus',
+  };
+}
+
 function resolveUpstream(
   provider: string,
   context: { chainScope: string | null; contractAddress: string | null }
@@ -159,8 +184,8 @@ function resolveUpstream(
       applicability: 'protocol_authoritative',
     };
   }
-  const family = PROVIDER_FAMILIES.find((entry) => entry.match.test(normalized));
-  if (!family)
+  const family = resolveProviderFamily(provider);
+  if (!family.family)
     return {
       upstreamSource: UNKNOWN_UPSTREAM,
       upstreamGroup: UNKNOWN_UPSTREAM,
@@ -170,7 +195,7 @@ function resolveUpstream(
   return {
     upstreamSource: family.family,
     upstreamGroup: `provider:${family.family}`,
-    derived: family.family === 'insight-consensus',
+    derived: family.derived,
     applicability: family.applicability,
   };
 }
@@ -209,7 +234,35 @@ function availabilityFor(status: TelegramAssessmentEvidenceStatus): DataAvailabi
   return 'AVAILABLE';
 }
 
-function toCatalogEntry(observation: Record<string, unknown>): DataCatalogEntry {
+/**
+ * Decide whether an oracle-assessment observation actually carried a price.
+ *
+ * An oracle assessment row is a signed statement about one price leg. When the
+ * consensus read had no participant at all, the row exists and is signed, but
+ * it carries NO price: reporting it as AVAILABLE would claim a reference price
+ * the evaluation never obtained. The payload is inspected conservatively — an
+ * unreadable or differently shaped payload keeps the row's own status.
+ */
+function oracleAssessmentCarriedPrice(observation: Record<string, unknown>): boolean {
+  const kind = String(observation.kind ?? '');
+  if (kind !== 'oracle_assessment') return true;
+  const rawEvidence = isRecord(observation.rawEvidence) ? observation.rawEvidence : {};
+  const raw = rawEvidence.payload;
+  if (typeof raw !== 'string' || raw.length === 0) return true;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return true;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return true;
+  const row = parsed as Record<string, unknown>;
+  if (typeof row.participantCount !== 'number') return true;
+  return row.participantCount > 0;
+}
+
+/** Build one bounded catalog entry from a single evidence observation. */
+export function toDataCatalogEntry(observation: Record<string, unknown>): DataCatalogEntry {
   const status = observation.status as TelegramAssessmentEvidenceStatus;
   const source = isRecord(observation.source) ? observation.source : {};
   const provider = String(observation.provider ?? 'unknown');
@@ -227,6 +280,13 @@ function toCatalogEntry(observation: Record<string, unknown>): DataCatalogEntry 
     role === 'protocol_state' && upstream.applicability !== 'unknown'
       ? 'protocol_authoritative'
       : upstream.applicability;
+  const availability = availabilityFor(status);
+  // An oracle row without a consensus participant carries no price, so the
+  // catalog must not count it as available data even when the row itself is
+  // verified and signed.
+  const effectiveAvailability = oracleAssessmentCarriedPrice(observation)
+    ? availability
+    : 'MISSING';
   return {
     role,
     provider,
@@ -241,11 +301,11 @@ function toCatalogEntry(observation: Record<string, unknown>): DataCatalogEntry 
     retrievedTime: validDate(observation.retrievedAt) ?? new Date().toISOString(),
     applicability,
     evidenceStatus: status,
-    availability: availabilityFor(status),
+    availability: effectiveAvailability,
     countableAsIndependent:
       upstream.upstreamGroup !== UNKNOWN_UPSTREAM &&
       !upstream.derived &&
-      availabilityFor(status) === 'AVAILABLE',
+      effectiveAvailability === 'AVAILABLE',
   };
 }
 
@@ -256,7 +316,7 @@ export function buildDataCatalog(evidenceContract: unknown): DataCatalogSummary 
   const observations = parsed.data.observations;
   const entries = observations
     .slice(0, MAX_CATALOG_ENTRIES)
-    .map((row) => toCatalogEntry(row as unknown as Record<string, unknown>));
+    .map((row) => toDataCatalogEntry(row as unknown as Record<string, unknown>));
 
   const availability = {
     total: entries.length,

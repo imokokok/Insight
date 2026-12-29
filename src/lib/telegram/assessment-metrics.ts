@@ -1,5 +1,6 @@
-import { TelegramAssessmentEvidenceContractSchema } from './evidence-contract';
+import { TelegramAssessmentEvidenceContractSchema } from './evidence-contract.ts';
 
+import type { DataCatalogSummary } from './data-catalog.ts';
 import type { MarketScenario } from './market-config';
 
 /**
@@ -46,6 +47,15 @@ export type AssessmentMetricsSnapshot = {
   retryCount: number;
   failureReasons: string[];
   reusedReferencePrices: number;
+  distinctPriceUpstreams: number;
+  /** The price providers that were actually consulted, per market. */
+  providerFanout: {
+    consulted: number;
+    succeeded: number;
+    failed: number;
+    unsupported: number;
+    quorum: number;
+  };
   bounded: boolean;
 };
 
@@ -68,10 +78,28 @@ function safeReason(value: string | null | undefined): string | null {
   return cleaned || null;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function boundedFanoutCount(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return 0;
+  return Math.min(Math.round(value), 64);
+}
+
 export class AssessmentMetricsRecorder {
   private readonly records: MetricRecord[] = [];
   private readonly startedAtMs: number;
   private truncated = false;
+  private readonly providerFailureReasons: string[] = [];
+  private readonly priceUpstreamGroups = new Set<string>();
+  private readonly providerFanout = {
+    consulted: 0,
+    succeeded: 0,
+    failed: 0,
+    unsupported: 0,
+    quorum: 0,
+  };
 
   constructor(
     private readonly args: {
@@ -99,16 +127,35 @@ export class AssessmentMetricsRecorder {
     });
   }
 
-  /** Observe the already-produced evidence contract; no additional upstream reads. */
-  observeEvidenceContract(evidenceContract: unknown): void {
+  /**
+   * Observe the already-produced evidence contract; no additional upstream
+   * reads. The catalog is optional and only used to tell a genuinely new
+   * price upstream from one that already served another row of the same
+   * assessment.
+   */
+  observeEvidenceContract(
+    evidenceContract: unknown,
+    dataCatalog?: DataCatalogSummary | null
+  ): void {
     const parsed = TelegramAssessmentEvidenceContractSchema.safeParse(evidenceContract);
     if (!parsed.success) return;
-    for (const row of parsed.data.observations) {
+    const seenPriceUpstreams = new Set<string>();
+    parsed.data.observations.forEach((row, index) => {
       // V2 contracts carry no source descriptor or raw payload, so they cannot
       // contribute byte or transport accounting.
-      if (!('rawEvidence' in row) || !('source' in row)) continue;
+      if (!('rawEvidence' in row) || !('source' in row)) return;
       const payload = row.rawEvidence.payload;
       const bytes = payload === null ? 128 : new TextEncoder().encode(payload).byteLength;
+      const isPriceRow =
+        row.kind === 'oracle_assessment' ||
+        row.kind === 'venue_market' ||
+        row.kind === 'onchain_quote';
+      const group = dataCatalog?.entries[index]?.upstreamGroup ?? null;
+      const reused = isPriceRow && group !== null && seenPriceUpstreams.has(group);
+      if (isPriceRow && group !== null) {
+        seenPriceUpstreams.add(group);
+        this.priceUpstreamGroups.add(group);
+      }
       this.recordRequest({
         kind:
           row.source.sourceType === 'evm_rpc' || row.source.sourceType === 'solana_rpc'
@@ -122,21 +169,47 @@ export class AssessmentMetricsRecorder {
         ok: row.status !== 'UNAVAILABLE' && row.status !== 'STALE',
         reason: row.status === 'UNAVAILABLE' || row.status === 'STALE' ? row.status : null,
         reusedReferencePrice:
-          (row.kind === 'oracle_assessment' ||
-            row.kind === 'venue_market' ||
-            row.kind === 'onchain_quote') &&
-          (row.status === 'VERIFIED' || row.status === 'SOURCE_REPORTED'),
+          reused && (row.status === 'VERIFIED' || row.status === 'SOURCE_REPORTED'),
       });
+    });
+  }
+
+  /**
+   * Observe the price providers that were actually consulted for each leg.
+   * The counts come from the providers themselves, so a fan-out that was
+   * capped or that failed upstream is visible in the recorded usage.
+   */
+  observeOracleFanout(assessment: unknown): void {
+    if (!isRecord(assessment)) return;
+    const checks = isRecord(assessment.oracleChecks) ? assessment.oracleChecks : null;
+    if (!checks) return;
+    for (const leg of Object.values(checks)) {
+      if (!isRecord(leg)) continue;
+      const fanout = isRecord(leg.providerFanout) ? leg.providerFanout : null;
+      if (!fanout) continue;
+      this.providerFanout.consulted += boundedFanoutCount(fanout.consulted);
+      this.providerFanout.succeeded += boundedFanoutCount(fanout.succeeded);
+      this.providerFanout.failed += boundedFanoutCount(fanout.failed);
+      this.providerFanout.unsupported += boundedFanoutCount(fanout.unsupported);
+      this.providerFanout.quorum += boundedFanoutCount(fanout.quorum);
+      const failures = Array.isArray(fanout.failures) ? fanout.failures : [];
+      for (const failure of failures.slice(0, 4)) {
+        if (typeof failure !== 'string') continue;
+        const reason = safeReason(failure);
+        if (reason && !this.providerFailureReasons.includes(reason))
+          this.providerFailureReasons.push(reason);
+      }
     }
   }
 
   snapshot(nowMs: number = Date.now()): AssessmentMetricsSnapshot {
     const failureReasons = [
-      ...new Set(
-        this.records
+      ...new Set([
+        ...this.records
           .filter((row) => !row.ok && row.reason !== null)
-          .map((row) => row.reason as string)
-      ),
+          .map((row) => row.reason as string),
+        ...this.providerFailureReasons,
+      ]),
     ].slice(0, MAX_FAILURE_REASONS);
     return {
       schema: ASSESSMENT_METRICS_SCHEMA,
@@ -151,6 +224,8 @@ export class AssessmentMetricsRecorder {
       retryCount: this.records.reduce((sum, row) => sum + row.retries, 0),
       failureReasons,
       reusedReferencePrices: this.records.filter((row) => row.reusedReferencePrice).length,
+      distinctPriceUpstreams: this.priceUpstreamGroups.size,
+      providerFanout: { ...this.providerFanout },
       bounded: this.truncated,
     };
   }

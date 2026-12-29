@@ -1,4 +1,5 @@
 import { AssessmentMetricsRecorder } from '../assessment-metrics';
+import { buildDataCatalog } from '../data-catalog';
 
 import { makeObservation, makeV3Contract } from './evidence-fixtures';
 
@@ -58,14 +59,74 @@ describe('assessment metrics', () => {
           status: 'SOURCE_REPORTED',
         }),
         makeObservation({
+          kind: 'oracle_assessment',
+          provider: 'insight-oracle:loan',
+          status: 'SOURCE_REPORTED',
+        }),
+        makeObservation({
           kind: 'protocol_parameters',
           provider: 'on-chain',
           status: 'VERIFIED',
         }),
-      ])
+      ]),
+      buildDataCatalog(
+        makeV3Contract([
+          makeObservation({
+            kind: 'oracle_assessment',
+            provider: 'insight-oracle:collateral',
+            status: 'SOURCE_REPORTED',
+          }),
+          makeObservation({
+            kind: 'oracle_assessment',
+            provider: 'insight-oracle:loan',
+            status: 'SOURCE_REPORTED',
+          }),
+          makeObservation({
+            kind: 'protocol_parameters',
+            provider: 'on-chain',
+            status: 'VERIFIED',
+          }),
+        ])
+      )
     );
 
-    expect(recorder.snapshot().reusedReferencePrices).toBe(1);
+    const snapshot = recorder.snapshot();
+    // Both price legs come from one upstream, so the second leg is a reuse of
+    // an upstream that already answered, not a second independent source.
+    expect(snapshot.reusedReferencePrices).toBe(1);
+    expect(snapshot.distinctPriceUpstreams).toBe(1);
+  });
+
+  it('records the price providers that were actually consulted', () => {
+    const recorder = new AssessmentMetricsRecorder({
+      scenario: 'base_lending',
+      marketConfigId: 'aave-v3-base-weth-usdc',
+    });
+    recorder.observeOracleFanout({
+      oracleChecks: {
+        collateral: {
+          providerFanout: {
+            consulted: 4,
+            succeeded: 2,
+            unsupported: 1,
+            failed: 1,
+            quorum: 2,
+            sources: ['chainlink', 'redstone'],
+            failures: ['chainlink/USDC on base: symbol not supported'],
+          },
+        },
+      },
+    });
+
+    const snapshot = recorder.snapshot();
+    expect(snapshot.providerFanout).toEqual({
+      consulted: 4,
+      succeeded: 2,
+      failed: 1,
+      unsupported: 1,
+      quorum: 2,
+    });
+    expect(snapshot.failureReasons).toContain('chainlink/USDC on base: symbol not supported');
   });
 
   it('stays bounded when a degraded upstream returns many rows', () => {

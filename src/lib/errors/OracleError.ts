@@ -126,6 +126,28 @@ export class UnsupportedChainError extends AppError {
 interface UnsupportedSymbolErrorDetails extends OracleErrorDetails {
   supportedSymbols?: string[];
   requestedSymbol?: string;
+  /**
+   * Per-provider outcome of the price fan-out that produced this error.
+   *
+   * A zero-coverage abort used to discard the fan-out entirely, so the
+   * evaluation could not report how many providers were actually consulted or
+   * why each one failed. The detail rides along on the error instead of the
+   * abort being silently indistinguishable from "nothing was attempted".
+   */
+  providerStatuses?: UnsupportedSymbolProviderStatus[];
+  /**
+   * Why no provider could be consulted at all, when the fan-out never started.
+   * "The registry was unavailable" and "no feed covers this asset on this
+   * chain" are different failures and must not collapse into one silent zero.
+   */
+  coverageReason?: string;
+}
+
+/** Outcome of one provider inside a failed consensus fan-out. */
+export interface UnsupportedSymbolProviderStatus {
+  provider: string;
+  status: 'unsupported' | 'error';
+  errorMessage?: string;
 }
 
 export class UnsupportedSymbolError extends AppError {
@@ -143,11 +165,20 @@ export class UnsupportedSymbolError extends AppError {
   static create(
     symbol: string,
     supportedSymbols: string[],
-    provider?: string
+    provider?: string,
+    providerStatuses?: UnsupportedSymbolProviderStatus[],
+    coverageReason?: string
   ): UnsupportedSymbolError {
     return new UnsupportedSymbolError(
       `Symbol '${symbol}' is not supported${provider ? ` by ${provider}` : ''}`,
-      { symbol, supportedSymbols, requestedSymbol: symbol, provider }
+      {
+        symbol,
+        supportedSymbols,
+        requestedSymbol: symbol,
+        provider,
+        ...(providerStatuses && providerStatuses.length > 0 ? { providerStatuses } : {}),
+        ...(coverageReason ? { coverageReason } : {}),
+      }
     );
   }
 }

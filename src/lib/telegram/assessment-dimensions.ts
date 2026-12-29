@@ -5,6 +5,8 @@ import {
   resolveMarketConfig,
   type MarketScenario,
 } from './market-config';
+import { buildMarketDataRequirementsReport } from './market-data-requirements';
+import { buildScenarioDataExplanation } from './scenario-data-explanation';
 import { buildThreeDimensionalResult } from './three-dimensional-result';
 
 import type {
@@ -43,7 +45,20 @@ export function enrichAssessmentWithDimensions(args: {
     assessment,
   });
   const dataCatalog = buildDataCatalog(assessment.evidenceContract);
-  metrics.observeEvidenceContract(assessment.evidenceContract);
+  metrics.observeEvidenceContract(assessment.evidenceContract, dataCatalog);
+  metrics.observeOracleFanout(assessment);
+  const marketDataRequirements = buildMarketDataRequirementsReport({
+    scenario: args.scenario,
+    input: args.input,
+    assessment,
+    evidenceContract: assessment.evidenceContract,
+    marketConfig,
+  });
+  const scenarioDataExplanation = buildScenarioDataExplanation({
+    scenario: args.scenario,
+    assessment,
+    marketConfig,
+  });
   const threeDimensionalResult = buildThreeDimensionalResult({
     scenario: args.scenario,
     input: args.input,
@@ -54,6 +69,7 @@ export function enrichAssessmentWithDimensions(args: {
     marketConfig,
     marketIdentityCheck,
     dataCatalog,
+    marketDataRequirements,
   });
   const limitations =
     !marketIdentityCheck.ok && marketIdentityCheck.reasonCode === 'WRONG_CHAIN_PARAMETERS'
@@ -67,6 +83,8 @@ export function enrichAssessmentWithDimensions(args: {
     ...(limitations ? { limitations } : {}),
     marketConfig,
     dataCatalog,
+    marketDataRequirements,
+    scenarioDataExplanation,
     threeDimensionalResult,
     runtimeMetrics: metrics.snapshot(),
   };
