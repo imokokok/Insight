@@ -126,10 +126,26 @@
 | B12  | 扇出为零仍有原因       | 没有提供方被咨询时，`failureReasons` 记录扇出未开始的原因，不为空                 |
 | B13  | 无价格不记为可用       | 共识参与者为 0 的价格通道在目录里记为 `MISSING`，不因行已验证就算可用参考价       |
 
-对应自动化用例：`src/lib/telegram/__tests__/market-data-requirements.test.ts`、`scenario-data-explanation.test.ts`、`generic-lending-evidence.test.ts`、`market-config.test.ts`、`assessment-metrics.test.ts`、`data-catalog.test.ts`、`src/lib/safety/preTrade/__tests__/providerCoverage.test.ts`、`src/lib/lending/__tests__/providerFanout.test.ts`，以及 `telegram-bot/test/message-budget.test.mts`。
+对应自动化用例：`src/lib/telegram/__tests__/market-data-requirements.test.ts`、`scenario-data-explanation.test.ts`、`generic-lending-evidence.test.ts`、`market-config.test.ts`、`assessment-metrics.test.ts`、`data-catalog.test.ts`、`src/lib/safety/preTrade/__tests__/providerCoverage.test.ts`、`src/lib/safety/preTrade/__tests__/abortedFanoutIsNotEvidence.test.ts`、`src/lib/lending/__tests__/providerFanout.test.ts`，以及 `telegram-bot/test/message-budget.test.mts`。
 
 分场景说明的字段上限是渲染上限，不是读数过滤器：永续场景共九项，其中「共识与场所价格偏差」排在末位，早期的八项上限会把这一项静默丢掉，于是该场景最需要单独报告的数字反而缺失。上限已提到十项，并用用例锁定该字段存在。
 
 ## 安全评审边界
 
 本阶段没有改动签名、回放与授权机制。证据观察行的数量、提供方白名单与结论口径保持不变；新增的核对层、说明层与指标字段都只读既有数据。任何涉及签名、回放、授权语义的变更需要单独的安全评审。
+
+### 单独评审：零覆盖中止路径的提供方明细
+
+本轮唯一的语义相关改动在共识零覆盖的中止路径上：中止原本返回空的提供方明细，现在返回每个被咨询提供方的结果与失败原因。这是可观测性，不是新证据，因此单独评审其对裁决的影响。
+
+评审范围与结论：
+
+| 检查项     | 结论                                                                                                                                                                                                                                                      |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 签名载荷   | 未变。`providerPrices` 只写入 `pre_trade_checks` 审计表，不进入签名载荷。Telegram 评估的 `assessmentHash` 覆盖整个评估体，新增字段随评估体一并被覆盖，属内容扩展而非载荷结构变更。                                                                        |
+| 裁决计算   | 未变。`computeMaxDeviation`、`computeSpread`、`computeStaleRisk`、`evaluateStalenessRules` 一律先筛 `status === 'success'` 且 `countsTowardOracleQuorum`；中止条目为 `price: 0`、`countsTowardOracleQuorum: false`、`status` 非 success，因此全部被排除。 |
+| 评估范围   | 未变。`buildAssessmentScope` 只把 `status === 'success' && price > 0` 计为已评估维度，失败提供方仍落在 `NO_RESPONDING_PROVIDERS`。                                                                                                                        |
+| 授权与回放 | 未变。鉴权、密钥注册表、防重放窗口、有效期均未改动；决策哈希的校验侧与签发侧用同一函数重算，一致性不受影响。                                                                                                                                              |
+| 对外暴露   | 未新增暴露面。`pre-trade` API 早已整体返回 `providerPrices`（含 `errorMessage`）；扇出明细只是其中的子集，额外经 MCP 工具的 `JSON.stringify(result)` 暴露，与既有事实一致。错误文本上限 4 条、每条 120 字符，控制字符已剔除。                             |
+
+回归防线：`src/lib/safety/preTrade/__tests__/abortedFanoutIsNotEvidence.test.ts` 锁定三条不变量——失败提供方产生零偏差、零价差、零过期判定，不产生过期阻断因子，且不把预言机维度记为已评估。
