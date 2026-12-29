@@ -36,6 +36,7 @@ import {
   scenarioFormKeyboard,
 } from './navigation.ts';
 import {
+  boundAssessmentCaption,
   lendingBasisSummary,
   scenarioAssessmentFailureMessage,
   scenarioFormInvalid,
@@ -493,12 +494,7 @@ function assessmentResultPresentation(
   const attachmentNote =
     locale === 'zh' ? '完整证据 JSON 文件已附上。' : 'The complete evidence JSON is attached.';
   const maxSummaryLength = 1_024 - attachmentNote.length - 2;
-  let boundedSummary = summary;
-  if (boundedSummary.length > maxSummaryLength) {
-    boundedSummary = boundedSummary.slice(0, maxSummaryLength - 1).trimEnd();
-    if (/[\uD800-\uDBFF]$/.test(boundedSummary)) boundedSummary = boundedSummary.slice(0, -1);
-    boundedSummary += '…';
-  }
+  const boundedSummary = boundAssessmentCaption(visibleLines, maxSummaryLength, locale);
   const caption = `${boundedSummary}\n\n${attachmentNote}`;
   const expandableText = `${escapeTelegramHtml(summary)}\n\n<b>${detailLabel}</b>\n<blockquote expandable>${escapeTelegramHtml(detailLines.join('\n'))}</blockquote>`;
   return { caption, expandableText, hasDetails: true };
@@ -1376,7 +1372,13 @@ async function assessLinkedScenario(
       ? value
           .filter((item): item is string => typeof item === 'string')
           .slice(0, limit)
-          .map((item) => safeField(item, 220))
+          .map((item) => {
+            const localized = localizeAssessmentProse(safeField(item, 4_000), locale);
+            if (localized.length <= 400) return localized;
+            return locale === 'zh'
+              ? '该项说明过长，请查看完整证据附件。'
+              : 'This explanation is too long to display here; see the evidence attachment.';
+          })
       : [];
   const notes = detail(
     assessment.reasons,
@@ -1471,7 +1473,7 @@ async function assessLinkedScenario(
     accountReadRequested === true
   );
   const reasonLines = notes.length
-    ? notes.map((note) => `• ${localizeAssessmentProse(note, locale)}`)
+    ? notes.map((note) => `• ${note}`)
     : [
         locale === 'zh'
           ? '服务未返回单独的判断理由。'
@@ -1673,7 +1675,7 @@ async function assessLinkedScenario(
           : []),
     ...(limitations.length
       ? [
-          `${locale === 'zh' ? '范围限制' : 'Scope limits'}: ${limitations.map((item) => localizeAssessmentProse(item, locale)).join(locale === 'zh' ? '；' : '; ')}`,
+          `${locale === 'zh' ? '范围限制' : 'Scope limits'}: ${limitations.join(locale === 'zh' ? '；' : '; ')}`,
         ]
       : []),
     `${locale === 'zh' ? '签名报告核验窗口截止（UTC）' : 'Signed report verification window ends (UTC)'}: ${new Date(Number(data.validUntil) * 1000).toISOString()} · ${locale === 'zh' ? '这不表示数据持续新鲜' : 'this is not a data freshness guarantee'}`,

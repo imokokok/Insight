@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  boundAssessmentCaption,
   lendingBasisSummary,
   scenarioAssessmentFailureMessage,
   scenarioFormInvalid,
@@ -42,5 +43,30 @@ test('scenario failures give localized next steps and never expose internal erro
   assert.match(
     scenarioAssessmentFailureMessage('TELEGRAM_ACCOUNT_NOT_LINKED', true, 'en'),
     /Use \/link/
+  );
+});
+
+test('assessment captions preserve complete lines and summarize long evidence sources', () => {
+  const source =
+    '证据来源与状态（UTC） · 准入：0/1 项关键证据 VERIFIED；未满足时不返回 ALLOW: ' +
+    'provider '.repeat(100);
+  const lines = ['本次检查：DEX 报价评估', source];
+  const caption = boundAssessmentCaption(lines, 150, 'zh');
+  assert.match(caption, /0\/1 项关键证据 VERIFIED/);
+  assert.match(caption, /来源详情见附件/);
+  assert.ok(caption.length <= 150);
+  assert.equal(caption.includes('provider'), false);
+  assert.equal(boundAssessmentCaption(['one', 'two'], 20, 'en'), 'one\ntwo');
+});
+
+test('assessment captions omit oversized lines without cutting identifiers or sentences', () => {
+  const caption = boundAssessmentCaption(
+    ['Result: CAUTION', 'x'.repeat(200), 'Cost: 20'],
+    100,
+    'en'
+  );
+  assert.equal(
+    caption,
+    'Result: CAUTION\nCost: 20\nSee expanded details or the attachment for the rest.'
   );
 });
