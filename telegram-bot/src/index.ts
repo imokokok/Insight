@@ -20,6 +20,7 @@ import {
 } from '../../src/lib/telegram/share-receipt.ts';
 
 import { finishAssessmentDelivery } from './assessment-delivery.js';
+import { assessmentHistoryUserId } from './assessment-history-actor.js';
 import { localizeAssessmentProse } from './assessment-localization.ts';
 import { verifyInsightBaseAgentSwapGuardDecision } from './base-agent-swap-guard-assessment.js';
 import { commandOf, type BotCommand } from './command-parser.ts';
@@ -3049,7 +3050,7 @@ export default {
               env,
               object,
               message.chat.id,
-              message.from?.id,
+              assessmentHistoryUserId(message, callback),
               evidenceDocument.recordId,
               isRecord(evidenceDocument.value) ? evidenceDocument.value.decision : undefined,
               locale
