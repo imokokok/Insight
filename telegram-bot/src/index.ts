@@ -19,6 +19,7 @@ import {
   encodeTelegramShareReceipt,
 } from '../../src/lib/telegram/share-receipt.ts';
 
+import { localizeAssessmentProse } from './assessment-localization.ts';
 import { verifyInsightBaseAgentSwapGuardDecision } from './base-agent-swap-guard-assessment.js';
 import { commandOf, type BotCommand } from './command-parser.ts';
 import { createInsightFetcher } from './insight-fetch.js';
@@ -1460,7 +1461,7 @@ async function assessLinkedScenario(
     accountReadRequested === true
   );
   const reasonLines = notes.length
-    ? notes.map((note) => `• ${note}`)
+    ? notes.map((note) => `• ${localizeAssessmentProse(note, locale)}`)
     : [
         locale === 'zh'
           ? '服务未返回单独的判断理由。'
@@ -1658,7 +1659,9 @@ async function assessLinkedScenario(
             ]
           : []),
     ...(limitations.length
-      ? [`${locale === 'zh' ? '范围限制' : 'Scope limits'}: ${limitations.join('; ')}`]
+      ? [
+          `${locale === 'zh' ? '范围限制' : 'Scope limits'}: ${limitations.map((item) => localizeAssessmentProse(item, locale)).join(locale === 'zh' ? '；' : '; ')}`,
+        ]
       : []),
     `${locale === 'zh' ? '签名报告核验窗口截止（UTC）' : 'Signed report verification window ends (UTC)'}: ${new Date(Number(data.validUntil) * 1000).toISOString()} · ${locale === 'zh' ? '这不表示数据持续新鲜' : 'this is not a data freshness guarantee'}`,
     `${locale === 'zh' ? '签名评估摘要' : 'Signed assessment'}: ${committed}`,
