@@ -6,6 +6,10 @@ import {
   findReviewedRedstonePushFeedBySymbol,
   redstonePushMaxAgeSeconds,
 } from './constants/reviewedRedstonePushFeedCatalog';
+import {
+  findReviewedSupraPushFeed,
+  isSupraPushMetadata,
+} from './constants/reviewedSupraPushFeedCatalog';
 import { FeedObservationCache } from './feedObservationCache';
 import { FeedReadMetrics } from './feedReadMetrics';
 import { recordFeedReadFailure, recordUnknownSourceTimeBypass } from './feedReadTelemetry';
@@ -69,9 +73,15 @@ export async function readPublicFeedPrice(request: PublicFeedPriceRequest): Prom
     request.provider === OracleProvider.REDSTONE
       ? findReviewedRedstonePushFeedBySymbol(request.feedSymbol)
       : null;
+  const supraPushFeed =
+    request.provider === OracleProvider.SUPRA
+      ? findReviewedSupraPushFeed(request.feedSymbol, request.chainId)
+      : null;
+  const isSupraPush = supraPushFeed !== null && isSupraPushMetadata(request.registeredMetadata);
   const sourceType =
     request.provider === OracleProvider.CHAINLINK ||
     request.provider === OracleProvider.API3 ||
+    isSupraPush ||
     (request.provider === OracleProvider.REDSTONE && redstonePushFeed !== null)
       ? 'push_oracle'
       : request.provider === OracleProvider.PYTH
@@ -89,13 +99,15 @@ export async function readPublicFeedPrice(request: PublicFeedPriceRequest): Prom
   const maxSourceAgeMs =
     request.provider === OracleProvider.REDSTONE && redstonePushFeed
       ? (configuredMaxAgeMs ?? redstonePushMaxAgeSeconds(redstonePushFeed) * 1000)
-      : request.provider === OracleProvider.API3
-        ? (configuredMaxAgeMs ?? API3_MAX_DATA_AGE_SECONDS * 1000)
-        : heartbeat
-          ? Math.max(300, heartbeat * 2) * 1000
-          : sourceType === 'push_oracle'
-            ? 300_000
-            : 15_000;
+      : isSupraPush && supraPushFeed
+        ? (configuredMaxAgeMs ?? supraPushFeed.maxAgeSeconds * 1000)
+        : request.provider === OracleProvider.API3
+          ? (configuredMaxAgeMs ?? API3_MAX_DATA_AGE_SECONDS * 1000)
+          : heartbeat
+            ? Math.max(300, heartbeat * 2) * 1000
+            : sourceType === 'push_oracle'
+              ? 300_000
+              : 15_000;
   const load = async (signal?: AbortSignal) => {
     const started = performance.now();
     try {

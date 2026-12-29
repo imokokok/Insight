@@ -1,13 +1,21 @@
 import { BaseOracleClient, OracleCache } from '@/lib/oracles/base';
+import { BLOCKCHAIN_TO_CHAIN_ID } from '@/lib/oracles/constants/chainMapping';
+import {
+  SUPRA_PUSH_METHOD,
+  SUPRA_PUSH_SOURCE,
+  findReviewedSupraPushFeed,
+  type ReviewedSupraPushFeed,
+} from '@/lib/oracles/constants/reviewedSupraPushFeedCatalog';
 import { supraSymbols, SUPRA_AVAILABLE_PAIRS } from '@/lib/oracles/constants/supportedSymbols';
 import {
   SUPRA_DORA_REST_URL,
   getSupraPairIndexAsync,
 } from '@/lib/oracles/constants/supraConstants';
 import { getSupraDataService } from '@/lib/oracles/services/supraDataService';
+import { readSupraPushSvalue } from '@/lib/oracles/services/supraPushOnChain';
 import { isSymbolActiveInCacheSync } from '@/lib/oracles/utils/dynamicFeedResolver';
 import { feedCacheKey, hasCacheableSourceTime } from '@/lib/oracles/utils/feedCacheKey';
-import { buildApiVerification } from '@/lib/oracles/utils/verificationUtils';
+import { buildApiVerification, buildEvmVerification } from '@/lib/oracles/utils/verificationUtils';
 import { roundTo } from '@/lib/utils/format';
 import { createLogger, normalizeError } from '@/lib/utils/logger';
 import {
@@ -16,6 +24,7 @@ import {
   type SupraTokenOnChainData,
   type PriceData,
 } from '@/types/oracle';
+import { FailureMode } from '@/types/oracle/signals';
 
 const logger = createLogger('SupraClient');
 
@@ -51,6 +60,43 @@ export class SupraClient extends BaseOracleClient {
     this.cache.startCleanupInterval();
   }
 
+  private buildPushPriceData(
+    feed: ReviewedSupraPushFeed,
+    reading: Awaited<ReturnType<typeof readSupraPushSvalue>> & object,
+    chain: Blockchain,
+    symbol: string
+  ): PriceData {
+    const identity = `${feed.contractAddress.toLowerCase()}:${feed.pairIndex}`;
+    return this.validatePriceData(
+      {
+        provider: OracleProvider.SUPRA,
+        symbol,
+        price: reading.price,
+        timestamp: reading.timestampMs,
+        decimals: 8,
+        confidence: 0.95,
+        chain,
+        source: SUPRA_PUSH_SOURCE,
+        dataSource: 'real',
+        ingestionTimestamp: Date.now(),
+        failureMode: FailureMode.NONE,
+        countsTowardOracleQuorum: true,
+        pairIndex: feed.pairIndex,
+        roundId: reading.roundId,
+        answeredInRound: reading.roundId,
+        feedId: identity,
+        verification: {
+          ...buildEvmVerification(feed.contractAddress, feed.chainId, SUPRA_PUSH_METHOD),
+          feedHash: identity,
+          rawValue: reading.priceE8,
+          sourceTimestamp: reading.sourceTimestampSeconds,
+          valueExponent: -feed.decimals,
+        },
+      },
+      'getPrice'
+    );
+  }
+
   async getPrice(
     symbol: string,
     chain?: Blockchain,
@@ -59,6 +105,30 @@ export class SupraClient extends BaseOracleClient {
     this.validateGetPriceParams(symbol, options);
 
     const upperSymbol = symbol.toUpperCase();
+    const targetChain = chain ?? Blockchain.ETHEREUM;
+    const targetChainId = BLOCKCHAIN_TO_CHAIN_ID[targetChain] ?? 0;
+    const pushFeed = findReviewedSupraPushFeed(upperSymbol, targetChainId);
+    if (pushFeed) {
+      try {
+        const reading = await readSupraPushSvalue(pushFeed, {
+          nowMs: Date.now(),
+          signal: options?.signal,
+        });
+        if (!reading) {
+          throw this.createError(
+            `Reviewed Supra on-chain feed ${upperSymbol} (evm:${pushFeed.chainId}:pair ${pushFeed.pairIndex}) is unavailable or stale`,
+            'NO_DATA_AVAILABLE'
+          );
+        }
+        return this.buildPushPriceData(pushFeed, reading, targetChain, upperSymbol);
+      } catch (error) {
+        if (error && typeof error === 'object' && 'code' in error) {
+          throw error;
+        }
+        this.handleGetPriceError(error, 'Supra', 'SUPRA_ERROR');
+      }
+    }
+
     const pairIndex = await getSupraPairIndexAsync(upperSymbol);
 
     if (pairIndex === null) {
