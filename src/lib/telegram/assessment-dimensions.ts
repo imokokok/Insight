@@ -1,0 +1,73 @@
+import { AssessmentMetricsRecorder } from './assessment-metrics';
+import { buildDataCatalog } from './data-catalog';
+import {
+  assertMarketConfigIdentity,
+  resolveMarketConfig,
+  type MarketScenario,
+} from './market-config';
+import { buildThreeDimensionalResult } from './three-dimensional-result';
+
+import type {
+  TelegramAssessmentEvidenceReview,
+  TelegramEvidenceGateResult,
+} from './evidence-contract';
+
+/**
+ * Attach the data catalog, the versioned market configuration, the
+ * three-dimensional result, and the per-market runtime metrics to a finished
+ * assessment.
+ *
+ * The step is descriptive only: it never changes a verdict. A chain-scoped
+ * parameter identity violation is additionally recorded as a limitation of the
+ * signed assessment, because it is an integrity problem rather than a missing
+ * configuration.
+ */
+export function enrichAssessmentWithDimensions(args: {
+  scenario: MarketScenario;
+  input: Record<string, unknown>;
+  assessment: Record<string, unknown>;
+  evidenceReview: TelegramAssessmentEvidenceReview;
+  evidenceGate: TelegramEvidenceGateResult;
+  startedAtMs?: number;
+}): Record<string, unknown> {
+  const { assessment } = args;
+  const marketConfig = resolveMarketConfig(args.scenario, args.input);
+  const metrics = new AssessmentMetricsRecorder({
+    scenario: args.scenario,
+    marketConfigId: marketConfig?.configId ?? null,
+    startedAtMs: args.startedAtMs,
+  });
+  const marketIdentityCheck = assertMarketConfigIdentity({
+    scenario: args.scenario,
+    input: args.input,
+    assessment,
+  });
+  const dataCatalog = buildDataCatalog(assessment.evidenceContract);
+  metrics.observeEvidenceContract(assessment.evidenceContract);
+  const threeDimensionalResult = buildThreeDimensionalResult({
+    scenario: args.scenario,
+    input: args.input,
+    assessment,
+    evidenceContract: assessment.evidenceContract,
+    evidenceReview: args.evidenceReview,
+    evidenceGate: args.evidenceGate,
+    marketConfig,
+    marketIdentityCheck,
+    dataCatalog,
+  });
+  const limitations =
+    !marketIdentityCheck.ok && marketIdentityCheck.reasonCode === 'WRONG_CHAIN_PARAMETERS'
+      ? [
+          ...(Array.isArray(assessment.limitations) ? assessment.limitations : []),
+          `${marketIdentityCheck.reasonCode}: ${marketIdentityCheck.reason}`,
+        ]
+      : null;
+  return {
+    ...assessment,
+    ...(limitations ? { limitations } : {}),
+    marketConfig,
+    dataCatalog,
+    threeDimensionalResult,
+    runtimeMetrics: metrics.snapshot(),
+  };
+}

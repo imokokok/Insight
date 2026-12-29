@@ -23,6 +23,7 @@ import { verifyInsightBaseAgentSwapGuardDecision } from './base-agent-swap-guard
 import { commandOf, type BotCommand } from './command-parser.ts';
 import { createInsightFetcher } from './insight-fetch.js';
 import { isMarketPreview, marketPreviewMessage, parseMarketPreview } from './market-preview.ts';
+import { fitTelegramSummary } from './message-budget.js';
 import {
   accountKeyboard,
   commandMenu,
@@ -59,7 +60,10 @@ import {
   type TelegramAccountStatus,
 } from './telegram-account-status.ts';
 import { assertTelegramDexGuardBinding } from './telegram-dex-binding.js';
-import { formatTelegramEvidenceSummary } from './telegram-evidence-summary.js';
+import {
+  formatAssessmentThreeDimensionalSummary,
+  formatTelegramEvidenceSummary,
+} from './telegram-evidence-summary.js';
 import {
   callerPolicyResultSummary,
   callerPolicySummary,
@@ -1453,6 +1457,7 @@ async function assessLinkedScenario(
       );
   }
   const sourceSummary = scenarioEvidenceSummary(evidenceContract, locale);
+  const dimensionSummary = formatAssessmentThreeDimensionalSummary(assessment, locale);
   const inputSummary = scenarioInputSummary(
     scenario,
     serviceRequest,
@@ -1498,7 +1503,7 @@ async function assessLinkedScenario(
     market && typeof market.sourceAsset === 'string' && typeof market.destinationAsset === 'string'
       ? `${market.sourceAsset} → ${market.destinationAsset}`
       : null;
-  const summary = [
+  const summaryParts = [
     assessmentConclusion(combinedVerdict, locale),
     ...(scenario === 'base_lending' ? [lendingBasisSummary(accountRead?.status, locale)] : []),
     ...(callerPolicyResult
@@ -1522,6 +1527,7 @@ async function assessLinkedScenario(
             ? '证据来源和采集时间：服务未提供。'
             : 'Evidence source and collection time were not provided.',
         ]),
+    ...(dimensionSummary ? [dimensionSummary] : []),
     `${locale === 'zh' ? '评估完成时间（UTC）' : 'Assessment completed (UTC)'}: ${evidenceTimestamp(assessment.evaluatedAt) ?? 'n/a'}`,
     ...(typeof scope?.protocolId === 'string'
       ? [`${locale === 'zh' ? '协议' : 'Protocol'}: ${safeField(scope.protocolId, 100)}`]
@@ -1668,7 +1674,8 @@ async function assessLinkedScenario(
     locale === 'zh'
       ? '这是只读风险评估，不是交易指令或结果保证；机器人不代签、不广播。'
       : 'This is a read-only risk assessment, not a trade instruction or guarantee. The bot does not sign or broadcast.',
-  ].join('\n');
+  ];
+  const summary = fitTelegramSummary(summaryParts);
   return {
     text: summary,
     evidence: {
