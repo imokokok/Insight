@@ -195,3 +195,7 @@ This version has breaking changes — APIs, conventions, and file structure may 
 This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
 
 <!-- END:nextjs-agent-rules -->
+
+## Telegram bilingual testing
+
+For Telegram product changes, check both English and Simplified Chinese in every affected user-facing scenario. Cover form validation, navigation, confirmation, result presentation, full explanations and history when relevant. Add automated locale coverage and record which production checks were actually performed. Shared logic can be tested once where language-independent, with both locale paths checked at presentation boundaries. Obtain explicit authorization for any paid production evaluations.
