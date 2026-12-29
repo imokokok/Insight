@@ -57,12 +57,43 @@ const testAnswers: Record<string, bigint> = {
   cbBTC: 4_829_679_421_521n,
   AERO: 39_572_767n,
   wstETH: 194_468_532_906n,
+  USDT: 99_901_000n,
+  DAI: 99_956_428n,
+  FDUSD: 99_578_347n,
+  PYUSD: 99_939_960n,
+  USDe: 99_971_651n,
+  sUSDe: 126_561_030n,
+  GHO: 99_942_585n,
+  USDG: 99_998_610n,
+  WBTC: 4_869_321_374_235n,
+  'WBTC/BTC': 100_021_267n,
+  weETH: 174_056_126_846n,
+  'weETH/ETH': 111_041_099n,
+  'wstETH/stETH': 125_321_173n,
+  SOL: 5_994_314_752n,
+  BNB: 46_179_979_384n,
+  LINK: 764_259_955n,
+  XRP: 76_353_873n,
+  DOGE: 4_726_416n,
+  AAVE: 9_624_629_520n,
+  UNI: 466_425_221n,
+  ADA: 12_357_267n,
+  LTC: 3_971_149_074n,
+  BCH: 18_467_141_385n,
+  DOT: 51_629_523n,
+  FIL: 43_178_989n,
+  TRX: 28_608_202n,
+  CAKE: 151_410_218n,
+  XVS: 227_321_444n,
+  ARB: 9_868_539n,
+  HYPE: 6_884_268_965n,
 };
 
 function buildBatchResponse(
   calls: BatchCall[],
   options: {
     nowSeconds: number;
+    chainId?: number;
     staleFeedNames?: Set<string>;
     wrongDescriptionFeedNames?: Set<string>;
   }
@@ -73,7 +104,9 @@ function buildBatchResponse(
     }
     const [callParams] = (call.params ?? []) as [{ to: string; data: string }, string];
     const feed = REVIEWED_REDSTONE_PUSH_FEEDS.find(
-      (entry) => entry.address.toLowerCase() === callParams.to.toLowerCase()
+      (entry) =>
+        entry.address.toLowerCase() === callParams.to.toLowerCase() &&
+        (options.chainId === undefined || entry.chainId === options.chainId)
     );
     if (!feed) return { jsonrpc: '2.0', id: call.id, error: { code: -32000 } };
     if (callParams.data === REDSTONE_PUSH_AGGREGATOR_SELECTORS.description) {
@@ -102,9 +135,11 @@ function buildBatchResponse(
       };
     }
     if (callParams.data === REDSTONE_PUSH_AGGREGATOR_SELECTORS.latestRoundData) {
+      // Fresh readings stay inside the tightest reviewed heartbeat bound
+      // (BNB: 60s heartbeat -> 120s max age).
       const updatedAt = options.staleFeedNames?.has(feed.feedName)
         ? options.nowSeconds - 200_000
-        : options.nowSeconds - 300;
+        : options.nowSeconds - 60;
       return {
         jsonrpc: '2.0',
         id: call.id,
@@ -117,6 +152,23 @@ function buildBatchResponse(
     }
     return { jsonrpc: '2.0', id: call.id, error: { code: -32000 } };
   });
+}
+
+/**
+ * Infer which deployment chain a batch targets. Some reviewed aggregators share
+ * a deterministic address across chains (e.g. Base wstETH and HyperEVM WBTC),
+ * so identify the chain from an address that is unique to one reviewed feed.
+ */
+function inferBatchChainId(calls: BatchCall[]): number | null {
+  for (const call of calls) {
+    if (call.method !== 'eth_call') continue;
+    const [params] = (call.params ?? []) as [{ to?: string }];
+    const matches = REVIEWED_REDSTONE_PUSH_FEEDS.filter(
+      (entry) => entry.address.toLowerCase() === params?.to?.toLowerCase()
+    );
+    if (matches.length === 1) return matches[0]!.chainId;
+  }
+  return null;
 }
 
 function installFetch(handler: (url: string, init?: RequestInit) => unknown) {
@@ -139,29 +191,19 @@ describe('collectRedstonePushForwardOnlyFeedRegistrySnapshot', () => {
       // need the batch to be accepted by the test handler.
       const chainIdCall = calls.find((call) => call.method === 'eth_chainId');
       if (chainIdCall) {
-        const feedOnChain = REVIEWED_REDSTONE_PUSH_FEEDS.find((entry) =>
-          calls.some((call) => {
-            const [params] = (call.params ?? []) as [{ to?: string }];
-            return params?.to?.toLowerCase() === entry.address.toLowerCase();
-          })
-        );
+        const chainId = inferBatchChainId(calls);
+        if (chainId === null) return jsonResponse([]);
         return jsonResponse(
-          buildBatchResponse(calls, { nowSeconds }).map((entry) => {
-            if (entry.id === 'chainId' && feedOnChain) {
-              return {
-                ...entry,
-                result: `0x${feedOnChain.chainId.toString(16)}`,
-              };
-            }
-            return entry;
-          })
+          buildBatchResponse(calls, { nowSeconds, chainId }).map((entry) =>
+            entry.id === 'chainId' ? { ...entry, result: `0x${chainId.toString(16)}` } : entry
+          )
         );
       }
       return jsonResponse([]);
     });
 
     const result = await collectRedstonePushForwardOnlyFeedRegistrySnapshot({ nowMs });
-    expect(fetchMock).toHaveBeenCalledTimes(5);
+    expect(fetchMock).toHaveBeenCalledTimes(6);
     expect(result.activeRows).toHaveLength(REVIEWED_REDSTONE_PUSH_FEEDS.length);
     expect(result.excludedCandidates).toHaveLength(0);
     expect(result.evidence.candidateCount).toBe(REVIEWED_REDSTONE_PUSH_FEEDS.length);
@@ -208,21 +250,17 @@ describe('collectRedstonePushForwardOnlyFeedRegistrySnapshot', () => {
     installFetch((_url, init) => {
       const calls = JSON.parse(String(init?.body)) as BatchCall[];
       const chainIdCall = calls.find((call) => call.method === 'eth_chainId');
-      const expectedChainId = chainIdCall
-        ? (REVIEWED_REDSTONE_PUSH_FEEDS.find((entry) =>
-            calls.some((call) => {
-              const [params] = (call.params ?? []) as [{ to?: string }];
-              return params?.to?.toLowerCase() === entry.address.toLowerCase();
-            })
-          )?.chainId ?? 1)
-        : 1;
+      const chainId = inferBatchChainId(calls) ?? 1;
       return jsonResponse(
         buildBatchResponse(calls, {
           nowSeconds,
+          chainId,
           staleFeedNames: new Set(['SolvBTC_FUNDAMENTAL/USD']),
           wrongDescriptionFeedNames: new Set(['SolvBTC_FUNDAMENTAL']),
         }).map((entry) =>
-          entry.id === 'chainId' ? { ...entry, result: `0x${expectedChainId.toString(16)}` } : entry
+          chainIdCall && entry.id === 'chainId'
+            ? { ...entry, result: `0x${chainId.toString(16)}` }
+            : entry
         )
       );
     });
@@ -253,17 +291,11 @@ describe('collectRedstonePushForwardOnlyFeedRegistrySnapshot', () => {
         return Promise.reject(new Error('base rpc unavailable'));
       }
       const calls = JSON.parse(String(init?.body)) as BatchCall[];
-      const feedOnChain = REVIEWED_REDSTONE_PUSH_FEEDS.find((entry) =>
-        calls.some((call) => {
-          const [params] = (call.params ?? []) as [{ to?: string }];
-          return params?.to?.toLowerCase() === entry.address.toLowerCase();
-        })
-      );
+      const chainId = inferBatchChainId(calls);
+      if (chainId === null) return jsonResponse([]);
       return jsonResponse(
-        buildBatchResponse(calls, { nowSeconds }).map((entry) =>
-          entry.id === 'chainId' && feedOnChain
-            ? { ...entry, result: `0x${feedOnChain.chainId.toString(16)}` }
-            : entry
+        buildBatchResponse(calls, { nowSeconds, chainId }).map((entry) =>
+          entry.id === 'chainId' ? { ...entry, result: `0x${chainId.toString(16)}` } : entry
         )
       );
     });
