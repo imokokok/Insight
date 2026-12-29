@@ -83,3 +83,37 @@ export function scenarioAssessmentFailureMessage(
 
   return `${message}\n${billingStatus}`;
 }
+
+/** Keep captions readable when Telegram's caption limit is reached. */
+export function boundAssessmentCaption(
+  lines: string[],
+  maxLength: number,
+  locale: TelegramLocale
+): string {
+  const full = lines.join('\n');
+  if (full.length <= maxLength) return full;
+
+  const notice =
+    locale === 'zh'
+      ? '其余内容见展开详情或附件。'
+      : 'See expanded details or the attachment for the rest.';
+  const compactSource = (line: string): string => {
+    const gate =
+      /^(.+?(?:未满足时不返回 ALLOW|满足 ALLOW 证据门槛|ALLOW is withheld|ALLOW evidence gate passed)):\s/.exec(
+        line
+      );
+    if (!gate) return line;
+    return (
+      gate[1] + (locale === 'zh' ? '。来源详情见附件。' : '. Source details are in the attachment.')
+    );
+  };
+  const compact = lines.map(compactSource);
+  if (compact.join('\n').length <= maxLength) return compact.join('\n');
+
+  const selected: string[] = [];
+  for (const line of compact) {
+    if ([...selected, line, notice].join('\n').length <= maxLength) selected.push(line);
+  }
+  if (notice.length > maxLength) return '';
+  return [...selected, notice].join('\n');
+}
