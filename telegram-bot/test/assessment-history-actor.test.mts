@@ -61,24 +61,40 @@ test('a confirmed callback is stored and appears in the private chat history', (
         },
       },
     };
-    const userId = assessmentHistoryUserId(
-      { chat: { id: 123 }, from: { id: 456 } },
-      { from: { id: 123 } }
-    );
-    assert.equal(userId, 123);
-    recordTelegramAssessmentHistoryInSql(sql, {
-      recordId: 42,
-      telegramUserId: userId,
-      scenario: 'base_lending',
-      verdict: 'CAUTION',
-      receiptRef: `https://www.oracleinsight.xyz/verify?telegramReceipt=${Buffer.from(JSON.stringify(receipt)).toString('base64url')}&lang=zh`,
-      createdAt: now,
-      validUntil,
-      now,
-    });
+    const scenarios = ['base_lending', 'hyperliquid_perps', 'dex_swap'] as const;
+    for (const [index, scenario] of scenarios.entries()) {
+      const userId = assessmentHistoryUserId(
+        { chat: { id: 123 }, from: { id: 456 } },
+        { from: { id: 123 } }
+      );
+      assert.equal(userId, 123);
+      const scenarioReceipt = {
+        ...receipt,
+        attestation: {
+          ...receipt.attestation,
+          data: { ...receipt.attestation.data, scenario },
+        },
+      };
+      recordTelegramAssessmentHistoryInSql(sql, {
+        recordId: 42 + index,
+        telegramUserId: userId,
+        scenario,
+        verdict: 'CAUTION',
+        receiptRef:
+          'https://www.oracleinsight.xyz/verify?telegramReceipt=' +
+          Buffer.from(JSON.stringify(scenarioReceipt)).toString('base64url') +
+          '&lang=zh',
+        createdAt: now,
+        validUntil,
+        now,
+      });
+    }
     const history = listTelegramAssessmentHistoryFromSql(sql, { telegramUserId: 123, now });
-    assert.equal(history.items.length, 1);
-    assert.equal(history.items[0]?.verdict, 'CAUTION');
+    assert.deepEqual(
+      history.items.map((item) => item.scenario),
+      [...scenarios].reverse()
+    );
+    assert.ok(history.items.every((item) => item.verdict === 'CAUTION'));
     assert.equal(
       listTelegramAssessmentHistoryFromSql(sql, { telegramUserId: 789, now }).items.length,
       0
