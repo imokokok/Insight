@@ -17,15 +17,15 @@ import {
   REFLECTOR_FOREX_CONTRACT,
 } from '@/lib/oracles/constants/reflectorConstants';
 import {
+  REVIEWED_CHAINLINK_SOLANA_FEEDS,
+  REVIEWED_CHAINLINK_SOLANA_OWNER,
+} from '@/lib/oracles/constants/reviewedChainlinkSolanaFeedCatalog';
+import {
   REVIEWED_SUPRA_PUSH_FEEDS,
   SUPRA_PUSH_METHOD,
   SUPRA_PUSH_SOURCE,
   supraPushNaturalKey,
 } from '@/lib/oracles/constants/reviewedSupraPushFeedCatalog';
-import {
-  REVIEWED_CHAINLINK_SOLANA_FEEDS,
-  REVIEWED_CHAINLINK_SOLANA_OWNER,
-} from '@/lib/oracles/constants/reviewedChainlinkSolanaFeedCatalog';
 import {
   REVIEWED_SUPRA_PRICE_PAIRS,
   REVIEWED_SUPRA_RATE_PAIRS,
