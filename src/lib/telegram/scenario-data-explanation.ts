@@ -13,7 +13,11 @@ import type { MarketConfig, MarketScenario, ProductScope } from './market-config
  * boundary no matter how good the numbers look.
  */
 export const SCENARIO_DATA_EXPLANATION_SCHEMA = 'insight.telegram-scenario-data-explanation.v1';
-const MAX_ITEMS = 8;
+// The perpetual lane reports nine fields, and the consensus-versus-venue
+// deviation is the last of them: an eight-field cap silently dropped the one
+// number the lane is required to report on its own. The cap stays as a
+// rendering bound, not as a filter on the reading.
+const MAX_ITEMS = 10;
 
 export type ExplanationItem = {
   field: string;
