@@ -1,5 +1,6 @@
-import { NextResponse } from 'next/server';
+import { type NextRequest, NextResponse } from 'next/server';
 
+import { GET as getOracleKeys } from '@/app/.well-known/oracle-keys.json/route';
 import { verifyCronSecret } from '@/lib/api/cronAuth';
 import { verifyInsightTelegramScenarioAssessment } from '@/lib/telegram/bot-verification';
 import { createTelegramScenarioAssessment } from '@/lib/telegram/scenario-assessment';
@@ -128,9 +129,8 @@ async function runCase(probe: ProbeCase): Promise<Record<string, unknown>> {
       : probe.request;
   try {
     const result = await createTelegramScenarioAssessment(request);
-    const keyRegistryResponse = await fetch(
-      'https://www.oracleinsight.xyz/.well-known/oracle-keys.json',
-      { signal: AbortSignal.timeout(10_000) }
+    const keyRegistryResponse = await getOracleKeys(
+      new Request('https://www.oracleinsight.xyz/.well-known/oracle-keys.json') as NextRequest
     );
     const keyRegistry = await keyRegistryResponse.json();
     let verification = 'ok';
