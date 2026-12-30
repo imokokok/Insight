@@ -1,6 +1,8 @@
+import { useSettingsText } from './settingsLocale';
 import { getSettingsSection, settingsSections, type SettingsTab } from './settingsSections';
 
 export function SettingsHero({ activeTab }: { activeTab: SettingsTab }) {
+  const { t } = useSettingsText();
   const section = getSettingsSection(activeTab);
   const sectionNumber = String(settingsSections.indexOf(section) + 1).padStart(2, '0');
 
@@ -9,38 +11,43 @@ export function SettingsHero({ activeTab }: { activeTab: SettingsTab }) {
       <div className="settings-hero-grid">
         <div className="settings-hero-copy" key={activeTab}>
           <div className="settings-hero-meta">
-            <span>Insight / Account</span>
-            <span>Control surface — 14</span>
+            <span>{t('Insight / Account')}</span>
+            <span>{t('Control surface — 14')}</span>
           </div>
 
           <p className="settings-hero-chapter">
             <span>{sectionNumber}</span>
             <i aria-hidden="true" />
-            {section.label}
+            {t(section.label)}
           </p>
           <h1 id="settings-heading" className="font-display">
-            {section.title}
+            {t(section.title)}
           </h1>
-          <p className="settings-hero-description">{section.description}</p>
+          <p className="settings-hero-description">{t(section.description)}</p>
 
           <div className="settings-hero-footer" aria-hidden="true">
-            <span>Account / Control</span>
-            <span>Identity → Capacity</span>
+            <span>{t('Account / Control')}</span>
+            <span>{t('Identity → Capacity')}</span>
           </div>
         </div>
 
-        <aside className="settings-hero-aside" aria-label={`Current control: ${section.label}`}>
+        <aside
+          className="settings-hero-aside"
+          aria-label={`${t('Current control')}: ${t(section.label)}`}
+        >
           <div className="settings-hero-aside-meta">
-            <span>Current control</span>
-            <span>0{settingsSections.length} total</span>
+            <span>{t('Current control')}</span>
+            <span>
+              0{settingsSections.length} {t('total')}
+            </span>
           </div>
           <div className="settings-hero-number" aria-hidden="true">
             {sectionNumber}
             <span>/ {String(settingsSections.length).padStart(2, '0')}</span>
           </div>
           <div className="settings-hero-aside-detail">
-            <strong>{section.label}</strong>
-            <span>{section.detail}</span>
+            <strong>{t(section.label)}</strong>
+            <span>{t(section.detail)}</span>
           </div>
           <div className="settings-hero-meter" aria-hidden="true">
             {settingsSections.map((item) => (

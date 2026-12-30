@@ -24,6 +24,8 @@ import {
 } from '@/lib/api/client/responseValidation';
 import { CREDIT_PACKS, CREDIT_PACK_ORDER } from '@/lib/billing/plans';
 
+import { useSettingsText } from './settingsLocale';
+
 interface CreditWalletCardProps {
   accessToken: string | null | undefined;
   onError?: (message: string) => void;
@@ -70,6 +72,7 @@ const ReconcileDataSchema = z
   .passthrough();
 
 export function CreditWalletCard({ accessToken, onError }: CreditWalletCardProps) {
+  const { t, locale } = useSettingsText();
   const [wallet, setWallet] = useState<WalletData | null>(null);
   const [topUpLoading, setTopUpLoading] = useState<string | null>(null);
   const [reconcileLoading, setReconcileLoading] = useState<string | null>(null);
@@ -183,27 +186,27 @@ export function CreditWalletCard({ accessToken, onError }: CreditWalletCardProps
           <Coins className="w-5 h-5 text-emerald-600" />
         </div>
         <div>
-          <h3 className="text-sm font-semibold text-slate-900">Credit wallet</h3>
+          <h3 className="text-sm font-semibold text-slate-900">{t('Credit wallet')}</h3>
           <p className="text-xs text-slate-500">
-            Prepaid credits, spent per call by metering class (C1–C4)
+            {t('Prepaid credits, spent per call by metering class (C1–C4)')}
           </p>
         </div>
       </div>
 
       <div className="grid sm:grid-cols-2 gap-4">
         <div className="border-y border-emerald-200 bg-emerald-50/50 p-4">
-          <div className="text-sm text-emerald-800">Available balance</div>
+          <div className="text-sm text-emerald-800">{t('Available balance')}</div>
           <div className="text-3xl font-bold text-emerald-700 tabular-nums mt-1">
             {wallet ? Number(wallet.balance).toLocaleString() : '–'}
           </div>
           {wallet && Number(wallet.frozen) > 0 && (
             <div className="text-xs text-emerald-600/80 mt-0.5">
-              {Number(wallet.frozen).toLocaleString()} reserved in-flight
+              {Number(wallet.frozen).toLocaleString()} {t('reserved in-flight')}
             </div>
           )}
         </div>
         <div className="border-y border-dashed border-slate-300 p-4">
-          <div className="text-sm text-slate-600 mb-3">Top up credits</div>
+          <div className="text-sm text-slate-600 mb-3">{t('Top up credits')}</div>
           <div className="flex flex-wrap gap-2">
             {CREDIT_PACK_ORDER.map((pack) => (
               <Button
@@ -220,14 +223,16 @@ export function CreditWalletCard({ accessToken, onError }: CreditWalletCardProps
                   )
                 }
                 className="rounded-sm border-emerald-200 text-emerald-700 hover:bg-emerald-50"
-                title={CREDIT_PACKS[pack].description}
+                title={locale === 'zh' ? t('Top up credits') : CREDIT_PACKS[pack].description}
               >
                 {CREDIT_PACKS[pack].credits.toLocaleString()} · ${CREDIT_PACKS[pack].priceUsd}
               </Button>
             ))}
           </div>
           <p className="text-xs text-slate-500 mt-2 leading-relaxed">
-            No subscription required — a positive balance unlocks every endpoint and MCP tool.
+            {t(
+              'No subscription required — a positive balance unlocks every endpoint and MCP tool.'
+            )}
           </p>
         </div>
       </div>
@@ -235,7 +240,7 @@ export function CreditWalletCard({ accessToken, onError }: CreditWalletCardProps
       {wallet && wallet.pending.length > 0 && (
         <div className="mt-4 border-l-2 border-amber-500 bg-amber-50/50 p-4">
           <h4 className="text-xs font-semibold uppercase tracking-wide text-amber-700 mb-2">
-            Pending top-ups
+            {t('Pending top-ups')}
           </h4>
           <ul className="space-y-2">
             {wallet.pending.map((p) => (
@@ -246,20 +251,23 @@ export function CreditWalletCard({ accessToken, onError }: CreditWalletCardProps
                   </span>
                   <span className="text-slate-500">
                     {' '}
-                    · created {new Date(p.createdAt).toLocaleDateString()}
+                    · {t('created')}{' '}
+                    {new Date(p.createdAt).toLocaleDateString(locale === 'zh' ? 'zh-CN' : 'en-US')}
                   </span>
                   <span className="block text-xs text-slate-400">
-                    Payment pending — enter the Payment ID from your NOWPayments receipt if needed.
+                    {t(
+                      'Payment pending — enter the Payment ID from your NOWPayments receipt if needed.'
+                    )}
                   </span>
                   <label className="block text-xs text-slate-600 mt-1">
-                    Payment ID
+                    {t('Payment ID')}
                     <input
                       value={paymentIds[p.id] ?? ''}
                       onChange={(event) =>
                         setPaymentIds((current) => ({ ...current, [p.id]: event.target.value }))
                       }
                       inputMode="numeric"
-                      placeholder={p.paymentId ?? 'From NOWPayments receipt'}
+                      placeholder={p.paymentId ?? t('From NOWPayments receipt')}
                       className="ml-2 rounded-sm border border-slate-300 bg-white px-2 py-1 text-sm"
                     />
                   </label>
@@ -278,7 +286,7 @@ export function CreditWalletCard({ accessToken, onError }: CreditWalletCardProps
                   }
                   className="rounded-sm border-amber-200 text-amber-700 hover:bg-amber-100"
                 >
-                  {reconcileLoading === p.id ? 'Checking…' : 'I&apos;ve paid'}
+                  {t(reconcileLoading === p.id ? 'Checking…' : "I've paid")}
                 </Button>
               </li>
             ))}
@@ -289,7 +297,7 @@ export function CreditWalletCard({ accessToken, onError }: CreditWalletCardProps
       {wallet && wallet.recent.length > 0 && (
         <div className="mt-4">
           <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-400 mb-2">
-            Recent activity
+            {t('Recent activity')}
           </h4>
           <ul className="space-y-1.5">
             {wallet.recent.slice(0, 5).map((entry, idx) => {
@@ -297,13 +305,15 @@ export function CreditWalletCard({ accessToken, onError }: CreditWalletCardProps
               return (
                 <li key={idx} className="flex items-center justify-between text-sm">
                   <span className="text-slate-500">
-                    {entry.kind === 'topup'
-                      ? 'Credit top-up'
-                      : entry.kind === 'grant'
-                        ? 'Monthly allowance'
-                        : entry.kind === 'refund'
-                          ? 'Refund'
-                          : entry.ref?.replace('/api/v1', '').replace('/api', '') || 'API call'}
+                    {t(
+                      entry.kind === 'topup'
+                        ? 'Credit top-up'
+                        : entry.kind === 'grant'
+                          ? 'Monthly allowance'
+                          : entry.kind === 'refund'
+                            ? 'Refund'
+                            : entry.ref?.replace('/api/v1', '').replace('/api', '') || 'API call'
+                    )}
                   </span>
                   <span
                     className={`font-medium tabular-nums ${

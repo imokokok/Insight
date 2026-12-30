@@ -9,6 +9,12 @@ export type InsightScenario = 'base_lending' | 'hyperliquid_perps' | 'dex_swap';
 
 export type ScenarioAvailability = Partial<Record<InsightScenario, boolean>>;
 
+export function localizedAssessmentReceiptUrl(reference: string, locale: TelegramLocale): string {
+  const url = new URL(reference);
+  url.searchParams.set('lang', locale);
+  return url.toString();
+}
+
 export type NavigationPage = {
   text: string;
   replyMarkup: Record<string, unknown>;
@@ -164,7 +170,7 @@ export function accountKeyboard(locale: TelegramLocale): Record<string, unknown>
     [
       {
         text: locale === 'zh' ? '充值与完整账单' : 'Top up & full billing',
-        url: INSIGHT_TELEGRAM_BILLING_URL,
+        url: `${INSIGHT_TELEGRAM_BILLING_URL}&lang=${locale}`,
       },
     ],
     [

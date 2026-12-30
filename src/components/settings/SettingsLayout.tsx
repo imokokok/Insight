@@ -5,6 +5,7 @@ import { type KeyboardEvent, type ReactNode } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 
 import { SettingsHero } from './SettingsHero';
+import { useSettingsText } from './settingsLocale';
 import { getSettingsSection, settingsSections, type SettingsTab } from './settingsSections';
 
 export type { SettingsTab } from './settingsSections';
@@ -16,6 +17,7 @@ interface SettingsLayoutProps {
 }
 
 export function SettingsLayout({ children, activeTab, onTabChange }: SettingsLayoutProps) {
+  const { t } = useSettingsText();
   const activeSection = getSettingsSection(activeTab);
   const activeIndex = settingsSections.indexOf(activeSection);
 
@@ -53,15 +55,15 @@ export function SettingsLayout({ children, activeTab, onTabChange }: SettingsLay
 
       <div className="editorial-frame mx-auto max-w-[1440px] px-5 pb-16 pt-8 sm:px-8 lg:px-12 lg:pb-24 lg:pt-12">
         <div className="settings-control-grid">
-          <nav className="settings-control-nav" aria-label="Account settings">
+          <nav className="settings-control-nav" aria-label={t('Account settings')}>
             <div className="settings-nav-heading">
-              <span>Control index</span>
+              <span>{t('Control index')}</span>
               <span>01 — 05</span>
             </div>
             <div
               className="settings-tab-list"
               role="tablist"
-              aria-label="Account settings sections"
+              aria-label={t('Account settings sections')}
             >
               {settingsSections.map((tab, index) => {
                 const Icon = tab.icon;
@@ -83,8 +85,8 @@ export function SettingsLayout({ children, activeTab, onTabChange }: SettingsLay
                     <span className="settings-tab-index">{String(index + 1).padStart(2, '0')}</span>
                     <Icon className="settings-tab-icon" aria-hidden="true" />
                     <span className="settings-tab-copy">
-                      <strong>{tab.label}</strong>
-                      <small>{tab.navDescription}</small>
+                      <strong>{t(tab.label)}</strong>
+                      <small>{t(tab.navDescription)}</small>
                     </span>
                     <ArrowUpRight className="settings-tab-arrow" aria-hidden="true" />
                   </button>
@@ -92,7 +94,7 @@ export function SettingsLayout({ children, activeTab, onTabChange }: SettingsLay
               })}
             </div>
             <p className="settings-nav-note">
-              Five clear controls. One place to manage your account.
+              {t('Five clear controls. One place to manage your account.')}
             </p>
           </nav>
 
@@ -100,11 +102,11 @@ export function SettingsLayout({ children, activeTab, onTabChange }: SettingsLay
             <div className="settings-panel-intro">
               <div>
                 <p className="settings-panel-kicker">
-                  Account state / {String(activeIndex + 1).padStart(2, '0')}
+                  {t('Account state')} / {String(activeIndex + 1).padStart(2, '0')}
                 </p>
-                <h2>{activeSection.navDescription}</h2>
+                <h2>{t(activeSection.navDescription)}</h2>
               </div>
-              <span>{activeSection.detail}</span>
+              <span>{t(activeSection.detail)}</span>
             </div>
             <div
               id="settings-panel"

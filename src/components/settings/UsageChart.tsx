@@ -23,6 +23,8 @@ import {
 } from '@/lib/api/client/responseValidation';
 import { PLANS, type Plan } from '@/lib/billing/plans';
 
+import { useSettingsText } from './settingsLocale';
+
 interface UsageData {
   key: {
     id: string;
@@ -72,6 +74,7 @@ function shortenEndpoint(endpoint: string): string {
 }
 
 export function UsageChart({ apiKeyId, plan, accessToken }: UsageChartProps) {
+  const { t } = useSettingsText();
   const [data, setData] = useState<UsageData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -119,7 +122,7 @@ export function UsageChart({ apiKeyId, plan, accessToken }: UsageChartProps) {
   if (!data || data.total === 0) {
     return (
       <p className="text-sm text-slate-500 py-4 text-center">
-        No usage in the last 7 days. Make some API calls to see analytics here.
+        {t('No usage in the last 7 days. Make some API calls to see analytics here.')}
       </p>
     );
   }
@@ -131,17 +134,20 @@ export function UsageChart({ apiKeyId, plan, accessToken }: UsageChartProps) {
       {/* Metering summary — every key is credit-metered from the wallet. */}
       <div className="border-l-2 border-emerald-500 bg-emerald-50/60 p-4">
         <div className="text-sm font-semibold text-emerald-800">
-          {planConfig.name} key — credit-metered
+          {planConfig.name} {t('key — credit-metered')}
         </div>
         <p className="text-xs text-emerald-700/80 mt-1">
-          This key is charged per call from your credit wallet (C1–C4). See your balance and top up
-          in Settings → Billing.
+          {t(
+            'This key is charged per call from your credit wallet (C1–C4). See your balance and top up in Settings → Billing.'
+          )}
         </p>
       </div>
 
       {/* Daily usage bar chart */}
       <div>
-        <h4 className="text-sm font-semibold text-slate-700 mb-3">Calls per day (last 7 days)</h4>
+        <h4 className="text-sm font-semibold text-slate-700 mb-3">
+          {t('Calls per day (last 7 days)')}
+        </h4>
         <ResponsiveContainer width="100%" height={200}>
           <BarChart data={data.byDate}>
             <XAxis
@@ -164,7 +170,7 @@ export function UsageChart({ apiKeyId, plan, accessToken }: UsageChartProps) {
                 fontSize: '13px',
                 backgroundColor: '#ffffff',
               }}
-              labelFormatter={(label) => `Date: ${formatDateShort(label as string)}`}
+              labelFormatter={(label) => `${t('Date')}: ${formatDateShort(label as string)}`}
             />
             <Bar dataKey="count" fill="#2563eb" radius={0} />
           </BarChart>
@@ -174,7 +180,7 @@ export function UsageChart({ apiKeyId, plan, accessToken }: UsageChartProps) {
       {/* Endpoint distribution pie chart */}
       {data.byEndpoint.length > 1 && (
         <div>
-          <h4 className="text-sm font-semibold text-slate-700 mb-3">Calls by endpoint</h4>
+          <h4 className="text-sm font-semibold text-slate-700 mb-3">{t('Calls by endpoint')}</h4>
           <div className="flex items-center gap-6">
             <ResponsiveContainer width="50%" height={160}>
               <PieChart>

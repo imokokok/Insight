@@ -12,6 +12,8 @@ import {
   requireApiData,
 } from '@/lib/api/client/responseValidation';
 
+import { useSettingsText } from './settingsLocale';
+
 const LedgerEntrySchema = z.object({
   id: z.string(),
   delta: z.number(),
@@ -50,6 +52,7 @@ function entryLabel(entry: LedgerEntry): string {
 }
 
 export function CreditLedgerHistory({ accessToken }: CreditLedgerHistoryProps) {
+  const { t, locale } = useSettingsText();
   const [open, setOpen] = useState(false);
   const [entries, setEntries] = useState<LedgerEntry[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -101,11 +104,12 @@ export function CreditLedgerHistory({ accessToken }: CreditLedgerHistoryProps) {
         leftIcon={<ReceiptText className="h-4 w-4" />}
         rightIcon={open ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
       >
-        {open ? 'Hide full credit history' : 'View full credit history'}
+        {t(open ? 'Hide full credit history' : 'View full credit history')}
       </Button>
       <p className="mt-1 text-xs text-slate-500">
-        One Insight balance shared across supported usage. API key monthly budgets are additional
-        limits.
+        {t(
+          'One Insight balance shared across supported usage. API key monthly budgets are additional limits.'
+        )}
       </p>
 
       {open && (
@@ -115,19 +119,19 @@ export function CreditLedgerHistory({ accessToken }: CreditLedgerHistoryProps) {
               role="alert"
               className="mb-3 flex flex-wrap items-center gap-2 text-sm text-red-700"
             >
-              <span>{error}</span>
+              <span>{t(error)}</span>
               <Button variant="secondary" size="sm" onClick={() => void loadPage(cursor)}>
-                Retry
+                {t('Retry')}
               </Button>
             </div>
           )}
           {loading && (
             <p className="flex items-center gap-2 py-3 text-sm text-slate-500">
-              <Loader2 className="h-4 w-4 animate-spin" /> Loading credit history…
+              <Loader2 className="h-4 w-4 animate-spin" /> {t('Loading credit history…')}
             </p>
           )}
           {!loading && loaded && entries.length === 0 && !error && (
-            <p className="py-3 text-sm text-slate-500">No credit activity yet.</p>
+            <p className="py-3 text-sm text-slate-500">{t('No credit activity yet.')}</p>
           )}
           {entries.length > 0 && (
             <ul className="divide-y divide-slate-200 border-y border-slate-200">
@@ -140,17 +144,21 @@ export function CreditLedgerHistory({ accessToken }: CreditLedgerHistoryProps) {
                     className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3 text-sm"
                   >
                     <div className="min-w-0">
-                      <p className="font-medium text-slate-800">{entryLabel(entry)}</p>
+                      <p className="font-medium text-slate-800">{t(entryLabel(entry))}</p>
                       <p className="text-xs text-slate-500">
                         {entry.channel === 'telegram'
                           ? 'Telegram'
                           : entry.channel === 'api'
                             ? 'Insight API'
-                            : 'Insight account'}
+                            : t('Insight account')}
                         {' · '}
-                        {new Date(entry.createdAt).toLocaleString()}
+                        {new Date(entry.createdAt).toLocaleString(
+                          locale === 'zh' ? 'zh-CN' : 'en-US'
+                        )}
                       </p>
-                      <p className="text-xs text-slate-400">Receipt: {receiptId}</p>
+                      <p className="text-xs text-slate-400">
+                        {t('Receipt')}: {receiptId}
+                      </p>
                     </div>
                     <span
                       className={`font-semibold tabular-nums ${
@@ -172,7 +180,7 @@ export function CreditLedgerHistory({ accessToken }: CreditLedgerHistoryProps) {
               className="mt-3"
               onClick={() => void loadPage(cursor)}
             >
-              Load more
+              {t('Load more')}
             </Button>
           )}
         </div>

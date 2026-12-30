@@ -28,6 +28,7 @@ import { useSession } from '@/stores/authStore';
 
 import { CreditWalletCard } from './CreditWalletCard';
 import { KeyBudgetEditor } from './KeyBudgetEditor';
+import { useSettingsText } from './settingsLocale';
 import { UsageChart } from './UsageChart';
 
 interface SubscriptionData {
@@ -88,6 +89,7 @@ const STATUS_BADGE_STYLES: Record<string, string> = {
 };
 
 export function BillingPanel() {
+  const { t, locale } = useSettingsText();
   const session = useSession();
   const router = useRouter();
   const [data, setData] = useState<SubscriptionData | null>(null);
@@ -216,8 +218,10 @@ export function BillingPanel() {
             <CreditCard className="w-5 h-5 text-blue-600" />
           </div>
           <div>
-            <h2 className="text-xl font-semibold text-slate-900">Billing</h2>
-            <p className="text-sm text-slate-500">Manage your subscription, usage, and billing</p>
+            <h2 className="text-xl font-semibold text-slate-900">{t('Billing')}</h2>
+            <p className="text-sm text-slate-500">
+              {t('Manage your subscription, usage, and billing')}
+            </p>
           </div>
         </div>
         <div className="flex justify-center py-12">
@@ -235,20 +239,22 @@ export function BillingPanel() {
             <CreditCard className="w-5 h-5 text-blue-600" />
           </div>
           <div>
-            <h2 className="text-xl font-semibold text-slate-900">Billing</h2>
-            <p className="text-sm text-slate-500">Manage your subscription, usage, and billing</p>
+            <h2 className="text-xl font-semibold text-slate-900">{t('Billing')}</h2>
+            <p className="text-sm text-slate-500">
+              {t('Manage your subscription, usage, and billing')}
+            </p>
           </div>
         </div>
         <div className="flex items-center gap-2 border-l-2 border-red-500 bg-red-50 p-4 text-sm text-red-700">
           <AlertCircle className="w-4 h-4 shrink-0" />
-          {error}
+          {t(error)}
         </div>
         <Button
           onClick={fetchSubscription}
           variant="secondary"
           className="mt-4 rounded-sm border-slate-200 text-slate-700 hover:bg-slate-50"
         >
-          Retry
+          {t('Retry')}
         </Button>
       </div>
     );
@@ -278,15 +284,17 @@ export function BillingPanel() {
           <CreditCard className="w-5 h-5 text-blue-600" />
         </div>
         <div>
-          <h2 className="text-xl font-semibold text-slate-900">Billing</h2>
-          <p className="text-sm text-slate-500">Manage your subscription, usage, and billing</p>
+          <h2 className="text-xl font-semibold text-slate-900">{t('Billing')}</h2>
+          <p className="text-sm text-slate-500">
+            {t('Manage your subscription, usage, and billing')}
+          </p>
         </div>
       </div>
 
       {error && (
         <div className="mb-6 flex items-center gap-2 border-l-2 border-red-500 bg-red-50 p-3 text-sm text-red-700">
           <AlertCircle className="w-4 h-4 shrink-0" />
-          {error}
+          {t(error)}
         </div>
       )}
 
@@ -295,7 +303,7 @@ export function BillingPanel() {
         <div className="flex items-start justify-between flex-wrap gap-4">
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2 mb-2 flex-wrap">
-              <span className="text-sm text-slate-500">Current plan</span>
+              <span className="text-sm text-slate-500">{t('Current plan')}</span>
               <span
                 className={`inline-flex items-center border-l-2 border-current px-2.5 py-0.5 text-xs font-medium ${
                   PLAN_BADGE_STYLES[currentPlan] ?? PLAN_BADGE_STYLES.developer
@@ -309,45 +317,50 @@ export function BillingPanel() {
                     STATUS_BADGE_STYLES[subscription.status] ?? 'bg-slate-100 text-slate-600'
                   }`}
                 >
-                  {subscription.status}
+                  {t(subscription.status)}
                 </span>
               )}
             </div>
 
             {hasActiveSubscription && subscription && (
               <p className="text-sm text-slate-600">
-                {subscription.interval === 'year' ? 'Annual' : 'Monthly'} subscription
+                {t(subscription.interval === 'year' ? 'Annual' : 'Monthly')} {t('subscription')}
                 {subscription.current_period_end &&
-                  ` · expires ${new Date(subscription.current_period_end).toLocaleDateString()}`}
+                  ` · ${t('expires')} ${new Date(subscription.current_period_end).toLocaleDateString(locale === 'zh' ? 'zh-CN' : 'en-US')}`}
                 <span className="block text-xs text-slate-400 mt-0.5">
-                  Crypto payments don&apos;t auto-renew — renew manually before expiry
+                  {t("Crypto payments don't auto-renew — renew manually before expiry")}
                 </span>
               </p>
             )}
 
             {!hasActiveSubscription && !isPendingSubscription && (
               <p className="text-sm text-slate-600">
-                No active subscription — add credits (pay-as-you-go) or subscribe for a monthly
-                credit allowance. Every feature is unlocked to paying users.
+                {t(
+                  'No active subscription — add credits (pay-as-you-go) or subscribe for a monthly credit allowance. Every feature is unlocked to paying users.'
+                )}
               </p>
             )}
 
             {isPendingSubscription && (
               <p className="text-sm text-amber-700">
-                Your {subscription.interval === 'year' ? 'annual' : 'monthly'} payment is pending
-                confirmation. Enter the Payment ID from your NOWPayments receipt if the payment has
-                not appeared here yet.
+                {t(
+                  subscription.interval === 'year'
+                    ? 'Your annual payment is pending confirmation. Enter the Payment ID from your NOWPayments receipt if the payment has not appeared here yet.'
+                    : 'Your monthly payment is pending confirmation. Enter the Payment ID from your NOWPayments receipt if the payment has not appeared here yet.'
+                )}
               </p>
             )}
             {isPendingSubscription && (
               <div className="mt-3 flex flex-wrap items-center gap-3">
                 <label className="text-xs text-slate-600">
-                  Payment ID
+                  {t('Payment ID')}
                   <input
                     value={paymentIdInput}
                     onChange={(event) => setPaymentIdInput(event.target.value)}
                     inputMode="numeric"
-                    placeholder={subscription.nowpayments_payment_id ?? 'From NOWPayments receipt'}
+                    placeholder={
+                      subscription.nowpayments_payment_id ?? t('From NOWPayments receipt')
+                    }
                     className="ml-2 rounded-sm border border-slate-300 bg-white px-2 py-1 text-sm"
                   />
                 </label>
@@ -370,7 +383,7 @@ export function BillingPanel() {
                 }
                 className="rounded-sm border-slate-200 text-slate-700 hover:bg-slate-50"
               >
-                Renew
+                {t('Renew')}
               </Button>
             )}
 
@@ -384,7 +397,7 @@ export function BillingPanel() {
                 leftIcon={<Zap className="w-4 h-4" />}
                 className="rounded-sm border-blue-200 text-blue-700 hover:bg-blue-50"
               >
-                Subscribe
+                {t('Subscribe')}
               </Button>
             )}
 
@@ -402,7 +415,7 @@ export function BillingPanel() {
                 }
                 className="rounded-sm border-amber-200 text-amber-700 hover:bg-amber-100"
               >
-                {actionLoading ? 'Checking…' : 'I&apos;ve paid'}
+                {t(actionLoading ? 'Checking…' : "I've paid")}
               </Button>
             )}
           </div>
@@ -417,7 +430,7 @@ export function BillingPanel() {
         <div className="mb-8">
           <h3 className="text-sm font-semibold text-slate-900 mb-3 flex items-center gap-2">
             <TrendingUp className="w-4 h-4 text-blue-600" />
-            Usage for &ldquo;{primaryKey.name}&rdquo;
+            {t('Usage for')} &ldquo;{primaryKey.name}&rdquo;
           </h3>
           {accessToken && (
             <div className="border-y border-slate-900/10 bg-white/45 p-5">
@@ -436,7 +449,7 @@ export function BillingPanel() {
         <div>
           <h3 className="text-sm font-semibold text-slate-900 mb-3 flex items-center gap-2">
             <Key className="w-4 h-4 text-blue-600" />
-            Your API keys ({apiKeys.length})
+            {t('Your API keys')} ({apiKeys.length})
           </h3>
           <div className="space-y-3">
             {apiKeys.map((key) => {
@@ -461,7 +474,7 @@ export function BillingPanel() {
                         {key.name}
                       </span>
                       <span className="text-xs text-slate-400 whitespace-nowrap">
-                        {key.rateLimit < 0 ? 'Unlimited' : `${key.rateLimit}/min`}
+                        {key.rateLimit < 0 ? t('Unlimited') : `${key.rateLimit}/min`}
                       </span>
                     </div>
                     <KeyBudgetEditor
