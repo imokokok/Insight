@@ -11,6 +11,29 @@ const POSITION_IMPORT_PROTOCOL_ID: Record<string, string> = { 'venus-core-bnb': 
  * UiPoolDataProvider reverts (panic 0x32) on it, so it is reported as an
  * observed empty read instead of a reader outage.
  */
+function classifyReaderError(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  const httpStatus = /^RPC call failed: (\d{3})$/.exec(message);
+  if (httpStatus) return `rpc_http_${httpStatus[1]}`;
+  if (/^No RPC config for chain \d+$/.test(message)) return 'no_rpc_config';
+  if (/^No RPC endpoints/.test(message)) return 'no_rpc_endpoints';
+  if (/^Contract revert/.test(message)) return 'contract_revert';
+  if (/^Contract call returned empty data/.test(message)) return 'empty_data';
+  if (/^PROTOCOL_NOT_FOUND$/.test(message)) return 'protocol_not_found';
+  if (/^On-chain import is not supported/.test(message)) return 'unsupported_import';
+  if (/^Unsupported blockchain/.test(message)) return 'unsupported_chain';
+  if (/^Request aborted/.test(message)) return 'aborted';
+  if (/^RPC error: /.test(message)) {
+    if (/execution reverted|revert/i.test(message)) return 'rpc_revert';
+    if (/rate limit|too many requests|429/i.test(message)) return 'rpc_rate_limited';
+    if (/timeout|timed out/i.test(message)) return 'rpc_timeout';
+    return 'rpc_error';
+  }
+  if (/timeout|timed out/i.test(message)) return 'timeout';
+  if (/Failed to fetch|fetch failed|network/i.test(message)) return 'fetch_failed';
+  return 'unclassified';
+}
+
 export async function readPublicLendingPosition(
   protocolId: string,
   address: string
@@ -63,6 +86,7 @@ export async function readPublicLendingPosition(
       addressHash,
       reason: 'protocol_reader_unavailable',
       errorName: error instanceof Error ? error.name : 'UnknownError',
+      errorKind: classifyReaderError(error),
       ...(code ? { errorCode: code } : {}),
     };
   }
