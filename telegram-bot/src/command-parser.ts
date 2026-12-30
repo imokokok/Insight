@@ -3,6 +3,7 @@ export type BotCommand =
   | 'help'
   | 'menu'
   | 'usage'
+  | 'history'
   | 'status'
   | 'support'
   | 'privacy'
@@ -19,7 +20,7 @@ export type BotCommand =
   | 'unknown';
 
 const COMMAND_PATTERN =
-  /^\/(start|help|menu|usage|status|support|privacy|language|cancel|market|link|unlink|account|lending|perp|swap)(?:@[a-z0-9_]+)?(?:\s+([\s\S]*))?$/i;
+  /^\/(start|help|menu|usage|history|status|support|privacy|language|cancel|market|link|unlink|account|lending|perp|swap)(?:@[a-z0-9_]+)?(?:\s+([\s\S]*))?$/i;
 
 export function commandOf(text: string): { command: BotCommand; args: string } | null {
   const normalizedText = text.trim();
@@ -34,6 +35,7 @@ export function commandOf(text: string): { command: BotCommand; args: string } |
     command !== 'help' &&
     command !== 'menu' &&
     command !== 'usage' &&
+    command !== 'history' &&
     command !== 'status' &&
     command !== 'support' &&
     command !== 'privacy' &&

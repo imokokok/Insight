@@ -148,8 +148,8 @@ function scenarioEntryPage(
 
 function accountText(locale: TelegramLocale): string {
   return locale === 'zh'
-    ? '账户与设置\nBot 与 Insight API 共用同一账户积分；API Key 月度预算是额外限制。查看积分、近期用量和评估历史；重评提醒仅在你主动开启后发送，且不会自动评估或扣积分。'
-    : 'Account & settings\nThe bot and Insight API share one account credit balance; API key monthly budgets are additional limits. Review credits, recent usage, and assessment history. Reassessment reminders are opt-in and never run an assessment or charge credits automatically.';
+    ? '账户与设置\nBot 与 Insight API 共用同一账户积分；API Key 月度预算是额外限制。查看积分、近期用量和评估历史，或发送 /history；重评提醒仅在你主动开启后发送，且不会自动评估或扣积分。'
+    : 'Account & settings\nThe bot and Insight API share one account credit balance; API key monthly budgets are additional limits. Review credits, recent usage, and assessment history, or send /history. Reassessment reminders are opt-in and never run an assessment or charge credits automatically.';
 }
 
 export function accountKeyboard(locale: TelegramLocale): Record<string, unknown> {
@@ -266,6 +266,7 @@ export function commandMenu(
         { command: 'link', description: '绑定 Insight 账户' },
         { command: 'unlink', description: '解除 Insight 账户绑定' },
         { command: 'usage', description: '查看近期已计费评估' },
+        { command: 'history', description: '查看评估历史和收据' },
         { command: 'status', description: '查看账户与积分服务状态' },
         { command: 'support', description: '联系 Insight 支持' },
         { command: 'language', description: '切换界面语言' },
@@ -284,6 +285,7 @@ export function commandMenu(
         { command: 'link', description: 'Link your Insight account' },
         { command: 'unlink', description: 'Unlink your Insight account' },
         { command: 'usage', description: 'View recent billed assessments' },
+        { command: 'history', description: 'View assessment history and receipts' },
         { command: 'status', description: 'Check account and credit service status' },
         { command: 'support', description: 'Contact Insight support' },
         { command: 'language', description: 'Change the display language' },
