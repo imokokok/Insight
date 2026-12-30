@@ -161,6 +161,7 @@ async function runCase(probe: ProbeCase): Promise<Record<string, unknown>> {
         reason?: unknown;
         errorName?: unknown;
         errorKind?: unknown;
+        errorSummary?: unknown;
         errorCode?: unknown;
       };
     };
@@ -191,6 +192,9 @@ async function runCase(probe: ProbeCase): Promise<Record<string, unknown>> {
       reasonCount: Array.isArray(assessment.reasons) ? assessment.reasons.length : 0,
       ...(accountReadStatus ? { accountReadStatus } : {}),
       ...(accountReadReason ? { accountReadReason } : {}),
+      ...(accountRead?.status === 'unavailable' && typeof accountRead.errorSummary === 'string'
+        ? { accountReadSummary: accountRead.errorSummary.slice(0, 120) }
+        : {}),
       verification,
       ...(verificationCheck ? { verificationCheck } : {}),
       elapsedMs: Date.now() - startedAt,
