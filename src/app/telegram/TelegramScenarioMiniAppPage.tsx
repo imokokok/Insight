@@ -117,7 +117,7 @@ const copy = {
     borrow: 'Borrow',
     prepare: 'Send inputs to bot',
     notInTelegram:
-      'Open this secure form from the Fill form button in your private chat with Insight Bot. It can send inputs back only from Telegram.',
+      'Open this form using Open risk assessment or the scene form button in your private chat with Insight Bot. Inputs can be sent back only from Telegram.',
     telegramConnecting: 'Connecting to Telegram…',
     telegramLoadError:
       'Telegram could not be loaded. Close this page and reopen the form from the bot.',
@@ -228,7 +228,7 @@ const copy = {
     borrow: '借款',
     prepare: '发送参数到 Bot',
     notInTelegram:
-      '请从 Insight Bot 私聊中的“填写表单”按钮打开此安全表单。只有在 Telegram 中打开时，参数才能发送回 Bot。',
+      '请从 Insight Bot 私聊中的“打开风险评估”或对应场景表单按钮打开此页面。只有在 Telegram 中打开时，参数才能发送回 Bot。',
     telegramConnecting: '正在连接 Telegram…',
     telegramLoadError: 'Telegram 接口加载失败。请关闭此页，再从 Bot 对话中的表单按钮重新打开。',
     sent: '参数已发送到 Insight Bot。请在聊天中核对参数和积分费用；只有点击确认后才会开始评估。',
