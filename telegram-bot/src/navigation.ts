@@ -84,8 +84,8 @@ export function homeKeyboard(locale: TelegramLocale): Record<string, unknown> {
 
 function insightText(locale: TelegramLocale): string {
   return locale === 'zh'
-    ? 'Insight 风险评估\n在同一表单选择借贷、永续或 DEX，填写参数后查看费用并确认。结果会说明判断依据、数据时效和限制。'
-    : 'Insight risk assessment\nChoose lending, perpetuals, or DEX in one form. Review the cost before confirming. Results explain the evidence, timing, and limitations.';
+    ? 'Insight 风险评估\n在同一表单选择借贷、永续或 DEX，填写参数后查看费用并确认。结果会说明判断依据、数据时效和限制。\n\n如果表单打不开，也可在聊天中发送带参数的命令。以下为示例，请替换为你的数值。\nBase Aave 借贷 /lending borrow WETH USDC 10000 2500\nHyperliquid 永续 /perp long BTC 1000 500\nBase Aerodrome 报价 /swap weth-usdc forward 0.01\n发送命令后仍需核对费用并确认。'
+    : 'Insight risk assessment\nChoose lending, perpetuals, or DEX in one form. Review the cost before confirming. Results explain the evidence, timing, and limitations.\n\nIf the form does not open, send a command with your values in this chat. Examples follow.\nBase Aave lending /lending borrow WETH USDC 10000 2500\nHyperliquid perpetuals /perp long BTC 1000 500\nBase Aerodrome quote /swap weth-usdc forward 0.01\nYou will still review the cost and confirm before an assessment starts.';
 }
 
 function assessmentKeyboard(

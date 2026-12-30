@@ -198,3 +198,13 @@ test('history receipt and billing links follow the current language', () => {
     assert.equal(new URL(billing.url).searchParams.get('lang'), locale);
   }
 });
+
+test('risk assessment offers bilingual command alternatives when the form cannot open', () => {
+  for (const locale of ['en', 'zh'] as const) {
+    const page = navigationPage('product:insight', locale)!;
+    assert.match(page.text, /\/lending borrow WETH USDC 10000 2500/);
+    assert.match(page.text, /\/perp long BTC 1000 500/);
+    assert.match(page.text, /\/swap weth-usdc forward 0\.01/);
+    assert.match(page.text, locale === 'zh' ? /费用并确认/ : /cost and confirm/);
+  }
+});
