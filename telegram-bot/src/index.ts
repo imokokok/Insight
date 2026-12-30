@@ -36,6 +36,7 @@ import {
   commandMenu,
   homeKeyboard,
   homeText,
+  localizedAssessmentReceiptUrl,
   navigationPage,
   scenarioFailureKeyboard,
   scenarioFormKeyboard,
@@ -683,7 +684,7 @@ function assessmentHistoryPage(
       [
         {
           text: `${label} · ${item.verdict} · ${date(item.createdAt)}`.slice(0, 64),
-          url: item.receiptRef,
+          url: localizedAssessmentReceiptUrl(item.receiptRef, locale),
         },
       ],
     ];

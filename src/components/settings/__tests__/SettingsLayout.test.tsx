@@ -1,6 +1,8 @@
 import { render, screen, fireEvent, within } from '@testing-library/react';
 
+import { CreditLedgerHistory } from '../CreditLedgerHistory';
 import { SettingsLayout, type SettingsTab } from '../SettingsLayout';
+import { SettingsLocaleProvider } from '../settingsLocale';
 
 describe('SettingsLayout', () => {
   const mockOnTabChange = jest.fn();
@@ -97,5 +99,33 @@ describe('SettingsLayout', () => {
 
     expect(mockOnTabChange).toHaveBeenCalledWith('preferences');
     expect(preferencesTab).toHaveFocus();
+  });
+});
+
+describe('billing language', () => {
+  it.each([
+    ['zh', '查看访问费用', '账单', '查看完整积分流水', '收起完整积分流水'],
+    [
+      'en',
+      'Know the cost of access.',
+      'Billing',
+      'View full credit history',
+      'Hide full credit history',
+    ],
+  ] as const)('renders the billing controls in %s', (locale, title, tab, history, hide) => {
+    render(
+      <SettingsLocaleProvider locale={locale}>
+        <SettingsLayout activeTab="billing" onTabChange={jest.fn()}>
+          <CreditLedgerHistory accessToken={null} />
+        </SettingsLayout>
+      </SettingsLocaleProvider>
+    );
+    expect(screen.getByRole('heading', { level: 1, name: title })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: new RegExp(tab) })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
+    fireEvent.click(screen.getByRole('button', { name: history }));
+    expect(screen.getByRole('button', { name: hide })).toBeInTheDocument();
   });
 });

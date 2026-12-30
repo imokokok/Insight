@@ -6,6 +6,7 @@ import {
   commandMenu,
   homeKeyboard,
   homeText,
+  localizedAssessmentReceiptUrl,
   navigationPage,
   scenarioFailureKeyboard,
   scenarioFormKeyboard,
@@ -182,5 +183,18 @@ test('localized command menus list supported commands', () => {
       ]
     );
     assert.ok(commands.every(({ description }) => description.length <= 80));
+  }
+});
+
+test('history receipt and billing links follow the current language', () => {
+  const reference = 'https://www.oracleinsight.xyz/verify?telegramReceipt=example&lang=zh';
+  for (const locale of ['en', 'zh'] as const) {
+    const receipt = new URL(localizedAssessmentReceiptUrl(reference, locale));
+    assert.equal(receipt.searchParams.get('telegramReceipt'), 'example');
+    assert.equal(receipt.searchParams.get('lang'), locale);
+    const keyboard = accountKeyboard(locale).inline_keyboard as Array<Array<{ url?: string }>>;
+    const billing = keyboard.flat().find((button) => button.url?.includes('tab=billing'));
+    assert.ok(billing?.url);
+    assert.equal(new URL(billing.url).searchParams.get('lang'), locale);
   }
 });

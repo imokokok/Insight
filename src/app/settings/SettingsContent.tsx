@@ -9,6 +9,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 
 import { SectionErrorBoundary } from '@/components/error-boundary';
 import type { SettingsTab } from '@/components/settings';
+import { SettingsLocaleProvider, type SettingsLocale } from '@/components/settings/settingsLocale';
 import { announceNavigationStart } from '@/lib/navigation/progress';
 import { useUser, useAuthLoading, useAuthInitialized } from '@/stores/authStore';
 
@@ -80,6 +81,7 @@ export default function SettingsContent() {
   const initialized = useAuthInitialized();
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<SettingsTab>('profile');
+  const [locale, setLocale] = useState<SettingsLocale>('en');
   const isClient = useIsClient();
 
   useEffect(() => {
@@ -99,7 +101,9 @@ export default function SettingsContent() {
   // Keep the active control in sync with deep links and browser history.
   useEffect(() => {
     const syncTabFromUrl = () => {
-      const tab = new URLSearchParams(window.location.search).get('tab');
+      const params = new URLSearchParams(window.location.search);
+      const tab = params.get('tab');
+      setLocale(tab === 'billing' && params.get('lang') === 'zh' ? 'zh' : 'en');
       if (tab && ['profile', 'preferences', 'data', 'api-keys', 'billing'].includes(tab)) {
         setActiveTab(tab as SettingsTab);
       } else {
@@ -115,6 +119,10 @@ export default function SettingsContent() {
   const handleTabChange = useCallback((tab: SettingsTab) => {
     setActiveTab(tab);
     const url = new URL(window.location.href);
+    if (tab !== 'billing') {
+      url.searchParams.delete('lang');
+      setLocale('en');
+    }
     if (url.searchParams.get('tab') !== tab) {
       url.searchParams.set('tab', tab);
       window.history.pushState(null, '', `${url.pathname}${url.search}${url.hash}`);
@@ -154,29 +162,32 @@ export default function SettingsContent() {
   }
 
   return (
-    <motion.div
-      className="editorial-workspace settings-page-shell min-h-screen"
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] as const }}
-    >
-      <SettingsLayout activeTab={activeTab} onTabChange={handleTabChange}>
-        <SectionErrorBoundary componentName="SettingsPanel">
-          <AnimatePresence mode="wait" initial={false}>
-            <motion.div key={activeTab} {...pageTransition}>
-              {activeTab === 'profile' && (
-                <div className="space-y-6">
-                  <ProfilePanel />
-                </div>
-              )}
-              {activeTab === 'preferences' && <PreferencesPanel />}
-              {activeTab === 'data' && <DataManagementPanel />}
-              {activeTab === 'api-keys' && <ApiKeysPanel />}
-              {activeTab === 'billing' && <BillingPanel />}
-            </motion.div>
-          </AnimatePresence>
-        </SectionErrorBoundary>
-      </SettingsLayout>
-    </motion.div>
+    <SettingsLocaleProvider locale={locale}>
+      <motion.div
+        lang={locale === 'zh' ? 'zh-CN' : 'en'}
+        className="editorial-workspace settings-page-shell min-h-screen"
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] as const }}
+      >
+        <SettingsLayout activeTab={activeTab} onTabChange={handleTabChange}>
+          <SectionErrorBoundary componentName="SettingsPanel">
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div key={activeTab} {...pageTransition}>
+                {activeTab === 'profile' && (
+                  <div className="space-y-6">
+                    <ProfilePanel />
+                  </div>
+                )}
+                {activeTab === 'preferences' && <PreferencesPanel />}
+                {activeTab === 'data' && <DataManagementPanel />}
+                {activeTab === 'api-keys' && <ApiKeysPanel />}
+                {activeTab === 'billing' && <BillingPanel />}
+              </motion.div>
+            </AnimatePresence>
+          </SectionErrorBoundary>
+        </SettingsLayout>
+      </motion.div>
+    </SettingsLocaleProvider>
   );
 }

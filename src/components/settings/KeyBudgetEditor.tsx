@@ -16,6 +16,8 @@ import { Save } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { apiErrorMessage, parseApiEnvelope } from '@/lib/api/client/responseValidation';
 
+import { useSettingsText } from './settingsLocale';
+
 interface KeyBudgetEditorProps {
   accessToken: string | null | undefined;
   keyId: string;
@@ -31,6 +33,7 @@ export function KeyBudgetEditor({
   onSaved,
   onError,
 }: KeyBudgetEditorProps) {
+  const { t } = useSettingsText();
   const [value, setValue] = useState<string>(defaultBudget ? String(defaultBudget) : '');
   const [editing, setEditing] = useState(false);
 
@@ -40,7 +43,7 @@ export function KeyBudgetEditor({
     try {
       const amount = value.trim() === '' ? null : Number(value);
       if (amount !== null && (!Number.isFinite(amount) || amount <= 0)) {
-        throw new Error('Budget must be a positive number');
+        throw new Error(t('Budget must be a positive number'));
       }
 
       const response = await fetch(`/api/user/api-keys/${keyId}`, {
@@ -66,14 +69,14 @@ export function KeyBudgetEditor({
   return (
     <div className="flex items-center gap-2 flex-shrink-0">
       <label className="text-xs text-slate-500" htmlFor={`budget-${keyId}`}>
-        Monthly budget (credits)
+        {t('Monthly budget (credits)')}
       </label>
       <input
         id={`budget-${keyId}`}
         type="number"
         min={1}
         step={1}
-        placeholder={defaultBudget ? String(defaultBudget) : 'Unlimited'}
+        placeholder={defaultBudget ? String(defaultBudget) : t('Unlimited')}
         value={value}
         disabled={!editing}
         onChange={(e) => setValue(e.target.value)}
@@ -87,7 +90,7 @@ export function KeyBudgetEditor({
           leftIcon={<Save className="w-3.5 h-3.5" />}
           onClick={save}
         >
-          Save
+          {t('Save')}
         </Button>
       ) : (
         <Button
@@ -96,7 +99,7 @@ export function KeyBudgetEditor({
           className="rounded-sm text-slate-500"
           onClick={() => setEditing(true)}
         >
-          Edit
+          {t('Edit')}
         </Button>
       )}
     </div>
