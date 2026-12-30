@@ -133,6 +133,35 @@ export function localizeAssessmentProse(text: string, locale: TelegramLocale): s
   if (text.startsWith('The pinned Aave WETH/USDC pilot read or replay was unavailable')) {
     return '本次 Aave WETH/USDC 专项数据不可用，已使用常规检查。专项证据缺失，无法给出通过结论。';
   }
+  if (text.startsWith('The pinned Aave WETH/USDC source reads were collected')) {
+    return '已采集 Aave WETH/USDC 源数据，但储备/预言机重放或独立 RedStone 价格校验未全部通过。专项数值未用于风控输入，已回退常规检查，证据不足以支持 ALLOW。';
+  }
+  if (text.startsWith('This pilot is limited to Aave V3 Base WETH collateral and USDC debt.')) {
+    return '本次专项仅覆盖 Aave V3 Base 的 WETH 抵押与 USDC 借款。储备参数、预言机来源、喂价描述、更新时间、精度与美元价格均在固定区块重放；价格会与至少 3 个授权签名的 RedStone 主网中位数校验，WETH 偏差超过 0.5% 或 USDC 偏差超过 0.25% 时不支持 ALLOW。偏差阈值来自 2026-12-18 的 Aave 储备概览快照，并非链上单独读取；仓位美元金额仍由你填写。';
+  }
+  if (text.startsWith('This pilot is limited to Aave V3 Ethereum WETH collateral and USDC debt.')) {
+    return '本次专项仅覆盖 Aave V3 Ethereum 的 WETH 抵押与 USDC 借款。储备参数、预言机来源、喂价描述、更新时间、精度与美元价格均在固定区块重放；价格会与至少 3 个授权签名的 RedStone 主网中位数校验，WETH 偏差超过 0.5% 或 USDC 偏差超过 0.25% 时不支持 ALLOW。偏差阈值来自 2026-12-18 的 Aave 储备概览快照，并非链上单独读取；仓位美元金额仍由你填写。';
+  }
+  if (text.startsWith('The pinned SparkLend WETH/USDC read or replay was unavailable')) {
+    return '本次 SparkLend WETH/USDC 专项读取或重放不可用，已使用常规检查，证据不足以支持 ALLOW。Spark USDC 使用无更新时间的固定 1.00 价格，需要新鲜的独立 Coinbase USDC-USD 校验；美元金额由你填写。';
+  }
+  if (text.startsWith('SparkLend chain reads were collected')) {
+    return '已采集 SparkLend 链上数据，但储备/预言机重放或独立 Coinbase 基准校验未全部通过。专项数值未用于风控输入，已回退常规检查，证据不足以支持 ALLOW。';
+  }
+  if (
+    text.startsWith('This SparkLend adapter is limited to Ethereum WETH collateral and USDC debt.')
+  ) {
+    return '本适配器仅覆盖 Ethereum 的 WETH 抵押与 USDC 借款。WETH 价格、来源人数与链上时限在固定区块重放，USDC 固定为 1.00，因此必须校验新鲜独立的 Coinbase USDC-USD 交易窗口。0.5% / 0.25% 偏差界限为 Insight 策略，非 Spark 储备参数；美元金额由你填写。';
+  }
+  if (text.startsWith('This assessment covers only the pinned Kamino Main Market USDC reserve.')) {
+    return '本次仅覆盖固定区块的 Kamino Main Market USDC 储备。储备参数、价格、Scope 来源与铸造/程序身份均从最终确认的 Solana 账户数据读取并重放；USDC 价格另以 Coinbase USDC-USD 新鲜交易窗口按 0.25% 偏差校验。';
+  }
+  if (text.startsWith('The on-chain reserve price is the value used by Kamino')) {
+    return '链上储备价格是 Kamino 在该市场快照中实际使用的价格，已与储备的 Scope 喂价及新鲜 Coinbase USDC-USD 交易校验；偏差、过期或重放不一致时不支持 ALLOW。';
+  }
+  if (text.startsWith('The Kamino Main Market USDC reserve and Scope feed must be confirmed')) {
+    return 'Kamino Main Market USDC 储备与 Scope 喂价需通过当前最终确认的 Solana 账户读取确认；RPC 不可用时无法证明实时市场身份。';
+  }
   if (text.startsWith('Live protocol risk parameters are unavailable or inconsistent:')) {
     return '实时协议风险参数不可用或不一致，无法给出通过结论。';
   }

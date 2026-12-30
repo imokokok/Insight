@@ -21,7 +21,7 @@ import {
   parseHypercoreEarnAssetRef,
 } from '@/lib/hypercore/hypercoreReviewedMarkets';
 import { BaseLendingProtocolIdSchema } from '@/lib/lending/baseLendingAction';
-import { assessBaseLendingGuard } from '@/lib/lending/baseLendingGuard';
+import { assessBaseLendingGuard, type RiskParameters } from '@/lib/lending/baseLendingGuard';
 import { assessHyperEvmLendingGuard } from '@/lib/lending/hyperEvmLendingGuard';
 import { readJupiterBorrowMarket } from '@/lib/lending/jupiterBorrowMarketData';
 import { readJupiterLendEarnMarket } from '@/lib/lending/jupiterLendMarketData';
@@ -50,7 +50,7 @@ import type {
 } from '@/lib/perps/perpEvidence';
 import { isXyzMacroAsset } from '@/lib/perps/xyzMacroMarkets';
 import { getBlockNumber } from '@/lib/protocols/importer/rpcClient';
-import { collectAaveEthereumPilotEvidence } from '@/lib/telegram/aave-ethereum-pilot';
+import { collectAavePilotEvidence } from '@/lib/telegram/aave-ethereum-pilot';
 import { enrichAssessmentWithDimensions } from '@/lib/telegram/assessment-dimensions';
 import {
   applyTelegramEvidenceVerdictGate,
@@ -282,13 +282,13 @@ function validatePilotLimits(
     );
   }
   if (
-    input.protocolId === 'aave-v3-ethereum' &&
+    (input.protocolId === 'aave-v3-ethereum' || input.protocolId === 'aave-v3-base') &&
     (input.collateralSymbol.toUpperCase() !== 'WETH' || input.loanSymbol.toUpperCase() !== 'USDC')
   ) {
     addLendingIssue(
       context,
       'collateralSymbol',
-      'The Ethereum Aave pilot is limited to the reviewed WETH/USDC reserve pair'
+      `The ${input.protocolId === 'aave-v3-base' ? 'Base' : 'Ethereum'} Aave pilot is limited to the reviewed WETH/USDC reserve pair`
     );
   }
   if (
@@ -904,10 +904,12 @@ export async function readAsterAccount(address: string): Promise<Record<string, 
   }
 }
 
-async function collectAavePilotForAssessment(enabled: boolean) {
-  if (!enabled) return null;
+async function collectAavePilotForAssessment(
+  protocolId: 'aave-v3-ethereum' | 'aave-v3-base' | null
+) {
+  if (!protocolId) return null;
   try {
-    return await collectAaveEthereumPilotEvidence();
+    return await collectAavePilotEvidence(protocolId);
   } catch {
     return null;
   }
@@ -922,7 +924,7 @@ async function collectSparkPilotForAssessment(enabled: boolean) {
   }
 }
 
-type AavePilotResult = Awaited<ReturnType<typeof collectAaveEthereumPilotEvidence>>;
+type AavePilotResult = Awaited<ReturnType<typeof collectAavePilotEvidence>>;
 
 export function aavePilotReplayPassed(pilot: AavePilotResult | null): pilot is AavePilotResult {
   return (
@@ -937,11 +939,19 @@ export function aavePilotReplayPassed(pilot: AavePilotResult | null): pilot is A
   );
 }
 
+function aaveBaseGuardOptions(pilot: AavePilotResult | null) {
+  if (!pilot) return undefined;
+  return {
+    resolveAaveRisk: async () =>
+      ({ ...pilot.risk, source: 'aave-v3-base-pool' }) satisfies RiskParameters,
+  };
+}
+
 export function aavePilotLimitations(
   protocolId: string,
   pilotState: 'unavailable' | 'replay_incomplete' | 'verified'
 ): string[] {
-  if (protocolId !== 'aave-v3-ethereum') return [];
+  if (protocolId !== 'aave-v3-ethereum' && protocolId !== 'aave-v3-base') return [];
   if (pilotState === 'unavailable') {
     return [
       'The pinned Aave WETH/USDC pilot read or replay was unavailable for this assessment; only the regular guard fallback was used. No pinned pilot source evidence is included, so the ALLOW evidence gate remains unmet. The entered USD position values remain user-declared and are not read from a wallet.',
@@ -950,6 +960,11 @@ export function aavePilotLimitations(
   if (pilotState === 'replay_incomplete') {
     return [
       'The pinned Aave WETH/USDC source reads were collected, but one or more reserve/oracle replays or independent RedStone price checks did not pass. Those pilot values were excluded from the guard risk inputs; the regular guard fallback was used, and the ALLOW evidence gate remains unmet. The entered USD position values remain user-declared and are not read from a wallet.',
+    ];
+  }
+  if (protocolId === 'aave-v3-base') {
+    return [
+      'This pilot is limited to Aave V3 Base WETH collateral and USDC debt. Reserve settings, Aave oracle source identities, feed descriptions, update times, feed decimals, and USD base-unit prices are replayed at a pinned block. Each price is checked against a fresh RedStone primary-production median backed by at least three distinct authorized signatures; deviations above the 0.5% WETH or 0.25% USDC thresholds block ALLOW. Those thresholds match the Aave reserve-overview snapshot dated 2026-12-18 and are not separately read from chain state. The entered USD position values remain user-declared and are not read from a wallet.',
     ];
   }
   return [
@@ -1619,7 +1634,11 @@ async function collectLendingPilots(input: z.infer<typeof lending>) {
     input.protocolId === 'kamino-lend-main-usdc'
       ? await collectSolanaKaminoPilotEvidence(input.collateralValueUsd)
       : null;
-  const aavePilot = await collectAavePilotForAssessment(input.protocolId === 'aave-v3-ethereum');
+  const aavePilot = await collectAavePilotForAssessment(
+    input.protocolId === 'aave-v3-ethereum' || input.protocolId === 'aave-v3-base'
+      ? input.protocolId
+      : null
+  );
   const sparkPilot = await collectSparkPilotForAssessment(
     input.protocolId === 'spark-lend-ethereum'
   );
@@ -1725,7 +1744,19 @@ async function evaluateLendingScenario(input: z.infer<typeof lending>, chainId: 
   } else if (input.protocolId === 'aave-v3-ethereum') {
     decision = await assessMultichainEvmLendingGuard(
       { ...input, chainId } as Parameters<typeof assessMultichainEvmLendingGuard>[0],
-      aavePilotVerified ? { resolveAaveRisk: async () => aavePilotVerified.risk } : undefined
+      aavePilotVerified
+        ? {
+            resolveAaveRisk: async () => ({
+              ...aavePilotVerified.risk,
+              source: 'aave-v3-ethereum-pool' as const,
+            }),
+          }
+        : undefined
+    );
+  } else if (input.protocolId === 'aave-v3-base') {
+    decision = await assessBaseLendingGuard(
+      guardInput as Parameters<typeof assessBaseLendingGuard>[0],
+      aaveBaseGuardOptions(aavePilotVerified)
     );
   } else if (input.protocolId === 'spark-lend-ethereum') {
     decision = await assessMultichainEvmLendingGuard(
