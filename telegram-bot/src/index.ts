@@ -56,6 +56,7 @@ import {
   dexDirectionPresentation,
   dexSlippagePresentation,
   lendingPresentation,
+  perpetualPresentation,
 } from './scenario-presentation.ts';
 import {
   hypercoreSpotPreviewMessage,
@@ -921,16 +922,7 @@ function scenarioInputSummary(
     const isHip3 = input.protocolId === 'hyperliquid-hip3-perps-mainnet';
     const isSynthetix = input.protocolId === SYNTHETIX_MAINNET_PERPS_PROTOCOL_ID;
     const marginAsset = String(input.marginAssetSymbol ?? 'USDC');
-    const venueName = isHip3
-      ? `Hyperliquid HIP-3 · ${String(input.dex).toUpperCase()}`
-      : isSynthetix
-        ? 'Synthetix Exchange · Ethereum Mainnet'
-        : String(input.protocolId);
-    const marketName = isHip3
-      ? `${String(input.dex).toLowerCase()}:${String(input.assetSymbol).toUpperCase()}-PERP`
-      : isSynthetix
-        ? `${String(input.assetSymbol).toUpperCase()}-USDT`
-        : `${String(input.assetSymbol)} perpetual`;
+    const { venue: venueName, market: marketName } = perpetualPresentation(input, locale);
     const marginSummary = isSynthetix
       ? locale === 'zh'
         ? `保证金估值（由你填写，美元；USDT 结算参考）：$${String(input.marginValueUsd)}`

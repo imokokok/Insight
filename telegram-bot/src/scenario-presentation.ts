@@ -1,6 +1,8 @@
+import { SYNTHETIX_MAINNET_PERPS_PROTOCOL_ID } from '../../src/lib/perps/synthetixMainnetConstants.ts';
 import {
   TELEGRAM_LENDING_CHAINS,
   getTelegramLendingProtocol,
+  getTelegramPerpVenue,
 } from '../../src/lib/telegram/scenario-capabilities.ts';
 
 export function lendingPresentation(chainId: unknown, protocolId: unknown) {
@@ -47,4 +49,30 @@ export function dexSlippagePresentation(
   }
   if (!hasBps) return locale === 'zh' ? '最大滑点：未设置' : 'Maximum slippage: not set';
   return locale === 'zh' ? `最大滑点：${bps} 基点` : `Maximum slippage: ${bps} bps`;
+}
+
+export function perpetualPresentation(input: Record<string, unknown>, locale: 'en' | 'zh') {
+  const protocolId = String(input.protocolId ?? 'unknown');
+  const symbol = String(input.assetSymbol ?? 'unknown').toUpperCase();
+  if (protocolId === 'hyperliquid-hip3-perps-mainnet') {
+    const dex = String(input.dex ?? 'unknown');
+    return {
+      venue: `Hyperliquid HIP-3 · ${dex.toUpperCase()}`,
+      market: `${dex.toLowerCase()}:${symbol}-PERP`,
+    };
+  }
+  if (protocolId === SYNTHETIX_MAINNET_PERPS_PROTOCOL_ID) {
+    return {
+      venue:
+        locale === 'zh'
+          ? 'Synthetix Exchange · Ethereum 主网'
+          : 'Synthetix Exchange · Ethereum Mainnet',
+      market: `${symbol}-USDT`,
+    };
+  }
+  const label = getTelegramPerpVenue(protocolId)?.label ?? protocolId;
+  return {
+    venue: locale === 'zh' ? label.replace(' · Mainnet', ' · 主网') : label,
+    market: locale === 'zh' ? `${symbol} 永续` : `${symbol} perpetual`,
+  };
 }
