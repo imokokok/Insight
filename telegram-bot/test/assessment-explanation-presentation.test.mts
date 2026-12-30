@@ -60,3 +60,18 @@ test('reports omissions at the response display limit', () => {
 test('inline explanations escape Telegram HTML', () => {
   assert.match(assessmentExplanationInline('A & B < C', 'en')!, /A &amp; B &lt; C/);
 });
+
+test('rewrites raw upstream English tokens into readable explanation', () => {
+  const gate =
+    'Evidence gate: SOURCE_REPORTED critical observations cannot support ALLOW (SOURCE_REPORTED: on-chain (market), provider (quote)).';
+  const deviation = 'reason: price-deviation=2.5% exceeds=1%';
+  const unavailable = 'reason: unavailable:gateway_key_missing';
+  const result = assessmentExplanationPresentation([gate, deviation, unavailable], [], 'en', 3);
+  assert.equal(result.reasons.length, 3);
+  assert.match(result.reasons[0], /Evidence gate: SOURCE_REPORTED .* Details: SOURCE_REPORTED/);
+  assert.doesNotMatch(result.reasons[0], /cannot support ALLOW \(/);
+  assert.match(result.reasons[1], /independent price deviation 2\.5% exceeds the 1% limit/);
+  assert.doesNotMatch(result.reasons[1], /price-deviation=/);
+  assert.match(result.reasons[2], /RedStone gateway key is missing/);
+  assert.doesNotMatch(result.reasons[2], /unavailable:/);
+});
