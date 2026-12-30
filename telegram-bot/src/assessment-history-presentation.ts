@@ -26,19 +26,10 @@ export function assessmentHistoryPage(
       timeStyle: 'short',
       timeZone: 'UTC',
     }).format(new Date(timestamp * 1_000));
-  const rows: Record<string, string>[][] = result.items.flatMap((item) => {
-    if (!item.receiptRef) return [];
-    const label = scenarioLabel[item.scenario]?.[locale] ?? item.scenario;
-    return [
-      [
-        {
-          text: `${label} · ${item.verdict} · ${date(item.createdAt)}`.slice(0, 64),
-          url: localizedAssessmentReceiptUrl(item.receiptRef, locale),
-        },
-      ],
-    ];
-  });
   const before = result.nextCursor;
+  // Navigation buttons come first so pagination remains visible even when a
+  // full 20-item page produces a long inline keyboard of receipt links.
+  const rows: Record<string, string>[][] = [];
   if (before) {
     rows.push([
       {
@@ -53,10 +44,20 @@ export function assessmentHistoryPage(
       callback_data: 'product:account',
     },
   ]);
+  for (const item of result.items) {
+    if (!item.receiptRef) continue;
+    const label = scenarioLabel[item.scenario]?.[locale] ?? item.scenario;
+    rows.push([
+      {
+        text: `${label} · ${item.verdict} · ${date(item.createdAt)}`.slice(0, 64),
+        url: localizedAssessmentReceiptUrl(item.receiptRef, locale),
+      },
+    ]);
+  }
   const title =
     locale === 'zh'
-      ? '评估历史（最多 20 条，保留 30 天）'
-      : 'Assessment history (up to 20, retained for 30 days)';
+      ? '评估历史（每页 20 条，保留 30 天）'
+      : 'Assessment history (20 per page, retained for 30 days)';
   const content = result.items.length
     ? result.items
         .map((item) => {
@@ -67,7 +68,12 @@ export function assessmentHistoryPage(
     : locale === 'zh'
       ? '暂无评估记录。完成的场景评估会在此显示，可重新打开并核验已签名收据。'
       : 'No assessments yet. Completed scenario checks will appear here with links to their signed receipts.';
-  return { text: `${title}\n${content}`, replyMarkup: { inline_keyboard: rows } };
+  const moreHint = before
+    ? locale === 'zh'
+      ? '\n还有更早记录，点击「更早记录」继续查看。'
+      : '\nMore assessments are available; tap "Older assessments" to view earlier ones.'
+    : '';
+  return { text: `${title}\n${content}${moreHint}`, replyMarkup: { inline_keyboard: rows } };
 }
 
 /** Render receipt links in the message when Telegram rejects the inline keyboard. */

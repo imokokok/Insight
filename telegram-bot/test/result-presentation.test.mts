@@ -14,6 +14,8 @@ test('lending result states whether it used user inputs or a public position rea
   assert.match(lendingBasisSummary('unavailable', 'en'), /public position read was unavailable/);
   assert.match(lendingBasisSummary('observed', 'zh'), /已读取仓位仅作参考/);
   assert.match(lendingBasisSummary('observed', 'en'), /not a complete account-risk analysis/);
+  assert.match(lendingBasisSummary('observed_empty', 'zh'), /未发现开放仓位/);
+  assert.match(lendingBasisSummary('observed_empty', 'en'), /no open positions were found/);
 });
 
 test('incomplete Telegram parameters fail closed and direct users to the structured form', () => {
