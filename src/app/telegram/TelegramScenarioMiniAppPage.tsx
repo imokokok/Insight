@@ -121,6 +121,9 @@ const copy = {
     telegramConnecting: 'Connecting to Telegram…',
     telegramLoadError:
       'Telegram could not be loaded. Close this page and reopen the form from the bot.',
+    telegramRetry: 'Retry loading form',
+    telegramFallbackHint:
+      'If the form keeps failing, send a command with your values in chat, for example /lending borrow WETH USDC 10000 2500. Review the cost and confirm before an assessment starts.',
     sent: 'Inputs sent to Insight Bot. Review the parameters and credit cost in chat; the assessment starts only after you confirm.',
     amountHint:
       'Enter an amount greater than zero. USD values are your estimates; no wallet is read.',
@@ -231,6 +234,9 @@ const copy = {
       '请从 Insight Bot 私聊中的“打开风险评估”或对应场景表单按钮打开此页面。只有在 Telegram 中打开时，参数才能发送回 Bot。',
     telegramConnecting: '正在连接 Telegram…',
     telegramLoadError: 'Telegram 接口加载失败。请关闭此页，再从 Bot 对话中的表单按钮重新打开。',
+    telegramRetry: '重试加载表单',
+    telegramFallbackHint:
+      '若表单持续打不开，可在聊天中直接发送带参数的命令，例如 /lending borrow WETH USDC 10000 2500。发送后仍需核对费用并确认。',
     sent: '参数已发送到 Insight Bot。请在聊天中核对参数和积分费用；只有点击确认后才会开始评估。',
     amountHint: '请输入大于 0 的数值。美元估值由你填写；系统不会读取钱包。',
     quoteSlippage: 'Jupiter 报价滑点（bps）',
@@ -363,6 +369,7 @@ export function TelegramScenarioMiniAppPage() {
   const [telegramBridgeStatus, setTelegramBridgeStatus] = useState<
     'loading' | 'ready' | 'unavailable' | 'error'
   >('loading');
+  const [scriptAttempt, setScriptAttempt] = useState(0);
   const t = copy[language];
   const selectedDexProfile = TELEGRAM_DEX_PROFILES[profileId];
   const dexCallerPolicyFields = getTelegramDexCallerPolicyFields(profileId, dexExecutionMode);
@@ -395,7 +402,26 @@ export function TelegramScenarioMiniAppPage() {
     setAccountReadToken(accountToken && /^[a-f0-9]{24}$/.test(accountToken) ? accountToken : null);
     const requestedLanguage = params.get('lang')?.toLowerCase();
     setLanguage(requestedLanguage === 'zh' ? 'zh' : 'en');
+    // Telegram clients sometimes inject WebApp before the external script's
+    // onReady fires; accept that bridge immediately instead of staying disabled.
+    const webApp = window.Telegram?.WebApp;
+    if (
+      params.get('tgLaunch') === 'keyboard' &&
+      webApp?.platform &&
+      webApp.platform !== 'unknown' &&
+      typeof webApp.sendData === 'function'
+    ) {
+      webApp.ready?.();
+      webApp.expand?.();
+      setTelegramBridgeStatus('ready');
+    }
   }, []);
+
+  useEffect(() => {
+    if (telegramBridgeStatus !== 'loading') return;
+    const timer = window.setTimeout(() => setTelegramBridgeStatus('error'), 8000);
+    return () => window.clearTimeout(timer);
+  }, [telegramBridgeStatus, scriptAttempt]);
 
   function onTelegramScriptReady() {
     const webApp = window.Telegram?.WebApp;
@@ -683,6 +709,7 @@ export function TelegramScenarioMiniAppPage() {
   return (
     <main id="main-content" className="telegram-scenario-standalone">
       <Script
+        key={scriptAttempt}
         src="https://telegram.org/js/telegram-web-app.js?65"
         strategy="afterInteractive"
         onReady={onTelegramScriptReady}
@@ -740,13 +767,30 @@ export function TelegramScenarioMiniAppPage() {
             </div>
           </section>
           {telegramBridgeStatus !== 'ready' && (
-            <p className="telegram-scenario-status" role="status">
-              {telegramBridgeStatus === 'loading'
-                ? t.telegramConnecting
-                : telegramBridgeStatus === 'error'
-                  ? t.telegramLoadError
-                  : t.notInTelegram}
-            </p>
+            <div className="telegram-scenario-status" role="status">
+              <p>
+                {telegramBridgeStatus === 'loading'
+                  ? t.telegramConnecting
+                  : telegramBridgeStatus === 'error'
+                    ? t.telegramLoadError
+                    : t.notInTelegram}
+              </p>
+              {telegramBridgeStatus === 'error' && (
+                <>
+                  <button
+                    type="button"
+                    className="telegram-scenario-language-switch"
+                    onClick={() => {
+                      setTelegramBridgeStatus('loading');
+                      setScriptAttempt((attempt) => attempt + 1);
+                    }}
+                  >
+                    {t.telegramRetry}
+                  </button>
+                  <p>{t.telegramFallbackHint}</p>
+                </>
+              )}
+            </div>
           )}
         </div>
         {accountReadToken ? (
