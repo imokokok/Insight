@@ -2,6 +2,12 @@ import type { TelegramLocale } from './result-presentation.js';
 
 // Presentation only. The service response and attached evidence remain unchanged.
 const ZH_PROSE: Readonly<Record<string, string>> = {
+  'Variational, THORChain and HyperCore remain outside this perp allowlist.':
+    'Variational、THORChain 和 HyperCore 不在本次支持的永续场所范围内。',
+  'Size and margin are caller-declared, and this assessment does not construct, authorize or submit an order.':
+    '仓位和保证金由你填写。本次评估不会构建、授权或提交订单。',
+  'The deployer halt state is not independently verified by the available HIP-3 Info response; verify operational status with the DEX before acting.':
+    '现有 HIP-3 信息响应无法独立核实部署者的暂停状态，操作前请向 DEX 核对运行状态。',
   'Oracle checks passed and declared post-action LTV remains below the conservative guard band.':
     '预言机检查已通过，所填操作后贷款价值比（LTV）低于保守阈值。',
   'Oracle checks passed and declared post-action leverage remains below the conservative guard band.':
@@ -46,6 +52,45 @@ export function localizeAssessmentProse(text: string, locale: TelegramLocale): s
   if (locale !== 'zh') return text;
   const exact = ZH_PROSE[text];
   if (exact) return exact;
+
+  const blockAlignment =
+    /^On-chain market reads were pinned to block (\d+), but block-pinned oracle price alignment was incomplete; see sameBlockOracle\.$/.exec(
+      text
+    );
+  if (blockAlignment) {
+    return `链上市场读取固定在区块 ${blockAlignment[1]}，但同一区块的预言机价格对齐不完整。详情见 sameBlockOracle。`;
+  }
+
+  const candidatePrefixes = [
+    [
+      'HYPE opens only with a fresh independent CoinGecko HYPE-USD reference; a missing, stale or venue-circular reference cannot support ALLOW. ',
+      'HYPE 仅在存在新鲜、独立的 CoinGecko HYPE-USD 基准时开放。基准缺失、过期或循环引用平台价格时无法支持 ALLOW。 ',
+    ],
+    [
+      'xyz HIP-3 macro markets open only with a fresh independent public benchmark (CNBC index bar or front-month futures quote) and, for commodities, an exchange holiday calendar covering the local date; missing, stale, closed-session or conflicting references fail closed. ',
+      'xyz HIP-3 宏观市场需要新鲜、独立的公开基准（CNBC 指数行情或近月期货报价）。商品还需要覆盖当地日期的交易所节假日日历。基准缺失、过期、处于休市时段或存在冲突时，评估不会给出通过结论。 ',
+    ],
+  ] as const;
+  for (const [source, translation] of candidatePrefixes) {
+    if (text.startsWith(source)) {
+      const remainder = localizeAssessmentProse(text.slice(source.length), locale);
+      if (!remainder.startsWith('服务返回了尚未翻译的补充说明')) return translation + remainder;
+    }
+  }
+
+  const candidate =
+    /^(The perps adapter reported ([A-Z_]+); critical inputs failed closed and ALLOW is withheld\. )?These candidate observations are evidence-v3 SOURCE_REPORTED until identity-bound replay is registered; the Telegram evidence gate downgrades ALLOW to CAUTION and escalates unavailable\/stale\/conflicting sources\.$/.exec(
+      text
+    );
+  if (candidate) {
+    const status = candidate[2]
+      ? `永续数据适配器报告 ${candidate[2]}，关键输入不足，因此不返回 ALLOW。 `
+      : '';
+    return (
+      status +
+      '这些候选观察在完成绑定市场身份的重放登记前为 SOURCE_REPORTED。Telegram 证据检查会将 ALLOW 降为 CAUTION，并提高不可用、过期或冲突来源的风险等级。'
+    );
+  }
 
   const venueBands =
     /^Leverage bands come from a static reviewed profile capped by the freshly observed (venue margin requirement|on-chain margin ratios); (.+?) market parameters can change\. Verify live venue configuration before execution\.$/.exec(
