@@ -154,7 +154,14 @@ async function runCase(probe: ProbeCase): Promise<Record<string, unknown>> {
     const assessment = result.assessment as {
       verdict?: unknown;
       reasons?: unknown;
-      accountRead?: { status?: unknown; collaterals?: unknown[]; borrows?: unknown[] };
+      accountRead?: {
+        status?: unknown;
+        collaterals?: unknown[];
+        borrows?: unknown[];
+        reason?: unknown;
+        errorName?: unknown;
+        errorCode?: unknown;
+      };
     };
     const accountRead = assessment.accountRead;
     const accountReadStatus =
@@ -165,12 +172,23 @@ async function runCase(probe: ProbeCase): Promise<Record<string, unknown>> {
         : accountRead?.status === 'unavailable'
           ? 'unavailable'
           : undefined;
+    const accountReadReason =
+      accountRead?.status === 'unavailable'
+        ? [
+            typeof accountRead.reason === 'string' ? accountRead.reason : null,
+            typeof accountRead.errorName === 'string' ? accountRead.errorName : null,
+            typeof accountRead.errorCode === 'string' ? accountRead.errorCode : null,
+          ]
+            .filter(Boolean)
+            .join(':')
+        : undefined;
     return {
       caseId: probe.caseId,
       status: 'ok',
       verdict: typeof assessment.verdict === 'string' ? assessment.verdict : 'UNKNOWN',
       reasonCount: Array.isArray(assessment.reasons) ? assessment.reasons.length : 0,
       ...(accountReadStatus ? { accountReadStatus } : {}),
+      ...(accountReadReason ? { accountReadReason } : {}),
       verification,
       ...(verificationCheck ? { verificationCheck } : {}),
       elapsedMs: Date.now() - startedAt,
