@@ -1041,17 +1041,15 @@ export function hasVerifiedTelegramObservationProof(
   return hasVerifiedSourceProof(observation);
 }
 
-function validV3Observation(
+function v3ObservationFailure(
   observation: TelegramAssessmentEvidenceContractV3['observations'][number],
   request: JsonRecord,
   nowMs: number
-): boolean {
-  if (
-    observation.requiredForAllow !== REQUIRED_FOR_ALLOW_KINDS.has(observation.kind) ||
-    observation.source.sourceId !== observation.provider ||
-    !hasTelegramEvidenceConsumers(observation, request)
-  )
-    return false;
+): string | null {
+  if (observation.requiredForAllow !== REQUIRED_FOR_ALLOW_KINDS.has(observation.kind))
+    return 'REQUIRED_FLAG';
+  if (observation.source.sourceId !== observation.provider) return 'SOURCE_ID';
+  if (!hasTelegramEvidenceConsumers(observation, request)) return 'CONSUMERS';
 
   if (
     (observation.status === 'VERIFIED' || observation.status === 'SOURCE_REPORTED') &&
@@ -1059,7 +1057,7 @@ function validV3Observation(
       (observation.requiredForAllow &&
         (observation.maxAgeSeconds === null || !hasRetrievableEvidence(observation))))
   )
-    return false;
+    return 'SOURCE_PROOF';
 
   const retrievedAt = Date.parse(observation.retrievedAt);
   const observedAt = observation.observedAt === null ? null : Date.parse(observation.observedAt);
@@ -1072,7 +1070,7 @@ function validV3Observation(
         observation.freshnessSeconds === null ||
         Math.abs(observation.freshnessSeconds - (retrievedAt - observedAt) / 1_000) > 2))
   )
-    return false;
+    return 'TIME';
 
   const payload = observation.rawEvidence.payload;
   if (
@@ -1080,7 +1078,7 @@ function validV3Observation(
     (payload !== null &&
       keccak256(toBytes(payload)).toLowerCase() !== observation.rawEvidence.digest?.toLowerCase())
   )
-    return false;
+    return 'PAYLOAD';
 
   const ageAtVerification = observedAt === null ? null : (nowMs - observedAt) / 1_000;
   const maxAgeSeconds = observation.maxAgeSeconds;
@@ -1090,7 +1088,7 @@ function validV3Observation(
       observation.freshnessSeconds === null ||
       observation.freshnessSeconds <= maxAgeSeconds)
   )
-    return false;
+    return 'STALE';
   if (
     (observation.status === 'VERIFIED' || observation.status === 'SOURCE_REPORTED') &&
     (observedAt === null ||
@@ -1098,24 +1096,32 @@ function validV3Observation(
       ageAtVerification === null ||
       ageAtVerification > maxAgeSeconds)
   )
-    return false;
+    return 'FRESHNESS';
   if (
     observation.status === 'VERIFIED' &&
     (!isTelegramEvidenceReplaySupported(observation.kind, observation.provider) ||
       !hasVerifiedSourceProof(observation))
   )
-    return false;
+    return 'REPLAY_PROOF';
   if (
     (observation.status === 'VERIFIED' || observation.status === 'SOURCE_REPORTED') &&
     !sourceIdentityMatchesRequest(observation, request)
   )
-    return false;
+    return 'SOURCE_IDENTITY';
   if (
     observation.status === 'CONFLICT' &&
     (!observation.verification.independent || !observation.verification.reference)
   )
-    return false;
-  return true;
+    return 'CONFLICT';
+  return null;
+}
+
+function validV3Observation(
+  observation: TelegramAssessmentEvidenceContractV3['observations'][number],
+  request: JsonRecord,
+  nowMs: number
+): boolean {
+  return v3ObservationFailure(observation, request, nowMs) === null;
 }
 
 function validV2Contract(
@@ -1357,8 +1363,14 @@ export function diagnoseInsightScenarioEvidenceContractFailure(
         )
       )
         return 'INPUT_SOURCES';
-      if (contract.observations.some((row) => !validV3Observation(row, contract.request, nowMs)))
-        return 'OBSERVATION';
+      const observationFailure = contract.observations
+        .map((row) => ({
+          kind: row.kind,
+          code: v3ObservationFailure(row, contract.request, nowMs),
+        }))
+        .find((row) => row.code !== null);
+      if (observationFailure)
+        return `OBSERVATION_${observationFailure.kind}_${observationFailure.code}`;
       const accountRows = contract.observations.filter((row) => row.kind === 'account_state');
       if (contract.accountState === 'not_read')
         return accountRows.length === 0 ? null : 'ACCOUNT_STATE';

@@ -34,6 +34,17 @@ function classifyReaderError(error: unknown): string {
   return 'unclassified';
 }
 
+function summarizeReaderError(error: unknown): string | null {
+  if (!(error instanceof Error)) return null;
+  const text = error.message
+    .replace(/https?:\/\/[^\s"'<>]+/gi, '<url>')
+    .replace(/0x[0-9a-f]+/gi, '<hex>')
+    .replace(/\b\d{6,}\b/g, '<num>')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return text ? text.slice(0, 120) : null;
+}
+
 export async function readPublicLendingPosition(
   protocolId: string,
   address: string
@@ -80,6 +91,7 @@ export async function readPublicLendingPosition(
       typeof error === 'object' && error !== null && 'code' in error
         ? String((error as { code: unknown }).code)
         : null;
+    const summary = summarizeReaderError(error);
     return {
       status: 'unavailable',
       readAt: new Date().toISOString(),
@@ -87,6 +99,7 @@ export async function readPublicLendingPosition(
       reason: 'protocol_reader_unavailable',
       errorName: error instanceof Error ? error.name : 'UnknownError',
       errorKind: classifyReaderError(error),
+      ...(summary ? { errorSummary: summary } : {}),
       ...(code ? { errorCode: code } : {}),
     };
   }
