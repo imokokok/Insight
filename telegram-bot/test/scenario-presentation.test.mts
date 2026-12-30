@@ -6,6 +6,7 @@ import {
   dexDirectionPresentation,
   dexSlippagePresentation,
   lendingPresentation,
+  perpetualPresentation,
 } from '../src/scenario-presentation.ts';
 
 test('every registered lending protocol has a recognizable confirmation label', () => {
@@ -49,4 +50,35 @@ test('Jupiter quote slippage is shown without implying a transaction constraint'
     dexSlippagePresentation({ profileId: 'evm' }, false, 'zh'),
     '最大滑点：仅报价，不适用'
   );
+});
+
+test('perpetual confirmations use recognizable venue and market labels in both languages', () => {
+  const input = { protocolId: 'hyperliquid-perps-mainnet', assetSymbol: 'BTC' };
+  assert.deepEqual(perpetualPresentation(input, 'zh'), {
+    venue: 'Hyperliquid · 主网',
+    market: 'BTC 永续',
+  });
+  assert.deepEqual(perpetualPresentation(input, 'en'), {
+    venue: 'Hyperliquid · Mainnet',
+    market: 'BTC perpetual',
+  });
+  for (const locale of ['zh', 'en'] as const) {
+    assert.deepEqual(
+      perpetualPresentation(
+        { protocolId: 'hyperliquid-hip3-perps-mainnet', dex: 'xyz', assetSymbol: 'XYZ' },
+        locale
+      ),
+      { venue: 'Hyperliquid HIP-3 · XYZ', market: 'xyz:XYZ-PERP' }
+    );
+    assert.equal(
+      perpetualPresentation({ protocolId: 'synthetix-perps-mainnet', assetSymbol: 'ETH' }, locale)
+        .market,
+      'ETH-USDT'
+    );
+    assert.equal(
+      perpetualPresentation({ protocolId: 'aster-perps-bnb-mainnet', assetSymbol: 'ETH' }, locale)
+        .venue,
+      'Aster · BNB Chain'
+    );
+  }
 });
