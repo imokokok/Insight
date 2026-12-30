@@ -25,7 +25,10 @@ import {
   assessmentExplanationPresentation,
 } from './assessment-explanation-presentation.ts';
 import { assessmentHistoryUserId } from './assessment-history-actor.ts';
-import { assessmentHistoryPage } from './assessment-history-presentation.ts';
+import {
+  assessmentHistoryFallback,
+  assessmentHistoryPage,
+} from './assessment-history-presentation.ts';
 import { verifyInsightBaseAgentSwapGuardDecision } from './base-agent-swap-guard-assessment.js';
 import { commandOf, isUnknownBotCommand, type BotCommand } from './command-parser.ts';
 import { createInsightFetcher } from './insight-fetch.js';
@@ -344,6 +347,14 @@ async function sendTelegramMessage(
           reason: response.ok ? 'telegram_api_rejected' : 'http_error',
           httpStatus: response.status,
           ...(telegramErrorCode !== undefined ? { telegramErrorCode } : {}),
+          ...(isRecord(result) && typeof result.description === 'string'
+            ? {
+                telegramReason:
+                  /BUTTON_URL_INVALID|BUTTON_DATA_INVALID|MESSAGE_TOO_LONG|CHAT_NOT_FOUND/i
+                    .exec(result.description)?.[0]
+                    ?.toUpperCase() ?? 'other',
+              }
+            : {}),
         })
       );
       return false;
@@ -650,6 +661,17 @@ async function recordAssessmentHistory(
     validUntil: Number(data.validUntil),
     now,
   });
+}
+
+async function sendAssessmentHistoryFallback(
+  env: Env,
+  chatId: number,
+  page: { text: string; replyMarkup: Record<string, unknown> }
+): Promise<boolean> {
+  const fallback = assessmentHistoryFallback(page);
+  if (await sendTelegramMessage(env, chatId, fallback.text, fallback.replyMarkup, 'HTML'))
+    return true;
+  return sendTelegramMessage(env, chatId, page.text);
 }
 
 async function loadAssessmentHistoryPage(
@@ -1936,7 +1958,9 @@ export default {
           : undefined;
         const page = await loadAssessmentHistoryPage(env, message.chat.id, locale, before);
         if (!(await sendTelegramMessage(env, message.chat.id, page.text, page.replyMarkup))) {
-          await renderNavigationMessage(env, message, page.text, page.replyMarkup);
+          if (!(await sendAssessmentHistoryFallback(env, message.chat.id, page))) {
+            await renderNavigationMessage(env, message, page.text, page.replyMarkup);
+          }
         }
         return new Response('ok');
       }
@@ -3001,6 +3025,12 @@ export default {
         replyMarkup,
         assessmentPresentation?.hasDetails ? 'HTML' : undefined
       );
+    if (!delivered && command.command === 'history' && reply && replyMarkup) {
+      delivered = await sendAssessmentHistoryFallback(env, message.chat.id, {
+        text: reply,
+        replyMarkup,
+      });
+    }
     if (delivered && linkedAssessmentForRefund) {
       try {
         await refundUndeliveredAssessment(

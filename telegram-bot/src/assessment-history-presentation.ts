@@ -69,3 +69,41 @@ export function assessmentHistoryPage(
       : 'No assessments yet. Completed scenario checks will appear here with links to their signed receipts.';
   return { text: `${title}\n${content}`, replyMarkup: { inline_keyboard: rows } };
 }
+
+/** Render receipt links in the message when Telegram rejects the inline keyboard. */
+export function assessmentHistoryFallback(page: {
+  text: string;
+  replyMarkup: Record<string, unknown>;
+}): { text: string; replyMarkup: Record<string, unknown> } {
+  const escape = (value: string) =>
+    value
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  const rows = page.replyMarkup.inline_keyboard as Array<Array<Record<string, string>>>;
+  const links: string[] = [];
+  const navigation: Array<Array<Record<string, string>>> = [];
+  for (const row of rows) {
+    const buttons: Array<Record<string, string>> = [];
+    for (const button of row) {
+      if (button.url) {
+        try {
+          const url = new URL(button.url);
+          if (url.protocol === 'https:') {
+            links.push(`<a href="${escape(url.toString())}">${escape(button.text ?? '')}</a>`);
+          }
+        } catch {
+          // Omit malformed receipt links from the fallback.
+        }
+      } else if (button.callback_data) {
+        buttons.push(button);
+      }
+    }
+    if (buttons.length) navigation.push(buttons);
+  }
+  return {
+    text: [escape(page.text), ...links].join('\n'),
+    replyMarkup: { inline_keyboard: navigation },
+  };
+}
