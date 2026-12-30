@@ -26,7 +26,7 @@ import {
 } from './assessment-explanation-presentation.ts';
 import { assessmentHistoryUserId } from './assessment-history-actor.ts';
 import { verifyInsightBaseAgentSwapGuardDecision } from './base-agent-swap-guard-assessment.js';
-import { commandOf, type BotCommand } from './command-parser.ts';
+import { commandOf, isUnknownBotCommand, type BotCommand } from './command-parser.ts';
 import { createInsightFetcher } from './insight-fetch.js';
 import { marketUsage } from './market-preview-format.ts';
 import { isMarketPreview, marketPreviewMessage, parseMarketPreview } from './market-preview.ts';
@@ -2536,6 +2536,9 @@ export default {
         return new Response('ok');
       }
     }
+    if (!command && message.chat.id > 0 && isUnknownBotCommand(messageText)) {
+      command = { command: 'unknown', args: '' };
+    }
     if (!command) return new Response('ok');
     if (!allowedChat(message.chat.id, env.ALLOWED_CHAT_IDS)) {
       if (message.chat.id > 0 && command.command === 'start') {
@@ -2875,6 +2878,12 @@ export default {
         }
       }
       if (!replyMarkup) replyMarkup = localizedMenu(locale, env);
+    } else if (command.command === 'unknown') {
+      reply =
+        locale === 'zh'
+          ? '未识别此命令。发送 /help 查看使用说明，或发送 /menu 打开主菜单。'
+          : 'Unknown command. Send /help for guidance or /menu to open the main menu.';
+      replyMarkup = homeKeyboard(locale);
     } else if (command.command === 'language') {
       reply = locale === 'zh' ? '选择界面语言：' : 'Choose your display language:';
       replyMarkup = languageKeyboard();

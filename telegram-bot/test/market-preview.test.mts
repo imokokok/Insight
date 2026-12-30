@@ -84,6 +84,18 @@ test('renders a size-specific indicative Variational quote', async () => {
     contractType: 'perpetual',
     size: 'size_1k',
   });
+  assert.deepEqual(parseMarketPreview('VARIATIONAL btc-perp PERPETUAL SIZE_1K'), {
+    kind: 'variational',
+    symbol: 'BTC-PERP',
+    contractType: 'perpetual',
+    size: 'size_1k',
+  });
+  assert.deepEqual(parseMarketPreview('variational ETH-PERP SWAP BASE'), {
+    kind: 'variational',
+    symbol: 'ETH-PERP',
+    contractType: 'swap',
+    size: 'base',
+  });
   assert.equal(parseMarketPreview('variational BTC-PERP perpetual unknown'), null);
   const fetcher: typeof fetch = async () =>
     new Response(
