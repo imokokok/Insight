@@ -1,4 +1,9 @@
-import { buildDataCatalog, UNKNOWN_UPSTREAM } from '../data-catalog';
+import {
+  buildDataCatalog,
+  INDEPENDENCE_BASIS,
+  onchainUpstreamGroup,
+  UNKNOWN_UPSTREAM,
+} from '../data-catalog';
 
 import { makeObservation, makeV3Contract } from './evidence-fixtures';
 
@@ -54,6 +59,7 @@ describe('data catalog', () => {
     expect(catalog?.independentSources.groupCount).toBe(1);
     expect(catalog?.independentSources.groups[0]).toBe(`onchain:eip155:8453:${BASE_POOL}`);
     expect(catalog?.independentSources.unknownProviderCount).toBe(0);
+    expect(catalog?.independentSources.basis).toBe(INDEPENDENCE_BASIS);
     expect(catalog?.entries.filter((row) => row.countableAsIndependent)).toHaveLength(1);
   });
 
@@ -193,6 +199,14 @@ describe('data catalog', () => {
 
     const catalog = buildDataCatalog(contract);
     expect(catalog?.entries[0].applicability).toBe('quote_only');
+  });
+
+  it('normalizes on-chain upstream groups to one canonical spelling', () => {
+    expect(onchainUpstreamGroup('eip155:8453', `0x${'A'.repeat(40)}`)).toBe(
+      `onchain:eip155:8453:0x${'a'.repeat(40)}`
+    );
+    expect(onchainUpstreamGroup(null, BASE_POOL)).toBeNull();
+    expect(onchainUpstreamGroup('eip155:8453', null)).toBeNull();
   });
 
   it('returns null for a payload that is not an evidence contract', () => {

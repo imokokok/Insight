@@ -39,6 +39,12 @@
 
 独立性维度单独给出 `independent`、`derived` 或 `none`：同一上游的多个渠道永远只算一个来源，共识层属于派生层，不计入独立来源。
 
+**统计口径（三层不可混同）**：
+
+1. **运营主体不同**：由主引擎 v2.1 的 `sourceGroups.ts` 按 ERC-8004 主体级分组，服务签名裁决的独立组门槛；白标/转售只在观察到后加入别名表，不猜测。
+2. **数据上游不同**：本层与数据目录 `data-catalog.ts` 共用规范化 `upstreamGroup`——链上来源统一为 `onchain:<chainScope>:<lowercase contract>`，提供方来源为 `provider:<family>`，无法识别为 `UNKNOWN` 且不可计入独立。`summary.independentCount` 按去重后的上游组计数，并列出 `independentGroups`；同一个 feed 同时满足协议价格与参考价格两项时仍只算一个上游组，不再按核对项重复计数。
+3. **经济信息真正独立**：目前未建模。多个运营主体可能转发同一批 CEX 成交或同一组 publisher，包装资产价格可能与底层同源，因此上游组数量不能被读作「N 份独立市场信息」。目录与核对层均带 `independenceBasis: 'upstream_group_only'` 明确这一边界。
+
 核对层会读取评估结果中来源自己报告的价格结论。如果来源报告「没有取得可用价格」，即使证据观察行写着 `SOURCE_REPORTED`，参考价格项也判为 `MISSING`（`DATA_UNAVAILABLE`），因为价格输入失败与价格偏差是两回事。
 
 ## Base Aave WETH/USDC 样例
@@ -110,22 +116,23 @@
 
 ## 验收清单
 
-| 编号 | 用例                   | 通过条件                                                                           |
-| ---- | ---------------------- | ---------------------------------------------------------------------------------- |
-| B1   | 正常数据               | 每项核对给出状态、来源、源时间、获取时间与报价单位，通过情况随实际数据变化         |
-| B2   | 来源缺失               | 对应项判为 `MISSING` 与 `DATA_UNAVAILABLE`，整体状态不是 `SATISFIED`               |
-| B3   | 数据过期               | 对应项判为 `STALE` 与 `DATA_STALE`                                                 |
-| B4   | 同源重复               | 同一上游的多个渠道标记 `duplicateChannel`，独立性不记为 `independent`              |
-| B5   | 资产不匹配             | 对应项判为 `INAPPLICABLE`，不按相同名称自动映射                                    |
-| B6   | 价格冲突               | 对应项判为 `CONFLICT`；来源报告价格冲突与偏差越限分别使用不同原因码                |
-| B7   | 价格输入失败与偏差分开 | 偏差为零且来源报告失败时判为 `DATA_UNAVAILABLE`，不误报为价格偏差                  |
-| B8   | 链级隔离               | Polygon 与 Arbitrum 共用池地址时仍判为 `INAPPLICABLE` 与 `WRONG_CHAIN_PARAMETERS`  |
-| B9   | 永续偏差说明           | 永续场景给出场所市场数据与共识偏差数值，偏差单独报告                               |
-| B10  | 仅报价范围             | DEX 场景给出池报价数据与仅报价范围说明，报价比较不表述为交易许可                   |
-| B11  | 真实用量               | 指标记录真实提供方扇出与失败原因，复用计数与独立上游计数分开给出                   |
-| B12  | 扇出为零仍有原因       | 没有提供方被咨询时，`failureReasons` 记录扇出未开始的原因，不为空                  |
-| B13  | 无价格不记为可用       | 共识参与者为 0 的价格通道在目录里记为 `MISSING`，不因行已验证就算可用参考价        |
-| B14  | 协议价格来源绑定       | 同块对齐且 feed 合约、方法与源时间已绑定时判 `SATISFIED`，仅有数值时仍判 `UNBOUND` |
+| 编号 | 用例                   | 通过条件                                                                                                                                               |
+| ---- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| B1   | 正常数据               | 每项核对给出状态、来源、源时间、获取时间与报价单位，通过情况随实际数据变化                                                                             |
+| B2   | 来源缺失               | 对应项判为 `MISSING` 与 `DATA_UNAVAILABLE`，整体状态不是 `SATISFIED`                                                                                   |
+| B3   | 数据过期               | 对应项判为 `STALE` 与 `DATA_STALE`                                                                                                                     |
+| B4   | 同源重复               | 同一上游的多个渠道标记 `duplicateChannel`，独立性不记为 `independent`                                                                                  |
+| B5   | 资产不匹配             | 对应项判为 `INAPPLICABLE`，不按相同名称自动映射                                                                                                        |
+| B6   | 价格冲突               | 对应项判为 `CONFLICT`；来源报告价格冲突与偏差越限分别使用不同原因码                                                                                    |
+| B7   | 价格输入失败与偏差分开 | 偏差为零且来源报告失败时判为 `DATA_UNAVAILABLE`，不误报为价格偏差                                                                                      |
+| B8   | 链级隔离               | Polygon 与 Arbitrum 共用池地址时仍判为 `INAPPLICABLE` 与 `WRONG_CHAIN_PARAMETERS`                                                                      |
+| B9   | 永续偏差说明           | 永续场景给出场所市场数据与共识偏差数值，偏差单独报告                                                                                                   |
+| B10  | 仅报价范围             | DEX 场景给出池报价数据与仅报价范围说明，报价比较不表述为交易许可                                                                                       |
+| B11  | 真实用量               | 指标记录真实提供方扇出与失败原因，复用计数与独立上游计数分开给出                                                                                       |
+| B12  | 扇出为零仍有原因       | 没有提供方被咨询时，`failureReasons` 记录扇出未开始的原因，不为空                                                                                      |
+| B13  | 无价格不记为可用       | 共识参与者为 0 的价格通道在目录里记为 `MISSING`，不因行已验证就算可用参考价                                                                            |
+| B14  | 协议价格来源绑定       | 同块对齐且 feed 合约、方法与源时间已绑定时判 `SATISFIED`，仅有数值时仍判 `UNBOUND`                                                                     |
+| B15  | 上游组去重与口径统一   | 同一 feed 满足多个核对项时 `independentCount` 按去重上游组计；目录与核对层的 `upstreamGroup` 格式一致，并标记 `independenceBasis: upstream_group_only` |
 
 对应自动化用例：`src/lib/telegram/__tests__/market-data-requirements.test.ts`、`scenario-data-explanation.test.ts`、`generic-lending-evidence.test.ts`、`market-config.test.ts`、`assessment-metrics.test.ts`、`data-catalog.test.ts`、`src/lib/safety/preTrade/__tests__/providerCoverage.test.ts`、`src/lib/safety/preTrade/__tests__/abortedFanoutIsNotEvidence.test.ts`、`src/lib/lending/__tests__/providerFanout.test.ts`、`src/lib/lending/__tests__/sameBlockOraclePrice.test.ts`，以及 `telegram-bot/test/message-budget.test.mts`。
 
