@@ -5,7 +5,7 @@ import { SPARKLEND_ETHEREUM_MARKET } from '@/lib/lending/multichainEvmLendingPro
 
 import {
   hasRequiredTelegramEvidenceCoverage,
-  isTelegramEvidenceReplaySupported,
+  hasVerifiedTelegramObservationProof,
   TelegramAssessmentEvidenceContractSchema,
   type TelegramAssessmentEvidenceStatus,
   type TelegramAssessmentEvidenceContractV3,
@@ -1483,10 +1483,7 @@ function prepareSparkPilotEvidence(
     protocolRows.length !== 1 ||
     oracleRows.length !== 2 ||
     coinbaseRows.length !== 2 ||
-    rows.some(
-      (row) =>
-        row.status === 'VERIFIED' && !isTelegramEvidenceReplaySupported(row.kind, row.provider)
-    )
+    rows.some((row) => row.status === 'VERIFIED' && !hasVerifiedTelegramObservationProof(row))
   )
     return null;
 

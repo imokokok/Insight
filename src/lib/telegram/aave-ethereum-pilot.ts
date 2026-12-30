@@ -1,4 +1,3 @@
-import { AaveV3Ethereum } from '@aave-dao/aave-address-book';
 import { decodeFunctionResult, encodeFunctionData, keccak256, toBytes, type Hex } from 'viem';
 import { z } from 'zod';
 
@@ -8,8 +7,18 @@ import {
 } from '@/lib/oracles/services/redstoneGateway';
 
 import {
+  aaveConfig,
+  MAX_AGE_SECONDS,
+  ORACLE_SOURCE_METHOD,
+  ORACLE_SOURCE_SCHEMA,
+  SOURCE_METHOD,
+  SOURCE_SCHEMA,
+  type AavePilotConfig,
+  type AavePilotProtocolId,
+  type FeedPolicy,
+} from './aave-pilot-config';
+import {
   hasRequiredTelegramEvidenceCoverage,
-  isTelegramEvidenceReplaySupported,
   TelegramAssessmentEvidenceContractSchema,
   type TelegramAssessmentEvidenceContractV3,
 } from './evidence-contract';
@@ -23,48 +32,11 @@ import {
   verifyRedstonePilotPayload,
 } from './redstone-pilot-evidence';
 
-const SOURCE_ENDPOINT = 'https://eth.drpc.org';
-const REPLAY_ENDPOINT = 'https://ethereum.publicnode.com';
-const SOURCE_ID = 'aave-v3-ethereum-pool';
-const SOURCE_METHOD = 'Pool.getConfiguration(address)';
-const SOURCE_SCHEMA = 'aave-v3-pool-configuration-v1';
-const ORACLE_SOURCE_SCHEMA = 'aave-v3-oracle-price-source-v1';
-const ORACLE_SOURCE_METHOD =
-  'AaveOracle.getAssetsPrices/getSourceOfAsset + feed.description/latestRoundData + price-cap configuration';
-const MAX_AGE_SECONDS = 300;
-const ORACLE_MAX_AGE_SECONDS = { collateral: 3_600, loan: 82_800 } as const;
 const AAVE_PILOT_REQUEST_BUDGET_MS = 12_000;
 const RPC_TIMEOUT_MS = 8_000;
 const MAX_RPC_RESPONSE_BYTES = 16 * 1_024;
 
-// Reviewed Aave Ethereum oracle-configuration snapshot from 2026-12-18. The
-// feed address is an explicit allowlist; heartbeat is enforced at the pinned
-// block. Deviation is recorded from the dated Aave reserve overview, but its
-// trigger history is not replayed.
-const ORACLE_FEED_POLICIES = {
-  collateral: {
-    provider: 'Chainlink',
-    description: 'ETH / USD',
-    admin: 'Aave governance',
-    feedAddress: AaveV3Ethereum.ASSETS.WETH.ORACLE.toLowerCase(),
-    heartbeatSeconds: 3_600,
-    deviationThresholdPercent: '0.5',
-    referenceUrl:
-      'https://app.aave.com/reserve-overview/?marketName=proto_mainnet_v3&underlyingAsset=0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2',
-    referenceSnapshotDate: '2026-12-18',
-  },
-  loan: {
-    provider: 'Chainlink',
-    description: 'USDC / USD',
-    admin: 'Aave governance',
-    feedAddress: '0xEa674bBC33AE708Bc9EB4ba348b04E4eB55b496b'.toLowerCase(),
-    heartbeatSeconds: 82_800,
-    deviationThresholdPercent: '0.25',
-    referenceUrl:
-      'https://app.aave.com/reserve-overview/?marketName=proto_mainnet_v3&underlyingAsset=0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
-    referenceSnapshotDate: '2026-12-18',
-  },
-} as const;
+export type { AavePilotProtocolId } from './aave-pilot-config';
 
 const AAVE_POOL_CONFIGURATION_ABI = [
   {
@@ -173,8 +145,8 @@ const RpcReplySchema = z
 
 const AaveReserveReplayPayloadSchema = z
   .object({
-    schema: z.literal('insight.aave-ethereum-reserve-evidence.v1'),
-    chainId: z.literal(1),
+    schema: z.string().min(1).max(80),
+    chainId: z.number().int().positive(),
     blockNumber: z.string().regex(/^(0|[1-9][0-9]*)$/),
     blockHash: z.string().regex(/^0x[\da-f]{64}$/i),
     blockTimestamp: z.string().datetime({ offset: true }),
@@ -200,7 +172,7 @@ const AaveReserveReplayPayloadSchema = z
 const AaveEvidenceObservationSchema = z
   .object({
     kind: z.literal('protocol_parameters'),
-    provider: z.literal(SOURCE_ID),
+    provider: z.string().min(1).max(100),
     status: z.literal('VERIFIED'),
     retrievedAt: z.string().datetime({ offset: true }),
     observedAt: z.string().datetime({ offset: true }),
@@ -208,8 +180,8 @@ const AaveEvidenceObservationSchema = z
     source: z
       .object({
         sourceType: z.literal('evm_rpc'),
-        sourceId: z.literal(SOURCE_ID),
-        endpoint: z.literal(SOURCE_ENDPOINT),
+        sourceId: z.string().min(1).max(100),
+        endpoint: z.string().url().max(512),
         contractAddress: z.string().regex(/^0x[a-f0-9]{40}$/i),
         method: z.literal(SOURCE_METHOD),
         schemaVersion: z.literal(SOURCE_SCHEMA),
@@ -219,7 +191,7 @@ const AaveEvidenceObservationSchema = z
       .strict(),
     chain: z
       .object({
-        chainId: z.literal(1),
+        chainId: z.number().int().positive(),
         blockNumber: z.string().regex(/^(0|[1-9][0-9]*)$/),
         blockHash: z.string().regex(/^0x[\da-f]{64}$/i),
         readWindow: z
@@ -258,8 +230,8 @@ const AaveEvidenceObservationSchema = z
 
 const AaveOracleReplayPayloadSchema = z
   .object({
-    schema: z.literal('insight.aave-ethereum-oracle-evidence.v1'),
-    chainId: z.literal(1),
+    schema: z.string().min(1).max(80),
+    chainId: z.number().int().positive(),
     blockNumber: z.string().regex(/^(0|[1-9][0-9]*)$/),
     blockHash: z.string().regex(/^0x[\da-f]{64}$/i),
     blockTimestamp: z.string().datetime({ offset: true }),
@@ -305,13 +277,10 @@ const AaveOracleReplayPayloadSchema = z
         description: z.enum(['ETH / USD', 'USDC / USD']),
         admin: z.literal('Aave governance'),
         feedAddress: z.string().regex(/^0x[a-f0-9]{40}$/i),
-        heartbeatSeconds: z.union([z.literal(3_600), z.literal(82_800)]),
+        heartbeatSeconds: z.union([z.literal(1_200), z.literal(3_600), z.literal(82_800)]),
         deviationThresholdPercent: z.enum(['0.5', '0.25']),
-        referenceUrl: z.enum([
-          'https://app.aave.com/reserve-overview/?marketName=proto_mainnet_v3&underlyingAsset=0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2',
-          'https://app.aave.com/reserve-overview/?marketName=proto_mainnet_v3&underlyingAsset=0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
-        ]),
-        referenceSnapshotDate: z.literal('2026-12-18'),
+        referenceUrl: z.string().url().max(512),
+        referenceSnapshotDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
       })
       .strict(),
     feedDescriptionCall: z
@@ -371,16 +340,16 @@ const AaveOracleReplayPayloadSchema = z
 const AaveOracleEvidenceObservationSchema = z
   .object({
     kind: z.literal('oracle_assessment'),
-    provider: z.enum(['aave-v3-ethereum-oracle:collateral', 'aave-v3-ethereum-oracle:loan']),
+    provider: z.string().regex(/^aave-v3-(?:ethereum|base)-oracle:(?:collateral|loan)$/),
     status: z.literal('VERIFIED'),
     retrievedAt: z.string().datetime({ offset: true }),
     observedAt: z.string().datetime({ offset: true }),
-    maxAgeSeconds: z.union([z.literal(3_600), z.literal(82_800)]),
+    maxAgeSeconds: z.number().int().positive(),
     source: z
       .object({
         sourceType: z.literal('evm_rpc'),
-        sourceId: z.enum(['aave-v3-ethereum-oracle:collateral', 'aave-v3-ethereum-oracle:loan']),
-        endpoint: z.literal(SOURCE_ENDPOINT),
+        sourceId: z.string().regex(/^aave-v3-(?:ethereum|base)-oracle:(?:collateral|loan)$/),
+        endpoint: z.string().url().max(512),
         contractAddress: z.string().regex(/^0x[a-f0-9]{40}$/i),
         method: z.literal(ORACLE_SOURCE_METHOD),
         schemaVersion: z.literal(ORACLE_SOURCE_SCHEMA),
@@ -390,7 +359,7 @@ const AaveOracleEvidenceObservationSchema = z
       .strict(),
     chain: z
       .object({
-        chainId: z.literal(1),
+        chainId: z.number().int().positive(),
         blockNumber: z.string().regex(/^(0|[1-9][0-9]*)$/),
         blockHash: z.string().regex(/^0x[\da-f]{64}$/i),
         readWindow: z
@@ -433,19 +402,17 @@ function lower(value: string): string {
   return value.toLowerCase();
 }
 
-function ethereumAssetId(address: string): string {
-  return `eip155:1/erc20:${lower(address)}`;
+function assetId(config: AavePilotConfig, address: string): string {
+  return `eip155:${config.chainId}/erc20:${lower(address)}`;
 }
 
-function reserveAssets() {
-  const weth = AaveV3Ethereum.ASSETS.WETH.UNDERLYING.toLowerCase() as `0x${string}`;
-  const usdc = AaveV3Ethereum.ASSETS.USDC.UNDERLYING.toLowerCase() as `0x${string}`;
-  return [weth, usdc] as const;
+function reserveAssets(config: AavePilotConfig) {
+  return [config.collateral.assetAddress, config.loan.assetAddress] as const;
 }
 
-function marketId(): string {
-  const [weth, usdc] = reserveAssets();
-  return `eip155:1/aave-v3:${AaveV3Ethereum.POOL.toLowerCase()}:${weth}:${usdc}`;
+function marketId(config: AavePilotConfig): string {
+  const [collateral, loan] = reserveAssets(config);
+  return `eip155:${config.chainId}/aave-v3:${config.pool}:${collateral}:${loan}`;
 }
 
 async function postRpc(
@@ -539,18 +506,23 @@ function reserveFlags(configuration: bigint) {
   };
 }
 
-function validatePilotReserves(payload: z.infer<typeof AaveReserveReplayPayloadSchema>): boolean {
-  const [weth, usdc] = reserveAssets();
+function validatePilotReserves(
+  config: AavePilotConfig,
+  payload: z.infer<typeof AaveReserveReplayPayloadSchema>
+): boolean {
+  const [collateralAsset, loanAsset] = reserveAssets(config);
   const [collateral, loan] = payload.calls;
   if (
     !collateral ||
     !loan ||
-    lower(collateral.assetAddress) !== weth ||
-    lower(loan.assetAddress) !== usdc ||
-    collateral.assetId !== ethereumAssetId(weth) ||
-    loan.assetId !== ethereumAssetId(usdc) ||
-    lower(collateral.to) !== AaveV3Ethereum.POOL.toLowerCase() ||
-    lower(loan.to) !== AaveV3Ethereum.POOL.toLowerCase()
+    payload.chainId !== config.chainId ||
+    payload.schema !== config.reserveSchema ||
+    lower(collateral.assetAddress) !== collateralAsset ||
+    lower(loan.assetAddress) !== loanAsset ||
+    collateral.assetId !== assetId(config, collateralAsset) ||
+    loan.assetId !== assetId(config, loanAsset) ||
+    lower(collateral.to) !== config.pool ||
+    lower(loan.to) !== config.pool
   )
     return false;
 
@@ -571,57 +543,57 @@ function validatePilotReserves(payload: z.infer<typeof AaveReserveReplayPayloadS
   );
 }
 
-function expectedSource() {
-  const [weth, usdc] = reserveAssets();
-  const pool = AaveV3Ethereum.POOL.toLowerCase();
+function expectedSource(config: AavePilotConfig) {
+  const [collateral, loan] = reserveAssets(config);
   return {
     sourceType: 'evm_rpc',
-    sourceId: SOURCE_ID,
-    endpoint: SOURCE_ENDPOINT,
-    contractAddress: pool,
+    sourceId: config.sourceId,
+    endpoint: config.sourceEndpoint,
+    contractAddress: config.pool,
     method: SOURCE_METHOD,
     schemaVersion: SOURCE_SCHEMA,
-    marketId: marketId(),
-    assetIds: [ethereumAssetId(weth), ethereumAssetId(usdc)],
+    marketId: marketId(config),
+    assetIds: [assetId(config, collateral), assetId(config, loan)],
   };
 }
 
-function aaveOracleAssets() {
-  const [weth, usdc] = reserveAssets();
+function aaveOracleAssets(config: AavePilotConfig) {
   return [
     {
       name: 'collateral' as const,
-      assetAddress: weth,
-      assetId: ethereumAssetId(weth),
-      expectedSource: AaveV3Ethereum.ASSETS.WETH.ORACLE.toLowerCase(),
-      maxAgeSeconds: ORACLE_MAX_AGE_SECONDS.collateral,
-      feedPolicy: ORACLE_FEED_POLICIES.collateral,
+      assetAddress: config.collateral.assetAddress,
+      assetId: assetId(config, config.collateral.assetAddress),
+      expectedSource: config.collateral.sourceAddress,
+      maxAgeSeconds: config.oracleMaxAgeSeconds.collateral,
+      feedPolicy: config.feedPolicies.collateral,
+      priceCap: undefined,
     },
     {
       name: 'loan' as const,
-      assetAddress: usdc,
-      assetId: ethereumAssetId(usdc),
-      expectedSource: AaveV3Ethereum.ASSETS.USDC.ORACLE.toLowerCase(),
-      maxAgeSeconds: ORACLE_MAX_AGE_SECONDS.loan,
-      feedPolicy: ORACLE_FEED_POLICIES.loan,
+      assetAddress: config.loan.assetAddress,
+      assetId: assetId(config, config.loan.assetAddress),
+      expectedSource: config.loan.sourceAddress,
+      maxAgeSeconds: config.oracleMaxAgeSeconds.loan,
+      feedPolicy: config.feedPolicies.loan,
+      priceCap: config.loan.priceCap,
     },
   ];
 }
 
-function aaveOraclePriceCall() {
+function aaveOraclePriceCall(config: AavePilotConfig) {
   return {
-    to: AaveV3Ethereum.ORACLE.toLowerCase() as `0x${string}`,
+    to: config.oracle as `0x${string}`,
     data: encodeFunctionData({
       abi: AAVE_ORACLE_ABI,
       functionName: 'getAssetsPrices',
-      args: [aaveOracleAssets().map((asset) => asset.assetAddress)],
+      args: [aaveOracleAssets(config).map((asset) => asset.assetAddress as `0x${string}`)],
     }),
   };
 }
 
-function aaveOracleBaseCurrencyUnitCall() {
+function aaveOracleBaseCurrencyUnitCall(config: AavePilotConfig) {
   return {
-    to: AaveV3Ethereum.ORACLE.toLowerCase() as `0x${string}`,
+    to: config.oracle as `0x${string}`,
     data: encodeFunctionData({ abi: AAVE_ORACLE_ABI, functionName: 'BASE_CURRENCY_UNIT' }),
   };
 }
@@ -667,9 +639,9 @@ function usdPriceFromBaseUnit(price: bigint, baseCurrencyUnit: bigint): number {
   return value;
 }
 
-function aaveOracleSourceCall(assetAddress: string) {
+function aaveOracleSourceCall(config: AavePilotConfig, assetAddress: string) {
   return {
-    to: AaveV3Ethereum.ORACLE.toLowerCase() as `0x${string}`,
+    to: config.oracle as `0x${string}`,
     data: encodeFunctionData({
       abi: AAVE_ORACLE_ABI,
       functionName: 'getSourceOfAsset',
@@ -714,17 +686,17 @@ function decodeAaveAdapterAggregator(result: string): string {
   return lower(decoded);
 }
 
-function aaveAdapterCallData() {
+function aaveAdapterCallData(config: AavePilotConfig) {
   return [
     {
-      to: AaveV3Ethereum.ASSETS.USDC.ORACLE.toLowerCase(),
+      to: config.loan.sourceAddress,
       data: encodeFunctionData({
         abi: AAVE_USDC_PRICE_CAP_ADAPTER_ABI,
         functionName: 'ASSET_TO_USD_AGGREGATOR',
       }),
     },
     {
-      to: AaveV3Ethereum.ASSETS.USDC.ORACLE.toLowerCase(),
+      to: config.loan.sourceAddress,
       data: encodeFunctionData({
         abi: AAVE_USDC_PRICE_CAP_ADAPTER_ABI,
         functionName: 'getPriceCap',
@@ -733,7 +705,52 @@ function aaveAdapterCallData() {
   ];
 }
 
+function feedPolicyMatches(
+  actual: z.infer<typeof AaveOracleReplayPayloadSchema>['feedPolicy'],
+  expected: FeedPolicy
+): boolean {
+  return (
+    actual.provider === expected.provider &&
+    actual.description === expected.description &&
+    actual.admin === expected.admin &&
+    lower(actual.feedAddress) === expected.feedAddress &&
+    actual.heartbeatSeconds === expected.heartbeatSeconds &&
+    actual.deviationThresholdPercent === expected.deviationThresholdPercent &&
+    actual.referenceUrl === expected.referenceUrl &&
+    actual.referenceSnapshotDate === expected.referenceSnapshotDate
+  );
+}
+
+function validateLoanAdapterCalls(
+  config: AavePilotConfig,
+  asset: ReturnType<typeof aaveOracleAssets>[number],
+  payload: z.infer<typeof AaveOracleReplayPayloadSchema>
+): void {
+  const expectedAdapterCalls = aaveAdapterCallData(config);
+  if (
+    payload.adapterCalls.length !== expectedAdapterCalls.length ||
+    payload.adapterCalls.some(
+      (call, index) =>
+        lower(call.to) !== lower(expectedAdapterCalls[index]?.to ?? '') ||
+        call.data.toLowerCase() !== (expectedAdapterCalls[index]?.data ?? '').toLowerCase()
+    )
+  )
+    throw new Error('AAVE_PILOT_ORACLE_ADAPTER_MISMATCH');
+  const decodedCap = decodeFunctionResult({
+    abi: AAVE_USDC_PRICE_CAP_ADAPTER_ABI,
+    functionName: 'getPriceCap',
+    data: (payload.adapterCalls[1]?.result ?? '') as Hex,
+  });
+  if (
+    typeof decodedCap !== 'bigint' ||
+    decodedCap <= 0n ||
+    (asset.priceCap !== undefined && decodedCap !== asset.priceCap)
+  )
+    throw new Error('AAVE_PILOT_ORACLE_PRICE_INVALID');
+}
+
 function decodeAaveOracleFeed(
+  config: AavePilotConfig,
   result: string,
   asset: ReturnType<typeof aaveOracleAssets>[number],
   payload: z.infer<typeof AaveOracleReplayPayloadSchema>,
@@ -763,7 +780,7 @@ function decodeAaveOracleFeed(
   )
     throw new Error('AAVE_PILOT_ORACLE_FEED_MISMATCH');
 
-  const baseUnitCall = aaveOracleBaseCurrencyUnitCall();
+  const baseUnitCall = aaveOracleBaseCurrencyUnitCall(config);
   const decimalsCall = aaveFeedDecimalsCall(expectedFeedSource);
   if (
     lower(payload.baseCurrencyUnitCall.to) !== lower(baseUnitCall.to) ||
@@ -781,23 +798,7 @@ function decodeAaveOracleFeed(
     if (payload.adapterCalls.length !== 0 || expectedFeedSource !== asset.expectedSource)
       throw new Error('AAVE_PILOT_ORACLE_FEED_MISMATCH');
   } else {
-    const expectedAdapterCalls = aaveAdapterCallData();
-    if (
-      payload.adapterCalls.length !== expectedAdapterCalls.length ||
-      payload.adapterCalls.some(
-        (call, index) =>
-          lower(call.to) !== lower(expectedAdapterCalls[index]?.to ?? '') ||
-          call.data.toLowerCase() !== (expectedAdapterCalls[index]?.data ?? '').toLowerCase()
-      )
-    )
-      throw new Error('AAVE_PILOT_ORACLE_ADAPTER_MISMATCH');
-    const decodedCap = decodeFunctionResult({
-      abi: AAVE_USDC_PRICE_CAP_ADAPTER_ABI,
-      functionName: 'getPriceCap',
-      data: (payload.adapterCalls[1]?.result ?? '') as Hex,
-    });
-    if (typeof decodedCap !== 'bigint' || decodedCap <= 0n)
-      throw new Error('AAVE_PILOT_ORACLE_PRICE_INVALID');
+    validateLoanAdapterCalls(config, asset, payload);
   }
 
   const decoded = decodeFunctionResult({
@@ -810,10 +811,11 @@ function decodeAaveOracleFeed(
     functionName: 'description',
     data: payload.feedDescriptionCall.result as Hex,
   });
+  const policy = asset.feedPolicy;
   if (
     typeof decodedDescription !== 'string' ||
-    decodedDescription !== asset.feedPolicy.description ||
-    JSON.stringify(payload.feedPolicy) !== JSON.stringify(asset.feedPolicy)
+    decodedDescription !== policy.description ||
+    !feedPolicyMatches(payload.feedPolicy, policy)
   )
     throw new Error('AAVE_PILOT_ORACLE_POLICY_MISMATCH');
   const [roundId, answer, startedAt, updatedAt, answeredInRound] = decoded;
@@ -849,26 +851,29 @@ function decodeAaveOracleFeed(
   return new Date(updatedAtSeconds * 1_000).toISOString();
 }
 
-function aaveOracleEvidencePayloads(args: {
-  blockNumber: string;
-  blockHash: string;
-  blockTimestamp: string;
-  priceCallResult: string;
-  baseCurrencyUnitCallResult: string;
-  sourceCallResults: Record<'collateral' | 'loan', string>;
-  feedCallResults: Record<'collateral' | 'loan', { to: string; result: string }>;
-  feedDescriptionCallResults: Record<'collateral' | 'loan', { to: string; result: string }>;
-  feedDecimalsCallResults: Record<'collateral' | 'loan', { to: string; result: string }>;
-  adapterCallResults: Record<
-    'collateral' | 'loan',
-    Array<{ to: string; data: string; result: string }>
-  >;
-}) {
-  const priceCall = aaveOraclePriceCall();
-  const baseCurrencyUnitCall = aaveOracleBaseCurrencyUnitCall();
-  return aaveOracleAssets().map((asset) => ({
-    schema: 'insight.aave-ethereum-oracle-evidence.v1' as const,
-    chainId: 1 as const,
+function aaveOracleEvidencePayloads(
+  config: AavePilotConfig,
+  args: {
+    blockNumber: string;
+    blockHash: string;
+    blockTimestamp: string;
+    priceCallResult: string;
+    baseCurrencyUnitCallResult: string;
+    sourceCallResults: Record<'collateral' | 'loan', string>;
+    feedCallResults: Record<'collateral' | 'loan', { to: string; result: string }>;
+    feedDescriptionCallResults: Record<'collateral' | 'loan', { to: string; result: string }>;
+    feedDecimalsCallResults: Record<'collateral' | 'loan', { to: string; result: string }>;
+    adapterCallResults: Record<
+      'collateral' | 'loan',
+      Array<{ to: string; data: string; result: string }>
+    >;
+  }
+) {
+  const priceCall = aaveOraclePriceCall(config);
+  const baseCurrencyUnitCall = aaveOracleBaseCurrencyUnitCall(config);
+  return aaveOracleAssets(config).map((asset) => ({
+    schema: config.oracleSchema,
+    chainId: config.chainId,
     blockNumber: args.blockNumber,
     blockHash: args.blockHash,
     blockTimestamp: args.blockTimestamp,
@@ -880,7 +885,7 @@ function aaveOracleEvidencePayloads(args: {
       result: args.baseCurrencyUnitCallResult,
     },
     sourceCall: {
-      ...aaveOracleSourceCall(asset.assetAddress),
+      ...aaveOracleSourceCall(config, asset.assetAddress),
       result: args.sourceCallResults[asset.name],
     },
     feedSourceAddress:
@@ -914,6 +919,7 @@ function aaveOracleEvidencePayloads(args: {
 }
 
 function validAaveOracleObservation(
+  config: AavePilotConfig,
   row: z.infer<typeof AaveOracleEvidenceObservationSchema>,
   payload: z.infer<typeof AaveOracleReplayPayloadSchema>,
   asset: ReturnType<typeof aaveOracleAssets>[number],
@@ -925,20 +931,21 @@ function validAaveOracleObservation(
     const oraclePrice = prices[asset.name === 'collateral' ? 0 : 1];
     const source = decodeAaveOracleSource(payload.sourceCall.result);
     if (oraclePrice === undefined || source !== asset.expectedSource) return false;
-    observedAt = decodeAaveOracleFeed(payload.feedCall.result, asset, payload, oraclePrice);
+    observedAt = decodeAaveOracleFeed(config, payload.feedCall.result, asset, payload, oraclePrice);
   } catch {
     return false;
   }
   const observedMs = Date.parse(observedAt);
   const retrievedMs = Date.parse(row.retrievedAt);
+  const priceCall = aaveOraclePriceCall(config);
   return (
     row.source.sourceId === row.provider &&
-    row.provider === 'aave-v3-ethereum-oracle:' + asset.name &&
-    row.source.endpoint === SOURCE_ENDPOINT &&
-    row.source.contractAddress.toLowerCase() === AaveV3Ethereum.ORACLE.toLowerCase() &&
+    row.provider === `${config.oracleProviderPrefix}:${asset.name}` &&
+    row.source.endpoint === config.sourceEndpoint &&
+    row.source.contractAddress.toLowerCase() === config.oracle &&
     row.source.method === ORACLE_SOURCE_METHOD &&
     row.source.schemaVersion === ORACLE_SOURCE_SCHEMA &&
-    row.source.marketId === marketId() &&
+    row.source.marketId === marketId(config) &&
     JSON.stringify(row.source.assetIds) === JSON.stringify([asset.assetId]) &&
     row.maxAgeSeconds === asset.maxAgeSeconds &&
     row.observedAt === observedAt &&
@@ -952,15 +959,16 @@ function validAaveOracleObservation(
     lower(row.chain.blockHash) === lower(payload.blockHash) &&
     row.chain.readWindow?.startBlock === payload.blockNumber &&
     row.chain.readWindow?.endBlock === payload.blockNumber &&
-    row.verification.reference === 'eip155:1/block/' + payload.blockNumber &&
-    payload.chainId === 1 &&
+    row.verification.reference === `eip155:${config.chainId}/block/${payload.blockNumber}` &&
+    payload.chainId === config.chainId &&
+    payload.schema === config.oracleSchema &&
     payload.assetId === asset.assetId &&
     lower(payload.assetAddress) === asset.assetAddress &&
-    lower(payload.priceCall.to) === lower(aaveOraclePriceCall().to) &&
-    payload.priceCall.data.toLowerCase() === aaveOraclePriceCall().data.toLowerCase() &&
-    lower(payload.sourceCall.to) === lower(AaveV3Ethereum.ORACLE) &&
+    lower(payload.priceCall.to) === lower(priceCall.to) &&
+    payload.priceCall.data.toLowerCase() === priceCall.data.toLowerCase() &&
+    lower(payload.sourceCall.to) === config.oracle &&
     payload.sourceCall.data.toLowerCase() ===
-      aaveOracleSourceCall(asset.assetAddress).data.toLowerCase() &&
+      aaveOracleSourceCall(config, asset.assetAddress).data.toLowerCase() &&
     keccak256(toBytes(row.rawEvidence.payload)).toLowerCase() ===
       row.rawEvidence.digest.toLowerCase()
   );
@@ -981,6 +989,7 @@ function sameAaveOracleSnapshot(
 }
 
 async function replayAaveOracleEvidence(
+  config: AavePilotConfig,
   first: z.infer<typeof AaveOracleReplayPayloadSchema>,
   payloadByName: Map<string, z.infer<typeof AaveOracleReplayPayloadSchema>>,
   expectedAssets: ReturnType<typeof aaveOracleAssets>,
@@ -989,23 +998,30 @@ async function replayAaveOracleEvidence(
   deadlineAt?: number
 ): Promise<boolean> {
   try {
-    const priceCall = aaveOraclePriceCall();
+    const priceCall = aaveOraclePriceCall(config);
+    const baseCurrencyUnitCall = aaveOracleBaseCurrencyUnitCall(config);
     const [block, priceResult, baseCurrencyUnitResult, assetResults] = await Promise.all([
-      postRpc(REPLAY_ENDPOINT, 'eth_getBlockByNumber', [blockTag, false], fetchImpl, deadlineAt),
       postRpc(
-        REPLAY_ENDPOINT,
+        config.replayEndpoint,
+        'eth_getBlockByNumber',
+        [blockTag, false],
+        fetchImpl,
+        deadlineAt
+      ),
+      postRpc(
+        config.replayEndpoint,
         'eth_call',
         [{ to: priceCall.to, data: priceCall.data }, blockTag],
         fetchImpl,
         deadlineAt
       ),
       postRpc(
-        REPLAY_ENDPOINT,
+        config.replayEndpoint,
         'eth_call',
         [
           {
-            to: aaveOracleBaseCurrencyUnitCall().to,
-            data: aaveOracleBaseCurrencyUnitCall().data,
+            to: baseCurrencyUnitCall.to,
+            data: baseCurrencyUnitCall.data,
           },
           blockTag,
         ],
@@ -1024,12 +1040,12 @@ async function replayAaveOracleEvidence(
             ...adapterResults
           ] = await Promise.all([
             postRpc(
-              REPLAY_ENDPOINT,
+              config.replayEndpoint,
               'eth_call',
               [
                 {
-                  to: AaveV3Ethereum.ORACLE,
-                  data: aaveOracleSourceCall(asset.assetAddress).data,
+                  to: config.oracle,
+                  data: aaveOracleSourceCall(config, asset.assetAddress).data,
                 },
                 blockTag,
               ],
@@ -1037,7 +1053,7 @@ async function replayAaveOracleEvidence(
               deadlineAt
             ),
             postRpc(
-              REPLAY_ENDPOINT,
+              config.replayEndpoint,
               'eth_call',
               [
                 {
@@ -1050,7 +1066,7 @@ async function replayAaveOracleEvidence(
               deadlineAt
             ),
             postRpc(
-              REPLAY_ENDPOINT,
+              config.replayEndpoint,
               'eth_call',
               [
                 {
@@ -1063,7 +1079,7 @@ async function replayAaveOracleEvidence(
               deadlineAt
             ),
             postRpc(
-              REPLAY_ENDPOINT,
+              config.replayEndpoint,
               'eth_call',
               [{ to: payload.feedCall.to, data: payload.feedCall.data }, blockTag],
               fetchImpl,
@@ -1071,7 +1087,7 @@ async function replayAaveOracleEvidence(
             ),
             ...payload.adapterCalls.map((call) =>
               postRpc(
-                REPLAY_ENDPOINT,
+                config.replayEndpoint,
                 'eth_call',
                 [{ to: call.to, data: call.data }, blockTag],
                 fetchImpl,
@@ -1130,11 +1146,13 @@ async function replayAaveOracleEvidence(
   }
 }
 
-/** Replay both Aave V3 Ethereum WETH/USDC oracle reads at their shared pinned block. */
-export async function verifyAaveEthereumOracleEvidenceSet(
+/** Replay both Aave V3 WETH/USDC oracle reads at their shared pinned block. */
+export async function verifyAaveOracleEvidenceSet(
+  protocolId: AavePilotProtocolId,
   values: unknown[],
   options: { fetchImpl?: FetchLike; nowMs?: number; deadlineAt?: number } = {}
 ): Promise<boolean> {
+  const config = aaveConfig(protocolId);
   if (values.length !== 2) return false;
   const observations = values.map((value) => AaveOracleEvidenceObservationSchema.safeParse(value));
   const rows: z.infer<typeof AaveOracleEvidenceObservationSchema>[] = [];
@@ -1143,7 +1161,7 @@ export async function verifyAaveEthereumOracleEvidenceSet(
     rows.push(result.data);
   }
   const nowMs = options.nowMs ?? Date.now();
-  const expectedAssets = aaveOracleAssets();
+  const expectedAssets = aaveOracleAssets(config);
   const decoded = rows.map((row) => {
     try {
       return AaveOracleReplayPayloadSchema.safeParse(JSON.parse(row.rawEvidence.payload));
@@ -1167,7 +1185,7 @@ export async function verifyAaveEthereumOracleEvidenceSet(
     if (!row || !payload) return false;
     const name = row.provider.endsWith(':collateral') ? 'collateral' : 'loan';
     const asset = assetsByName.get(name);
-    if (!asset || seen.has(name) || !validAaveOracleObservation(row, payload, asset, nowMs))
+    if (!asset || seen.has(name) || !validAaveOracleObservation(config, row, payload, asset, nowMs))
       return false;
     seen.add(name);
   }
@@ -1185,6 +1203,7 @@ export async function verifyAaveEthereumOracleEvidenceSet(
   const fetchImpl = options.fetchImpl ?? fetch;
   const blockTag = `0x${BigInt(first.blockNumber).toString(16)}`;
   return replayAaveOracleEvidence(
+    config,
     first,
     payloadByName,
     expectedAssets,
@@ -1194,15 +1213,31 @@ export async function verifyAaveEthereumOracleEvidenceSet(
   );
 }
 
-/** Replay the one supported Aave reserve read against an independent public Ethereum RPC. */
-export async function verifyAaveEthereumPilotEvidence(
+export async function verifyAaveEthereumOracleEvidenceSet(
+  values: unknown[],
+  options: { fetchImpl?: FetchLike; nowMs?: number; deadlineAt?: number } = {}
+): Promise<boolean> {
+  return verifyAaveOracleEvidenceSet('aave-v3-ethereum', values, options);
+}
+
+export async function verifyAaveBaseOracleEvidenceSet(
+  values: unknown[],
+  options: { fetchImpl?: FetchLike; nowMs?: number; deadlineAt?: number } = {}
+): Promise<boolean> {
+  return verifyAaveOracleEvidenceSet('aave-v3-base', values, options);
+}
+
+/** Replay one Aave reserve read against an independent public RPC. */
+export async function verifyAavePilotEvidence(
+  protocolId: AavePilotProtocolId,
   value: unknown,
   options: { fetchImpl?: FetchLike; nowMs?: number; deadlineAt?: number } = {}
 ): Promise<boolean> {
+  const config = aaveConfig(protocolId);
   const parsedObservation = AaveEvidenceObservationSchema.safeParse(value);
   if (!parsedObservation.success) return false;
   const observation = parsedObservation.data;
-  const expected = expectedSource();
+  const expected = expectedSource(config);
   const decodedPayload = (() => {
     try {
       return AaveReserveReplayPayloadSchema.safeParse(
@@ -1238,7 +1273,9 @@ export async function verifyAaveEthereumPilotEvidence(
     observation.chain.blockHash.toLowerCase() !== payload.blockHash.toLowerCase() ||
     observation.chain.readWindow?.startBlock !== payload.blockNumber ||
     observation.chain.readWindow?.endBlock !== payload.blockNumber ||
-    observation.verification.reference !== `eip155:1/block/${payload.blockNumber}` ||
+    observation.provider !== config.sourceId ||
+    observation.verification.reference !==
+      `eip155:${config.chainId}/block/${payload.blockNumber}` ||
     observation.observedAt !== payload.blockTimestamp ||
     payload.calls.some(
       (call, index) =>
@@ -1251,7 +1288,7 @@ export async function verifyAaveEthereumPilotEvidence(
           }).toLowerCase() ||
         call.assetId !== expected.assetIds[index]
     ) ||
-    !validatePilotReserves(payload)
+    !validatePilotReserves(config, payload)
   )
     return false;
   const fetchImpl = options.fetchImpl ?? fetch;
@@ -1259,7 +1296,7 @@ export async function verifyAaveEthereumPilotEvidence(
   try {
     const [block, ...results] = await Promise.all([
       postRpc(
-        REPLAY_ENDPOINT,
+        config.replayEndpoint,
         'eth_getBlockByNumber',
         [blockTag, false],
         fetchImpl,
@@ -1267,7 +1304,7 @@ export async function verifyAaveEthereumPilotEvidence(
       ),
       ...payload.calls.map((call) =>
         postRpc(
-          REPLAY_ENDPOINT,
+          config.replayEndpoint,
           'eth_call',
           [{ to: call.to, data: call.data }, blockTag],
           fetchImpl,
@@ -1297,8 +1334,23 @@ export async function verifyAaveEthereumPilotEvidence(
   }
 }
 
+export async function verifyAaveEthereumPilotEvidence(
+  value: unknown,
+  options: { fetchImpl?: FetchLike; nowMs?: number; deadlineAt?: number } = {}
+): Promise<boolean> {
+  return verifyAavePilotEvidence('aave-v3-ethereum', value, options);
+}
+
+export async function verifyAaveBasePilotEvidence(
+  value: unknown,
+  options: { fetchImpl?: FetchLike; nowMs?: number; deadlineAt?: number } = {}
+): Promise<boolean> {
+  return verifyAavePilotEvidence('aave-v3-base', value, options);
+}
+
 // eslint-disable-next-line complexity -- Keep source identity, signature, freshness, status and price cross-checks fail-closed together.
 async function verifyRedstonePilotEvidenceSet(
+  config: AavePilotConfig,
   rows: TelegramAssessmentEvidenceContractV3['observations'],
   aaveRows: TelegramAssessmentEvidenceContractV3['observations'],
   options: { nowMs?: number; authorizedSigners?: readonly string[] }
@@ -1308,8 +1360,8 @@ async function verifyRedstonePilotEvidenceSet(
   const aavePrices = new Map<RedstonePilotAsset, number>();
   for (const row of aaveRows) {
     if (
-      row.provider !== 'aave-v3-ethereum-oracle:collateral' &&
-      row.provider !== 'aave-v3-ethereum-oracle:loan'
+      row.provider !== `${config.oracleProviderPrefix}:collateral` &&
+      row.provider !== `${config.oracleProviderPrefix}:loan`
     )
       return false;
     let payload: z.infer<typeof AaveOracleReplayPayloadSchema>;
@@ -1319,13 +1371,13 @@ async function verifyRedstonePilotEvidenceSet(
       return false;
     }
     const assetName = row.provider.endsWith(':collateral') ? 'collateral' : 'loan';
-    const asset = aaveOracleAssets().find((candidate) => candidate.name === assetName);
+    const asset = aaveOracleAssets(config).find((candidate) => candidate.name === assetName);
     if (!asset) return false;
     try {
       const prices = decodeAaveOraclePrices(payload.priceCall.result);
       const price = prices[assetName === 'collateral' ? 0 : 1];
       if (price === undefined) return false;
-      decodeAaveOracleFeed(payload.feedCall.result, asset, payload, price);
+      decodeAaveOracleFeed(config, payload.feedCall.result, asset, payload, price);
       aavePrices.set(
         assetName,
         usdPriceFromBaseUnit(
@@ -1347,7 +1399,8 @@ async function verifyRedstonePilotEvidenceSet(
     seen.add(asset);
     const rawPayload = row.rawEvidence.payload;
     const digest = row.rawEvidence.digest;
-    const expectedAssetId = `eip155:1/erc20:${asset === 'collateral' ? reserveAssets()[0] : reserveAssets()[1]}`;
+    const [collateralAsset, loanAsset] = reserveAssets(config);
+    const expectedAssetId = assetId(config, asset === 'collateral' ? collateralAsset : loanAsset);
     if (
       row.kind !== 'oracle_assessment' ||
       row.provider !== `${REDSTONE_DATA_SERVICE_ID}:${asset}` ||
@@ -1357,7 +1410,7 @@ async function verifyRedstonePilotEvidenceSet(
       row.source.contractAddress !== null ||
       row.source.method !== REDSTONE_PILOT_METHOD ||
       row.source.schemaVersion !== REDSTONE_PILOT_SCHEMA_VERSION ||
-      row.source.marketId !== marketId() ||
+      row.source.marketId !== marketId(config) ||
       JSON.stringify(row.source.assetIds) !== JSON.stringify([expectedAssetId]) ||
       row.maxAgeSeconds !== REDSTONE_PILOT_MAX_AGE_SECONDS ||
       !rawPayload ||
@@ -1414,7 +1467,7 @@ async function verifyRedstonePilotEvidenceSet(
   return seen.size === rows.length;
 }
 
-/** Replay every VERIFIED observation; only provider adapters in the reviewed allowlist pass. */
+/** Replay every VERIFIED observation through the reviewed market verifier; unknown markets fail closed. */
 export async function verifyTelegramEvidenceReplay(
   value: unknown,
   options: {
@@ -1431,6 +1484,13 @@ export async function verifyTelegramEvidenceReplay(
     !hasRequiredTelegramEvidenceCoverage(contract.data)
   )
     return false;
+  const input = contract.data.request.input;
+  const protocolId =
+    input && typeof input === 'object' && 'protocolId' in input
+      ? (input as { protocolId?: unknown }).protocolId
+      : null;
+  if (protocolId !== 'aave-v3-ethereum' && protocolId !== 'aave-v3-base') return false;
+  const config = aaveConfig(protocolId);
   const verified = contract.data.observations.filter((row) => row.status === 'VERIFIED');
   const redstoneConflicts = contract.data.observations.filter(
     (row) => row.status === 'CONFLICT' && row.provider.startsWith(`${REDSTONE_DATA_SERVICE_ID}:`)
@@ -1438,7 +1498,6 @@ export async function verifyTelegramEvidenceReplay(
   const replayRows = [...verified, ...redstoneConflicts];
   if (replayRows.length === 0) return true;
   if (
-    verified.some((row) => !isTelegramEvidenceReplaySupported(row.kind, row.provider)) ||
     redstoneConflicts.some(
       (row) =>
         row.kind !== 'oracle_assessment' ||
@@ -1448,7 +1507,8 @@ export async function verifyTelegramEvidenceReplay(
     return false;
   const protocolRows = verified.filter((row) => row.kind === 'protocol_parameters');
   const oracleRows = verified.filter(
-    (row) => row.kind === 'oracle_assessment' && row.provider.startsWith('aave-v3-ethereum-oracle:')
+    (row) =>
+      row.kind === 'oracle_assessment' && row.provider.startsWith(`${config.oracleProviderPrefix}:`)
   );
   const redstoneRows = [...verified, ...redstoneConflicts].filter(
     (row) =>
@@ -1456,50 +1516,52 @@ export async function verifyTelegramEvidenceReplay(
   );
   const deadlineAt = options.deadlineAt ?? Date.now() + AAVE_PILOT_REQUEST_BUDGET_MS;
   if (
-    protocolRows.length > 1 ||
-    (oracleRows.length !== 0 && oracleRows.length !== 2) ||
-    (redstoneRows.length !== 0 && redstoneRows.length > 2) ||
+    protocolRows.length !== 1 ||
+    oracleRows.length !== 2 ||
+    redstoneRows.length !== 2 ||
     protocolRows.length + oracleRows.length + redstoneRows.length !== replayRows.length
+  )
+    return false;
+  if (
+    verified.some((row) =>
+      row.kind === 'protocol_parameters'
+        ? row.provider !== config.sourceId
+        : row.kind === 'oracle_assessment'
+          ? !row.provider.startsWith(`${config.oracleProviderPrefix}:`) &&
+            !row.provider.startsWith(`${REDSTONE_DATA_SERVICE_ID}:`)
+          : true
+    )
   )
     return false;
   const [protocolResults, oracleResults] = await Promise.all([
     Promise.all(
-      protocolRows.map((row) => verifyAaveEthereumPilotEvidence(row, { ...options, deadlineAt }))
+      protocolRows.map((row) =>
+        verifyAavePilotEvidence(protocolId, row, { ...options, deadlineAt })
+      )
     ),
-    Promise.all(
-      oracleRows.length === 2
-        ? [verifyAaveEthereumOracleEvidenceSet(oracleRows, { ...options, deadlineAt })]
-        : []
-    ),
+    Promise.all([verifyAaveOracleEvidenceSet(protocolId, oracleRows, { ...options, deadlineAt })]),
   ]);
-  const results = [
-    ...protocolResults,
-    ...oracleResults,
-    ...(redstoneRows.length > 0
-      ? [
-          verifyRedstonePilotEvidenceSet(redstoneRows, oracleRows, {
-            nowMs: options.nowMs,
-            authorizedSigners: options.authorizedSigners,
-          }),
-        ]
-      : []),
-  ];
-  const resolvedResults = await Promise.all(results);
-  return resolvedResults.every(Boolean);
+  const resolvedRedstone = await verifyRedstonePilotEvidenceSet(config, redstoneRows, oracleRows, {
+    nowMs: options.nowMs,
+    authorizedSigners: options.authorizedSigners,
+  });
+  return [...protocolResults, ...oracleResults, resolvedRedstone].every(Boolean);
 }
 
-/** Read one exact Ethereum Aave V3 reserve pair and retain bounded replay data. */
-export async function collectAaveEthereumPilotEvidence(
+/** Read one exact Aave V3 reserve pair and retain bounded replay data. */
+export async function collectAavePilotEvidence(
+  protocolId: AavePilotProtocolId,
   options: {
     fetchImpl?: FetchLike;
     now?: () => Date;
     redstone?: Parameters<typeof collectRedstonePilotEvidence>[0];
   } = {}
 ) {
+  const config = aaveConfig(protocolId);
   const fetchImpl = options.fetchImpl ?? fetch;
   const deadlineAt = Date.now() + AAVE_PILOT_REQUEST_BUDGET_MS;
   const blockValue = await postRpc(
-    SOURCE_ENDPOINT,
+    config.sourceEndpoint,
     'eth_getBlockByNumber',
     ['latest', false],
     fetchImpl,
@@ -1516,16 +1578,21 @@ export async function collectAaveEthereumPilotEvidence(
   const blockNumber = BigInt(block.number).toString();
   const blockHash = block.hash.toLowerCase();
   const blockTimestamp = new Date(Number(BigInt(block.timestamp)) * 1_000).toISOString();
-  const pool = AaveV3Ethereum.POOL.toLowerCase() as `0x${string}`;
-  const [weth, usdc] = reserveAssets();
-  const assets = [weth, usdc] as const;
+  const pool = config.pool as `0x${string}`;
+  const assets = reserveAssets(config);
   const blockTag = `0x${BigInt(blockNumber).toString(16)}`;
-  const oraclePriceCall = aaveOraclePriceCall();
-  const oracleBaseCurrencyUnitCall = aaveOracleBaseCurrencyUnitCall();
-  const oracleAssets = aaveOracleAssets();
-  const adapterCallDefinitions = aaveAdapterCallData();
+  const oraclePriceCall = aaveOraclePriceCall(config);
+  const oracleBaseCurrencyUnitCall = aaveOracleBaseCurrencyUnitCall(config);
+  const oracleAssets = aaveOracleAssets(config);
+  const adapterCallDefinitions = aaveAdapterCallData(config);
   const redstoneCollectionPromise = collectRedstonePilotEvidence({
     ...options.redstone,
+    market: {
+      chainId: config.chainId,
+      marketId: marketId(config),
+      collateralAssetId: assetId(config, config.collateral.assetAddress),
+      loanAssetId: assetId(config, config.loan.assetAddress),
+    },
     nowMs: options.redstone?.nowMs ?? Date.now(),
   });
   const [
@@ -1540,14 +1607,14 @@ export async function collectAaveEthereumPilotEvidence(
         const data = encodeFunctionData({
           abi: AAVE_POOL_CONFIGURATION_ABI,
           functionName: 'getConfiguration',
-          args: [assetAddress],
+          args: [assetAddress as `0x${string}`],
         });
         const result = z
           .string()
           .regex(/^0x[\da-f]{64}$/i)
           .parse(
             await postRpc(
-              SOURCE_ENDPOINT,
+              config.sourceEndpoint,
               'eth_call',
               [{ to: pool, data }, blockTag],
               fetchImpl,
@@ -1555,7 +1622,7 @@ export async function collectAaveEthereumPilotEvidence(
             )
           );
         return {
-          assetId: ethereumAssetId(assetAddress),
+          assetId: assetId(config, assetAddress),
           assetAddress,
           to: pool,
           data,
@@ -1564,14 +1631,14 @@ export async function collectAaveEthereumPilotEvidence(
       })
     ),
     postRpc(
-      SOURCE_ENDPOINT,
+      config.sourceEndpoint,
       'eth_call',
       [{ to: oraclePriceCall.to, data: oraclePriceCall.data }, blockTag],
       fetchImpl,
       deadlineAt
     ),
     postRpc(
-      SOURCE_ENDPOINT,
+      config.sourceEndpoint,
       'eth_call',
       [{ to: oracleBaseCurrencyUnitCall.to, data: oracleBaseCurrencyUnitCall.data }, blockTag],
       fetchImpl,
@@ -1579,9 +1646,9 @@ export async function collectAaveEthereumPilotEvidence(
     ),
     Promise.all(
       oracleAssets.map((asset) => {
-        const sourceCall = aaveOracleSourceCall(asset.assetAddress);
+        const sourceCall = aaveOracleSourceCall(config, asset.assetAddress);
         return postRpc(
-          SOURCE_ENDPOINT,
+          config.sourceEndpoint,
           'eth_call',
           [{ to: sourceCall.to, data: sourceCall.data }, blockTag],
           fetchImpl,
@@ -1592,7 +1659,7 @@ export async function collectAaveEthereumPilotEvidence(
     Promise.all(
       adapterCallDefinitions.map((call) =>
         postRpc(
-          SOURCE_ENDPOINT,
+          config.sourceEndpoint,
           'eth_call',
           [{ to: call.to, data: call.data }, blockTag],
           fetchImpl,
@@ -1654,21 +1721,21 @@ export async function collectAaveEthereumPilotEvidence(
       });
       const [descriptionResult, roundResult, decimalsResult] = await Promise.all([
         postRpc(
-          SOURCE_ENDPOINT,
+          config.sourceEndpoint,
           'eth_call',
           [{ to: call.to, data: descriptionData }, blockTag],
           fetchImpl,
           deadlineAt
         ),
         postRpc(
-          SOURCE_ENDPOINT,
+          config.sourceEndpoint,
           'eth_call',
           [{ to: call.to, data: call.data }, blockTag],
           fetchImpl,
           deadlineAt
         ),
         postRpc(
-          SOURCE_ENDPOINT,
+          config.sourceEndpoint,
           'eth_call',
           [{ to: decimalsCall.to, data: decimalsCall.data }, blockTag],
           fetchImpl,
@@ -1722,14 +1789,14 @@ export async function collectAaveEthereumPilotEvidence(
     loan: loanAdapterCallResults,
   };
   const payload = AaveReserveReplayPayloadSchema.parse({
-    schema: 'insight.aave-ethereum-reserve-evidence.v1',
-    chainId: 1,
+    schema: config.reserveSchema,
+    chainId: config.chainId,
     blockNumber,
     blockHash,
     blockTimestamp,
     calls,
   });
-  if (!validatePilotReserves(payload)) throw new Error('AAVE_PILOT_RESERVE_UNAVAILABLE');
+  if (!validatePilotReserves(config, payload)) throw new Error('AAVE_PILOT_RESERVE_UNAVAILABLE');
 
   const rawPayload = JSON.stringify(payload);
   if (new TextEncoder().encode(rawPayload).byteLength > 8_192)
@@ -1743,16 +1810,16 @@ export async function collectAaveEthereumPilotEvidence(
     observedMs > retrievedMs + 30_000
   )
     throw new Error('AAVE_PILOT_RESERVE_STALE');
-  const source = expectedSource();
+  const source = expectedSource(config);
   const chain = {
-    chainId: 1,
+    chainId: config.chainId,
     blockNumber,
     blockHash,
     readWindow: { startBlock: blockNumber, endBlock: blockNumber },
   };
   const protocolObservation = {
     kind: 'protocol_parameters',
-    provider: SOURCE_ID,
+    provider: config.sourceId,
     status: 'VERIFIED',
     retrievedAt,
     maxAgeSeconds: MAX_AGE_SECONDS,
@@ -1768,17 +1835,17 @@ export async function collectAaveEthereumPilotEvidence(
     verification: {
       method: 'chain_state_replay',
       status: 'passed',
-      reference: `eip155:1/block/${blockNumber}`,
+      reference: `eip155:${config.chainId}/block/${blockNumber}`,
       independent: true,
     },
   };
-  const protocolVerificationPromise = verifyAaveEthereumPilotEvidence(protocolObservation, {
+  const protocolVerificationPromise = verifyAavePilotEvidence(protocolId, protocolObservation, {
     fetchImpl,
     nowMs: retrievedMs,
     deadlineAt,
   });
 
-  const oraclePayloads = aaveOracleEvidencePayloads({
+  const oraclePayloads = aaveOracleEvidencePayloads(config, {
     blockNumber,
     blockHash,
     blockTimestamp,
@@ -1796,6 +1863,7 @@ export async function collectAaveEthereumPilotEvidence(
     const oraclePrice = oraclePrices[index];
     if (!asset || oraclePrice === undefined) throw new Error('AAVE_PILOT_ORACLE_PRICE_INVALID');
     const observedAt = decodeAaveOracleFeed(
+      config,
       oraclePayload.feedCall.result,
       asset,
       oraclePayload,
@@ -1815,7 +1883,7 @@ export async function collectAaveEthereumPilotEvidence(
     const asset = oracleAssets[index];
     const observedAt = asset ? oracleObservedAt.get(asset.name) : null;
     if (!asset || !observedAt) throw new Error('AAVE_PILOT_ORACLE_SOURCE_INVALID');
-    const provider = `aave-v3-ethereum-oracle:${asset.name}` as const;
+    const provider = `${config.oracleProviderPrefix}:${asset.name}` as const;
     const encoded = JSON.stringify(oraclePayload);
     if (new TextEncoder().encode(encoded).byteLength > 8_192)
       throw new Error('AAVE_PILOT_EVIDENCE_TOO_LARGE');
@@ -1829,11 +1897,11 @@ export async function collectAaveEthereumPilotEvidence(
       source: {
         sourceType: 'evm_rpc' as const,
         sourceId: provider,
-        endpoint: SOURCE_ENDPOINT,
-        contractAddress: AaveV3Ethereum.ORACLE.toLowerCase(),
+        endpoint: config.sourceEndpoint,
+        contractAddress: config.oracle,
         method: ORACLE_SOURCE_METHOD,
         schemaVersion: ORACLE_SOURCE_SCHEMA,
-        marketId: marketId(),
+        marketId: marketId(config),
         assetIds: [asset.assetId],
       },
       chain,
@@ -1846,12 +1914,12 @@ export async function collectAaveEthereumPilotEvidence(
       verification: {
         method: 'chain_state_replay' as const,
         status: 'passed' as const,
-        reference: `eip155:1/block/${blockNumber}`,
+        reference: `eip155:${config.chainId}/block/${blockNumber}`,
         independent: true as const,
       },
     };
   });
-  const oracleVerificationPromise = verifyAaveEthereumOracleEvidenceSet(oracleObservations, {
+  const oracleVerificationPromise = verifyAaveOracleEvidenceSet(protocolId, oracleObservations, {
     fetchImpl,
     nowMs: retrievedMs,
     deadlineAt,
@@ -1917,7 +1985,7 @@ export async function collectAaveEthereumPilotEvidence(
   const collateralFlags = reserveFlags(decodeConfiguration(collateral.result));
   const evidence = {
     kind: 'protocol_parameters',
-    provider: SOURCE_ID,
+    provider: config.sourceId,
     retrievedAt,
     observedAt: blockTimestamp,
     source,
@@ -1928,18 +1996,18 @@ export async function collectAaveEthereumPilotEvidence(
     verification: {
       method: 'chain_state_replay',
       status: verificationPassed ? 'passed' : 'not_attempted',
-      reference: verificationPassed ? `eip155:1/block/${blockNumber}` : null,
+      reference: verificationPassed ? `eip155:${config.chainId}/block/${blockNumber}` : null,
       independent: verificationPassed,
     },
   } as const;
 
   return {
-    chain: { chainId: 1, blockNumber, blockHash, blockTimestamp },
+    chain: { chainId: config.chainId, blockNumber, blockHash, blockTimestamp },
     risk: {
       maxLtv: collateralFlags.maxLtvBps / 10_000,
       liquidationLtv: collateralFlags.liquidationThresholdBps / 10_000,
-      source: SOURCE_ID as 'aave-v3-ethereum-pool',
-      oracleAddress: AaveV3Ethereum.ORACLE.toLowerCase() as `0x${string}`,
+      source: config.sourceId as 'aave-v3-ethereum-pool' | 'aave-v3-base-pool',
+      oracleAddress: config.oracle as `0x${string}`,
       marketId: null,
       marketAddress: null,
       collateralVaultAddress: null,
@@ -1952,4 +2020,25 @@ export async function collectAaveEthereumPilotEvidence(
     benchmarkEvidence,
     aaveOraclePricesUsd,
   };
+}
+
+/** Backward-compatible Ethereum entry point for existing callers and tests. */
+export async function collectAaveEthereumPilotEvidence(
+  options: {
+    fetchImpl?: FetchLike;
+    now?: () => Date;
+    redstone?: Parameters<typeof collectRedstonePilotEvidence>[0];
+  } = {}
+) {
+  return collectAavePilotEvidence('aave-v3-ethereum', options);
+}
+
+export async function collectAaveBasePilotEvidence(
+  options: {
+    fetchImpl?: FetchLike;
+    now?: () => Date;
+    redstone?: Parameters<typeof collectRedstonePilotEvidence>[0];
+  } = {}
+) {
+  return collectAavePilotEvidence('aave-v3-base', options);
 }

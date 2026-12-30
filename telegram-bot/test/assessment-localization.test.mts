@@ -65,6 +65,24 @@ test('dynamic explanations retain values and evidence identifiers', () => {
     ),
     /专项数据不可用/
   );
+  for (const [original, expected] of [
+    [
+      'The pinned Aave WETH/USDC source reads were collected, but one or more reserve/oracle replays or independent RedStone price checks did not pass.',
+      /RedStone/,
+    ],
+    [
+      'This pilot is limited to Aave V3 Base WETH collateral and USDC debt. Reserve settings are replayed.',
+      /Aave V3 Base/,
+    ],
+    [
+      'This pilot is limited to Aave V3 Ethereum WETH collateral and USDC debt. Reserve settings are replayed.',
+      /Aave V3 Ethereum/,
+    ],
+  ] as const) {
+    const localized = localizeAssessmentProse(original, 'zh');
+    assert.match(localized, expected);
+    assert.doesNotMatch(localized, /尚未翻译/);
+  }
   assert.equal(localizeAssessmentProse('New service explanation', 'en'), 'New service explanation');
 });
 

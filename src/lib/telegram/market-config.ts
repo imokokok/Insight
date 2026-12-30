@@ -188,12 +188,18 @@ function aaveEvmAssetRelations(
 function aaveLendingRequirements(args: {
   prefix: string;
   marketLabel: string;
-  parameterProvider: string;
+  parameterProvider: string | string[];
   maxAgeSeconds: number;
-  referenceProvider: string;
+  referenceProvider: string | string[];
   referenceLabel: string;
 }): MarketDataRequirementSpec[] {
   const { prefix, marketLabel } = args;
+  const parameterProviders = Array.isArray(args.parameterProvider)
+    ? args.parameterProvider
+    : [args.parameterProvider];
+  const referenceProviders = Array.isArray(args.referenceProvider)
+    ? args.referenceProvider
+    : [args.referenceProvider];
   const priceLeg = (leg: 'collateral' | 'loan', label: string, role: string) =>
     ({
       requirementId: `${prefix}.${role}.${leg}`,
@@ -204,7 +210,7 @@ function aaveLendingRequirements(args: {
       required: true,
       expectedRelation: null,
       carrierKinds: role === 'protocol_price' ? [] : ['oracle_assessment'],
-      carrierProviders: role === 'protocol_price' ? [] : [args.referenceProvider],
+      carrierProviders: role === 'protocol_price' ? [] : referenceProviders,
       inputPath: null,
       maxAgeSeconds: args.maxAgeSeconds,
     }) satisfies MarketDataRequirementSpec;
@@ -218,7 +224,7 @@ function aaveLendingRequirements(args: {
       required: true,
       expectedRelation: null,
       carrierKinds: ['protocol_parameters'],
-      carrierProviders: [args.parameterProvider],
+      carrierProviders: parameterProviders,
       inputPath: null,
       maxAgeSeconds: args.maxAgeSeconds,
     },
@@ -235,7 +241,7 @@ function aaveLendingRequirements(args: {
       required: true,
       expectedRelation: 'wrapped',
       carrierKinds: ['protocol_parameters'],
-      carrierProviders: [args.parameterProvider],
+      carrierProviders: parameterProviders,
       inputPath: null,
       maxAgeSeconds: null,
     },
@@ -248,7 +254,7 @@ function aaveLendingRequirements(args: {
       required: true,
       expectedRelation: null,
       carrierKinds: ['protocol_parameters'],
-      carrierProviders: [args.parameterProvider],
+      carrierProviders: parameterProviders,
       inputPath: null,
       maxAgeSeconds: null,
     },
@@ -329,10 +335,10 @@ export const MARKET_CONFIGS: readonly MarketConfig[] = [
     dataRequirements: aaveLendingRequirements({
       prefix: 'base_aave_v3',
       marketLabel: 'Base Aave V3',
-      parameterProvider: 'on-chain',
+      parameterProvider: ['aave-v3-base-pool', 'on-chain'],
       maxAgeSeconds: 900,
-      referenceProvider: 'insight-oracle:',
-      referenceLabel: '参考价格（已登记 feed 共识层）',
+      referenceProvider: ['redstone-primary-prod:', 'insight-oracle:'],
+      referenceLabel: '参考价格（跨链已登记 feed / RedStone 共识层）',
     }),
   },
   {

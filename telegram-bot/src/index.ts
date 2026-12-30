@@ -75,8 +75,6 @@ import {
 } from './telegram-account-status.ts';
 import { assertTelegramDexGuardBinding } from './telegram-dex-binding.js';
 import {
-  formatAssessmentRequirementSummary,
-  formatAssessmentScenarioExplanation,
   formatAssessmentThreeDimensionalSummary,
   formatTelegramEvidenceSummary,
 } from './telegram-evidence-summary.js';
@@ -1361,8 +1359,6 @@ async function assessLinkedScenario(
   }
   const sourceSummary = scenarioEvidenceSummary(evidenceContract, locale);
   const dimensionSummary = formatAssessmentThreeDimensionalSummary(assessment, locale);
-  const requirementSummary = formatAssessmentRequirementSummary(assessment, locale);
-  const scenarioExplanation = formatAssessmentScenarioExplanation(assessment, locale);
   const inputSummary = scenarioInputSummary(
     scenario,
     serviceRequest,
@@ -1444,8 +1440,6 @@ async function assessLinkedScenario(
             : 'Evidence source and collection time were not provided.',
         ]),
     ...(dimensionSummary ? [dimensionSummary] : []),
-    ...(requirementSummary ? [requirementSummary] : []),
-    ...(scenarioExplanation ? [scenarioExplanation] : []),
     `${locale === 'zh' ? '评估完成时间（UTC）' : 'Assessment completed (UTC)'}: ${evidenceTimestamp(assessment.evaluatedAt) ?? 'n/a'}`,
     ...(typeof scope?.protocolId === 'string'
       ? [`${locale === 'zh' ? '协议' : 'Protocol'}: ${safeField(scope.protocolId, 100)}`]

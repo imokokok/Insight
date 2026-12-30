@@ -1,4 +1,4 @@
-import { AaveV3Ethereum } from '@aave-dao/aave-address-book';
+import { AaveV3Base, AaveV3Ethereum } from '@aave-dao/aave-address-book';
 import { keccak256, toBytes } from 'viem';
 import { z } from 'zod';
 
@@ -290,8 +290,18 @@ function hasCompleteCriticalObservationCoverage(
   if (scenario === 'base_lending') {
     if (typeof input.protocolId !== 'string') return false;
     const isAavePilot = input.protocolId === 'aave-v3-ethereum';
+    const isAaveBasePilot = input.protocolId === 'aave-v3-base';
     const isSparkPilot = input.protocolId === 'spark-lend-ethereum';
     const isKaminoPilot = input.protocolId === 'kamino-lend-main-usdc';
+    const aaveOraclePrefix =
+      isAaveBasePilot &&
+      criticalRows.some(
+        (row) => row.kind === 'oracle_assessment' && row.provider.startsWith('aave-v3-base-oracle:')
+      )
+        ? 'aave-v3-base-oracle'
+        : isAavePilot
+          ? 'aave-v3-ethereum-oracle'
+          : null;
     const oracleProviders = [
       ...(isKaminoPilot
         ? ['kamino-main-usdc-reserve:cached-price', 'coinbase-public-trades:usdc']
@@ -302,10 +312,10 @@ function hasCompleteCriticalObservationCoverage(
               'coinbase-public-trades:collateral',
               'coinbase-public-trades:loan',
             ]
-          : isAavePilot
+          : aaveOraclePrefix
             ? [
-                'aave-v3-ethereum-oracle:collateral',
-                'aave-v3-ethereum-oracle:loan',
+                `${aaveOraclePrefix}:collateral`,
+                `${aaveOraclePrefix}:loan`,
                 'redstone-primary-prod:collateral',
                 'redstone-primary-prod:loan',
               ]
@@ -377,6 +387,9 @@ function sourceIdentityMatchesRequest(
   const weth = AaveV3Ethereum.ASSETS.WETH.UNDERLYING.toLowerCase();
   const usdc = AaveV3Ethereum.ASSETS.USDC.UNDERLYING.toLowerCase();
   const aaveMarketId = `eip155:1/aave-v3:${AaveV3Ethereum.POOL.toLowerCase()}:${weth}:${usdc}`;
+  const baseWeth = AaveV3Base.ASSETS.WETH.UNDERLYING.toLowerCase();
+  const baseUsdc = AaveV3Base.ASSETS.USDC.UNDERLYING.toLowerCase();
+  const aaveBaseMarketId = `eip155:8453/aave-v3:${AaveV3Base.POOL.toLowerCase()}:${baseWeth}:${baseUsdc}`;
   if (isKaminoUsdcRequest(input)) return kaminoSourceIdentityMatches(observation);
   if (input.protocolId === 'hypercore-earn')
     return hypercoreEarnSourceIdentityMatches(observation, input);
@@ -389,7 +402,22 @@ function sourceIdentityMatchesRequest(
     return jupiterLendSourceIdentityMatches(observation, input);
   if (isSparkWethUsdcRequest(input)) return sparkSourceIdentityMatches(observation);
   if (isAaveWethUsdcRequest(input) && source.marketId === aaveMarketId) {
-    return aaveSourceIdentityMatches(observation, weth, usdc);
+    return aaveSourceIdentityMatches(observation, {
+      chainId: 1,
+      pool: AaveV3Ethereum.POOL,
+      oracle: AaveV3Ethereum.ORACLE,
+      weth,
+      usdc,
+    });
+  }
+  if (isAaveBaseWethUsdcRequest(input) && source.marketId === aaveBaseMarketId) {
+    return aaveSourceIdentityMatches(observation, {
+      chainId: 8453,
+      pool: AaveV3Base.POOL,
+      oracle: AaveV3Base.ORACLE,
+      weth: baseWeth,
+      usdc: baseUsdc,
+    });
   }
   // Generic lending requests do not carry explicit marketId/assetIds; keep the
   // selected-identity path for callers that supply them explicitly.
@@ -654,9 +682,15 @@ function isSparkWethUsdcRequest(input: JsonRecord): boolean {
 }
 
 function isAaveWethUsdcRequest(input: JsonRecord): boolean {
+  return input.protocolId === 'aave-v3-ethereum' && input.chainId === 1 && isWethUsdcPair(input);
+}
+
+function isAaveBaseWethUsdcRequest(input: JsonRecord): boolean {
+  return input.protocolId === 'aave-v3-base' && input.chainId === 8453 && isWethUsdcPair(input);
+}
+
+function isWethUsdcPair(input: JsonRecord): boolean {
   return (
-    input.protocolId === 'aave-v3-ethereum' &&
-    input.chainId === 1 &&
     typeof input.collateralSymbol === 'string' &&
     input.collateralSymbol.toUpperCase() === 'WETH' &&
     typeof input.loanSymbol === 'string' &&
@@ -750,33 +784,42 @@ function coinbaseSparkSourceIdentityMatches(
   );
 }
 
+type AaveIdentity = {
+  chainId: number;
+  pool: string;
+  oracle: string;
+  weth: string;
+  usdc: string;
+};
+
 function aaveSourceIdentityMatches(
   observation: TelegramAssessmentEvidenceContractV3['observations'][number],
-  weth: string,
-  usdc: string
+  identity: AaveIdentity
 ): boolean {
   const { source } = observation;
-  const wethId = `eip155:1/erc20:${weth}`;
-  const usdcId = `eip155:1/erc20:${usdc}`;
-  if (observation.provider === 'aave-v3-ethereum-pool')
+  const { chainId, pool, oracle } = identity;
+  const wethId = `eip155:${chainId}/erc20:${identity.weth}`;
+  const usdcId = `eip155:${chainId}/erc20:${identity.usdc}`;
+  const prefix = `aave-v3-${chainId === 1 ? 'ethereum' : 'base'}`;
+  if (observation.provider === `${prefix}-pool`)
     return (
       observation.kind === 'protocol_parameters' &&
       source.contractAddress !== null &&
-      source.contractAddress.toLowerCase() === AaveV3Ethereum.POOL.toLowerCase() &&
+      source.contractAddress.toLowerCase() === pool.toLowerCase() &&
       JSON.stringify(source.assetIds) === JSON.stringify([wethId, usdcId])
     );
-  if (observation.provider === 'aave-v3-ethereum-oracle:collateral')
+  if (observation.provider === `${prefix}-oracle:collateral`)
     return (
       observation.kind === 'oracle_assessment' &&
       source.contractAddress !== null &&
-      source.contractAddress.toLowerCase() === AaveV3Ethereum.ORACLE.toLowerCase() &&
+      source.contractAddress.toLowerCase() === oracle.toLowerCase() &&
       JSON.stringify(source.assetIds) === JSON.stringify([wethId])
     );
-  if (observation.provider === 'aave-v3-ethereum-oracle:loan')
+  if (observation.provider === `${prefix}-oracle:loan`)
     return (
       observation.kind === 'oracle_assessment' &&
       source.contractAddress !== null &&
-      source.contractAddress.toLowerCase() === AaveV3Ethereum.ORACLE.toLowerCase() &&
+      source.contractAddress.toLowerCase() === oracle.toLowerCase() &&
       JSON.stringify(source.assetIds) === JSON.stringify([usdcId])
     );
   if (observation.provider === 'redstone-primary-prod:collateral')
@@ -948,32 +991,8 @@ function finiteAge(value: unknown): number | null {
 const MAX_ATTESTATION_SECONDS = 30 * 86_400;
 const MAX_CLOCK_SKEW_SECONDS = 30;
 const V3_SCENARIOS = new Set(['base_lending', 'hyperliquid_perps', 'dex_swap']);
-// Only market adapters with identity-bound source replay and independent price
-// evidence may enter the VERIFIED state.
-const REPLAY_SUPPORTED_OBSERVATIONS = new Set([
-  'protocol_parameters:aave-v3-ethereum-pool',
-  'oracle_assessment:aave-v3-ethereum-oracle:collateral',
-  'oracle_assessment:aave-v3-ethereum-oracle:loan',
-  'oracle_assessment:redstone-primary-prod:collateral',
-  'oracle_assessment:redstone-primary-prod:loan',
-  'protocol_parameters:sparklend-ethereum-pool',
-  'oracle_assessment:sparklend-ethereum-oracle:collateral',
-  'oracle_assessment:sparklend-ethereum-oracle:loan',
-  'oracle_assessment:coinbase-public-trades:collateral',
-  'oracle_assessment:coinbase-public-trades:loan',
-  'protocol_parameters:kamino-main-usdc-reserve',
-  'protocol_parameters:hypercore-l1-read-precompile',
-  'oracle_assessment:kamino-main-usdc-reserve:cached-price',
-  'oracle_assessment:coinbase-public-trades:usdc',
-]);
-
-export function isTelegramEvidenceReplaySupported(
-  kind: TelegramAssessmentEvidenceContractV3['observations'][number]['kind'],
-  provider: string
-): boolean {
-  return REPLAY_SUPPORTED_OBSERVATIONS.has(`${kind}:${provider}`);
-}
-
+// Reviewed market verifiers decide runtime replay support; the static contract
+// only enforces identity-bound source proof, freshness, and independent checks.
 export function normalizeInsightScenarioRequest(value: unknown): JsonRecord | null {
   if (!isRecord(value) || !isRecord(value.input) || typeof value.scenario !== 'string') return null;
   const input = { ...value.input };
@@ -1041,6 +1060,26 @@ export function hasVerifiedTelegramObservationProof(
   return hasVerifiedSourceProof(observation);
 }
 
+// Static replay registration by source family: chain-state RPC and signed
+// provider attestations are verified by their property proof plus runtime
+// market verifier; HTTP payload replay is registered only for the reviewed
+// Coinbase public-trades family. Unregistered families stay SOURCE_REPORTED.
+function hasReviewedReplayPath(
+  observation: TelegramAssessmentEvidenceContractV3['observations'][number]
+): boolean {
+  const { source, verification } = observation;
+  if (source.sourceType === 'evm_rpc' || source.sourceType === 'solana_rpc')
+    return verification.method === 'chain_state_replay';
+  if (source.sourceType === 'signed_attestation')
+    return verification.method === 'provider_attestation';
+  if (source.sourceType === 'http_api')
+    return (
+      verification.method === 'api_payload_replay' &&
+      observation.provider.startsWith('coinbase-public-trades:')
+    );
+  return false;
+}
+
 function v3ObservationFailure(
   observation: TelegramAssessmentEvidenceContractV3['observations'][number],
   request: JsonRecord,
@@ -1099,8 +1138,7 @@ function v3ObservationFailure(
     return 'FRESHNESS';
   if (
     observation.status === 'VERIFIED' &&
-    (!isTelegramEvidenceReplaySupported(observation.kind, observation.provider) ||
-      !hasVerifiedSourceProof(observation))
+    (!hasVerifiedSourceProof(observation) || !hasReviewedReplayPath(observation))
   )
     return 'REPLAY_PROOF';
   if (
@@ -1440,11 +1478,12 @@ function oracleRows(value: unknown, retrievedAt: string, providerPrefix = 'insig
 function aaveOracleRows(
   assessment: JsonRecord,
   retrievedAt: string,
-  chain: TelegramAssessmentEvidenceContractV2['observations'][number]['chain']
+  chain: TelegramAssessmentEvidenceContractV2['observations'][number]['chain'],
+  providerPrefix = 'aave-v3-ethereum-oracle'
 ): ObservationRows {
   const sourceEvidence = Array.isArray(assessment.sourceEvidence) ? assessment.sourceEvidence : [];
   return (['collateral', 'loan'] as const).map((name) => {
-    const provider = 'aave-v3-ethereum-oracle:' + name;
+    const provider = `${providerPrefix}:${name}`;
     const available = sourceEvidence.some(
       (item) => isRecord(item) && item.kind === 'oracle_assessment' && item.provider === provider
     );
@@ -1670,6 +1709,14 @@ function lendingObservations(assessment: JsonRecord, retrievedAt: string): Obser
         };
   const isSparkPilot = scope.protocolId === 'spark-lend-ethereum';
   const isAavePilot = scope.protocolId === 'aave-v3-ethereum';
+  const sourceEvidence = Array.isArray(assessment.sourceEvidence) ? assessment.sourceEvidence : [];
+  const hasBasePilotEvidence = sourceEvidence.some(
+    (item) =>
+      isRecord(item) &&
+      typeof item.provider === 'string' &&
+      (item.provider === 'aave-v3-base-pool' || item.provider.startsWith('aave-v3-base-oracle:'))
+  );
+  const isAaveBasePilot = scope.protocolId === 'aave-v3-base' && hasBasePilotEvidence;
   const isKaminoPilot = scope.protocolId === 'kamino-lend-main-usdc';
   const observations: ObservationRows = [
     sourceRow(
@@ -1716,7 +1763,12 @@ function lendingObservations(assessment: JsonRecord, retrievedAt: string): Obser
               ...aaveOracleRows(assessment, retrievedAt, chain),
               ...redstonePilotRows(assessment, retrievedAt),
             ]
-          : oracleRows(assessment.oracleChecks, retrievedAt)),
+          : isAaveBasePilot
+            ? [
+                ...aaveOracleRows(assessment, retrievedAt, chain, 'aave-v3-base-oracle'),
+                ...redstonePilotRows(assessment, retrievedAt),
+              ]
+            : oracleRows(assessment.oracleChecks, retrievedAt)),
   ];
   if (isRecord(assessment.accountRead)) {
     observations.push(
@@ -1902,8 +1954,8 @@ function resolveV3ObservationStatus(
   )
     return 'CONFLICT';
   if (
-    isTelegramEvidenceReplaySupported(row.kind, row.provider) &&
-    hasVerifiedSourceProof({ ...candidate, status: 'VERIFIED' })
+    hasVerifiedSourceProof({ ...candidate, status: 'VERIFIED' }) &&
+    hasReviewedReplayPath(candidate)
   )
     return 'VERIFIED';
   return 'SOURCE_REPORTED';

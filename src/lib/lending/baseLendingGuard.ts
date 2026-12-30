@@ -89,10 +89,16 @@ export const BaseLendingGuardExactInputSchema = z
   .strict();
 export type BaseLendingGuardExactInput = z.infer<typeof BaseLendingGuardExactInputSchema>;
 
-interface RiskParameters {
+export interface RiskParameters {
   maxLtv: number;
   liquidationLtv: number;
-  source: 'on-chain' | 'fallback' | 'morpho-market' | 'compound-comet' | 'moonwell-market';
+  source:
+    | 'on-chain'
+    | 'fallback'
+    | 'morpho-market'
+    | 'compound-comet'
+    | 'moonwell-market'
+    | 'aave-v3-base-pool';
   oracleAddress?: `0x${string}`;
 }
 

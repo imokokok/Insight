@@ -42,6 +42,7 @@ jest.mock('@/lib/lending/baseLendingGuard', () => ({
 jest.mock('@/lib/telegram/aave-ethereum-pilot', () => ({
   ...jest.requireActual('@/lib/telegram/aave-ethereum-pilot'),
   collectAaveEthereumPilotEvidence: async () => null,
+  collectAavePilotEvidence: async () => null,
   verifyTelegramEvidenceReplay: async () => true,
 }));
 
