@@ -27,6 +27,8 @@ import {
 import { assessmentHistoryUserId } from './assessment-history-actor.ts';
 import {
   assessmentHistoryFallback,
+  assessmentHistoryItemPage,
+  assessmentHistoryNavigationMarkup,
   assessmentHistoryPage,
 } from './assessment-history-presentation.ts';
 import { verifyInsightBaseAgentSwapGuardDecision } from './base-agent-swap-guard-assessment.js';
@@ -669,7 +671,12 @@ async function sendAssessmentHistoryFallback(
   const fallback = assessmentHistoryFallback(page);
   if (await sendTelegramMessage(env, chatId, fallback.text, fallback.replyMarkup, 'HTML'))
     return true;
-  return sendTelegramMessage(env, chatId, page.text);
+  return sendTelegramMessage(
+    env,
+    chatId,
+    page.text,
+    assessmentHistoryNavigationMarkup(page.replyMarkup)
+  );
 }
 
 async function loadAssessmentHistoryPage(
@@ -684,7 +691,7 @@ async function loadAssessmentHistoryPage(
       now: Math.floor(Date.now() / 1_000),
       ...(before ? { before } : {}),
     });
-    return assessmentHistoryPage(history, locale);
+    return assessmentHistoryPage(history, locale, true);
   } catch {
     return {
       text:
@@ -1956,6 +1963,34 @@ export default {
         return new Response('ok');
       }
       const historyCursorMatch = /^history:next:(\d{1,16}):(\d{1,16})$/.exec(callbackData);
+      const historyItemMatch = /^history:item:(\d{1,16})$/.exec(callbackData);
+      if (historyItemMatch) {
+        await answerTelegramCallback(env, callback.id);
+        let page: { text: string; replyMarkup: Record<string, unknown> };
+        try {
+          const record = await env.STATE.getByName(
+            String(message.chat.id)
+          ).getScenarioAssessmentHistory({
+            telegramUserId: message.chat.id,
+            recordId: Number(historyItemMatch[1]),
+            now: Math.floor(Date.now() / 1_000),
+          });
+          page = assessmentHistoryItemPage(record, locale);
+        } catch {
+          page = assessmentHistoryItemPage(null, locale);
+        }
+        if (!(await sendTelegramMessage(env, message.chat.id, page.text, page.replyMarkup))) {
+          if (!(await sendAssessmentHistoryFallback(env, message.chat.id, page))) {
+            await sendTelegramMessage(
+              env,
+              message.chat.id,
+              page.text,
+              assessmentHistoryNavigationMarkup(page.replyMarkup)
+            );
+          }
+        }
+        return new Response('ok');
+      }
       if (callbackData === 'account:history' || historyCursorMatch) {
         await answerTelegramCallback(env, callback.id);
         const before = historyCursorMatch

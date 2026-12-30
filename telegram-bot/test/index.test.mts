@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { commandOf } from '../src/command-parser.ts';
+import { parseScenarioCommand } from '../src/scenario-command.ts';
 import { privateBetaStartMessage } from '../src/start-access.ts';
 import { parseTelegramAccountStatus } from '../src/telegram-account-status.ts';
 
@@ -9,6 +10,14 @@ test('scenario commands and market previews are recognized', () => {
   for (const command of ['lending', 'perp', 'swap', 'market'] as const) {
     assert.deepEqual(commandOf('/' + command + '@InsightAssistant'), { command, args: '' });
   }
+});
+
+test('/swap quote command omits slippage so quote-only assessment accepts it', () => {
+  const parsed = parseScenarioCommand('swap', 'weth-usdc forward 0.01');
+  assert.equal(parsed?.scenario, 'dex_swap');
+  const input = parsed?.request.input as Record<string, unknown>;
+  assert.equal(input.executionMode, 'quote_only');
+  assert.equal('maxSlippageBps' in input, false);
 });
 
 test('localized navigation and unknown commands', () => {

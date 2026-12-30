@@ -3,6 +3,12 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 
 import {
+  assessmentHistoryFallback,
+  assessmentHistoryItemPage,
+  assessmentHistoryNavigationMarkup,
+  assessmentHistoryPage,
+} from '../src/assessment-history-presentation.ts';
+import {
   buildTelegramAssessmentReminderNotification,
   cancelTelegramAssessmentReminderInSql,
   claimDueTelegramAssessmentRemindersFromSql,
@@ -654,6 +660,58 @@ test('stops reminder delivery after three bounded failures', () => {
     3
   );
   db.close();
+});
+
+test('history list uses short callback buttons so pagination survives Telegram limits', () => {
+  const items = Array.from({ length: 20 }, (_, index) => ({
+    recordId: index + 1,
+    scenario: 'base_lending',
+    verdict: 'CAUTION',
+    summary: 'summary',
+    receiptRef: scenarioReceiptRef('base_lending', 'CAUTION', NOW - index),
+    createdAt: NOW - index,
+    validUntil: NOW + SCENARIO_VALIDITY,
+  }));
+  const page = assessmentHistoryPage(
+    { items, nextCursor: { createdAt: NOW - 20, recordId: 21 } },
+    'en',
+    true
+  );
+  const rows = (page.replyMarkup.inline_keyboard as Array<Array<Record<string, string>>>) ?? [];
+  assert.equal(rows[0]?.[0]?.callback_data, `history:next:${NOW - 20}:21`);
+  assert.ok(rows.some((row) => row.some((button) => button.callback_data === 'history:item:1')));
+  assert.equal(
+    rows.some((row) => row.some((button) => Boolean(button.url))),
+    false
+  );
+  assert.ok(JSON.stringify(page.replyMarkup).length < 2_000);
+  assert.ok(page.text.includes('Older assessments'));
+});
+
+test('history item page keeps receipt link and fallback preserves navigation', () => {
+  const item = {
+    recordId: 7,
+    scenario: 'base_lending',
+    verdict: 'CAUTION',
+    summary: 'summary',
+    receiptRef: scenarioReceiptRef('base_lending', 'CAUTION', NOW),
+    createdAt: NOW,
+    validUntil: NOW + SCENARIO_VALIDITY,
+  };
+  const page = assessmentHistoryItemPage(item, 'en');
+  const rows = (page.replyMarkup.inline_keyboard as Array<Array<Record<string, string>>>) ?? [];
+  assert.ok(rows.some((row) => row.some((button) => button.url?.includes('telegramReceipt='))));
+  assert.equal(rows.at(-1)?.[0]?.callback_data, 'account:history');
+
+  const fallback = assessmentHistoryFallback(page);
+  const navigation = assessmentHistoryNavigationMarkup(page.replyMarkup);
+  const navRows = (navigation?.inline_keyboard as Array<Array<Record<string, string>>>) ?? [];
+  assert.equal(navRows[0]?.[0]?.callback_data, 'account:history');
+  assert.ok(fallback.text.includes('telegramReceipt='));
+  assert.equal(
+    assessmentHistoryItemPage(null, 'zh').replyMarkup.inline_keyboard !== undefined,
+    true
+  );
 });
 
 test('expires reminder rows after 30 days and bounds reminder scheduling scans with indexes', () => {

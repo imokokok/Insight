@@ -98,7 +98,6 @@ export function parseScenarioCommand(command: BotCommand, raw: string): TextScen
           direction:
             direction!.toLowerCase() === 'forward' ? 'token0-to-token1' : 'token1-to-token0',
           amountIn,
-          maxSlippageBps: 50,
           executionMode: 'quote_only',
           deadlineUnixSeconds: Math.floor(Date.now() / 1_000) + 10 * 60,
         },
