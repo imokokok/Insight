@@ -20,6 +20,8 @@ import {
   SOLANA_MAINNET_GENESIS_HASH,
 } from '@/lib/execution/solanaSimulation';
 
+import { parseJupiterRouteStepWeight } from './jupiterRouteStepWeight';
+
 export const SOLANA_JUPITER_SWAP_VENUE = 'jupiter' as const;
 export const SOLANA_JUPITER_SWAP_SCHEMA = 'insight.solana-jupiter-swap.v1' as const;
 
@@ -102,6 +104,9 @@ export interface SolanaJupiterSwapRouteStep {
   outputMint: string;
   inAmountRaw: string;
   outAmountRaw: string;
+  /** Exact split weight in basis points from Jupiter's route plan. */
+  bps: number;
+  /** Display percent derived from `bps`; fractional for non-whole splits. */
   percent: number;
 }
 
@@ -443,7 +448,7 @@ function routeSteps(
       );
     }
     const info = entry.swapInfo;
-    const percent = entry.percent;
+    const weight = parseJupiterRouteStepWeight(entry);
     if (
       !isSolanaAddress(info.ammKey) ||
       typeof info.label !== 'string' ||
@@ -451,10 +456,7 @@ function routeSteps(
       info.label.length > 80 ||
       !isSolanaAddress(info.inputMint) ||
       !isSolanaAddress(info.outputMint) ||
-      typeof percent !== 'number' ||
-      !Number.isSafeInteger(percent) ||
-      percent < 1 ||
-      percent > 100
+      weight === null
     ) {
       throw new SolanaJupiterSwapError(
         'UPSTREAM_UNAVAILABLE',
@@ -485,7 +487,8 @@ function routeSteps(
       outputMint: info.outputMint,
       inAmountRaw,
       outAmountRaw,
-      percent,
+      bps: weight.bps,
+      percent: weight.percent,
     };
   });
 }

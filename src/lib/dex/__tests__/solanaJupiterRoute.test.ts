@@ -93,6 +93,59 @@ describe('Solana Jupiter route evidence', () => {
     expect(snapshot.quotes[0]?.route[0]).toMatchObject({ label: 'Meteora DLMM', percent: 100 });
   });
 
+  it('accepts Jupiter V2 route plans that report weights in bps', async () => {
+    const v2Fetcher = (url: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const value = String(url);
+      if (value === 'https://solana.example') return fetcher(url, init);
+      const parsed = new URL(value);
+      const amount = parsed.searchParams.get('amount');
+      if (parsed.hostname === 'api.jup.ag' && amount) {
+        const outAmount = (BigInt(amount) / 1_000n).toString();
+        return Promise.resolve(
+          jsonResponse({
+            inputMint: SOLANA_WRAPPED_SOL,
+            outputMint: SOLANA_USDC,
+            inAmount: amount,
+            outAmount,
+            otherAmountThreshold: (BigInt(outAmount) - 1n).toString(),
+            swapMode: 'ExactIn',
+            slippageBps: 50,
+            priceImpactPct: '0.42',
+            contextSlot: 999,
+            routePlan: [
+              {
+                swapInfo: {
+                  ammKey: '5BKxfWMbmYBAEWvyPZS9esPducUba9GqyMjtLCfbaqyF',
+                  label: 'Meteora DLMM',
+                  inputMint: SOLANA_WRAPPED_SOL,
+                  outputMint: SOLANA_USDC,
+                  inAmount: amount,
+                  outAmount,
+                },
+                percent: null,
+                bps: 10_000,
+              },
+            ],
+          })
+        );
+      }
+      throw new Error(`unexpected URL ${value}`);
+    };
+
+    const snapshot = await getSolanaJupiterRouteSnapshot(solanaJupiterSolUsdcProfile(), {
+      apiKey: 'test-key',
+      endpoints: ['https://solana.example'],
+      fetcher: v2Fetcher,
+      nowMs: Date.now(),
+    });
+
+    expect(snapshot.quotes[0]?.route[0]).toMatchObject({
+      label: 'Meteora DLMM',
+      bps: 10_000,
+      percent: 100,
+    });
+  });
+
   it('rejects an invalid raw quote ladder before it can reach Jupiter', () => {
     expect(() =>
       assertSolanaJupiterRouteProfile({

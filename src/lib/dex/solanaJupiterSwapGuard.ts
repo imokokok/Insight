@@ -148,9 +148,31 @@ export const SolanaJupiterSwapRouteStepSchema = z
     outputMint: SolanaAddress,
     inAmountRaw: RawAmount,
     outAmountRaw: RawAmount,
-    percent: z.number().int().min(1).max(100),
+    /** Legacy whole-percent split weight; always present as the display form. */
+    percent: z.number().finite().gt(0).lte(100),
+    /** Exact split weight in basis points from Jupiter V2 route plans. */
+    bps: z.number().int().min(1).max(10_000).optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((step, context) => {
+    if (step.bps === undefined) {
+      if (!Number.isInteger(step.percent)) {
+        context.addIssue({
+          code: 'custom',
+          path: ['percent'],
+          message: 'Route step without bps must use a whole percent',
+        });
+      }
+      return;
+    }
+    if (Math.round(step.percent * 100) !== step.bps) {
+      context.addIssue({
+        code: 'custom',
+        path: ['bps'],
+        message: 'Route step percent does not match bps',
+      });
+    }
+  });
 
 export const SolanaJupiterSwapGuardInputSchema = z
   .object({
@@ -252,6 +274,7 @@ export interface SolanaJupiterSwapGuardResult {
       inAmountRaw: string;
       outAmountRaw: string;
       percent: number;
+      bps?: number;
       reviewed: boolean;
     }>;
   } | null;
@@ -286,6 +309,13 @@ export interface SolanaJupiterSwapGuardDependencies {
   now?: () => Date;
   /** Hard upper bound for both oracle checks together. */
   timeoutMs?: number;
+  /**
+   * Quote-only aggregator mode. Route pools are still reported in `metrics` and
+   * `route.steps[].reviewed`, but a pool outside the reviewed allowlist is a
+   * caution limitation instead of an `unavailable` coverage gap. The verdict is
+   * always capped at CAUTION and the result is never executable.
+   */
+  allowUnreviewedRoutePools?: boolean;
 }
 
 const UNAVAILABLE_ORACLE: SolanaJupiterOracleSummary = {
@@ -424,6 +454,60 @@ function effectivePolicy(
     maxRouteSteps: policy?.maxRouteSteps ?? DEFAULT_MAX_ROUTE_STEPS,
     reviewedPools,
   };
+}
+
+/**
+ * Route-structure violations for a Jupiter quote. A single-hop quote may split
+ * into parallel steps on the same pair (V2 reports exact bps); a linear
+ * multi-hop path must carry the full flow at every hop. Anything else fails
+ * closed.
+ */
+function routeStructureViolations(input: SolanaJupiterSwapGuardInput, amountOut: bigint): string[] {
+  const reasons: string[] = [];
+  const singleHopSplit = input.routePlan.every(
+    (step) => step.inputMint === input.inputMint && step.outputMint === input.outputMint
+  );
+  if (singleHopSplit) {
+    const routeWeightBps = input.routePlan.reduce(
+      (total, step) => total + (step.bps ?? Math.round(step.percent * 100)),
+      0
+    );
+    if (routeWeightBps !== 10_000) {
+      reasons.push(`ROUTE_PERCENT_DOES_NOT_SUM_TO_100: ${routeWeightBps / 100}`);
+    }
+    const routeInTotal = input.routePlan.reduce(
+      (total, step) => total + BigInt(step.inAmountRaw),
+      0n
+    );
+    const routeOutTotal = input.routePlan.reduce(
+      (total, step) => total + BigInt(step.outAmountRaw),
+      0n
+    );
+    if (routeInTotal !== BigInt(input.amountInRaw) || routeOutTotal !== amountOut) {
+      reasons.push('ROUTE_STEP_AMOUNTS_DO_NOT_SUM_TO_QUOTE');
+    }
+    return reasons;
+  }
+  const partialHop = input.routePlan.some(
+    (step) => (step.bps ?? Math.round(step.percent * 100)) !== 10_000
+  );
+  if (partialHop) {
+    reasons.push('ROUTE_SPLIT_OR_PARTIAL_FLOW_UNSUPPORTED');
+  }
+  const first = input.routePlan[0];
+  const last = input.routePlan[input.routePlan.length - 1];
+  if (first.inputMint !== input.inputMint) {
+    reasons.push('ROUTE_INPUT_MINT_MISMATCH');
+  }
+  if (last.outputMint !== input.outputMint) {
+    reasons.push('ROUTE_OUTPUT_MINT_MISMATCH');
+  }
+  for (let index = 0; index < input.routePlan.length - 1; index += 1) {
+    if (input.routePlan[index].outputMint !== input.routePlan[index + 1].inputMint) {
+      reasons.push(`ROUTE_STEP_DISCONTINUITY: index ${index}`);
+    }
+  }
+  return reasons;
 }
 
 function outcomeFor(
@@ -697,9 +781,21 @@ export async function assessSolanaJupiterSwapGuard(
       )
     );
   }
+  const quoteOnlyRoute = dependencies.allowUnreviewedRoutePools === true;
   if (routeCoverage.reasons.length > 0) {
-    for (const reason of routeCoverage.reasons) unavailable(reason);
+    if (quoteOnlyRoute) {
+      // Quote-only aggregator mode: an unreviewed route pool is a coverage
+      // limitation reported to the caller, not missing evidence. The result is
+      // capped at CAUTION and never executable.
+      if (verdict === 'PASS') verdict = 'CAUTION';
+      reasons.push(
+        `ROUTE_POOLS_NOT_INDIVIDUALLY_REVIEWED: ${unknownPools.length} route pool(s) are not on the reviewed allowlist`
+      );
+    } else {
+      for (const reason of routeCoverage.reasons) unavailable(reason);
+    }
   }
+  if (quoteOnlyRoute && verdict === 'PASS') verdict = 'CAUTION';
 
   if (input.slippageBps > policy.maxSlippageBps) {
     block(
@@ -734,24 +830,7 @@ export async function assessSolanaJupiterSwapGuard(
     );
   }
 
-  const percentTotal = input.routePlan.reduce((total, step) => total + step.percent, 0);
-  if (percentTotal !== 100) {
-    unavailable(`ROUTE_PERCENT_DOES_NOT_SUM_TO_100: ${percentTotal}`);
-  }
-
-  const first = input.routePlan[0];
-  const last = input.routePlan[input.routePlan.length - 1];
-  if (first.inputMint !== input.inputMint) {
-    unavailable('ROUTE_INPUT_MINT_MISMATCH');
-  }
-  if (last.outputMint !== input.outputMint) {
-    unavailable('ROUTE_OUTPUT_MINT_MISMATCH');
-  }
-  for (let index = 0; index < input.routePlan.length - 1; index += 1) {
-    if (input.routePlan[index].outputMint !== input.routePlan[index + 1].inputMint) {
-      unavailable(`ROUTE_STEP_DISCONTINUITY: index ${index}`);
-    }
-  }
+  for (const reason of routeStructureViolations(input, amountOut)) unavailable(reason);
   if (amountOut === 0n || BigInt(input.amountInRaw) === 0n) {
     unavailable('ROUTE_AMOUNT_IS_ZERO');
   }

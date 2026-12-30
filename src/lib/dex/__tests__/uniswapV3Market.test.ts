@@ -160,6 +160,21 @@ describe('shared Uniswap V3 market evidence primitives', () => {
     }
   });
 
+  it('pins the Ethereum and Arbitrum profiles to the deployed QuoterV2 contract', () => {
+    // This is the canonical checksummed deployment. A case-only "checksum fix"
+    // previously changed hex digits (bf -> ff, B -> b) and left every
+    // Ethereum/Arbitrum quote failing the runtime-code identity check.
+    for (const id of [
+      'ethereum-uniswap-v3-usdc-weth-3000',
+      'ethereum-uniswap-v3-usdc-usdt-100',
+      'arbitrum-uniswap-v3-weth-usdc-500',
+    ] as const) {
+      expect(reviewedUniswapV3PublicProfile(id).quoterV2).toBe(
+        '0x61fFE014bA17989E743c5F6cB21bF9697530B21e'
+      );
+    }
+  });
+
   it('rejects a profile whose token metadata cannot identify two assets', () => {
     expect(() =>
       assertUniswapV3MarketProfile({
