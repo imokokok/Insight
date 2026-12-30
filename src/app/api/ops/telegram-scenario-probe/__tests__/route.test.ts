@@ -16,9 +16,6 @@ jest.mock('@/lib/telegram/bot-verification', () => ({
 jest.mock('@/app/.well-known/oracle-keys.json/route', () => ({
   GET: (...args: unknown[]) => mockGetOracleKeys(...args),
 }));
-jest.mock('@/lib/telegram/verificationDiagnostics', () => ({
-  diagnoseScenarioVerificationFailure: jest.fn().mockReturnValue(null),
-}));
 
 const request = () => new Request('https://www.oracleinsight.xyz/api/ops/telegram-scenario-probe');
 

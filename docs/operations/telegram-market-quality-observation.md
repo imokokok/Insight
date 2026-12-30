@@ -10,14 +10,10 @@ Insight 的核心声明是：准确表达观察到了什么，以及这些观察
 
 ## 现有可观测字段（不新增埋点）
 
-| 字段                                                                              | 来源                                                                           | 用途                                                                                                                                      |
-| --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `threeDimensionalResult.dataAvailability` / `evidenceCoverage` / `riskConclusion` | `src/lib/telegram/three-dimensional-result.ts`                                 | 分开读数可用性、证据覆盖与风险结论，避免把价格检查通过读成完整证据覆盖                                                                    |
-| `marketDataRequirements.summary`                                                  | `src/lib/telegram/market-data-requirements.ts`                                 | 五类六态计数、`requiredSatisfied / requiredTotal`、`independentCount`、`independentGroups`、`independenceBasis`                           |
-| `dataCatalog.independentSources`                                                  | `src/lib/telegram/data-catalog.ts`                                             | 去重上游组、重复渠道数、未知提供方数，口径与核对层一致                                                                                    |
-| `runtimeMetrics`                                                                  | `src/lib/telegram/assessment-metrics.ts`                                       | 有界代理指标：`providerFanout`、`failureReasons`、`reusedReferencePrices`、`distinctPriceUpstreams`、`bounded`；不是真实 RPC/字节计费测量 |
-| `evidenceUsage`                                                                   | `src/lib/telegram/evidence-usage.ts`                                           | 私有签名报告中的裁决输入路径、仅背景层路径、`unavailableEvidenceGated`、`publicReceiptScope`                                              |
-| `sameBlockOracle` / `providerFanout`                                              | `src/lib/lending/sameBlockOraclePrice.ts`、`src/lib/lending/providerFanout.ts` | 协议同块价格来源身份、对齐结果与真实提供方扇出                                                                                            |
+| 字段                                                                              | 来源                                                                           | 用途                                                                   |
+| --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ | ---------------------------------------------------------------------- |
+| `threeDimensionalResult.dataAvailability` / `evidenceCoverage` / `riskConclusion` | `src/lib/telegram/three-dimensional-result.ts`                                 | 分开读数可用性、证据覆盖与风险结论，避免把价格检查通过读成完整证据覆盖 |
+| `sameBlockOracle` / `providerFanout`                                              | `src/lib/lending/sameBlockOraclePrice.ts`、`src/lib/lending/providerFanout.ts` | 协议同块价格来源身份、对齐结果与真实提供方扇出                         |
 
 ## 对照方法
 
@@ -33,13 +29,13 @@ Insight 的核心声明是：准确表达观察到了什么，以及这些观察
 
 指标均从上述已有字段按观察窗汇总，不凭个别案例改标准。首批真实样本采集前不预设阈值；基线由首批样本确定后记录数据来源与时间窗。
 
-| 指标           | 计算口径                                                                                                           | 解释                                                                     |
-| -------------- | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------ |
-| 过度谨慎率     | `CAUTION` / `BLOCK` 中 `evidenceUsage.unavailableEvidenceGated = true` 的占比                                      | 区分「确实危险」与「系统不知道」；高值说明输入或证据门过紧，而非风险更高 |
-| 无法判断比例   | `marketDataRequirements.summary.requiredSatisfied < requiredTotal` 的占比，以及整体 `PARTIAL` / `UNSATISFIED` 占比 | 衡量用户拿到可用判断的比例                                               |
-| 同类市场一致性 | 相同协议模型、相近输入下 verdict 与 reason codes 的分布稳定性                                                      | 检查口径是否随市场或时间漂移                                             |
-| 方向一致性     | 协议官方可观察状态与 Insight verdict 方向相反的比例，并区分「证据门槛导致」与「输入缺失导致」                      | 检验结论是否与实际协议状态冲突                                           |
-| 独立性高估检查 | `independent` 核对项数与 `independentCount` 的差值、`independenceBasis`                                            | 防止把同一 feed 或同一上游重复计成多份独立信息                           |
+| 指标           | 计算口径                                                                                                       | 解释                                                                     |
+| -------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| 过度谨慎率     | `CAUTION` / `BLOCK` 中原因码含 `DATA_UNAVAILABLE` / `DATA_STALE` / `INSUFFICIENT_EVIDENCE_COVERAGE` 的占比     | 区分「确实危险」与「系统不知道」；高值说明输入或证据门过紧，而非风险更高 |
+| 无法判断比例   | `threeDimensionalResult.evidenceCoverage.verified < required` 的占比，以及 `SOURCE_REPORTED` / `UNMAPPED` 占比 | 衡量用户拿到可用判断的比例                                               |
+| 同类市场一致性 | 相同协议模型、相近输入下 verdict 与 `riskConclusion.reasonCodes` 的分布稳定性                                  | 检查口径是否随市场或时间漂移                                             |
+| 方向一致性     | 协议官方可观察状态与 Insight verdict 方向相反的比例，并区分「证据门槛导致」与「输入缺失导致」                  | 检验结论是否与实际协议状态冲突                                           |
+| 独立性高估检查 | `oracleChecks` 中同源 feed 与独立参考来源的绑定状态                                                            | 防止把同一 feed 或同一上游重复计成多份独立信息                           |
 
 ## Verdict 有条件冻结与重评
 
@@ -58,3 +54,4 @@ Insight 的核心声明是：准确表达观察到了什么，以及这些观察
 ## 变更记录
 
 - 2026-12-30：建立对照口径、观察指标与有条件冻结规则；明确当前只读数据边界，不写入未经采集的实测值。
+- 2026-12-31：底层能力精简，删除未接入生产展示/裁决的市场数据核对、数据目录、运行指标与证据用途边界字段；观察指标改用 `threeDimensionalResult`、`oracleChecks` 与 `sameBlockOracle` / `providerFanout` 现有字段。

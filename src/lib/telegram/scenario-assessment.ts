@@ -51,7 +51,6 @@ import type {
 import { isXyzMacroAsset } from '@/lib/perps/xyzMacroMarkets';
 import { getBlockNumber } from '@/lib/protocols/importer/rpcClient';
 import { collectAavePilotEvidence } from '@/lib/telegram/aave-ethereum-pilot';
-import { enrichAssessmentWithDimensions } from '@/lib/telegram/assessment-dimensions';
 import {
   applyTelegramEvidenceVerdictGate,
   createTelegramAssessmentEvidenceContract,
@@ -59,7 +58,6 @@ import {
   summarizeTelegramAssessmentEvidence,
 } from '@/lib/telegram/evidence-contract';
 import { buildGenericBaseLendingSourceEvidence } from '@/lib/telegram/genericLendingEvidence';
-import { type MarketScenario } from '@/lib/telegram/market-config';
 import { readPublicLendingPosition } from '@/lib/telegram/publicPositionRead';
 import {
   getTelegramLendingProtocol,
@@ -80,6 +78,7 @@ import {
   evaluateTelegramPreTradeCallerPolicy,
   TelegramPreTradeCallerPolicySchema,
 } from '@/lib/telegram/telegramPreTradeSchema';
+import { buildThreeDimensionalResult } from '@/lib/telegram/three-dimensional-result';
 
 const BASE_LENDING_PROTOCOLS = new Set(BaseLendingProtocolIdSchema.options);
 function expectedLendingChainId(protocolId: (typeof TELEGRAM_LENDING_PROTOCOL_IDS)[number]) {
@@ -1810,7 +1809,6 @@ async function evaluateLendingScenario(input: z.infer<typeof lending>, chainId: 
 export async function createTelegramScenarioAssessment(raw: unknown) {
   const request = TelegramScenarioInputSchema.parse(raw);
   const safeRequest = publicScenarioRequest(request);
-  const assessmentStartedAtMs = Date.now();
   let assessment: Record<string, unknown>;
   if (request.scenario === 'base_lending') {
     const input = request.input;
@@ -2007,14 +2005,16 @@ export async function createTelegramScenarioAssessment(raw: unknown) {
   } else {
     assessment = { ...assessment, evidenceReview, verdict: evidenceGatedVerdict };
   }
-  assessment = enrichAssessmentWithDimensions({
-    scenario: request.scenario as MarketScenario,
-    input: normalizedInput,
-    assessment,
-    evidenceReview,
-    evidenceGate,
-    startedAtMs: assessmentStartedAtMs,
-  });
+  assessment = {
+    ...assessment,
+    threeDimensionalResult: buildThreeDimensionalResult({
+      scenario: request.scenario as 'base_lending' | 'hyperliquid_perps' | 'dex_swap',
+      input: normalizedInput,
+      assessment,
+      evidenceContract: assessment.evidenceContract,
+      evidenceReview,
+    }),
+  };
   delete assessment.sourceEvidence;
   const verdict = assessment.verdict;
   const account = await getAttesterAccount();

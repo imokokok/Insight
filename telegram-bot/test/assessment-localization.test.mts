@@ -120,3 +120,31 @@ test('retains venue-specific context when translating candidate explanations', (
   assert.match(localizeAssessmentProse(original, 'zh'), /HYPE.*CoinGecko.*SOURCE_REPORTED/);
   assert.equal(localizeAssessmentProse(original, 'en'), original);
 });
+
+test('localizes common lending, perp venue and dynamic safety notes in Chinese and keeps English', () => {
+  for (const source of [
+    'Declared post-action LTV is at or above the protocol liquidation threshold.',
+    'Drift venue evidence was unavailable; the verdict rests on oracle consensus and the declared leverage band only.',
+    'Aster venue evidence was unavailable; the verdict rests on oracle consensus and the declared leverage band only.',
+    'Hyperliquid metadata reports this HIP-3 market is halted or delisted; it is not treated as tradable.',
+    'The underlying or USDC cross-oracle check is DANGER or BLOCK.',
+    'Live HIP-3 market and order-book evidence was unavailable; no ALLOW verdict is issued.',
+  ]) {
+    const localized = localizeAssessmentProse(source, 'zh');
+    assert.doesNotMatch(localized, /尚未翻译|尚无中文译文/);
+    assert.match(localized, /[\u4e00-\u9fff]/);
+    assert.equal(localizeAssessmentProse(source, 'en'), source);
+  }
+  for (const [source, prefix] of [
+    ['Required oracle safety evidence is unavailable: tx failed', /预言机安全证据不可用/],
+    [
+      'Reviewed protocol accounts could not be verified live: account missing',
+      /无法实时核实已审核协议账户/,
+    ],
+  ] as const) {
+    const localized = localizeAssessmentProse(source, 'zh');
+    assert.match(localized, prefix);
+    assert.doesNotMatch(localized, /尚未翻译|尚无中文译文/);
+    assert.equal(localizeAssessmentProse(source, 'en'), source);
+  }
+});

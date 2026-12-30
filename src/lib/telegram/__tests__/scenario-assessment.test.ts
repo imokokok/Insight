@@ -1127,19 +1127,10 @@ describe('Three-dimensional result integration', () => {
       },
     });
 
-  it('binds the market configuration, data catalog, and three-dimensional result to the signed assessment', async () => {
+  it('binds the three-dimensional result to the signed assessment', async () => {
     const request = baseLendingRequest();
     const decision = await createTelegramScenarioAssessment(request);
     const assessment = decision.assessment as unknown as Record<string, unknown>;
-
-    expect(assessment.marketConfig).toMatchObject({
-      configId: 'aave-v3-base-weth-usdc',
-      chainId: 8453,
-    });
-    const catalog = assessment.dataCatalog as Record<string, unknown>;
-    expect(catalog.schema).toBe('insight.telegram-data-catalog.v1');
-    expect(Array.isArray(catalog.entries)).toBe(true);
-    expect((catalog.entries as unknown[]).length).toBeGreaterThan(0);
 
     const result = assessment.threeDimensionalResult as Record<string, unknown>;
     expect(result.schema).toBe('insight.telegram-three-dimensional-result.v1');
@@ -1151,10 +1142,12 @@ describe('Three-dimensional result integration', () => {
     expect(result.riskConclusion).toMatchObject({
       verdict: assessment.verdict,
     });
-
-    const metrics = assessment.runtimeMetrics as Record<string, unknown>;
-    expect(metrics.schema).toBe('insight.telegram-assessment-metrics.v1');
-    expect(metrics.marketConfigId).toBe('aave-v3-base-weth-usdc');
+    expect(assessment).not.toHaveProperty('marketConfig');
+    expect(assessment).not.toHaveProperty('dataCatalog');
+    expect(assessment).not.toHaveProperty('marketDataRequirements');
+    expect(assessment).not.toHaveProperty('scenarioDataExplanation');
+    expect(assessment).not.toHaveProperty('runtimeMetrics');
+    expect(assessment).not.toHaveProperty('evidenceUsage');
   });
 
   it('keeps the signed assessment verifiable after the new fields are added', async () => {

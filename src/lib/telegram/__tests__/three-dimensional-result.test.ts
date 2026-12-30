@@ -24,19 +24,12 @@ const REVIEW_UNVERIFIED: TelegramAssessmentEvidenceReview = {
   reasons: [],
 };
 
-const GATE = {
-  verdict: 'BLOCK' as const,
-  reason: null,
-  evidenceStatus: 'SOURCE_REPORTED' as const,
-};
-
 function build(args: {
   observations?: Array<Record<string, unknown>>;
   assessment?: Record<string, unknown>;
   review?: TelegramAssessmentEvidenceReview;
   scenario?: 'base_lending' | 'hyperliquid_perps' | 'dex_swap';
   input?: Record<string, unknown>;
-  marketIdentityCheck?: Parameters<typeof buildThreeDimensionalResult>[0]['marketIdentityCheck'];
 }) {
   const contract = makeV3Contract(args.observations ?? []);
   return buildThreeDimensionalResult({
@@ -45,10 +38,6 @@ function build(args: {
     assessment: args.assessment ?? { verdict: 'BLOCK' },
     evidenceContract: contract,
     evidenceReview: args.review ?? REVIEW_UNVERIFIED,
-    evidenceGate: GATE,
-    marketConfig: null,
-    marketIdentityCheck: args.marketIdentityCheck ?? null,
-    dataCatalog: null,
   });
 }
 
@@ -215,18 +204,6 @@ describe('three-dimensional result', () => {
     });
 
     expect(reasonCodes(result)).toContain('DATA_STALE');
-  });
-
-  it('keeps a wrong-chain parameter identity visible', () => {
-    const result = build({
-      marketIdentityCheck: {
-        ok: false,
-        reasonCode: 'WRONG_CHAIN_PARAMETERS',
-        reason: 'Ethereum Aave parameters cannot substitute for Base Aave V3 parameters.',
-      },
-    });
-
-    expect(reasonCodes(result)).toContain('WRONG_CHAIN_PARAMETERS');
   });
 
   it('keeps several reasons at the same time', () => {

@@ -1,14 +1,10 @@
-import type { DataAvailabilityStatus, DataCatalogSummary } from './data-catalog';
 import type {
-  TelegramAssessmentEvidenceStatus,
-  TelegramEvidenceGateResult,
   TelegramAssessmentEvidenceReview,
+  TelegramAssessmentEvidenceStatus,
 } from './evidence-contract';
-import type { MarketConfig, MarketIdentityCheck, MarketScenario } from './market-config';
-import type { MarketDataRequirementsReport } from './market-data-requirements';
 
 /**
- * Three-dimensional result presentation (phase 1 of the data architecture plan).
+ * Three-dimensional result presentation.
  *
  * Data availability (obtained / missing / stale), evidence coverage
  * (VERIFIED / SOURCE_REPORTED / UNMAPPED / ...), and risk conclusion
@@ -27,13 +23,12 @@ export type ReasonCode =
   | 'SOURCE_CONFLICT'
   | 'PRICE_DEVIATION'
   | 'SCOPE_QUOTE_ONLY'
-  | 'WRONG_CHAIN_PARAMETERS'
   | 'INSUFFICIENT_EVIDENCE_COVERAGE';
 
 export type DataAvailabilityRow = {
   provider: string;
   role: 'protocol_state' | 'market_reference_price' | 'asset_relationship';
-  status: DataAvailabilityStatus;
+  status: 'AVAILABLE' | 'MISSING' | 'STALE';
   sourceTime: string | null;
   retrievedTime: string;
   applicability: string;
@@ -50,8 +45,6 @@ export type ReasonDetail = {
 export type ThreeDimensionalResult = {
   schema: typeof THREE_DIMENSIONAL_RESULT_SCHEMA;
   version: 1;
-  marketConfigId: string | null;
-  marketConfigVersion: string | null;
   dataAvailability: {
     total: number;
     available: number;
@@ -74,21 +67,9 @@ export type ThreeDimensionalResult = {
     reasonCodes: ReasonCode[];
     reasons: ReasonDetail[];
   };
-  sameSourceDuplicateCount: number;
-  /** Item-by-item market data reconciliation, when a market configuration is registered. */
-  requirements: {
-    status: string;
-    satisfied: number;
-    total: number;
-    missing: number;
-    stale: number;
-    conflict: number;
-    inapplicable: number;
-    unbound: number;
-    requiredTotal: number;
-    requiredSatisfied: number;
-  } | null;
 };
+
+type ResultScenario = 'base_lending' | 'hyperliquid_perps' | 'dex_swap';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -107,7 +88,7 @@ function roleForKind(kind: unknown): DataAvailabilityRow['role'] {
   return 'asset_relationship';
 }
 
-function availabilityFor(status: TelegramAssessmentEvidenceStatus): DataAvailabilityStatus {
+function availabilityFor(status: TelegramAssessmentEvidenceStatus): DataAvailabilityRow['status'] {
   if (status === 'UNAVAILABLE' || status === 'UNMAPPED') return 'MISSING';
   if (status === 'STALE') return 'STALE';
   return 'AVAILABLE';
@@ -141,10 +122,6 @@ const REASON_TEXT: Record<ReasonCode, [string, string]> = {
   SCOPE_QUOTE_ONLY: [
     '仅报价模式：报价比较通过不等于交易已获许可',
     'Quote-only scope: a passing price comparison does not authorize a trade',
-  ],
-  WRONG_CHAIN_PARAMETERS: [
-    '链参数身份不匹配，例如用 Ethereum Aave 参数替代 Base 参数',
-    'Chain-scoped parameter mismatch, such as Ethereum Aave parameters for Base',
   ],
   INSUFFICIENT_EVIDENCE_COVERAGE: [
     '关键证据覆盖未达到 VERIFIED 门槛，不返回 ALLOW',
@@ -227,12 +204,10 @@ function priceInputFailureReason(
 }
 
 function quoteOnlyScope(args: {
-  scenario: MarketScenario;
+  scenario: ResultScenario;
   input: Record<string, unknown>;
   assessment: Record<string, unknown>;
-  marketConfig?: MarketConfig | null | undefined;
 }): boolean {
-  if (args.marketConfig?.productScope === 'quote_only') return true;
   if (args.scenario !== 'dex_swap') return false;
   const scope = isRecord(args.assessment.scope) ? args.assessment.scope : null;
   const mode =
@@ -244,21 +219,8 @@ function quoteOnlyScope(args: {
   return mode === 'quote_only' || mode === 'on_chain_quote_only';
 }
 
-function availabilityRows(args: {
-  evidence: Record<string, unknown>[];
-  dataCatalog: DataCatalogSummary | null | undefined;
-}): DataAvailabilityRow[] {
-  if (args.dataCatalog) {
-    return args.dataCatalog.entries.slice(0, 24).map((entry) => ({
-      provider: entry.provider,
-      role: entry.role,
-      status: entry.availability,
-      sourceTime: entry.sourceTime,
-      retrievedTime: entry.retrievedTime,
-      applicability: entry.applicability,
-    }));
-  }
-  return args.evidence.slice(0, 24).map((row) => {
+function availabilityRows(evidence: Record<string, unknown>[]): DataAvailabilityRow[] {
+  return evidence.slice(0, 24).map((row) => {
     const status = row.status as TelegramAssessmentEvidenceStatus;
     const source = isRecord(row.source) ? row.source : {};
     return {
@@ -277,16 +239,11 @@ function availabilityRows(args: {
 
 /** Build the three-dimensional evaluation result from the signed assessment and evidence contract. */
 export function buildThreeDimensionalResult(args: {
-  scenario: MarketScenario;
+  scenario: ResultScenario;
   input: Record<string, unknown>;
   assessment: Record<string, unknown>;
   evidenceContract: unknown;
   evidenceReview: TelegramAssessmentEvidenceReview;
-  evidenceGate: TelegramEvidenceGateResult;
-  marketConfig?: MarketConfig | null;
-  marketIdentityCheck?: MarketIdentityCheck | null;
-  dataCatalog?: DataCatalogSummary | null;
-  marketDataRequirements?: MarketDataRequirementsReport | null;
 }): ThreeDimensionalResult {
   const { assessment, evidenceContract, evidenceReview } = args;
   const evidence =
@@ -295,7 +252,7 @@ export function buildThreeDimensionalResult(args: {
       : [];
   const required = evidence.filter((row) => row.requiredForAllow === true);
   const targetRows = required.length > 0 ? required : evidence;
-  const rows = availabilityRows({ evidence, dataCatalog: args.dataCatalog });
+  const rows = availabilityRows(evidence);
   const availability = {
     total: rows.length,
     available: rows.filter((row) => row.status === 'AVAILABLE').length,
@@ -318,13 +275,6 @@ export function buildThreeDimensionalResult(args: {
     });
   };
 
-  if (args.marketIdentityCheck && !args.marketIdentityCheck.ok) {
-    pushReason(
-      args.marketIdentityCheck.reasonCode === 'WRONG_CHAIN_PARAMETERS'
-        ? 'WRONG_CHAIN_PARAMETERS'
-        : 'ASSET_OR_MARKET_UNMAPPED'
-    );
-  }
   const priceInputReason = priceInputFailureReason(assessment);
   if (priceInputReason) pushReason(priceInputReason);
   for (const row of targetRows) {
@@ -340,32 +290,6 @@ export function buildThreeDimensionalResult(args: {
   if (hasPriceDeviation(assessment, evidenceContract)) pushReason('PRICE_DEVIATION');
   if (quoteOnlyScope(args)) pushReason('SCOPE_QUOTE_ONLY');
   if (!evidenceReview.allowEligible) pushReason('INSUFFICIENT_EVIDENCE_COVERAGE');
-
-  // Item-by-item reconciliation failures are surfaced as reason codes too, so
-  // a missing requirement is never only visible in the nested report.
-  const requirementReport = args.marketDataRequirements ?? null;
-  if (requirementReport) {
-    for (const check of requirementReport.checks) {
-      if (!check.required) continue;
-      const provider = check.actual.provider ?? undefined;
-      if (check.status === 'MISSING') pushReason('DATA_UNAVAILABLE', provider);
-      if (check.status === 'STALE') pushReason('DATA_STALE', provider);
-      if (check.status === 'CONFLICT') {
-        pushReason(
-          check.reasonCode === 'PRICE_DEVIATION' ? 'PRICE_DEVIATION' : 'SOURCE_CONFLICT',
-          provider
-        );
-      }
-      if (check.status === 'INAPPLICABLE') {
-        pushReason(
-          check.reasonCode === 'WRONG_CHAIN_PARAMETERS'
-            ? 'WRONG_CHAIN_PARAMETERS'
-            : 'ASSET_OR_MARKET_UNMAPPED',
-          provider
-        );
-      }
-    }
-  }
 
   const priceCheckPassedButCoverageIncomplete =
     priceChecksPassed(assessment) && !evidenceReview.allowEligible;
@@ -386,8 +310,6 @@ export function buildThreeDimensionalResult(args: {
   return {
     schema: THREE_DIMENSIONAL_RESULT_SCHEMA,
     version: 1,
-    marketConfigId: args.marketConfig?.configId ?? null,
-    marketConfigVersion: args.marketConfig?.version ?? null,
     dataAvailability: availability,
     evidenceCoverage: {
       status: evidenceReview.status,
@@ -403,21 +325,6 @@ export function buildThreeDimensionalResult(args: {
       reasonCodes: reasons.map((row) => row.code),
       reasons,
     },
-    sameSourceDuplicateCount: args.dataCatalog?.independentSources.duplicateChannelCount ?? 0,
-    requirements: requirementReport
-      ? {
-          status: requirementReport.summary.status,
-          satisfied: requirementReport.summary.satisfied,
-          total: requirementReport.summary.total,
-          missing: requirementReport.summary.missing,
-          stale: requirementReport.summary.stale,
-          conflict: requirementReport.summary.conflict,
-          inapplicable: requirementReport.summary.inapplicable,
-          unbound: requirementReport.summary.unbound,
-          requiredTotal: requirementReport.summary.requiredTotal,
-          requiredSatisfied: requirementReport.summary.requiredSatisfied,
-        }
-      : null,
   };
 }
 

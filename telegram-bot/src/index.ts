@@ -1944,7 +1944,9 @@ export default {
         await answerTelegramCallback(
           env,
           callback.id,
-          'Open this assessment in your private chat with the bot.'
+          locale === 'zh'
+            ? '请在机器人私聊中打开此评估。'
+            : 'Open this assessment in your private chat with the bot.'
         );
         return new Response('ok');
       }
@@ -1952,7 +1954,9 @@ export default {
         await answerTelegramCallback(
           env,
           callback.id,
-          'This private beta is not enabled for this chat yet.'
+          locale === 'zh'
+            ? '此私聊尚未启用内测权限。'
+            : 'This private beta is not enabled for this chat yet.'
         );
         return new Response('ok');
       }
@@ -2172,7 +2176,7 @@ export default {
         );
         return new Response('ok');
       } else if (callbackData === 'menu:cancel') {
-        await answerTelegramCallback(env, callback.id, 'Cancelled.');
+        await answerTelegramCallback(env, callback.id, locale === 'zh' ? '已取消。' : 'Cancelled.');
         await sendTelegramMessage(
           env,
           message.chat.id,
@@ -2219,7 +2223,11 @@ export default {
                 ? 'dex_swap'
                 : null;
         if (!target) {
-          await answerTelegramCallback(env, callback.id, 'Unknown scenario.');
+          await answerTelegramCallback(
+            env,
+            callback.id,
+            locale === 'zh' ? '未知场景。' : 'Unknown scenario.'
+          );
           return new Response('ok');
         }
         const url = scenarioMiniAppUrl(env, target, locale);
@@ -2431,7 +2439,9 @@ export default {
         await answerTelegramCallback(
           env,
           callback.id,
-          'This button has expired. Use /start for a fresh menu.'
+          locale === 'zh'
+            ? '此按钮已过期，请使用 /start 打开最新菜单。'
+            : 'This button has expired. Use /start for a fresh menu.'
         );
         return new Response('ok');
       }

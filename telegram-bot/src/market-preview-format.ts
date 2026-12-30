@@ -17,10 +17,18 @@ export function formatPreviewDecimal(value: string, fractionDigits: number): str
   return new Intl.NumberFormat('en-US', { maximumFractionDigits: fractionDigits }).format(number);
 }
 
-export function marketSessionLabel(status: 'open' | 'closed' | 'unknown'): string {
+export function marketSessionLabel(
+  status: 'open' | 'closed' | 'unknown',
+  locale: 'en' | 'zh' = 'zh'
+): string {
+  if (locale === 'en') return status;
   return { open: '开市', closed: '休市', unknown: '未知' }[status];
 }
 
-export function marketContractLabel(type: 'perpetual' | 'swap'): string {
+export function marketContractLabel(
+  type: 'perpetual' | 'swap',
+  locale: 'en' | 'zh' = 'zh'
+): string {
+  if (locale === 'en') return type;
   return type === 'perpetual' ? '永续' : '掉期';
 }

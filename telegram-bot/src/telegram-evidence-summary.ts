@@ -2,8 +2,6 @@ import {
   summarizeTelegramAssessmentEvidence,
   type TelegramAssessmentEvidenceStatus,
 } from '../../src/lib/telegram/evidence-contract.ts';
-import { formatMarketDataRequirements } from '../../src/lib/telegram/market-data-requirements.ts';
-import { formatScenarioDataExplanation } from '../../src/lib/telegram/scenario-data-explanation.ts';
 import { formatThreeDimensionalResult } from '../../src/lib/telegram/three-dimensional-result.ts';
 
 type JsonRecord = Record<string, unknown>;
@@ -187,24 +185,6 @@ export function formatAssessmentThreeDimensionalSummary(
 ): string | null {
   if (!isRecord(assessment)) return null;
   return formatThreeDimensionalResult(assessment.threeDimensionalResult, locale);
-}
-
-/** Render the item-by-item market data reconciliation of the signed assessment. */
-export function formatAssessmentRequirementSummary(
-  assessment: unknown,
-  locale: 'en' | 'zh'
-): string | null {
-  if (!isRecord(assessment)) return null;
-  return formatMarketDataRequirements(assessment.marketDataRequirements, locale);
-}
-
-/** Render the market-specific reading of the data the assessment used. */
-export function formatAssessmentScenarioExplanation(
-  assessment: unknown,
-  locale: 'en' | 'zh'
-): string | null {
-  if (!isRecord(assessment)) return null;
-  return formatScenarioDataExplanation(assessment.scenarioDataExplanation, locale);
 }
 
 function TelegramStatus(value: unknown): TelegramAssessmentEvidenceStatus | null {
