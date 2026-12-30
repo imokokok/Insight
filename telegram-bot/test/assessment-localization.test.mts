@@ -74,3 +74,31 @@ test('localizes venue-specific leverage explanations', () => {
   assert.match(localizeAssessmentProse(original, 'zh'), /Aster.*市场参数可能变化/);
   assert.equal(localizeAssessmentProse(original, 'en'), original);
 });
+
+test('localizes observed block alignment and candidate venue explanations', () => {
+  const block =
+    'On-chain market reads were pinned to block 537993020, but block-pinned oracle price alignment was incomplete; see sameBlockOracle.';
+  assert.match(localizeAssessmentProse(block, 'zh'), /537993020.*sameBlockOracle/);
+  assert.equal(localizeAssessmentProse(block, 'en'), block);
+  for (const original of [
+    'Variational, THORChain and HyperCore remain outside this perp allowlist.',
+    'Size and margin are caller-declared, and this assessment does not construct, authorize or submit an order.',
+  ]) {
+    assert.doesNotMatch(localizeAssessmentProse(original, 'zh'), /尚未翻译/);
+    assert.equal(localizeAssessmentProse(original, 'en'), original);
+  }
+  const candidate =
+    'The perps adapter reported UNAVAILABLE; critical inputs failed closed and ALLOW is withheld. These candidate observations are evidence-v3 SOURCE_REPORTED until identity-bound replay is registered; the Telegram evidence gate downgrades ALLOW to CAUTION and escalates unavailable/stale/conflicting sources.';
+  assert.match(localizeAssessmentProse(candidate, 'zh'), /UNAVAILABLE.*SOURCE_REPORTED.*CAUTION/);
+  assert.equal(localizeAssessmentProse(candidate, 'en'), candidate);
+});
+
+test('retains venue-specific context when translating candidate explanations', () => {
+  const base =
+    'These candidate observations are evidence-v3 SOURCE_REPORTED until identity-bound replay is registered; the Telegram evidence gate downgrades ALLOW to CAUTION and escalates unavailable/stale/conflicting sources.';
+  const prefix =
+    'HYPE opens only with a fresh independent CoinGecko HYPE-USD reference; a missing, stale or venue-circular reference cannot support ALLOW. ';
+  const original = prefix + base;
+  assert.match(localizeAssessmentProse(original, 'zh'), /HYPE.*CoinGecko.*SOURCE_REPORTED/);
+  assert.equal(localizeAssessmentProse(original, 'en'), original);
+});
