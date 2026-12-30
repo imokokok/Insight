@@ -11,6 +11,38 @@ function boundedProse(value: string): string {
   return value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ').trim();
 }
 
+const EN_UNAVAILABLE_REASONS: Readonly<Record<string, string>> = {
+  gateway_key_missing: 'RedStone gateway key is missing',
+  signer_registry_unavailable: 'RedStone signer registry is unavailable',
+  signer_registry_incomplete: 'RedStone signer registry is incomplete',
+  signer_quorum_missing: 'RedStone signer quorum is missing',
+  signed_package_verification_failed: 'RedStone signed package verification failed',
+  gateway_unavailable: 'RedStone gateway is unavailable',
+};
+
+/** Turn raw upstream technical tokens into readable English without dropping facts. */
+function englishReadableProse(text: string): string {
+  return text
+    .replace(
+      /^Evidence gate: ([A-Z_]+) critical observations cannot support ALLOW(.*)$/,
+      (_match, status: string, rest: string) => {
+        const detail = rest.replace(/^ \(/, '').replace(/\)\.$/, '').trim();
+        return (
+          `Evidence gate: ${status} critical observations cannot support ALLOW.` +
+          (detail && detail !== '.' ? ` Details: ${detail}` : '')
+        );
+      }
+    )
+    .replace(
+      /price-deviation=([\d.]+)% exceeds=([\d.]+)%/g,
+      'independent price deviation $1% exceeds the $2% limit'
+    )
+    .replace(
+      /\bunavailable:([a-z0-9_]+)\b/gi,
+      (match, code: string) => EN_UNAVAILABLE_REASONS[code.toLowerCase()] ?? match
+    );
+}
+
 function sentenceSummary(text: string): string {
   if (text.startsWith('尚无中文译文。服务原文（英文）：'))
     return '此项说明暂无中文译文，请查看完整评估说明。';
@@ -44,7 +76,8 @@ export function assessmentExplanationPresentation(
       const source = shortened
         ? clean.slice(0, MAX_ITEM_LENGTH).replace(/[\uD800-\uDBFF]$/, '')
         : clean;
-      const localized = localizeAssessmentProse(source, locale);
+      const localized =
+        locale === 'en' ? englishReadableProse(source) : localizeAssessmentProse(source, locale);
       if (locale === 'zh' && localized.startsWith('服务返回了尚未翻译的补充说明')) {
         return (
           '尚无中文译文。服务原文（英文）：' +
