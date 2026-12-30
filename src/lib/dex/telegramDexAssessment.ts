@@ -500,7 +500,7 @@ async function loadOnChainOracleLeg(
     answer <= 0n ||
     typeof updatedAt !== 'bigint'
   ) {
-    throw new Error('SCENARIO_SOURCE_UNAVAILABLE');
+    throw scenarioUnavailableError(['ORACLE_LEG_IDENTITY_INVALID']);
   }
   const priceUsd = Number(answer) / 10 ** decimals;
   const observedAtMs = Number(updatedAt) * 1_000;
@@ -513,7 +513,7 @@ async function loadOnChainOracleLeg(
     ageSeconds < -60 ||
     ageSeconds > config.maxAgeSeconds
   ) {
-    throw new Error('SCENARIO_SOURCE_UNAVAILABLE');
+    throw scenarioUnavailableError(['ORACLE_LEG_PRICE_OR_AGE_INVALID']);
   }
   return { priceUsd, observedAt: new Date(observedAtMs).toISOString() };
 }
@@ -564,7 +564,7 @@ async function loadReviewedBenchmark(
       response.participantCount < 2 ||
       freshProviders.length < 2
     ) {
-      throw new Error('SCENARIO_SOURCE_UNAVAILABLE');
+      throw scenarioUnavailableError(['BENCHMARK_CONSENSUS_INSUFFICIENT']);
     }
   }
   const timestamps = consensusResults
@@ -576,7 +576,7 @@ async function loadReviewedBenchmark(
     onChainResult = await loadOnChainOracleLeg(onChainLeg, signal);
     timestamps.push(Date.parse(onChainResult.observedAt));
   }
-  if (timestamps.length < 2) throw new Error('SCENARIO_SOURCE_UNAVAILABLE');
+  if (timestamps.length < 2) throw scenarioUnavailableError(['BENCHMARK_TIMESTAMPS_INSUFFICIENT']);
   // Reassemble the prices in the profile's token0/token1 symbol order.
   const pricesUsd: number[] = [];
   let consensusIndex = 0;
@@ -693,6 +693,25 @@ function requireSlippageBps(input: TelegramDexAssessmentInput): number {
   return input.maxSlippageBps;
 }
 
+/**
+ * Keeps the public `SCENARIO_SOURCE_UNAVAILABLE` message while carrying the
+ * bounded reason codes for server-side diagnostics (ops probe). Callers that
+ * only surface `error.message` see the same code as before.
+ */
+function scenarioUnavailableError(reasons: readonly string[]): Error {
+  const error = new Error('SCENARIO_SOURCE_UNAVAILABLE') as Error & {
+    scenarioReasonCodes?: string[];
+  };
+  error.scenarioReasonCodes = [
+    ...new Set(
+      reasons
+        .map((reason) => /^[A-Z0-9_]+/.exec(reason)?.[0])
+        .filter((code): code is string => Boolean(code))
+    ),
+  ].slice(0, 8);
+  return error;
+}
+
 function routeFor(
   profileId: Exclude<TelegramDexProfileId, 'solana-jupiter-sol-usdc'>,
   forward: boolean
@@ -726,7 +745,7 @@ async function assessJupiter(args: {
   );
   const ageSeconds = (Date.now() - Date.parse(quote.quote.quotedAt)) / 1_000;
   if (!Number.isFinite(ageSeconds) || ageSeconds < -5 || ageSeconds > 60)
-    throw new Error('SCENARIO_SOURCE_UNAVAILABLE');
+    throw scenarioUnavailableError(['QUOTE_STALE_OR_UNVERIFIABLE']);
   const sourceFreshnessSeconds = Math.max(0, ageSeconds);
   const tradeAmountUsd = forward ? quote.quote.amountOut : quote.quote.amountIn;
   if (!Number.isFinite(tradeAmountUsd) || tradeAmountUsd <= 0 || tradeAmountUsd > 1_000_000_000)
@@ -754,7 +773,7 @@ async function assessJupiter(args: {
     },
     { timeoutMs: 15_000, allowUnreviewedRoutePools: true }
   );
-  if (guard.status === 'unavailable') throw new Error('SCENARIO_SOURCE_UNAVAILABLE');
+  if (guard.status === 'unavailable') throw scenarioUnavailableError(guard.reasons);
   const verdict =
     guard.verdict === 'PASS' ? 'ALLOW' : guard.verdict === 'BLOCK' ? 'BLOCK' : 'CAUTION';
   const assessment = {
@@ -1028,7 +1047,7 @@ async function assessQuoteOnlyEvm(args: {
     evidence.sourceFreshnessSeconds > 60 ||
     !Number.isFinite(evidence.twapDeviationBpsFromSpot)
   )
-    throw new Error('SCENARIO_SOURCE_UNAVAILABLE');
+    throw scenarioUnavailableError(['QUOTE_FRESHNESS_OR_TWAP_INVALID']);
   const blockTimestampMs = Date.parse(evidence.block.timestamp);
   const sourceAgeSeconds = Number.isFinite(blockTimestampMs)
     ? (Date.now() - blockTimestampMs) / 1_000
@@ -1039,7 +1058,7 @@ async function assessQuoteOnlyEvm(args: {
     sourceAgeSeconds > 60 ||
     Math.abs(Math.max(0, sourceAgeSeconds) - evidence.sourceFreshnessSeconds) > 2
   )
-    throw new Error('SCENARIO_SOURCE_UNAVAILABLE');
+    throw scenarioUnavailableError(['BLOCK_TIMESTAMP_FRESHNESS_INVALID']);
   const boundedSourceAgeSeconds = Math.max(0, sourceAgeSeconds);
 
   // Newly admitted routes must agree with an independent oracle-consensus

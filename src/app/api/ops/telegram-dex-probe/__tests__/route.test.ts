@@ -51,35 +51,48 @@ describe('GET /api/ops/telegram-dex-probe', () => {
     expect(response.status).toBe(200);
     const body = await response.json();
     expect(body.status).toBe('ok');
-    expect(body.results).toHaveLength(4);
+    expect(body.results).toHaveLength(5);
     expect(body.results.map((row: { profileId: string }) => row.profileId)).toEqual([
+      'base-aerodrome-slipstream-weth-usdc-cl100',
       'ethereum-uniswap-v3-usdc-weth-3000',
       'ethereum-uniswap-v3-usdc-usdt-100',
       'arbitrum-uniswap-v3-weth-usdc-500',
       'solana-jupiter-sol-usdc',
     ]);
-    expect(body.results[0]).toEqual({
-      profileId: 'ethereum-uniswap-v3-usdc-weth-3000',
+    expect(body.results[0]).toMatchObject({
+      profileId: 'base-aerodrome-slipstream-weth-usdc-cl100',
       status: 'ok',
       verdict: 'CAUTION',
       reasonCount: 1,
     });
-    expect(JSON.stringify(body)).not.toMatch(/price|route|address|0x/i);
+    expect(typeof body.results[0].elapsedMs).toBe('number');
+    expect(JSON.stringify(body)).not.toMatch(/0x[0-9a-f]{8,}/i);
   });
 
-  it('reports a scenario failure code without exposing error details', async () => {
+  it('reports a scenario failure code with bounded reason codes only', async () => {
+    const error = Object.assign(new Error('SCENARIO_SOURCE_UNAVAILABLE'), {
+      scenarioReasonCodes: [
+        'ORACLE_EVIDENCE_UNAVAILABLE',
+        'ROUTE_POOLS_NOT_INDIVIDUALLY_REVIEWED',
+        'bad code with spaces',
+        '0x1234567890abcdef1234567890abcdef12345678',
+      ],
+    });
     mockCreateAssessment
-      .mockRejectedValueOnce(new Error('SCENARIO_SOURCE_UNAVAILABLE'))
+      .mockRejectedValueOnce(error)
       .mockResolvedValue({ verdict: 'CAUTION', reasons: [] });
     const { GET } = await import('../route');
     const response = await GET(request());
     expect(response.status).toBe(503);
     const body = await response.json();
     expect(body.status).toBe('degraded');
-    expect(body.results[0]).toEqual({
-      profileId: 'ethereum-uniswap-v3-usdc-weth-3000',
+    expect(body.results[0]).toMatchObject({
+      profileId: 'base-aerodrome-slipstream-weth-usdc-cl100',
       status: 'unavailable',
       code: 'SCENARIO_SOURCE_UNAVAILABLE',
+      reasonCodes: ['ORACLE_EVIDENCE_UNAVAILABLE', 'ROUTE_POOLS_NOT_INDIVIDUALLY_REVIEWED'],
     });
+    expect(typeof body.results[0].elapsedMs).toBe('number');
+    expect(JSON.stringify(body)).not.toMatch(/0x[0-9a-f]{8,}|bad code/i);
   });
 });
