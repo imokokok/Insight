@@ -1,0 +1,33 @@
+name: Verify Telegram scenario production assessments
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Probe the deployed Telegram scenario assessment paths
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Call the authenticated production probes
+        env:
+          PROBE_BASE_URL: https://www.oracleinsight.xyz
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CRON_SECRET}" ]; then
+            echo "CRON_SECRET is required for the Telegram scenario probes" >&2
+            exit 1
+          fi
+          for path in api/ops/telegram-dex-probe api/ops/telegram-scenario-probe; do
+            response_path="${RUNNER_TEMP}/$(basename "${path}").json"
+            status=$(curl -sS -o "${response_path}" -w '%{http_code}' --retry 2 --retry-delay 5 \
+              -H "Authorization: Bearer ${CRON_SECRET}" \
+              "${PROBE_BASE_URL}/${path}")
+            echo "${path} HTTP ${status}"
+            cat "${response_path}"
+            echo
+          done

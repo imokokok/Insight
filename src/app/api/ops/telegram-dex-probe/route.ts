@@ -23,6 +23,7 @@ interface ProbeCase {
  * probe is deterministic and read-only.
  */
 const PROBE_CASES: readonly ProbeCase[] = [
+  { profileId: 'base-aerodrome-slipstream-weth-usdc-cl100', amountIn: '0.01' },
   { profileId: 'ethereum-uniswap-v3-usdc-weth-3000', amountIn: '1000' },
   { profileId: 'ethereum-uniswap-v3-usdc-usdt-100', amountIn: '1000' },
   { profileId: 'arbitrum-uniswap-v3-weth-usdc-500', amountIn: '0.5' },
@@ -35,7 +36,16 @@ function safeCode(error: unknown): string {
   return 'SCENARIO_ASSESSMENT_FAILED';
 }
 
+function safeReasonCodes(error: unknown): string[] {
+  const raw = (error as { scenarioReasonCodes?: unknown } | null)?.scenarioReasonCodes;
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((code): code is string => typeof code === 'string' && /^[A-Z0-9_]{1,64}$/.test(code))
+    .slice(0, 8);
+}
+
 async function runCase(probe: ProbeCase): Promise<Record<string, unknown>> {
+  const startedAt = Date.now();
   const deadlineUnixSeconds = Math.floor(Date.now() / 1_000) + 600;
   const parsed = TelegramDexAssessmentInputSchema.safeParse({
     profileId: probe.profileId,
@@ -45,7 +55,12 @@ async function runCase(probe: ProbeCase): Promise<Record<string, unknown>> {
     ...(probe.maxSlippageBps === undefined ? {} : { maxSlippageBps: probe.maxSlippageBps }),
   });
   if (!parsed.success) {
-    return { profileId: probe.profileId, status: 'invalid', code: 'INVALID_SCENARIO_INPUT' };
+    return {
+      profileId: probe.profileId,
+      status: 'invalid',
+      code: 'INVALID_SCENARIO_INPUT',
+      elapsedMs: Date.now() - startedAt,
+    };
   }
   try {
     const assessment = await createTelegramDexAssessment({
@@ -63,9 +78,17 @@ async function runCase(probe: ProbeCase): Promise<Record<string, unknown>> {
       status: 'ok',
       verdict: assessment.verdict,
       reasonCount: Array.isArray(assessment.reasons) ? assessment.reasons.length : 0,
+      elapsedMs: Date.now() - startedAt,
     };
   } catch (error) {
-    return { profileId: probe.profileId, status: 'unavailable', code: safeCode(error) };
+    const reasonCodes = safeReasonCodes(error);
+    return {
+      profileId: probe.profileId,
+      status: 'unavailable',
+      code: safeCode(error),
+      ...(reasonCodes.length > 0 ? { reasonCodes } : {}),
+      elapsedMs: Date.now() - startedAt,
+    };
   }
 }
 

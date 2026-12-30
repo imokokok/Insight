@@ -1,0 +1,135 @@
+import { NextResponse } from 'next/server';
+
+import { verifyCronSecret } from '@/lib/api/cronAuth';
+import { createTelegramScenarioAssessment } from '@/lib/telegram/scenario-assessment';
+
+export const dynamic = 'force-dynamic';
+export const runtime = 'nodejs';
+export const maxDuration = 60;
+
+interface ProbeCase {
+  caseId: string;
+  request: Record<string, unknown>;
+}
+
+const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
+
+/**
+ * Fixed, read-only reproductions of the Telegram acceptance scenarios.
+ * Billing and Telegram delivery are bypassed; the response carries only
+ * bounded status/reason codes so on-call engineers can locate the failing
+ * stage without exposing user data, addresses, or raw error text.
+ */
+const PROBE_CASES: readonly ProbeCase[] = [
+  {
+    caseId: 'lending_base_aave_weth_usdc',
+    request: {
+      scenario: 'base_lending',
+      input: {
+        chainId: 8453,
+        protocolId: 'aave-v3-base',
+        action: 'borrow',
+        collateralSymbol: 'WETH',
+        loanSymbol: 'USDC',
+        collateralValueUsd: 10_000,
+        debtValueUsd: 2_500,
+      },
+    },
+  },
+  {
+    caseId: 'lending_base_aave_weth_usdc_zero_address',
+    request: {
+      scenario: 'base_lending',
+      input: {
+        chainId: 8453,
+        protocolId: 'aave-v3-base',
+        action: 'borrow',
+        collateralSymbol: 'WETH',
+        loanSymbol: 'USDC',
+        collateralValueUsd: 10_000,
+        debtValueUsd: 2_500,
+        accountAddress: ZERO_ADDRESS,
+      },
+    },
+  },
+];
+
+function safeCode(error: unknown): string {
+  if (error instanceof Error && /^[A-Z0-9_]{1,64}$/.test(error.message)) return error.message;
+  return 'SCENARIO_ASSESSMENT_FAILED';
+}
+
+function safeStage(error: unknown): string | undefined {
+  const details = (error as { details?: unknown } | null)?.details;
+  if (!details || typeof details !== 'object') return undefined;
+  const component = (details as { component?: unknown }).component;
+  const operation = (details as { operation?: unknown }).operation;
+  for (const value of [component, operation]) {
+    if (typeof value === 'string' && /^[a-z0-9_-]{1,48}$/.test(value)) return value;
+  }
+  return undefined;
+}
+
+function safeReasonCodes(error: unknown): string[] {
+  const raw = (error as { scenarioReasonCodes?: unknown } | null)?.scenarioReasonCodes;
+  if (!Array.isArray(raw)) return [];
+  return [
+    ...new Set(
+      raw.filter(
+        (code): code is string => typeof code === 'string' && /^[A-Z0-9_]{1,64}$/.test(code)
+      )
+    ),
+  ].slice(0, 8);
+}
+
+async function runCase(probe: ProbeCase): Promise<Record<string, unknown>> {
+  const startedAt = Date.now();
+  try {
+    const result = await createTelegramScenarioAssessment(probe.request);
+    const assessment = result.assessment as {
+      verdict?: unknown;
+      reasons?: unknown;
+      accountRead?: { status?: unknown; collaterals?: unknown[]; borrows?: unknown[] };
+    };
+    const accountRead = assessment.accountRead;
+    const accountReadStatus =
+      accountRead?.status === 'observed'
+        ? (accountRead.collaterals?.length ?? 0) + (accountRead.borrows?.length ?? 0) === 0
+          ? 'observed_empty'
+          : 'observed_with_positions'
+        : accountRead?.status === 'unavailable'
+          ? 'unavailable'
+          : undefined;
+    return {
+      caseId: probe.caseId,
+      status: 'ok',
+      verdict: typeof assessment.verdict === 'string' ? assessment.verdict : 'UNKNOWN',
+      reasonCount: Array.isArray(assessment.reasons) ? assessment.reasons.length : 0,
+      ...(accountReadStatus ? { accountReadStatus } : {}),
+      elapsedMs: Date.now() - startedAt,
+    };
+  } catch (error) {
+    return {
+      caseId: probe.caseId,
+      status: 'unavailable',
+      code: safeCode(error),
+      ...(safeStage(error) ? { stage: safeStage(error) } : {}),
+      ...(safeReasonCodes(error).length > 0 ? { reasonCodes: safeReasonCodes(error) } : {}),
+      elapsedMs: Date.now() - startedAt,
+    };
+  }
+}
+
+export async function GET(request: Request) {
+  const unauthorized = verifyCronSecret(request);
+  if (unauthorized) return unauthorized;
+  const results = await Promise.all(PROBE_CASES.map(runCase));
+  const status = results.every((row) => row.status === 'ok') ? 'ok' : 'degraded';
+  return NextResponse.json(
+    { status, checkedAt: new Date().toISOString(), results },
+    {
+      status: status === 'ok' ? 200 : 503,
+      headers: { 'Cache-Control': 'no-store' },
+    }
+  );
+}
