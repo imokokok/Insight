@@ -54,7 +54,7 @@ describe('GET /api/ops/telegram-scenario-probe', () => {
     expect(response.status).toBe(200);
     const body = await response.json();
     expect(body.status).toBe('ok');
-    expect(body.results).toHaveLength(3);
+    expect(body.results).toHaveLength(4);
     expect(body.results[0]).toMatchObject({
       caseId: 'lending_base_aave_weth_usdc',
       status: 'ok',

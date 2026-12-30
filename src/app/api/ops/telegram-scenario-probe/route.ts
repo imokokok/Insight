@@ -14,6 +14,9 @@ interface ProbeCase {
 }
 
 const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
+// Public on-chain Aave V3 Base supplier observed in a recent Supply event.
+// Used only in this read-only, unauthenticated-to-user ops probe.
+const REAL_POSITION_ADDRESS = '0xfb606edcbad9c10cf931e54f03e85b4370e8c726';
 
 /**
  * Fixed, read-only reproductions of the Telegram acceptance scenarios.
@@ -50,6 +53,22 @@ const PROBE_CASES: readonly ProbeCase[] = [
         collateralValueUsd: 10_000,
         debtValueUsd: 2_500,
         accountAddress: ZERO_ADDRESS,
+      },
+    },
+  },
+  {
+    caseId: 'lending_base_aave_weth_usdc_real_position',
+    request: {
+      scenario: 'base_lending',
+      input: {
+        chainId: 8453,
+        protocolId: 'aave-v3-base',
+        action: 'borrow',
+        collateralSymbol: 'WETH',
+        loanSymbol: 'USDC',
+        collateralValueUsd: 10_000,
+        debtValueUsd: 2_500,
+        accountAddress: REAL_POSITION_ADDRESS,
       },
     },
   },
