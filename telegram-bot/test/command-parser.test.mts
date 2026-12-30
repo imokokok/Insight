@@ -30,3 +30,10 @@ test('recognizes unknown commands without responding to ordinary text', () => {
     assert.equal(isUnknownBotCommand(text), false);
   }
 });
+
+test('history can be opened directly in either locale', () => {
+  for (const input of ['/history', '/HISTORY@InsightMarketCheckBot']) {
+    assert.deepEqual(commandOf(input), { command: 'history', args: '' });
+    assert.equal(isUnknownBotCommand(input), false);
+  }
+});
