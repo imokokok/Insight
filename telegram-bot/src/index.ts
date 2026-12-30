@@ -1411,8 +1411,7 @@ async function assessLinkedScenario(
   const observedPositionsCount =
     accountRead?.status === 'observed'
       ? ['collaterals', 'borrows', 'positions'].reduce(
-          (count, key) =>
-            count + (Array.isArray(accountRead[key]) ? accountRead[key].length : 0),
+          (count, key) => count + (Array.isArray(accountRead[key]) ? accountRead[key].length : 0),
           0
         )
       : 0;
@@ -1422,9 +1421,7 @@ async function assessLinkedScenario(
       : accountRead?.status;
   const summaryParts = [
     assessmentConclusion(combinedVerdict, locale),
-    ...(scenario === 'base_lending'
-      ? [lendingBasisSummary(accountReadBasisStatus, locale)]
-      : []),
+    ...(scenario === 'base_lending' ? [lendingBasisSummary(accountReadBasisStatus, locale)] : []),
     ...(callerPolicyResult
       ? [
           `${locale === 'zh' ? 'Insight 原始判断' : 'Insight verdict'}: ${String(riskVerdict)} · ${locale === 'zh' ? '你的策略' : 'your policy'}: ${String(callerPolicyResult.result.policyVerdict)} · ${locale === 'zh' ? '合并判断' : 'combined'}: ${String(combinedVerdict)}`,
