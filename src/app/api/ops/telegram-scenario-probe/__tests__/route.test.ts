@@ -7,14 +7,24 @@ jest.mock('@/lib/api/cronAuth', () => ({
 jest.mock('@/lib/telegram/scenario-assessment', () => ({
   createTelegramScenarioAssessment: (...args: unknown[]) => mockCreateAssessment(...args),
 }));
+jest.mock('@/lib/telegram/bot-verification', () => ({
+  verifyInsightTelegramScenarioAssessment: jest.fn().mockResolvedValue({}),
+}));
 
 const request = () => new Request('https://www.oracleinsight.xyz/api/ops/telegram-scenario-probe');
 
 describe('GET /api/ops/telegram-scenario-probe', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   beforeEach(() => {
     jest.clearAllMocks();
     mockVerifyCronSecret.mockReturnValue(null);
     mockCreateAssessment.mockResolvedValue({ assessment: { verdict: 'CAUTION', reasons: ['x'] } });
+    globalThis.fetch = jest.fn().mockResolvedValue({
+      json: async () => ({ keys: [] }),
+    }) as unknown as typeof fetch;
   });
 
   it('requires the cron secret', async () => {
@@ -44,7 +54,7 @@ describe('GET /api/ops/telegram-scenario-probe', () => {
     expect(response.status).toBe(200);
     const body = await response.json();
     expect(body.status).toBe('ok');
-    expect(body.results).toHaveLength(2);
+    expect(body.results).toHaveLength(4);
     expect(body.results[0]).toMatchObject({
       caseId: 'lending_base_aave_weth_usdc',
       status: 'ok',

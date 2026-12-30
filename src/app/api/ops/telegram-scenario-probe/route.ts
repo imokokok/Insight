@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 
 import { verifyCronSecret } from '@/lib/api/cronAuth';
+import { verifyInsightTelegramScenarioAssessment } from '@/lib/telegram/bot-verification';
 import { createTelegramScenarioAssessment } from '@/lib/telegram/scenario-assessment';
 
 export const dynamic = 'force-dynamic';
@@ -13,6 +14,9 @@ interface ProbeCase {
 }
 
 const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
+// Public on-chain Aave V3 Base supplier observed in a recent Supply event.
+// Used only in this read-only, unauthenticated-to-user ops probe.
+const REAL_POSITION_ADDRESS = '0xfb606edcbad9c10cf931e54f03e85b4370e8c726';
 
 /**
  * Fixed, read-only reproductions of the Telegram acceptance scenarios.
@@ -52,6 +56,34 @@ const PROBE_CASES: readonly ProbeCase[] = [
       },
     },
   },
+  {
+    caseId: 'lending_base_aave_weth_usdc_real_position',
+    request: {
+      scenario: 'base_lending',
+      input: {
+        chainId: 8453,
+        protocolId: 'aave-v3-base',
+        action: 'borrow',
+        collateralSymbol: 'WETH',
+        loanSymbol: 'USDC',
+        collateralValueUsd: 10_000,
+        debtValueUsd: 2_500,
+        accountAddress: REAL_POSITION_ADDRESS,
+      },
+    },
+  },
+  {
+    caseId: 'dex_base_aerodrome_0_01_weth_usdc',
+    request: {
+      scenario: 'dex_swap',
+      input: {
+        profileId: 'base-aerodrome-slipstream-weth-usdc-cl100',
+        direction: 'token0-to-token1',
+        amountIn: '0.01',
+        deadlineUnixSeconds: 0,
+      },
+    },
+  },
 ];
 
 function safeCode(error: unknown): string {
@@ -84,8 +116,33 @@ function safeReasonCodes(error: unknown): string[] {
 
 async function runCase(probe: ProbeCase): Promise<Record<string, unknown>> {
   const startedAt = Date.now();
+  const request =
+    probe.caseId === 'dex_base_aerodrome_0_01_weth_usdc'
+      ? {
+          ...probe.request,
+          input: {
+            ...(probe.request.input as Record<string, unknown>),
+            deadlineUnixSeconds: Math.floor(Date.now() / 1_000) + 600,
+          },
+        }
+      : probe.request;
   try {
-    const result = await createTelegramScenarioAssessment(probe.request);
+    const result = await createTelegramScenarioAssessment(request);
+    const keyRegistryResponse = await fetch(
+      'https://www.oracleinsight.xyz/.well-known/oracle-keys.json',
+      { signal: AbortSignal.timeout(10_000) }
+    );
+    const keyRegistry = await keyRegistryResponse.json();
+    let verification = 'ok';
+    try {
+      await verifyInsightTelegramScenarioAssessment({
+        request,
+        decision: result,
+        keyRegistry,
+      });
+    } catch (error) {
+      verification = safeCode(error);
+    }
     const assessment = result.assessment as {
       verdict?: unknown;
       reasons?: unknown;
@@ -106,6 +163,7 @@ async function runCase(probe: ProbeCase): Promise<Record<string, unknown>> {
       verdict: typeof assessment.verdict === 'string' ? assessment.verdict : 'UNKNOWN',
       reasonCount: Array.isArray(assessment.reasons) ? assessment.reasons.length : 0,
       ...(accountReadStatus ? { accountReadStatus } : {}),
+      verification,
       elapsedMs: Date.now() - startedAt,
     };
   } catch (error) {

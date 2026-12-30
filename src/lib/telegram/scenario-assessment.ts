@@ -49,9 +49,7 @@ import type {
   PerpSourceEvidenceInput,
 } from '@/lib/perps/perpEvidence';
 import { isXyzMacroAsset } from '@/lib/perps/xyzMacroMarkets';
-import { importPosition } from '@/lib/protocols/importer';
 import { getBlockNumber } from '@/lib/protocols/importer/rpcClient';
-import { getProtocolById } from '@/lib/protocols/protocolRegistry';
 import { collectAaveEthereumPilotEvidence } from '@/lib/telegram/aave-ethereum-pilot';
 import { enrichAssessmentWithDimensions } from '@/lib/telegram/assessment-dimensions';
 import {
@@ -62,6 +60,7 @@ import {
 } from '@/lib/telegram/evidence-contract';
 import { buildGenericBaseLendingSourceEvidence } from '@/lib/telegram/genericLendingEvidence';
 import { type MarketScenario } from '@/lib/telegram/market-config';
+import { readPublicLendingPosition } from '@/lib/telegram/publicPositionRead';
 import {
   getTelegramLendingProtocol,
   getTelegramPerpVenue,
@@ -83,7 +82,6 @@ import {
 } from '@/lib/telegram/telegramPreTradeSchema';
 
 const BASE_LENDING_PROTOCOLS = new Set(BaseLendingProtocolIdSchema.options);
-const POSITION_IMPORT_PROTOCOL_ID: Record<string, string> = { 'venus-core-bnb': 'venus-bnb-chain' };
 function expectedLendingChainId(protocolId: (typeof TELEGRAM_LENDING_PROTOCOL_IDS)[number]) {
   const protocol = getTelegramLendingProtocol(protocolId);
   if (!protocol) throw new TypeError('Telegram lending protocol is not in the reviewed registry');
@@ -1796,41 +1794,9 @@ export async function createTelegramScenarioAssessment(raw: unknown) {
       endBlock,
       decisionRecord,
     } = await evaluateLendingScenario(input, chainId);
-    let accountRead: Record<string, unknown> | null = null;
-    if (input.accountAddress) {
-      try {
-        const protocol = getProtocolById(
-          POSITION_IMPORT_PROTOCOL_ID[input.protocolId] ?? input.protocolId
-        );
-        if (!protocol) throw new Error('PROTOCOL_NOT_FOUND');
-        const imported = await importPosition(protocol, input.accountAddress as `0x${string}`);
-        const rows = (entries: typeof imported.collaterals) =>
-          entries.slice(0, 40).map((entry) => ({
-            symbol: entry.symbol,
-            amount: Number.isFinite(entry.amount) ? entry.amount : null,
-            valueUsd:
-              typeof entry.valueUsd === 'number' && Number.isFinite(entry.valueUsd)
-                ? entry.valueUsd
-                : null,
-          }));
-        accountRead = {
-          status: 'observed',
-          readAt: new Date(imported.importedAt).toISOString(),
-          addressHash: keccak256(toBytes(input.accountAddress.toLowerCase())),
-          protocolId: imported.protocolId,
-          collaterals: rows(imported.collaterals),
-          borrows: rows(imported.borrows),
-          skippedAssets: imported.skippedAssets.length,
-        };
-      } catch {
-        accountRead = {
-          status: 'unavailable',
-          readAt: new Date().toISOString(),
-          addressHash: keccak256(toBytes(input.accountAddress.toLowerCase())),
-          reason: 'protocol_reader_unavailable',
-        };
-      }
-    }
+    const accountRead = input.accountAddress
+      ? await readPublicLendingPosition(input.protocolId, input.accountAddress)
+      : null;
     assessment = {
       ...decisionRecord,
       chainReadWindow: { chainId, startBlock, endBlock },
