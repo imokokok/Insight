@@ -1,5 +1,7 @@
 const mockVerifyCronSecret = jest.fn();
 const mockCreateAssessment = jest.fn();
+const mockGetOracleKeys = jest.fn();
+const mockVerifyScenarioAssessment = jest.fn();
 
 jest.mock('@/lib/api/cronAuth', () => ({
   verifyCronSecret: (...args: unknown[]) => mockVerifyCronSecret(...args),
@@ -8,7 +10,11 @@ jest.mock('@/lib/telegram/scenario-assessment', () => ({
   createTelegramScenarioAssessment: (...args: unknown[]) => mockCreateAssessment(...args),
 }));
 jest.mock('@/lib/telegram/bot-verification', () => ({
-  verifyInsightTelegramScenarioAssessment: jest.fn().mockResolvedValue({}),
+  verifyInsightTelegramScenarioAssessment: (...args: unknown[]) =>
+    mockVerifyScenarioAssessment(...args),
+}));
+jest.mock('@/app/.well-known/oracle-keys.json/route', () => ({
+  GET: (...args: unknown[]) => mockGetOracleKeys(...args),
 }));
 
 const request = () => new Request('https://www.oracleinsight.xyz/api/ops/telegram-scenario-probe');
@@ -21,10 +27,9 @@ describe('GET /api/ops/telegram-scenario-probe', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockVerifyCronSecret.mockReturnValue(null);
+    mockGetOracleKeys.mockResolvedValue({ json: async () => ({ keys: [] }) });
+    mockVerifyScenarioAssessment.mockResolvedValue({});
     mockCreateAssessment.mockResolvedValue({ assessment: { verdict: 'CAUTION', reasons: ['x'] } });
-    globalThis.fetch = jest.fn().mockResolvedValue({
-      json: async () => ({ keys: [] }),
-    }) as unknown as typeof fetch;
   });
 
   it('requires the cron secret', async () => {
@@ -39,6 +44,7 @@ describe('GET /api/ops/telegram-scenario-probe', () => {
 
   it('returns bounded verdict and account read status without addresses', async () => {
     mockCreateAssessment
+      .mockResolvedValue({ assessment: { verdict: 'CAUTION', reasons: ['x'] } })
       .mockResolvedValueOnce({
         assessment: { verdict: 'CAUTION', reasons: ['a', 'b'] },
       })
@@ -51,8 +57,8 @@ describe('GET /api/ops/telegram-scenario-probe', () => {
       });
     const { GET } = await import('../route');
     const response = await GET(request());
-    expect(response.status).toBe(200);
     const body = await response.json();
+    expect(response.status).toBe(200);
     expect(body.status).toBe('ok');
     expect(body.results).toHaveLength(4);
     expect(body.results[0]).toMatchObject({
