@@ -5,6 +5,7 @@ import { GET as getOracleKeys } from '@/app/.well-known/oracle-keys.json/route';
 import { verifyCronSecret } from '@/lib/api/cronAuth';
 import { verifyInsightTelegramScenarioAssessment } from '@/lib/telegram/bot-verification';
 import { createTelegramScenarioAssessment } from '@/lib/telegram/scenario-assessment';
+import { diagnoseScenarioVerificationFailure } from '@/lib/telegram/verificationDiagnostics';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -135,6 +136,7 @@ async function runCase(probe: ProbeCase): Promise<Record<string, unknown>> {
     );
     const keyRegistry = await keyRegistryResponse.json();
     let verification = 'ok';
+    let verificationCheck: string | null = null;
     try {
       await verifyInsightTelegramScenarioAssessment({
         request,
@@ -143,6 +145,11 @@ async function runCase(probe: ProbeCase): Promise<Record<string, unknown>> {
       });
     } catch (error) {
       verification = safeCode(error);
+      verificationCheck = diagnoseScenarioVerificationFailure({
+        request,
+        decision: result,
+        nowMs: Date.now(),
+      });
     }
     const assessment = result.assessment as {
       verdict?: unknown;
@@ -165,6 +172,7 @@ async function runCase(probe: ProbeCase): Promise<Record<string, unknown>> {
       reasonCount: Array.isArray(assessment.reasons) ? assessment.reasons.length : 0,
       ...(accountReadStatus ? { accountReadStatus } : {}),
       verification,
+      ...(verificationCheck ? { verificationCheck } : {}),
       elapsedMs: Date.now() - startedAt,
     };
   } catch (error) {
