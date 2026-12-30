@@ -2244,8 +2244,7 @@ export default {
       if (callbackData === 'account:usage' || callbackData === 'account:privacy') {
         await answerTelegramCallback(env, callback.id);
         command = { command: callbackData.endsWith(':usage') ? 'usage' : 'privacy', args: '' };
-      }
-      if (callbackData === 'language:en' || callbackData === 'language:zh') {
+      } else if (callbackData === 'language:en' || callbackData === 'language:zh') {
         const selectedLocale = callbackData === 'language:zh' ? 'zh' : 'en';
         if (selectedLocale === locale) {
           await answerTelegramCallback(
@@ -2271,8 +2270,7 @@ export default {
           homeKeyboard(selectedLocale)
         );
         return new Response('ok');
-      }
-      if (callbackData === 'menu:cancel') {
+      } else if (callbackData === 'menu:cancel') {
         await answerTelegramCallback(env, callback.id, 'Cancelled.');
         await sendTelegramMessage(
           env,
@@ -2283,8 +2281,7 @@ export default {
           localizedMenu(locale, env)
         );
         return new Response('ok');
-      }
-      if (
+      } else if (
         callbackData === 'account:link' ||
         callbackData === 'account:status' ||
         callbackData === 'account:service-status' ||
