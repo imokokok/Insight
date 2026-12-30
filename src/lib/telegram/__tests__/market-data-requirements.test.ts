@@ -324,7 +324,9 @@ describe('market data requirement reconciliation', () => {
     expect(price.actual.provider).toBe('chainlink');
     expect(price.actual.sourceTime).toBe(new Date(1_800_000_000_000).toISOString());
     expect(price.actual.chainScope).toBe('eip155:8453');
+    expect(price.actual.upstreamGroup).toBe(`onchain:eip155:8453:${feed}`);
     expect(price.actual.independence).toBe('independent');
+    expect(bound.summary.independenceBasis).toBe('upstream_group_only');
 
     const unaligned = build({
       observations: [
@@ -353,6 +355,43 @@ describe('market data requirement reconciliation', () => {
       },
     });
     expect(check(unaligned, 'base_aave_v3.protocol_price.collateral').status).toBe('UNBOUND');
+  });
+
+  it('counts one upstream group once when the same feed satisfies several requirements', () => {
+    const feed = '0x71041dddad3595f9ced3dccfbe3d1f4b0a16bb70';
+    const aligned = {
+      aligned: true,
+      targetBlockNumber: 30_000_000,
+      observedBlockNumber: 30_000_000,
+      price: 3000,
+      sourceUpdatedAtMs: 1_800_000_000_000,
+      reason: null,
+      source: {
+        provider: 'chainlink',
+        contractAddress: feed,
+        method: 'latestRoundData',
+        chainId: 8453,
+      },
+    };
+    const report = build({
+      observations: [
+        protocolParametersObservation(),
+        oracleObservation('collateral'),
+        oracleObservation('loan'),
+      ],
+      assessment: { verdict: 'ALLOW', sameBlockOracle: { collateral: aligned, loan: aligned } },
+    });
+
+    const independentChecks = report.checks.filter(
+      (row) => row.actual.independence === 'independent'
+    );
+    expect(independentChecks.length).toBeGreaterThan(report.summary.independentCount);
+    expect(report.summary.independentCount).toBe(2);
+    expect(report.summary.independentGroups).toEqual([
+      `onchain:eip155:8453:${feed}`,
+      `onchain:eip155:8453:${BASE_POOL}`,
+    ]);
+    expect(report.summary.independenceBasis).toBe('upstream_group_only');
   });
 
   it('requires a declared caller value to be registered as user declared', () => {

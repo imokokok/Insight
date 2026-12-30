@@ -1,4 +1,10 @@
-import { toDataCatalogEntry, type DataCatalogEntry } from './data-catalog.ts';
+import {
+  INDEPENDENCE_BASIS,
+  onchainUpstreamGroup,
+  toDataCatalogEntry,
+  UNKNOWN_UPSTREAM,
+  type DataCatalogEntry,
+} from './data-catalog.ts';
 
 import type { TelegramAssessmentEvidenceStatus } from './evidence-contract';
 import type {
@@ -109,7 +115,10 @@ export type MarketDataRequirementsReport = {
     unbound: number;
     requiredTotal: number;
     requiredSatisfied: number;
+    /** Number of distinct upstream groups, not the number of checks. */
     independentCount: number;
+    independentGroups: string[];
+    independenceBasis: typeof INDEPENDENCE_BASIS;
     derivedCount: number;
     duplicateChannelCount: number;
     status: 'SATISFIED' | 'PARTIAL' | 'UNSATISFIED';
@@ -715,6 +724,17 @@ export function buildMarketDataRequirementsReport(args: {
     checks.push(check);
   }
 
+  // Count distinct upstream groups rather than checks: one verified feed can
+  // satisfy several requirements (for example protocol price and reference
+  // price) without becoming multiple independent sources.
+  const independentGroups = [
+    ...new Set(
+      checks
+        .filter((row) => row.actual.independence === 'independent')
+        .map((row) => row.actual.upstreamGroup)
+        .filter((group): group is string => group !== null && group !== UNKNOWN_UPSTREAM)
+    ),
+  ].sort();
   const summary = {
     total: checks.length,
     satisfied: checks.filter((row) => row.status === 'SATISFIED').length,
@@ -725,7 +745,9 @@ export function buildMarketDataRequirementsReport(args: {
     unbound: checks.filter((row) => row.status === 'UNBOUND').length,
     requiredTotal: checks.filter((row) => row.required).length,
     requiredSatisfied: checks.filter((row) => row.required && row.status === 'SATISFIED').length,
-    independentCount: checks.filter((row) => row.actual.independence === 'independent').length,
+    independentCount: independentGroups.length,
+    independentGroups,
+    independenceBasis: INDEPENDENCE_BASIS,
     derivedCount: checks.filter((row) => row.actual.independence === 'derived').length,
     duplicateChannelCount: checks.filter((row) => row.actual.duplicateChannel).length,
     status:
@@ -872,6 +894,8 @@ function applyUnboundFallback(
   if (!binding) return;
   if (binding.aligned && binding.sourceTime && binding.contractAddress) {
     const provider = binding.sourceProvider ?? 'chainlink';
+    const chainScope = binding.chainId !== null ? `eip155:${binding.chainId}` : null;
+    const upstreamGroup = onchainUpstreamGroup(chainScope, binding.contractAddress);
     check.status = 'SATISFIED';
     check.reasonCode = null;
     check.detail = boundedDetail(
@@ -881,13 +905,13 @@ function applyUnboundFallback(
       ...check.actual,
       provider,
       upstreamSource: provider,
-      upstreamGroup: `${provider}:${binding.chainId ?? 'unknown'}:${binding.contractAddress}`,
+      upstreamGroup: upstreamGroup ?? UNKNOWN_UPSTREAM,
       sourceTime: binding.sourceTime,
       quoteUnit: 'USD',
-      chainScope: binding.chainId !== null ? `eip155:${binding.chainId}` : check.actual.chainScope,
+      chainScope: chainScope ?? check.actual.chainScope,
       contractAddress: binding.contractAddress,
       verificationMethod: binding.method,
-      independence: 'independent',
+      independence: upstreamGroup !== null ? 'independent' : 'none',
     };
     return;
   }

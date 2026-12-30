@@ -20,6 +20,23 @@ export type DataApplicability =
   | 'unknown';
 
 export const UNKNOWN_UPSTREAM = 'UNKNOWN';
+/**
+ * Independence is counted at the upstream-group level only. Distinct operator
+ * entities and distinct upstream groups are not the same thing, and neither
+ * proves economic independence (several operators may relay the same exchange
+ * or publisher set). Never read the group count as a claim of independent
+ * market information.
+ */
+export const INDEPENDENCE_BASIS = 'upstream_group_only' as const;
+
+/** Format a verified on-chain source into the one canonical upstream group. */
+export function onchainUpstreamGroup(
+  chainScope: string | null,
+  contractAddress: string | null
+): string | null {
+  if (!chainScope || !contractAddress) return null;
+  return `onchain:${chainScope}:${contractAddress.toLowerCase()}`;
+}
 export const DATA_CATALOG_SCHEMA = 'insight.telegram-data-catalog.v1';
 const MAX_CATALOG_ENTRIES = 32;
 
@@ -101,6 +118,7 @@ export type DataCatalogSummary = {
     groups: string[];
     unknownProviderCount: number;
     duplicateChannelCount: number;
+    basis: typeof INDEPENDENCE_BASIS;
   };
 };
 
@@ -155,7 +173,8 @@ function resolveUpstream(
 ): UpstreamLineage {
   const normalized = normalizeProvider(provider);
   if (normalized === 'on-chain') {
-    if (!context.chainScope || !context.contractAddress)
+    const group = onchainUpstreamGroup(context.chainScope, context.contractAddress);
+    if (!group || !context.chainScope || !context.contractAddress)
       return {
         upstreamSource: UNKNOWN_UPSTREAM,
         upstreamGroup: UNKNOWN_UPSTREAM,
@@ -163,8 +182,8 @@ function resolveUpstream(
         applicability: 'unknown',
       };
     return {
-      upstreamSource: `on-chain:${context.chainScope}:${context.contractAddress}`,
-      upstreamGroup: `onchain:${context.chainScope}:${context.contractAddress}`,
+      upstreamSource: `on-chain:${context.chainScope}:${context.contractAddress.toLowerCase()}`,
+      upstreamGroup: group,
       derived: false,
       applicability: 'protocol_authoritative',
     };
@@ -342,6 +361,7 @@ export function buildDataCatalog(evidenceContract: unknown): DataCatalogSummary 
       groups,
       unknownProviderCount,
       duplicateChannelCount,
+      basis: INDEPENDENCE_BASIS,
     },
   };
 }
