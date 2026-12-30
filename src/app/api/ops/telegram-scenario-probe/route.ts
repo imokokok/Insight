@@ -160,6 +160,7 @@ async function runCase(probe: ProbeCase): Promise<Record<string, unknown>> {
         borrows?: unknown[];
         reason?: unknown;
         errorName?: unknown;
+        errorKind?: unknown;
         errorCode?: unknown;
       };
     };
@@ -177,6 +178,7 @@ async function runCase(probe: ProbeCase): Promise<Record<string, unknown>> {
         ? [
             typeof accountRead.reason === 'string' ? accountRead.reason : null,
             typeof accountRead.errorName === 'string' ? accountRead.errorName : null,
+            typeof accountRead.errorKind === 'string' ? accountRead.errorKind : null,
             typeof accountRead.errorCode === 'string' ? accountRead.errorCode : null,
           ]
             .filter(Boolean)

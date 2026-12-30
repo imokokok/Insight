@@ -1,6 +1,7 @@
 import { keccak256, toBytes } from 'viem';
 
 import {
+  diagnoseInsightScenarioEvidenceContractFailure,
   evaluateTelegramEvidenceVerdictGate,
   isValidInsightScenarioEvidenceContract,
   normalizeInsightScenarioRequest,
@@ -65,8 +66,14 @@ function checkAttestationFields(
   const assessment = decision.assessment as JsonRecord;
   const evidence = TelegramAssessmentEvidenceContractSchema.safeParse(assessment.evidenceContract);
   if (!evidence.success) return 'EVIDENCE_CONTRACT_SCHEMA';
-  if (!isValidInsightScenarioEvidenceContract(assessment.evidenceContract, request, nowMs))
-    return 'EVIDENCE_CONTRACT_REPLAY';
+  if (!isValidInsightScenarioEvidenceContract(assessment.evidenceContract, request, nowMs)) {
+    const detail = diagnoseInsightScenarioEvidenceContractFailure(
+      assessment.evidenceContract,
+      request,
+      nowMs
+    );
+    return detail ? `EVIDENCE_CONTRACT_${detail}` : 'EVIDENCE_CONTRACT_REPLAY';
+  }
   if (canonicalJsonString(evidence.data.request) !== canonicalJsonString(request))
     return 'EVIDENCE_REQUEST_BINDING';
   if (
