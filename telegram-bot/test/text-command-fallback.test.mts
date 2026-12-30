@@ -1,0 +1,70 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { TELEGRAM_DEX_PROFILES } from '../../src/lib/telegram/scenario-profiles.ts';
+import { commandOf } from '../src/command-parser.ts';
+import { navigationPage } from '../src/navigation.ts';
+import { parseScenarioCommand } from '../src/scenario-command.ts';
+
+test('bilingual menu fallback examples all parse into valid assessment requests', () => {
+  for (const locale of ['zh', 'en'] as const) {
+    const page = navigationPage('product:insight', locale);
+    assert.ok(page);
+    const examples = page.text.match(/\/(?:lending|perp|swap) [^\n]+/g) ?? [];
+    assert.equal(examples.length, 3, `expected three fallback examples for ${locale}`);
+    for (const example of examples) {
+      const parsed = commandOf(example);
+      assert.ok(parsed, `commandOf failed for ${example}`);
+      const scenario = parseScenarioCommand(parsed.command, parsed.args);
+      assert.ok(scenario, `parseScenarioCommand failed for ${example}`);
+      assert.equal(scenario.request.scenario, scenario.scenario);
+      assert.ok(scenario.request.input && typeof scenario.request.input === 'object');
+    }
+  }
+});
+
+test('lending, perpetual, and swap text commands bind reviewed inputs in both languages', () => {
+  const lending = parseScenarioCommand('lending', 'borrow WETH USDC 10000 2500');
+  assert.equal(lending?.scenario, 'base_lending');
+  assert.deepEqual(lending?.request.input, {
+    chainId: 8453,
+    protocolId: 'aave-v3-base',
+    action: 'borrow',
+    collateralSymbol: 'WETH',
+    loanSymbol: 'USDC',
+    collateralValueUsd: 10000,
+    debtValueUsd: 2500,
+  });
+
+  const perp = parseScenarioCommand('perp', 'long BTC 1000 500');
+  assert.equal(perp?.scenario, 'hyperliquid_perps');
+  assert.equal(perp?.request.input?.action, 'open_long');
+  assert.equal(perp?.request.input?.assetSymbol, 'BTC');
+  assert.equal(perp?.request.input?.sizeUsd, 1000);
+  assert.equal(perp?.request.input?.marginValueUsd, 500);
+
+  for (const [pair, profileId] of [
+    ['weth-usdc', 'base-aerodrome-slipstream-weth-usdc-cl100'],
+    ['usdc-usdt', 'base-aerodrome-slipstream-usdc-usdt-cl1'],
+  ] as const) {
+    const swap = parseScenarioCommand('swap', `${pair} forward 0.01`);
+    assert.equal(swap?.scenario, 'dex_swap');
+    assert.equal(swap?.request.input?.profileId, profileId);
+    assert.ok(profileId in TELEGRAM_DEX_PROFILES);
+    assert.equal(swap?.request.input?.direction, 'token0-to-token1');
+    assert.equal(swap?.request.input?.executionMode, 'quote_only');
+    const deadline = Number(swap?.request.input?.deadlineUnixSeconds);
+    const now = Math.floor(Date.now() / 1000);
+    assert.ok(deadline > now && deadline <= now + 601);
+  }
+});
+
+test('invalid text commands fail closed without applying defaults', () => {
+  assert.equal(parseScenarioCommand('lending', 'borrow WETH USDC -10 2500'), null);
+  assert.equal(parseScenarioCommand('lending', 'supply WBTC USDC 10000 2500'), null);
+  assert.equal(parseScenarioCommand('perp', 'long SOL 1000 500'), null);
+  assert.equal(parseScenarioCommand('perp', 'long BTC 0 500'), null);
+  assert.equal(parseScenarioCommand('swap', 'weth-usdc forward 0'), null);
+  assert.equal(parseScenarioCommand('swap', 'unknown-pair forward 0.01'), null);
+  assert.equal(parseScenarioCommand('swap', 'weth-usdc sideways 0.01'), null);
+});
