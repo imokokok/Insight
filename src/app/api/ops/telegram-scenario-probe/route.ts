@@ -5,6 +5,7 @@ import { GET as getOracleKeys } from '@/app/.well-known/oracle-keys.json/route';
 import { verifyCronSecret } from '@/lib/api/cronAuth';
 import { verifyInsightTelegramScenarioAssessment } from '@/lib/telegram/bot-verification';
 import { createTelegramScenarioAssessment } from '@/lib/telegram/scenario-assessment';
+import { diagnoseScenarioVerificationFailure } from '@/lib/telegram/verificationDiagnostics';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -135,6 +136,7 @@ async function runCase(probe: ProbeCase): Promise<Record<string, unknown>> {
     );
     const keyRegistry = await keyRegistryResponse.json();
     let verification = 'ok';
+    let verificationCheck: string | null = null;
     try {
       await verifyInsightTelegramScenarioAssessment({
         request,
@@ -143,11 +145,23 @@ async function runCase(probe: ProbeCase): Promise<Record<string, unknown>> {
       });
     } catch (error) {
       verification = safeCode(error);
+      verificationCheck = diagnoseScenarioVerificationFailure({
+        request,
+        decision: result,
+        nowMs: Date.now(),
+      });
     }
     const assessment = result.assessment as {
       verdict?: unknown;
       reasons?: unknown;
-      accountRead?: { status?: unknown; collaterals?: unknown[]; borrows?: unknown[] };
+      accountRead?: {
+        status?: unknown;
+        collaterals?: unknown[];
+        borrows?: unknown[];
+        reason?: unknown;
+        errorName?: unknown;
+        errorCode?: unknown;
+      };
     };
     const accountRead = assessment.accountRead;
     const accountReadStatus =
@@ -158,13 +172,25 @@ async function runCase(probe: ProbeCase): Promise<Record<string, unknown>> {
         : accountRead?.status === 'unavailable'
           ? 'unavailable'
           : undefined;
+    const accountReadReason =
+      accountRead?.status === 'unavailable'
+        ? [
+            typeof accountRead.reason === 'string' ? accountRead.reason : null,
+            typeof accountRead.errorName === 'string' ? accountRead.errorName : null,
+            typeof accountRead.errorCode === 'string' ? accountRead.errorCode : null,
+          ]
+            .filter(Boolean)
+            .join(':')
+        : undefined;
     return {
       caseId: probe.caseId,
       status: 'ok',
       verdict: typeof assessment.verdict === 'string' ? assessment.verdict : 'UNKNOWN',
       reasonCount: Array.isArray(assessment.reasons) ? assessment.reasons.length : 0,
       ...(accountReadStatus ? { accountReadStatus } : {}),
+      ...(accountReadReason ? { accountReadReason } : {}),
       verification,
+      ...(verificationCheck ? { verificationCheck } : {}),
       elapsedMs: Date.now() - startedAt,
     };
   } catch (error) {

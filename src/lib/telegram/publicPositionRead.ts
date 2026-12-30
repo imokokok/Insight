@@ -50,12 +50,20 @@ export async function readPublicLendingPosition(
       borrows: rows(imported.borrows),
       skippedAssets: imported.skippedAssets.length,
     };
-  } catch {
+  } catch (error) {
+    // Bounded diagnostics only: the error class name and any numeric-style
+    // code. Never the message, which can embed RPC URLs or address data.
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code: unknown }).code)
+        : null;
     return {
       status: 'unavailable',
       readAt: new Date().toISOString(),
       addressHash,
       reason: 'protocol_reader_unavailable',
+      errorName: error instanceof Error ? error.name : 'UnknownError',
+      ...(code ? { errorCode: code } : {}),
     };
   }
 }
