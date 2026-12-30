@@ -1,6 +1,7 @@
 import { type NextRequest, NextResponse } from 'next/server';
 
 import { GET as getOracleKeys } from '@/app/.well-known/oracle-keys.json/route';
+
 import { verifyCronSecret } from '@/lib/api/cronAuth';
 import { verifyInsightTelegramScenarioAssessment } from '@/lib/telegram/bot-verification';
 import { createTelegramScenarioAssessment } from '@/lib/telegram/scenario-assessment';
