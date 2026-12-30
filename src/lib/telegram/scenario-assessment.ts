@@ -1798,38 +1798,53 @@ export async function createTelegramScenarioAssessment(raw: unknown) {
     } = await evaluateLendingScenario(input, chainId);
     let accountRead: Record<string, unknown> | null = null;
     if (input.accountAddress) {
-      try {
-        const protocol = getProtocolById(
-          POSITION_IMPORT_PROTOCOL_ID[input.protocolId] ?? input.protocolId
-        );
-        if (!protocol) throw new Error('PROTOCOL_NOT_FOUND');
-        const imported = await importPosition(protocol, input.accountAddress as `0x${string}`);
-        const rows = (entries: typeof imported.collaterals) =>
-          entries.slice(0, 40).map((entry) => ({
-            symbol: entry.symbol,
-            amount: Number.isFinite(entry.amount) ? entry.amount : null,
-            valueUsd:
-              typeof entry.valueUsd === 'number' && Number.isFinite(entry.valueUsd)
-                ? entry.valueUsd
-                : null,
-          }));
+      // The Aave V3 UiPoolDataProvider reverts (panic 0x32) on the zero address.
+      // The zero address can never hold a position, so report an empty observed
+      // read rather than mislabeling it as a reader outage.
+      if (/^0x0{40}$/.test(input.accountAddress)) {
         accountRead = {
           status: 'observed',
-          readAt: new Date(imported.importedAt).toISOString(),
-          addressHash: keccak256(toBytes(input.accountAddress.toLowerCase())),
-          protocolId: imported.protocolId,
-          collaterals: rows(imported.collaterals),
-          borrows: rows(imported.borrows),
-          skippedAssets: imported.skippedAssets.length,
-        };
-      } catch {
-        accountRead = {
-          status: 'unavailable',
           readAt: new Date().toISOString(),
           addressHash: keccak256(toBytes(input.accountAddress.toLowerCase())),
-          reason: 'protocol_reader_unavailable',
+          protocolId: input.protocolId,
+          collaterals: [],
+          borrows: [],
+          skippedAssets: 0,
+          zeroAddress: true,
         };
-      }
+      } else
+        try {
+          const protocol = getProtocolById(
+            POSITION_IMPORT_PROTOCOL_ID[input.protocolId] ?? input.protocolId
+          );
+          if (!protocol) throw new Error('PROTOCOL_NOT_FOUND');
+          const imported = await importPosition(protocol, input.accountAddress as `0x${string}`);
+          const rows = (entries: typeof imported.collaterals) =>
+            entries.slice(0, 40).map((entry) => ({
+              symbol: entry.symbol,
+              amount: Number.isFinite(entry.amount) ? entry.amount : null,
+              valueUsd:
+                typeof entry.valueUsd === 'number' && Number.isFinite(entry.valueUsd)
+                  ? entry.valueUsd
+                  : null,
+            }));
+          accountRead = {
+            status: 'observed',
+            readAt: new Date(imported.importedAt).toISOString(),
+            addressHash: keccak256(toBytes(input.accountAddress.toLowerCase())),
+            protocolId: imported.protocolId,
+            collaterals: rows(imported.collaterals),
+            borrows: rows(imported.borrows),
+            skippedAssets: imported.skippedAssets.length,
+          };
+        } catch {
+          accountRead = {
+            status: 'unavailable',
+            readAt: new Date().toISOString(),
+            addressHash: keccak256(toBytes(input.accountAddress.toLowerCase())),
+            reason: 'protocol_reader_unavailable',
+          };
+        }
     }
     assessment = {
       ...decisionRecord,

@@ -166,8 +166,28 @@ export async function POST(request: Request) {
     );
 
   let decision: Awaited<ReturnType<typeof createTelegramScenarioAssessment>>;
+  const startedAt = Date.now();
   try {
-    decision = await createTelegramScenarioAssessment(parsed.data);
+    try {
+      decision = await createTelegramScenarioAssessment(parsed.data);
+    } catch (firstError) {
+      const firstCode = assessmentFailureCode(firstError);
+      // A single same-request retry covers transient provider/pre-trade
+      // outages without charging: credits are consumed only after an
+      // assessment succeeds. Never retry input, policy, or attestation errors.
+      if (firstCode !== 'SCENARIO_SOURCE_UNAVAILABLE' || Date.now() - startedAt > 20_000)
+        throw firstError;
+      console.warn(
+        JSON.stringify({
+          event: 'telegram_scenario_assessment_retry',
+          code: firstCode,
+          stage: assessmentFailureStage(firstError),
+          scenario: parsed.data.scenario,
+        })
+      );
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      decision = await createTelegramScenarioAssessment(parsed.data);
+    }
   } catch (error) {
     const code = assessmentFailureCode(error);
     console.error(

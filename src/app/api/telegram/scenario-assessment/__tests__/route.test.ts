@@ -124,6 +124,23 @@ describe('POST /api/telegram/scenario-assessment', () => {
     expect(mockRpc).not.toHaveBeenCalled();
   });
 
+  it('retries a transient source outage once before charging', async () => {
+    mockCreateTelegramScenarioAssessment
+      .mockRejectedValueOnce(new Error('SCENARIO_SOURCE_UNAVAILABLE'))
+      .mockResolvedValueOnce({ assessment: { verdict: 'CAUTION' }, attestation: {} });
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    try {
+      const response = await post(request());
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toMatchObject({ success: true });
+      expect(mockCreateTelegramScenarioAssessment).toHaveBeenCalledTimes(2);
+      expect(mockRpc).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('does not label unexpected assessment failures as source outages', async () => {
     const error = Object.assign(new Error('Assessment persistence failed'), {
       code: 'INTERNAL_ERROR',
