@@ -33,7 +33,9 @@ export function parseMarketPreview(raw: string): MarketPreviewRequest | null {
   const [kind, rawSymbol, ...extra] = raw.trim().split(/\s+/);
   const symbol = rawSymbol?.toUpperCase();
   if (kind?.toLowerCase() === 'variational') {
-    const [contractType, size] = extra;
+    const [rawContractType, rawSize] = extra;
+    const contractType = rawContractType?.toLowerCase();
+    const size = rawSize?.toLowerCase();
     if (
       !symbol ||
       !/^[A-Z0-9][A-Z0-9._:-]{0,39}$/.test(symbol) ||

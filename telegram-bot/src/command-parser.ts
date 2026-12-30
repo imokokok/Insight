@@ -15,7 +15,8 @@ export type BotCommand =
   | 'lending'
   | 'perp'
   | 'swap'
-  | 'scenario-run';
+  | 'scenario-run'
+  | 'unknown';
 
 const COMMAND_PATTERN =
   /^\/(start|help|menu|usage|status|support|privacy|language|cancel|market|link|unlink|account|lending|perp|swap)(?:@[a-z0-9_]+)?(?:\s+([\s\S]*))?$/i;
@@ -48,4 +49,12 @@ export function commandOf(text: string): { command: BotCommand; args: string } |
   )
     return null;
   return { command, args: match[2]?.trim() ?? '' };
+}
+
+// Only treat command-shaped messages as commands. Ordinary chat remains ignored.
+export function isUnknownBotCommand(text: string): boolean {
+  const normalized = text.trim();
+  return (
+    /^\/[a-z][a-z0-9_]{0,31}(?:@[a-z0-9_]+)?(?:\s|$)/i.test(normalized) && !commandOf(normalized)
+  );
 }
