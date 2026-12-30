@@ -33,13 +33,34 @@ test('history shows dated results, localized receipt links and older-page naviga
     );
     assert.match(page.text, locale === 'zh' ? /借贷 · CAUTION/ : /Lending · CAUTION/);
     assert.match(page.text, /UTC/);
+    assert.match(page.text, locale === 'zh' ? /更早记录/ : /Older assessments/);
     const rows = page.replyMarkup.inline_keyboard as Array<Array<Record<string, string>>>;
-    const receipt = new URL(rows[0]![0]!.url!);
+    assert.equal(rows[0]?.[0]?.callback_data, `history:next:${item.createdAt}:${item.recordId}`);
+    assert.equal(rows[1]?.[0]?.callback_data, 'product:account');
+    const receipt = new URL(rows[2]![0]!.url!);
     assert.equal(receipt.searchParams.get('lang'), locale);
     assert.equal(receipt.searchParams.get('telegramReceipt'), 'example');
-    assert.equal(rows[1]?.[0]?.callback_data, `history:next:${item.createdAt}:${item.recordId}`);
-    assert.equal(rows[2]?.[0]?.callback_data, 'product:account');
   }
+});
+
+test('history keeps the older-page button first on a full 20-item page', () => {
+  const items = Array.from({ length: 20 }, (_, index) => ({
+    ...item,
+    recordId: index + 1,
+    createdAt: item.createdAt - index * 60,
+  }));
+  const page = assessmentHistoryPage(
+    { items, nextCursor: { createdAt: items[19]!.createdAt, recordId: items[19]!.recordId } },
+    'zh'
+  );
+  const rows = page.replyMarkup.inline_keyboard as Array<Array<Record<string, string>>>;
+  assert.equal(rows.length, 22);
+  assert.equal(
+    rows[0]?.[0]?.callback_data,
+    `history:next:${items[19]!.createdAt}:${items[19]!.recordId}`
+  );
+  assert.equal(rows[1]?.[0]?.callback_data, 'product:account');
+  assert.match(page.text, /点击「更早记录」继续查看/);
 });
 
 test('history fallback preserves receipt links and navigation without URL buttons', () => {

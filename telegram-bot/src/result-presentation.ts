@@ -5,6 +5,10 @@ export function lendingBasisSummary(accountReadStatus: unknown, locale: Telegram
     return locale === 'zh'
       ? '评估依据：你填写的变更后抵押与债务数值；已读取仓位仅作参考，不替代完整账户风险分析。'
       : 'Assessment basis: your entered post-action collateral and debt values. The observed position is context only, not a complete account-risk analysis.';
+  if (accountReadStatus === 'observed_empty')
+    return locale === 'zh'
+      ? '评估依据：公开地址读取成功，但所选协议中未发现开放仓位；以下数值为你填写的假设情景，不是该地址的真实持仓分析。'
+      : 'Assessment basis: the public address was read successfully, but no open positions were found in the selected protocol. The values below are your entered what-if scenario, not an analysis of real holdings.';
   if (accountReadStatus === 'unavailable')
     return locale === 'zh'
       ? '评估依据：公开仓位读取不可用，本次按你填写的抵押与债务数值进行情景评估。'
