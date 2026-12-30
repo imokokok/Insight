@@ -24,10 +24,15 @@ test('formats display precision without rounding tiny values to zero', () => {
   assert.equal(formatPreviewDecimal('251726124.3385997713', 2), '251,726,124.34');
 });
 
-test('localizes Chinese market status and contract labels', () => {
-  assert.equal(marketSessionLabel('open'), '开市');
-  assert.equal(marketSessionLabel('closed'), '休市');
-  assert.equal(marketSessionLabel('unknown'), '未知');
-  assert.equal(marketContractLabel('perpetual'), '永续');
-  assert.equal(marketContractLabel('swap'), '掉期');
+test('localizes market status and contract labels in Chinese and English', () => {
+  assert.equal(marketSessionLabel('open', 'zh'), '开市');
+  assert.equal(marketSessionLabel('closed', 'zh'), '休市');
+  assert.equal(marketSessionLabel('unknown', 'zh'), '未知');
+  assert.equal(marketContractLabel('perpetual', 'zh'), '永续');
+  assert.equal(marketContractLabel('swap', 'zh'), '掉期');
+  assert.equal(marketSessionLabel('open', 'en'), 'open');
+  assert.equal(marketSessionLabel('closed', 'en'), 'closed');
+  assert.equal(marketSessionLabel('unknown', 'en'), 'unknown');
+  assert.equal(marketContractLabel('perpetual', 'en'), 'perpetual');
+  assert.equal(marketContractLabel('swap', 'en'), 'swap');
 });

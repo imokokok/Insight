@@ -76,13 +76,13 @@ export async function marketPreviewMessage(
     );
     return locale === 'zh'
       ? [
-          `Variational · ${result.ticker} · ${marketContractLabel(result.contractType)}`,
+          `Variational · ${result.ticker} · ${marketContractLabel(result.contractType, locale)}`,
           `参考报价（${result.quote.size}）：买 ${result.quote.bid} / 卖 ${result.quote.ask} USDC`,
           `报价更新时间：${result.quote.updatedAt}，距今约 ${Math.round(result.quote.ageSeconds)} 秒`,
           '仅为发行平台的指示性报价，不保证成交，也不提供风险评级。',
         ].join('\n')
       : [
-          `Variational · ${result.ticker} · ${result.contractType}`,
+          `Variational · ${result.ticker} · ${marketContractLabel(result.contractType, locale)}`,
           `Indicative quote (${result.quote.size}): bid ${result.quote.bid} / ask ${result.quote.ask} USDC`,
           `Quote updated: ${result.quote.updatedAt}, about ${Math.round(result.quote.ageSeconds)} seconds ago`,
           'Venue-reported indicative quote. Execution and risk rating are unavailable.',
@@ -104,7 +104,7 @@ export async function marketPreviewMessage(
           `读取时间：${result.retrievedAt}`,
           ...(result.cashSession
             ? [
-                `NYSE 常规时段：${marketSessionLabel(result.cashSession.status)}，最近计划收盘：${result.cashSession.lastScheduledClose ?? '未知'}`,
+                `NYSE 常规时段：${marketSessionLabel(result.cashSession.status, locale)}，最近计划收盘：${result.cashSession.lastScheduledClose ?? '未知'}`,
               ]
             : []),
           '以上为场内报告值，尚未独立核验，不提供风险评级。',
@@ -116,7 +116,7 @@ export async function marketPreviewMessage(
           `Retrieved: ${result.retrievedAt}`,
           ...(result.cashSession
             ? [
-                `NYSE core session: ${result.cashSession.status}, last scheduled close: ${result.cashSession.lastScheduledClose ?? 'unknown'}`,
+                `NYSE core session: ${marketSessionLabel(result.cashSession.status, locale)}, last scheduled close: ${result.cashSession.lastScheduledClose ?? 'unknown'}`,
               ]
             : []),
           'Venue-reported data. Independent confirmation and risk rating are unavailable.',

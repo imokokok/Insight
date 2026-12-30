@@ -24,8 +24,35 @@ const ZH_PROSE: Readonly<Record<string, string>> = {
     '实时借贷参数不一致时，评估不会给出通过结论。',
   'Declared post-action LTV is at or above the protocol risk threshold.':
     '所填操作后 LTV 已达到或超过协议风险阈值。',
+  'Declared post-action LTV is at or above the protocol liquidation threshold.':
+    '所填操作后 LTV 已达到或超过协议清算阈值。',
   'Declared post-action LTV consumes at least 90% of the live maximum LTV.':
     '所填操作后 LTV 已达到实时最大 LTV 的至少 90%。',
+  'Declared post-action LTV consumes at least 90% of the protocol maximum LTV.':
+    '所填操作后 LTV 已达到协议最大 LTV 的至少 90%。',
+  'Drift venue evidence was unavailable; the verdict rests on oracle consensus and the declared leverage band only.':
+    'Drift 平台证据不可用，本次结论仅依据预言机共识和所填杠杆区间。',
+  'Aster venue evidence was unavailable; the verdict rests on oracle consensus and the declared leverage band only.':
+    'Aster 平台证据不可用，本次结论仅依据预言机共识和所填杠杆区间。',
+  'Hyperliquid metadata reports this HIP-3 market is halted or delisted; it is not treated as tradable.':
+    'Hyperliquid 元数据报告该 HIP-3 市场已暂停或下架，不视为可交易。',
+  'The underlying or USDC cross-oracle check is DANGER or BLOCK.':
+    '标的或 USDC 跨预言机检查为 DANGER 或 BLOCK。',
+  'An underlying or USDC oracle check requires review.': '标的或 USDC 预言机检查需要复核。',
+  'The live HIP-3 response did not include a complete, validated margin tier schedule for the declared notional; only the reviewed leverage cap and live market maximum are applied.':
+    '实时 HIP-3 响应未包含所填名义金额的完整有效保证金档位；评估仅使用已审核杠杆上限和实时市场最大值。',
+  'Live HIP-3 market and order-book evidence was unavailable; no ALLOW verdict is issued.':
+    '实时 HIP-3 市场与订单簿证据不可用，不返回 ALLOW。',
+  'HIP-3 markets use deployer-operated oracles and independent margin settings; this assessment is not a liquidation prediction or execution approval.':
+    'HIP-3 市场使用部署者运营的预言机和独立保证金设置；本评估不是清算预测或执行许可。',
+  'A trustworthy HIP-3 trading status was unavailable; the market remains CAUTION until venue status can be checked.':
+    '无法获得可信的 HIP-3 交易状态；在核实平台状态前市场保持 CAUTION。',
+  'Funding, open interest, and 24-hour volume are disclosed market context only; they do not change this guard verdict.':
+    '资金费率、未平仓量和 24 小时成交额仅作市场背景披露，不改变本检查结论。',
+  'Exact direct call, program-owned accounts, live protocol simulation, and both oracle checks passed.':
+    '精确直接调用、程序所有账户、实时协议模拟与两项预言机检查均已通过。',
+  'No venue oracle price is available to cross-check the order notional (fail closed)':
+    '没有可用的平台预言机价格来交叉核对订单名义金额（按 fail-closed 处理）。',
   'No verified wallet position was used; USD values are user-declared. Token price integrity and depeg risk were not assessed.':
     '本次未使用经核实的钱包仓位，美元金额由你填写。未评估代币价格完整性和脱锚风险。',
   'Live protocol parameters and oracle checks are chain-specific; an unavailable or inconsistent source fails closed.':
@@ -164,6 +191,26 @@ export function localizeAssessmentProse(text: string, locale: TelegramLocale): s
   }
   if (text.startsWith('Live protocol risk parameters are unavailable or inconsistent:')) {
     return '实时协议风险参数不可用或不一致，无法给出通过结论。';
+  }
+  const dynamicPrefixes: ReadonlyArray<readonly [string, string]> = [
+    [
+      'Required oracle safety evidence is unavailable: ',
+      '所需的预言机安全证据不可用，评估无法给出通过结论：',
+    ],
+    [
+      'Reviewed protocol accounts could not be verified live: ',
+      '无法实时核实已审核协议账户，评估无法给出通过结论：',
+    ],
+    [
+      'Reviewed Drift accounts could not be verified live: ',
+      '无法实时核实已审核 Drift 账户，评估无法给出通过结论：',
+    ],
+    ['Reviewed-profile enforcement ', '已审核配置约束未满足：'],
+  ];
+  for (const [source, translation] of dynamicPrefixes) {
+    if (text.startsWith(source)) {
+      return translation + text.slice(source.length);
+    }
   }
   // Full service details remain available in the evidence attachment.
   return '服务返回了尚未翻译的补充说明，请查看完整证据附件。';

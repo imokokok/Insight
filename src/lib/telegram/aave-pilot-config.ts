@@ -39,8 +39,8 @@ export type AavePilotConfig = {
 
 // Reviewed Aave oracle-configuration snapshots. Feed descriptions and
 // heartbeats were read from the Chainlink reference-data directory on
-// 2026-12-31; per-asset deviation bounds come from the reviewed market-config
-// snapshot dated 2026-12-18. The feed address is an explicit allowlist and the
+// 2026-12-31; per-asset deviation bounds come from the reviewed market
+// configuration snapshot dated 2026-12-18. The feed address is an explicit allowlist and the
 // heartbeat is enforced at the pinned block. Deviation trigger history is not
 // replayed.
 const AAVE_PILOT_CONFIGS: Record<AavePilotProtocolId, AavePilotConfig> = {

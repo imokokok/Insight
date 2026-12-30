@@ -1,11 +1,10 @@
 import { keccak256, toBytes } from 'viem';
 
 /**
- * Deterministic fixtures for the data-catalog and three-dimensional-result
- * units. The contracts are hand-built instead of produced by the assessment
- * pipeline so a unit test can describe exactly one data condition (missing,
- * stale, same-upstream duplicate, wrong chain) without simulating a full
- * market read.
+ * Deterministic fixtures for the three-dimensional-result unit tests. The
+ * contracts are hand-built instead of produced by the assessment pipeline so
+ * a unit test can describe exactly one data condition (missing, stale,
+ * same-upstream duplicate, wrong chain) without simulating a full market read.
  */
 export type FixtureObservation = {
   kind:

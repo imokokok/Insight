@@ -35,8 +35,6 @@ test('renders the three dimensions as one bounded line', () => {
       threeDimensionalResult: {
         schema: 'insight.telegram-three-dimensional-result.v1',
         version: 1,
-        marketConfigId: 'aave-v3-base-weth-usdc',
-        marketConfigVersion: '2026-12-29.1',
         dataAvailability: { total: 3, available: 3, missing: 0, stale: 0, rows: [] },
         evidenceCoverage: {
           status: 'SOURCE_REPORTED',

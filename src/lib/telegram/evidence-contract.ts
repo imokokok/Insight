@@ -1372,64 +1372,6 @@ export function isValidInsightScenarioEvidenceContract(
   }
 }
 
-/**
- * Bounded failure sub-code for `isValidInsightScenarioEvidenceContract`.
- * Read-only diagnostics for the authenticated ops probe; never exposed to
- * end users and contains no contract contents.
- */
-export function diagnoseInsightScenarioEvidenceContractFailure(
-  value: unknown,
-  requestValue: unknown,
-  nowMs = Date.now()
-): string | null {
-  const request = normalizeInsightScenarioRequest(requestValue);
-  if (!request) return 'REQUEST_INVALID';
-  try {
-    if (V3_SCENARIOS.has(String(request.scenario))) {
-      const parsed = TelegramAssessmentEvidenceContractV3Schema.safeParse(value);
-      if (!parsed.success) return 'SCHEMA';
-      const contract = parsed.data;
-      const observationKeys = contract.observations.map(
-        (row) => `${row.kind}\u0000${row.provider}`
-      );
-      if (new Set(observationKeys).size !== observationKeys.length) return 'DUPLICATE_OBSERVATION';
-      if (!hasCompleteCriticalObservationCoverage(contract)) return 'COVERAGE';
-      if (!contractMatchesRequest(contract, request, nowMs)) return 'REQUEST_BINDING';
-      if (
-        !contract.inputSources.every(
-          (source) => resolveJsonPointer(contract.request, source.path) !== undefined
-        )
-      )
-        return 'INPUT_SOURCES';
-      const observationFailure = contract.observations
-        .map((row) => ({
-          kind: row.kind,
-          code: v3ObservationFailure(row, contract.request, nowMs),
-        }))
-        .find((row) => row.code !== null);
-      if (observationFailure)
-        return `OBSERVATION_${observationFailure.kind}_${observationFailure.code}`;
-      const accountRows = contract.observations.filter((row) => row.kind === 'account_state');
-      if (contract.accountState === 'not_read')
-        return accountRows.length === 0 ? null : 'ACCOUNT_STATE';
-      if (accountRows.length !== 1) return 'ACCOUNT_STATE';
-      if (
-        contract.accountState === 'public_read'
-          ? accountRows[0]?.status === 'UNAVAILABLE'
-          : accountRows[0]?.status !== 'UNAVAILABLE'
-      )
-        return 'ACCOUNT_STATE';
-      return null;
-    }
-    const parsed = TelegramAssessmentEvidenceContractV2Schema.safeParse(value);
-    if (!parsed.success) return 'SCHEMA';
-    if (!validV2Contract(parsed.data, request, nowMs)) return 'V2_CONTRACT';
-    return null;
-  } catch {
-    return 'THREW';
-  }
-}
-
 function observedTime(value: unknown, retrievedAt: string) {
   const observedAt = validDate(value);
   if (!observedAt) return { observedAt: null, freshnessSeconds: null };
