@@ -1,0 +1,45 @@
+name: Verify Telegram DEX production assessments
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Probe the deployed Telegram DEX assessment paths
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Call the authenticated production probe
+        env:
+          PROBE_BASE_URL: https://www.oracleinsight.xyz
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CRON_SECRET}" ]; then
+            echo "CRON_SECRET is required for the Telegram DEX probe" >&2
+            exit 1
+          fi
+          response_path="${RUNNER_TEMP}/telegram-dex-probe.json"
+          status=$(curl -sS -o "${response_path}" -w '%{http_code}' --retry 2 --retry-delay 5 \
+            -H "Authorization: Bearer ${CRON_SECRET}" \
+            "${PROBE_BASE_URL}/api/ops/telegram-dex-probe")
+          cat "${response_path}"
+          if [ "${status}" != "200" ]; then
+            echo "Telegram DEX probe failed with HTTP ${status}" >&2
+            exit 1
+          fi
+          node -e '
+            const fs = require("node:fs");
+            const result = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            if (result.status !== "ok") process.exit(1);
+            for (const row of result.results) {
+              if (row.status !== "ok") process.exit(1);
+            }
+            console.log(
+              "Telegram DEX production probe ok: " +
+                result.results.map((row) => `${row.profileId}=${row.verdict}`).join(", ")
+            );
+          ' "${response_path}"

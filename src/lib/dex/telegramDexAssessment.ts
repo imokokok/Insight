@@ -752,7 +752,7 @@ async function assessJupiter(args: {
         maxRouteSteps: args.policy.maxRouteSteps,
       },
     },
-    { timeoutMs: 15_000 }
+    { timeoutMs: 15_000, allowUnreviewedRoutePools: true }
   );
   if (guard.status === 'unavailable') throw new Error('SCENARIO_SOURCE_UNAVAILABLE');
   const verdict =
@@ -826,7 +826,7 @@ async function assessJupiter(args: {
     },
     reasons: guard.reasons,
     limitations: [
-      'Jupiter route coverage, quote slippage, price impact, quote age, and both oracle legs were checked. The route is not a single-pool simulation; no wallet transaction was built, authorized, signed, or submitted.',
+      'Jupiter route structure, quote slippage, price impact, quote age, and both oracle legs were checked. Route pools are reported but not individually reviewed on-chain; this quote-only assessment is capped at CAUTION and no wallet transaction was built, authorized, signed, or submitted.',
       'User TWAP and quote-to-reference limits are not evaluated for this aggregator route.',
     ],
     next: guard.next,

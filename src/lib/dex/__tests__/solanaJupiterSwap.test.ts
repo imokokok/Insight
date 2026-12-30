@@ -123,6 +123,86 @@ describe('Solana Jupiter spot swap', () => {
     expect(result.quoteExpiresAt).toBe(new Date(NOW + 30_000).toISOString());
   });
 
+  it('accepts Jupiter V2 route steps that report split weights in bps', async () => {
+    const v2Fetcher = (url: RequestInfo | URL, init?: RequestInit) => {
+      const parsed = new URL(String(url));
+      if (parsed.hostname === 'api.jup.ag' && parsed.pathname.endsWith('/quote')) {
+        return Promise.resolve(
+          jsonResponse({
+            ...quoteBody(),
+            routePlan: [
+              {
+                swapInfo: {
+                  ammKey: '5BKxfWMbmYBAEWvyPZS9esPducUba9GqyMjtLCfbaqyF',
+                  label: 'Meteora DLMM',
+                  inputMint: SOLANA_WSOL_MINT,
+                  outputMint: SOLANA_USDC_MINT,
+                  inAmount: '1313100000',
+                  outAmount: '218850000',
+                },
+                percent: null,
+                bps: 8754,
+              },
+              {
+                swapInfo: {
+                  ammKey: '6pdZhVXdBYqLi7pMgTFJ6EhHDMuKZvPCsfZsUqjo1Dnq',
+                  label: 'BisonFi',
+                  inputMint: SOLANA_WSOL_MINT,
+                  outputMint: SOLANA_USDC_MINT,
+                  inAmount: '186900000',
+                  outAmount: '31150000',
+                },
+                percent: null,
+                bps: 1246,
+              },
+            ],
+          })
+        );
+      }
+      return rpcFetcher(url, init);
+    };
+
+    const result = await prepareSolanaJupiterSwap(BASE_REQUEST, {
+      apiKey: 'test-key',
+      endpoints: ['https://solana.example'],
+      fetcher: v2Fetcher as typeof fetch,
+      nowMs: NOW,
+      timeoutMs: 1_000,
+    });
+
+    expect(result.quote?.route).toEqual([
+      expect.objectContaining({ label: 'Meteora DLMM', bps: 8754, percent: 87.54 }),
+      expect.objectContaining({ label: 'BisonFi', bps: 1246, percent: 12.46 }),
+    ]);
+  });
+
+  it('rejects route steps whose bps and percent disagree', async () => {
+    const inconsistentFetcher = (url: RequestInfo | URL, init?: RequestInit) => {
+      const parsed = new URL(String(url));
+      if (parsed.hostname === 'api.jup.ag' && parsed.pathname.endsWith('/quote')) {
+        const body = quoteBody();
+        const routePlan = (body.routePlan as Array<Record<string, unknown>>).map((step) => ({
+          ...step,
+          percent: 100,
+          bps: 8754,
+        }));
+        return Promise.resolve(jsonResponse({ ...body, routePlan }));
+      }
+      return rpcFetcher(url, init);
+    };
+
+    await expectCode(
+      prepareSolanaJupiterSwap(BASE_REQUEST, {
+        apiKey: 'test-key',
+        endpoints: ['https://solana.example'],
+        fetcher: inconsistentFetcher as typeof fetch,
+        nowMs: NOW,
+        timeoutMs: 1_000,
+      }),
+      'UPSTREAM_UNAVAILABLE'
+    );
+  });
+
   it('classifies a pair with no route as MARKET_NOT_FOUND', async () => {
     const noRouteFetcher = (url: RequestInfo | URL, init?: RequestInit) => {
       if (String(url).startsWith('https://api.jup.ag')) {

@@ -96,6 +96,40 @@ describe('Solana Jupiter swap guard', () => {
     expect(result.riskVerdictRef.quoteDigest).toMatch(/^0x[0-9a-f]{64}$/);
   });
 
+  it('accepts split route weights expressed in exact bps', async () => {
+    const result = await assessSolanaJupiterSwapGuard(
+      baseInput({
+        routePlan: [
+          {
+            ammKey: REVIEWED_POOL,
+            label: 'Orca Whirlpool',
+            inputMint: SOLANA_WSOL_MINT,
+            outputMint: SOLANA_USDC_MINT,
+            inAmountRaw: '1313100000',
+            outAmountRaw: '218850000',
+            percent: 87.54,
+            bps: 8754,
+          },
+          {
+            ammKey: REVIEWED_POOL,
+            label: 'Orca Whirlpool',
+            inputMint: SOLANA_WSOL_MINT,
+            outputMint: SOLANA_USDC_MINT,
+            inAmountRaw: '186900000',
+            outAmountRaw: '31150000',
+            percent: 12.46,
+            bps: 1246,
+          },
+        ],
+      }),
+      { checkOracle: passOracle(), now: () => NOW, timeoutMs: 1_000 }
+    );
+
+    expect(result.status).toBe('decided');
+    expect(result.reasons.join(' ')).not.toMatch(/ROUTE_PERCENT_DOES_NOT_SUM_TO_100/);
+    expect(result.route?.steps[0]).toMatchObject({ percent: 87.54, bps: 8754 });
+  });
+
   it('blocks price impact above the reviewed policy', async () => {
     const checkOracle = passOracle();
     const result = await assessSolanaJupiterSwapGuard(baseInput({ priceImpactPct: 2 }), {
@@ -113,6 +147,38 @@ describe('Solana Jupiter swap guard', () => {
     });
     expect(result.reasons.join(' ')).toMatch(/PRICE_IMPACT_ABOVE_POLICY/);
     expect(checkOracle).not.toHaveBeenCalled();
+  });
+
+  it('caps a quote-only route with unreviewed pools at CAUTION instead of unavailable', async () => {
+    const checkOracle = passOracle();
+    const result = await assessSolanaJupiterSwapGuard(
+      baseInput({
+        routePlan: [
+          {
+            ammKey: BONK_MINT,
+            label: 'BisonFi',
+            inputMint: SOLANA_WSOL_MINT,
+            outputMint: SOLANA_USDC_MINT,
+            inAmountRaw: '1500000000',
+            outAmountRaw: '250000000',
+            percent: 100,
+            bps: 10_000,
+          },
+        ],
+      }),
+      { checkOracle, now: () => NOW, timeoutMs: 1_000, allowUnreviewedRoutePools: true }
+    );
+
+    expect(result).toMatchObject({
+      verdict: 'CAUTION',
+      status: 'decided',
+      productOutcome: 'rejected',
+      chargeable: true,
+      executable: false,
+    });
+    expect(result.metrics.unknownPools).toEqual([BONK_MINT]);
+    expect(result.reasons.join(' ')).toMatch(/ROUTE_POOLS_NOT_INDIVIDUALLY_REVIEWED/);
+    expect(checkOracle).toHaveBeenCalledTimes(2);
   });
 
   it('returns unavailable — not a chargeable rejection — for a route on an unreviewed pool of an integrated venue', async () => {

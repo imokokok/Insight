@@ -5,6 +5,8 @@ import {
   SOLANA_MAINNET_GENESIS_HASH,
 } from '@/lib/execution/solanaSimulation';
 
+import { parseJupiterRouteStepWeight } from './jupiterRouteStepWeight';
+
 /** Canonical wrapped SOL mint used by Solana swap programs. */
 export const SOLANA_WRAPPED_SOL = 'So11111111111111111111111111111111111111112' as const;
 /** Canonical Circle-issued USDC mint on Solana mainnet-beta. */
@@ -40,6 +42,9 @@ export interface SolanaJupiterRouteStep {
   outputMint: string;
   inAmountRaw: string;
   outAmountRaw: string;
+  /** Exact split weight in basis points from Jupiter's route plan. */
+  bps: number;
+  /** Display percent derived from `bps`; fractional for non-whole splits. */
   percent: number;
 }
 
@@ -259,7 +264,7 @@ function routeSteps(value: unknown, profile: SolanaJupiterRouteProfile): SolanaJ
       throw new SolanaJupiterRouteError('Jupiter returned an invalid route step.');
     }
     const info = entry.swapInfo;
-    const percent = entry.percent;
+    const weight = parseJupiterRouteStepWeight(entry);
     if (
       !isBase58Address(info.ammKey) ||
       typeof info.label !== 'string' ||
@@ -267,10 +272,7 @@ function routeSteps(value: unknown, profile: SolanaJupiterRouteProfile): SolanaJ
       info.label.length > 80 ||
       !isBase58Address(info.inputMint) ||
       !isBase58Address(info.outputMint) ||
-      typeof percent !== 'number' ||
-      !Number.isSafeInteger(percent) ||
-      percent < 1 ||
-      percent > 100
+      weight === null
     ) {
       throw new SolanaJupiterRouteError('Jupiter returned an invalid route step.');
     }
@@ -296,7 +298,8 @@ function routeSteps(value: unknown, profile: SolanaJupiterRouteProfile): SolanaJ
       outputMint,
       inAmountRaw,
       outAmountRaw,
-      percent,
+      bps: weight.bps,
+      percent: weight.percent,
     };
   });
 }
