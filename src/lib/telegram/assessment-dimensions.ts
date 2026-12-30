@@ -1,5 +1,6 @@
 import { AssessmentMetricsRecorder } from './assessment-metrics';
 import { buildDataCatalog } from './data-catalog';
+import { buildEvidenceUsage } from './evidence-usage';
 import {
   assertMarketConfigIdentity,
   resolveMarketConfig,
@@ -78,7 +79,7 @@ export function enrichAssessmentWithDimensions(args: {
           `${marketIdentityCheck.reasonCode}: ${marketIdentityCheck.reason}`,
         ]
       : null;
-  return {
+  const enriched = {
     ...assessment,
     ...(limitations ? { limitations } : {}),
     marketConfig,
@@ -87,5 +88,13 @@ export function enrichAssessmentWithDimensions(args: {
     scenarioDataExplanation,
     threeDimensionalResult,
     runtimeMetrics: metrics.snapshot(),
+  };
+  return {
+    ...enriched,
+    evidenceUsage: buildEvidenceUsage({
+      assessment: enriched,
+      evidenceReview: args.evidenceReview,
+      evidenceGate: args.evidenceGate,
+    }),
   };
 }
