@@ -23,14 +23,27 @@ describe('scenario amount messages', () => {
   });
 });
 
+let mockScriptShouldFail = false;
+let mockScriptSilent = false;
+let mockScriptMounts = 0;
+
 jest.mock('next/script', () => {
   const React = jest.requireActual<typeof React>('react');
   return {
     __esModule: true,
-    default: function MockScript({ onReady }: { onReady: () => void }) {
+    default: function MockScript({
+      onReady,
+      onError,
+    }: {
+      onReady: () => void;
+      onError?: () => void;
+    }) {
       const ready = React.useRef(onReady);
+      const fail = React.useRef(onError);
       React.useEffect(() => {
-        ready.current();
+        mockScriptMounts += 1;
+        if (mockScriptShouldFail) fail.current?.();
+        else if (!mockScriptSilent) ready.current();
       }, []);
       return null;
     },
@@ -159,4 +172,55 @@ describe('bilingual form submissions', () => {
       window.history.replaceState({}, '', '/');
     }
   );
+});
+
+describe('mini app bridge recovery', () => {
+  beforeEach(() => {
+    mockScriptShouldFail = false;
+    mockScriptSilent = false;
+    mockScriptMounts = 0;
+    delete window.Telegram;
+  });
+  afterEach(() => {
+    delete window.Telegram;
+    window.history.replaceState({}, '', '/');
+  });
+
+  it.each(['en', 'zh'] as const)(
+    'offers retry and a text-command fallback when the Telegram script fails in %s',
+    async (locale) => {
+      mockScriptShouldFail = true;
+      window.history.replaceState(
+        {},
+        '',
+        `/telegram?scenario=base_lending&lang=${locale}&tgLaunch=keyboard`
+      );
+      render(React.createElement(TelegramScenarioMiniAppPage));
+      const retryName = locale === 'zh' ? '重试加载表单' : 'Retry loading form';
+      const submitName = locale === 'zh' ? '发送参数到 Bot' : 'Send inputs to bot';
+      expect(await screen.findByRole('button', { name: retryName })).toBeTruthy();
+      expect(screen.getByText(/\/lending borrow WETH USDC 10000 2500/)).toBeTruthy();
+      expect(screen.getByRole('button', { name: submitName })).toBeDisabled();
+
+      mockScriptShouldFail = false;
+      window.Telegram = { WebApp: { platform: 'web', sendData: jest.fn() } };
+      fireEvent.click(screen.getByRole('button', { name: retryName }));
+      await waitFor(() => expect(screen.getByRole('button', { name: submitName })).toBeEnabled());
+      expect(mockScriptMounts).toBe(2);
+    }
+  );
+
+  it('uses a client-injected WebApp bridge even when the script callback never fires', async () => {
+    mockScriptSilent = true;
+    window.Telegram = { WebApp: { platform: 'web', sendData: jest.fn() } };
+    window.history.replaceState(
+      {},
+      '',
+      '/telegram?scenario=base_lending&lang=zh&tgLaunch=keyboard'
+    );
+    render(React.createElement(TelegramScenarioMiniAppPage));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: '发送参数到 Bot' })).toBeEnabled()
+    );
+  });
 });
