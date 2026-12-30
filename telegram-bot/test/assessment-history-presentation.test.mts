@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { assessmentHistoryFallback, assessmentHistoryPage } from '../src/assessment-history-presentation.ts';
+import {
+  assessmentHistoryFallback,
+  assessmentHistoryPage,
+} from '../src/assessment-history-presentation.ts';
 
 const item = {
   recordId: 7,
