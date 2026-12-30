@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { assessmentHistoryPage } from '../src/assessment-history-presentation.ts';
+import {
+  assessmentHistoryFallback,
+  assessmentHistoryPage,
+} from '../src/assessment-history-presentation.ts';
 
 const item = {
   recordId: 7,
@@ -37,4 +40,17 @@ test('history shows dated results, localized receipt links and older-page naviga
     assert.equal(rows[1]?.[0]?.callback_data, `history:next:${item.createdAt}:${item.recordId}`);
     assert.equal(rows[2]?.[0]?.callback_data, 'product:account');
   }
+});
+
+test('history fallback preserves receipt links and navigation without URL buttons', () => {
+  const page = assessmentHistoryPage(
+    { items: [item], nextCursor: { createdAt: item.createdAt, recordId: item.recordId } },
+    'en'
+  );
+  const fallback = assessmentHistoryFallback(page);
+  assert.match(fallback.text, /<a href="https:\/\/www.oracleinsight.xyz\/verify\?/);
+  assert.match(fallback.text, /&amp;lang=en/);
+  const rows = fallback.replyMarkup.inline_keyboard as Array<Array<Record<string, string>>>;
+  assert.ok(rows.flat().every((button) => !button.url && button.callback_data));
+  assert.equal(rows[0]?.[0]?.callback_data, `history:next:${item.createdAt}:${item.recordId}`);
 });

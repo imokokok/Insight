@@ -175,6 +175,7 @@ test('localized command menus list supported commands', () => {
         'link',
         'unlink',
         'usage',
+        'history',
         'status',
         'support',
         'language',

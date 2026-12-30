@@ -25,7 +25,10 @@ import {
   assessmentExplanationPresentation,
 } from './assessment-explanation-presentation.ts';
 import { assessmentHistoryUserId } from './assessment-history-actor.ts';
-import { assessmentHistoryPage } from './assessment-history-presentation.ts';
+import {
+  assessmentHistoryFallback,
+  assessmentHistoryPage,
+} from './assessment-history-presentation.ts';
 import { verifyInsightBaseAgentSwapGuardDecision } from './base-agent-swap-guard-assessment.js';
 import { commandOf, isUnknownBotCommand, type BotCommand } from './command-parser.ts';
 import { createInsightFetcher } from './insight-fetch.js';
@@ -344,6 +347,14 @@ async function sendTelegramMessage(
           reason: response.ok ? 'telegram_api_rejected' : 'http_error',
           httpStatus: response.status,
           ...(telegramErrorCode !== undefined ? { telegramErrorCode } : {}),
+          ...(isRecord(result) && typeof result.description === 'string'
+            ? {
+                telegramReason:
+                  /BUTTON_URL_INVALID|BUTTON_DATA_INVALID|MESSAGE_TOO_LONG|CHAT_NOT_FOUND/i
+                    .exec(result.description)?.[0]
+                    ?.toUpperCase() ?? 'other',
+              }
+            : {}),
         })
       );
       return false;
@@ -650,6 +661,41 @@ async function recordAssessmentHistory(
     validUntil: Number(data.validUntil),
     now,
   });
+}
+
+async function sendAssessmentHistoryFallback(
+  env: Env,
+  chatId: number,
+  page: { text: string; replyMarkup: Record<string, unknown> }
+): Promise<boolean> {
+  const fallback = assessmentHistoryFallback(page);
+  if (await sendTelegramMessage(env, chatId, fallback.text, fallback.replyMarkup, 'HTML'))
+    return true;
+  return sendTelegramMessage(env, chatId, page.text);
+}
+
+async function loadAssessmentHistoryPage(
+  env: Env,
+  chatId: number,
+  locale: 'en' | 'zh',
+  before?: { createdAt: number; recordId: number }
+): Promise<{ text: string; replyMarkup: Record<string, unknown> }> {
+  try {
+    const history = await env.STATE.getByName(String(chatId)).listScenarioAssessmentHistory({
+      telegramUserId: chatId,
+      now: Math.floor(Date.now() / 1_000),
+      ...(before ? { before } : {}),
+    });
+    return assessmentHistoryPage(history, locale);
+  } catch {
+    return {
+      text:
+        locale === 'zh'
+          ? '暂时无法读取评估历史，请稍后重试。'
+          : 'Assessment history is temporarily unavailable. Please retry later.',
+      replyMarkup: accountKeyboard(locale),
+    };
+  }
 }
 
 function assessmentRemindersPage(
@@ -1907,40 +1953,13 @@ export default {
       const historyCursorMatch = /^history:next:(\d{1,16}):(\d{1,16})$/.exec(callbackData);
       if (callbackData === 'account:history' || historyCursorMatch) {
         await answerTelegramCallback(env, callback.id);
-        try {
-          const now = Math.floor(Date.now() / 1_000);
-          const before = historyCursorMatch
-            ? {
-                createdAt: Number(historyCursorMatch[1]),
-                recordId: Number(historyCursorMatch[2]),
-              }
-            : undefined;
-          const history = await env.STATE.getByName(
-            String(message.chat.id)
-          ).listScenarioAssessmentHistory({
-            telegramUserId: message.chat.id,
-            now,
-            ...(before ? { before } : {}),
-          });
-          const historyPage = assessmentHistoryPage(history, locale);
-          // Keep the requested history visible as a new message.
-          if (
-            !(await sendTelegramMessage(
-              env,
-              message.chat.id,
-              historyPage.text,
-              historyPage.replyMarkup
-            ))
-          ) {
-            await renderNavigationMessage(env, message, historyPage.text, historyPage.replyMarkup);
-          }
-        } catch {
-          const text =
-            locale === 'zh'
-              ? '暂时无法读取评估历史，请稍后重试。'
-              : 'Assessment history is temporarily unavailable. Please retry later.';
-          if (!(await sendTelegramMessage(env, message.chat.id, text, accountKeyboard(locale)))) {
-            await renderNavigationMessage(env, message, text, accountKeyboard(locale));
+        const before = historyCursorMatch
+          ? { createdAt: Number(historyCursorMatch[1]), recordId: Number(historyCursorMatch[2]) }
+          : undefined;
+        const page = await loadAssessmentHistoryPage(env, message.chat.id, locale, before);
+        if (!(await sendTelegramMessage(env, message.chat.id, page.text, page.replyMarkup))) {
+          if (!(await sendAssessmentHistoryFallback(env, message.chat.id, page))) {
+            await renderNavigationMessage(env, message, page.text, page.replyMarkup);
           }
         }
         return new Response('ok');
@@ -2417,6 +2436,7 @@ export default {
       (command.command === 'link' ||
         command.command === 'unlink' ||
         command.command === 'account' ||
+        command.command === 'history' ||
         command.command === 'lending' ||
         command.command === 'perp' ||
         command.command === 'swap' ||
@@ -2793,6 +2813,10 @@ export default {
         locale === 'zh'
           ? '隐私与数据说明\nBot 不连接钱包，也不收集私钥、助记词或交易所密钥。公开地址仅在你确认读取后用于本次查询，不会写入评估报价或报告。评估历史仅保存场景、结论和签名收据链接，最多保留 30 天；提醒仅在你主动开启后保存场景与计划发送时间，最多保留 30 天，发送或取消后记录仍可能保留至到期。为统计分享引流，Bot 会记录与你的 Telegram 用户关联的首次私聊入口来源类别（直接进入或对应场景的分享链接），不记录分享者身份或原始分享消息。提醒不会自动读取数据、运行评估或扣积分。使用 /cancel 可取消待确认评估；使用 /unlink 可解除账户绑定。\n完整的数据使用、保留和删除说明：https://www.oracleinsight.xyz/privacy'
           : 'Privacy and data use\nThe bot never connects to a wallet or collects private keys, seed phrases, or exchange credentials. A public address is used for a one-time read only after you confirm; it is not added to the assessment quote or report. Assessment history stores only the scenario, verdict, and signed receipt link for up to 30 days. After you opt in, a reminder stores its scenario and scheduled send time for up to 30 days, including after delivery or cancellation. For referral measurement, the bot records your Telegram user ID and the source category of your first private-chat start (direct or a scenario-specific share link); it does not record who shared the link or the original message. Reminders never fetch data, run assessments, or charge credits automatically. Use /cancel to clear pending assessments or /unlink to disconnect your account.\nFull details on data use, retention, and deletion: https://www.oracleinsight.xyz/privacy';
+    } else if (command.command === 'history') {
+      const page = await loadAssessmentHistoryPage(env, message.chat.id, locale);
+      reply = page.text;
+      replyMarkup = page.replyMarkup;
     } else if (command.command === 'usage') {
       try {
         const usage = await telegramUsage(env, message.chat.id);
@@ -3001,6 +3025,12 @@ export default {
         replyMarkup,
         assessmentPresentation?.hasDetails ? 'HTML' : undefined
       );
+    if (!delivered && command.command === 'history' && reply && replyMarkup) {
+      delivered = await sendAssessmentHistoryFallback(env, message.chat.id, {
+        text: reply,
+        replyMarkup,
+      });
+    }
     if (delivered && linkedAssessmentForRefund) {
       try {
         await refundUndeliveredAssessment(
