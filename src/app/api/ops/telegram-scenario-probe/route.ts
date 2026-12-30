@@ -214,7 +214,8 @@ async function runCase(probe: ProbeCase): Promise<Record<string, unknown>> {
 export async function GET(request: Request) {
   const unauthorized = verifyCronSecret(request);
   if (unauthorized) return unauthorized;
-  const results = await Promise.all(PROBE_CASES.map(runCase));
+  const results: Record<string, unknown>[] = [];
+  for (const probe of PROBE_CASES) results.push(await runCase(probe));
   const status = results.every((row) => row.status === 'ok') ? 'ok' : 'degraded';
   return NextResponse.json(
     { status, checkedAt: new Date().toISOString(), results },
