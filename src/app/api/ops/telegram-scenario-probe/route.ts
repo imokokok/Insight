@@ -7,6 +7,7 @@ import {
   assessmentFailureCode,
   assessmentFailureDiagnostics,
   assessmentFailureStage,
+  safeDiagnosticText,
 } from '@/lib/telegram/assessment-failure';
 import { verifyInsightTelegramScenarioAssessment } from '@/lib/telegram/bot-verification';
 import { createTelegramScenarioAssessment } from '@/lib/telegram/scenario-assessment';
@@ -233,6 +234,11 @@ async function runCase(probe: ProbeCase): Promise<Record<string, unknown>> {
       ...(diagnostics.errorName ? { errorName: diagnostics.errorName } : {}),
       ...(diagnostics.errorCode ? { errorCode: diagnostics.errorCode } : {}),
       ...(diagnostics.causeName ? { causeName: diagnostics.causeName } : {}),
+      ...(safeDiagnosticText(error instanceof Error ? error.message : undefined)
+        ? {
+            errorSummary: safeDiagnosticText(error instanceof Error ? error.message : undefined),
+          }
+        : {}),
       ...(safeStage(error) ? { stage: safeStage(error) } : {}),
       ...(safeReasonCodes(error).length > 0 ? { reasonCodes: safeReasonCodes(error) } : {}),
       elapsedMs: Date.now() - startedAt,
