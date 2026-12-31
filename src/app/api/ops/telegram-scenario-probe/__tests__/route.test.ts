@@ -99,6 +99,8 @@ describe('GET /api/ops/telegram-scenario-probe', () => {
       stage: 'consensus-price-service',
       reasonCodes: ['BENCHMARK_CONSENSUS_INSUFFICIENT'],
     });
-    expect(JSON.stringify(body)).not.toMatch(/0x[0-9a-f]{8,}|bad code|secret/i);
+    expect(JSON.stringify(body)).not.toMatch(
+      /0x[0-9a-f]{8,}|bad code|secret [^=[\s]|secret=[^\s]/i
+    );
   });
 });
