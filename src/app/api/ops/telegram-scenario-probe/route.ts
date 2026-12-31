@@ -3,6 +3,11 @@ import { type NextRequest, NextResponse } from 'next/server';
 import { GET as getOracleKeys } from '@/app/.well-known/oracle-keys.json/route';
 
 import { verifyCronSecret } from '@/lib/api/cronAuth';
+import {
+  assessmentFailureCode,
+  assessmentFailureDiagnostics,
+  assessmentFailureStage,
+} from '@/lib/telegram/assessment-failure';
 import { verifyInsightTelegramScenarioAssessment } from '@/lib/telegram/bot-verification';
 import { createTelegramScenarioAssessment } from '@/lib/telegram/scenario-assessment';
 
@@ -214,10 +219,20 @@ async function runCase(probe: ProbeCase): Promise<Record<string, unknown>> {
       elapsedMs: Date.now() - startedAt,
     };
   } catch (error) {
+    // Mirror the user-facing route's bounded failure classification so a
+    // probe can distinguish proven source outages from assessment bugs
+    // exactly as a real caller would see them. Only enum-like fields are
+    // exposed; free-text summaries stay server-side by design.
+    const diagnostics = assessmentFailureDiagnostics(error);
     return {
       caseId: probe.caseId,
       status: 'unavailable',
       code: safeCode(error),
+      failureCode: assessmentFailureCode(error),
+      failureStage: assessmentFailureStage(error),
+      ...(diagnostics.errorName ? { errorName: diagnostics.errorName } : {}),
+      ...(diagnostics.errorCode ? { errorCode: diagnostics.errorCode } : {}),
+      ...(diagnostics.causeName ? { causeName: diagnostics.causeName } : {}),
       ...(safeStage(error) ? { stage: safeStage(error) } : {}),
       ...(safeReasonCodes(error).length > 0 ? { reasonCodes: safeReasonCodes(error) } : {}),
       elapsedMs: Date.now() - startedAt,
