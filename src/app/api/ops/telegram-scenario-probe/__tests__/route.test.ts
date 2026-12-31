@@ -94,6 +94,8 @@ describe('GET /api/ops/telegram-scenario-probe', () => {
     expect(body.results[0]).toMatchObject({
       status: 'unavailable',
       code: 'SCENARIO_SOURCE_UNAVAILABLE',
+      failureCode: 'SCENARIO_SOURCE_UNAVAILABLE',
+      failureStage: 'oracle_consensus',
       stage: 'consensus-price-service',
       reasonCodes: ['BENCHMARK_CONSENSUS_INSUFFICIENT'],
     });
