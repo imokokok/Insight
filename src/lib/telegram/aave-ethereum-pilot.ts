@@ -2,11 +2,6 @@ import { decodeFunctionResult, encodeFunctionData, keccak256, toBytes, type Hex 
 import { z } from 'zod';
 
 import {
-  REDSTONE_AUTHENTICATED_GATEWAY_URL,
-  REDSTONE_DATA_SERVICE_ID,
-} from '@/lib/oracles/services/redstoneGateway';
-
-import {
   aaveConfig,
   MAX_AGE_SECONDS,
   ORACLE_SOURCE_METHOD,
@@ -17,22 +12,11 @@ import {
   type AavePilotProtocolId,
   type FeedPolicy,
 } from './aave-pilot-config';
-import {
-  hasRequiredTelegramEvidenceCoverage,
-  TelegramAssessmentEvidenceContractSchema,
-  type TelegramAssessmentEvidenceContractV3,
-} from './evidence-contract';
+import { collectCoinbaseAaveFallbackBenchmark } from './coinbase-benchmark.ts';
 import { collectRedstonePilotEvidence } from './redstone-pilot-collector';
-import {
-  REDSTONE_PILOT_FEEDS,
-  REDSTONE_PILOT_MAX_AGE_SECONDS,
-  REDSTONE_PILOT_METHOD,
-  REDSTONE_PILOT_SCHEMA_VERSION,
-  type RedstonePilotAsset,
-  verifyRedstonePilotPayload,
-} from './redstone-pilot-evidence';
+import { REDSTONE_PILOT_FEEDS } from './redstone-pilot-evidence';
 
-const AAVE_PILOT_REQUEST_BUDGET_MS = 12_000;
+export const AAVE_PILOT_REQUEST_BUDGET_MS = 12_000;
 const RPC_TIMEOUT_MS = 8_000;
 const MAX_RPC_RESPONSE_BYTES = 16 * 1_024;
 
@@ -228,7 +212,7 @@ const AaveEvidenceObservationSchema = z
   })
   .passthrough();
 
-const AaveOracleReplayPayloadSchema = z
+export const AaveOracleReplayPayloadSchema = z
   .object({
     schema: z.string().min(1).max(80),
     chainId: z.number().int().positive(),
@@ -396,23 +380,34 @@ const AaveOracleEvidenceObservationSchema = z
   })
   .passthrough();
 
-type FetchLike = typeof fetch;
+export type FetchLike = typeof fetch;
 
 function lower(value: string): string {
   return value.toLowerCase();
 }
 
-function assetId(config: AavePilotConfig, address: string): string {
+export function assetId(config: AavePilotConfig, address: string): string {
   return `eip155:${config.chainId}/erc20:${lower(address)}`;
 }
 
-function reserveAssets(config: AavePilotConfig) {
+export function reserveAssets(config: AavePilotConfig) {
   return [config.collateral.assetAddress, config.loan.assetAddress] as const;
 }
 
-function marketId(config: AavePilotConfig): string {
+export function marketId(config: AavePilotConfig): string {
   const [collateral, loan] = reserveAssets(config);
   return `eip155:${config.chainId}/aave-v3:${config.pool}:${collateral}:${loan}`;
+}
+
+function isBaseEndpoint(endpoint: string): boolean {
+  return /base\.org|base-mainnet\.g\.alchemy\.com|base\.publicnode\.com/i.test(endpoint);
+}
+
+/** Bounded, server-side failure codes for ops diagnostics; never shown to end users. */
+type DiagnosticSink = Set<string>;
+
+function recordDiagnostic(sink: DiagnosticSink | undefined, code: string): void {
+  if (sink && sink.size < 8) sink.add(code);
 }
 
 async function postRpc(
@@ -420,11 +415,15 @@ async function postRpc(
   method: 'eth_getBlockByNumber' | 'eth_call',
   params: unknown[],
   fetchImpl: FetchLike,
-  deadlineAt?: number
+  deadlineAt?: number,
+  diagnostics?: DiagnosticSink
 ): Promise<unknown> {
   const timeoutMs =
     deadlineAt === undefined ? RPC_TIMEOUT_MS : Math.min(RPC_TIMEOUT_MS, deadlineAt - Date.now());
-  if (timeoutMs <= 0) throw new Error('AAVE_PILOT_DEADLINE_EXCEEDED');
+  if (timeoutMs <= 0) {
+    recordDiagnostic(diagnostics, 'BASE_RPC_TIMEOUT');
+    throw new Error('AAVE_PILOT_DEADLINE_EXCEEDED');
+  }
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -434,18 +433,60 @@ async function postRpc(
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
       signal: controller.signal,
     });
-    if (!response.ok) throw new Error('AAVE_PILOT_RPC_UNAVAILABLE');
+    if (!response.ok) {
+      const code =
+        response.status === 429
+          ? isBaseEndpoint(endpoint)
+            ? 'BASE_RPC_RATE_LIMITED'
+            : 'AAVE_PILOT_RPC_RATE_LIMITED'
+          : isBaseEndpoint(endpoint)
+            ? 'BASE_RPC_UNAVAILABLE'
+            : 'AAVE_PILOT_RPC_UNAVAILABLE';
+      recordDiagnostic(diagnostics, code);
+      throw new Error(code);
+    }
     const body = await readBoundedResponseText(response, MAX_RPC_RESPONSE_BYTES);
     const parsed: unknown = JSON.parse(body);
     const reply = RpcReplySchema.safeParse(parsed);
-    if (!reply.success || reply.data.error || !Object.hasOwn(reply.data, 'result'))
+    if (!reply.success || reply.data.error || !Object.hasOwn(reply.data, 'result')) {
+      recordDiagnostic(diagnostics, 'AAVE_PILOT_RPC_RESPONSE_INVALID');
       throw new Error('AAVE_PILOT_RPC_RESPONSE_INVALID');
+    }
     return reply.data.result;
-  } catch {
-    throw new Error('AAVE_PILOT_RPC_UNAVAILABLE');
+  } catch (error) {
+    if (error instanceof Error && /^(BASE|AAVE_PILOT)_/.test(error.message)) throw error;
+    const code = isBaseEndpoint(endpoint) ? 'BASE_RPC_TIMEOUT' : 'AAVE_PILOT_RPC_TIMEOUT';
+    recordDiagnostic(diagnostics, code);
+    throw new Error(code);
   } finally {
     clearTimeout(timeout);
   }
+}
+
+/** Bounded retry when an independent replay node has not yet synced the pinned block. */
+async function readReplayBlock(
+  endpoint: string,
+  blockTag: string,
+  fetchImpl: FetchLike,
+  deadlineAt: number | undefined,
+  diagnostics?: DiagnosticSink
+): Promise<unknown> {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const block = await postRpc(
+      endpoint,
+      'eth_getBlockByNumber',
+      [blockTag, false],
+      fetchImpl,
+      deadlineAt,
+      diagnostics
+    );
+    if (block !== null) return block;
+    recordDiagnostic(diagnostics, 'BASE_REPLAY_LAG');
+    const remaining = deadlineAt === undefined ? 0 : deadlineAt - Date.now();
+    if (attempt === 2 || remaining <= 0) throw new Error('BASE_REPLAY_LAG');
+    await new Promise((resolve) => setTimeout(resolve, Math.min(300, remaining)));
+  }
+  throw new Error('BASE_REPLAY_LAG');
 }
 
 async function readBoundedResponseText(response: Response, maxBytes: number): Promise<string> {
@@ -557,7 +598,7 @@ function expectedSource(config: AavePilotConfig) {
   };
 }
 
-function aaveOracleAssets(config: AavePilotConfig) {
+export function aaveOracleAssets(config: AavePilotConfig) {
   return [
     {
       name: 'collateral' as const,
@@ -608,7 +649,7 @@ function aaveFeedDecimalsCall(feedAddress: string) {
   };
 }
 
-function decodeAaveOracleBaseCurrencyUnit(result: string): bigint {
+export function decodeAaveOracleBaseCurrencyUnit(result: string): bigint {
   const decoded = decodeFunctionResult({
     abi: AAVE_ORACLE_ABI,
     functionName: 'BASE_CURRENCY_UNIT',
@@ -630,7 +671,7 @@ function decodeAaveFeedDecimals(result: string): number {
   return decoded;
 }
 
-function usdPriceFromBaseUnit(price: bigint, baseCurrencyUnit: bigint): number {
+export function usdPriceFromBaseUnit(price: bigint, baseCurrencyUnit: bigint): number {
   if (price <= 0n || baseCurrencyUnit <= 0n) throw new Error('AAVE_PILOT_ORACLE_PRICE_INVALID');
   const whole = price / baseCurrencyUnit;
   const remainder = price % baseCurrencyUnit;
@@ -650,7 +691,7 @@ function aaveOracleSourceCall(config: AavePilotConfig, assetAddress: string) {
   };
 }
 
-function decodeAaveOraclePrices(result: string): bigint[] {
+export function decodeAaveOraclePrices(result: string): bigint[] {
   const decoded = decodeFunctionResult({
     abi: AAVE_ORACLE_ABI,
     functionName: 'getAssetsPrices',
@@ -749,7 +790,7 @@ function validateLoanAdapterCalls(
     throw new Error('AAVE_PILOT_ORACLE_PRICE_INVALID');
 }
 
-function decodeAaveOracleFeed(
+export function decodeAaveOracleFeed(
   config: AavePilotConfig,
   result: string,
   asset: ReturnType<typeof aaveOracleAssets>[number],
@@ -995,19 +1036,14 @@ async function replayAaveOracleEvidence(
   expectedAssets: ReturnType<typeof aaveOracleAssets>,
   fetchImpl: FetchLike,
   blockTag: string,
-  deadlineAt?: number
+  deadlineAt?: number,
+  diagnostics?: DiagnosticSink
 ): Promise<boolean> {
   try {
     const priceCall = aaveOraclePriceCall(config);
     const baseCurrencyUnitCall = aaveOracleBaseCurrencyUnitCall(config);
     const [block, priceResult, baseCurrencyUnitResult, assetResults] = await Promise.all([
-      postRpc(
-        config.replayEndpoint,
-        'eth_getBlockByNumber',
-        [blockTag, false],
-        fetchImpl,
-        deadlineAt
-      ),
+      readReplayBlock(config.replayEndpoint, blockTag, fetchImpl, deadlineAt, diagnostics),
       postRpc(
         config.replayEndpoint,
         'eth_call',
@@ -1150,7 +1186,12 @@ async function replayAaveOracleEvidence(
 export async function verifyAaveOracleEvidenceSet(
   protocolId: AavePilotProtocolId,
   values: unknown[],
-  options: { fetchImpl?: FetchLike; nowMs?: number; deadlineAt?: number } = {}
+  options: {
+    fetchImpl?: FetchLike;
+    nowMs?: number;
+    deadlineAt?: number;
+    diagnostics?: DiagnosticSink;
+  } = {}
 ): Promise<boolean> {
   const config = aaveConfig(protocolId);
   if (values.length !== 2) return false;
@@ -1209,7 +1250,8 @@ export async function verifyAaveOracleEvidenceSet(
     expectedAssets,
     fetchImpl,
     blockTag,
-    options.deadlineAt
+    options.deadlineAt,
+    options.diagnostics
   );
 }
 
@@ -1231,7 +1273,12 @@ export async function verifyAaveBaseOracleEvidenceSet(
 export async function verifyAavePilotEvidence(
   protocolId: AavePilotProtocolId,
   value: unknown,
-  options: { fetchImpl?: FetchLike; nowMs?: number; deadlineAt?: number } = {}
+  options: {
+    fetchImpl?: FetchLike;
+    nowMs?: number;
+    deadlineAt?: number;
+    diagnostics?: DiagnosticSink;
+  } = {}
 ): Promise<boolean> {
   const config = aaveConfig(protocolId);
   const parsedObservation = AaveEvidenceObservationSchema.safeParse(value);
@@ -1295,12 +1342,12 @@ export async function verifyAavePilotEvidence(
   const blockTag = `0x${BigInt(payload.blockNumber).toString(16)}`;
   try {
     const [block, ...results] = await Promise.all([
-      postRpc(
+      readReplayBlock(
         config.replayEndpoint,
-        'eth_getBlockByNumber',
-        [blockTag, false],
+        blockTag,
         fetchImpl,
-        options.deadlineAt
+        options.deadlineAt,
+        options.diagnostics
       ),
       ...payload.calls.map((call) =>
         postRpc(
@@ -1348,204 +1395,69 @@ export async function verifyAaveBasePilotEvidence(
   return verifyAavePilotEvidence('aave-v3-base', value, options);
 }
 
-// eslint-disable-next-line complexity -- Keep source identity, signature, freshness, status and price cross-checks fail-closed together.
-async function verifyRedstonePilotEvidenceSet(
-  config: AavePilotConfig,
-  rows: TelegramAssessmentEvidenceContractV3['observations'],
-  aaveRows: TelegramAssessmentEvidenceContractV3['observations'],
-  options: { nowMs?: number; authorizedSigners?: readonly string[] }
-): Promise<boolean> {
-  if (rows.length === 0 || aaveRows.length !== 2) return false;
-  const nowMs = options.nowMs ?? Date.now();
-  const aavePrices = new Map<RedstonePilotAsset, number>();
-  for (const row of aaveRows) {
-    if (
-      row.provider !== `${config.oracleProviderPrefix}:collateral` &&
-      row.provider !== `${config.oracleProviderPrefix}:loan`
-    )
-      return false;
-    let payload: z.infer<typeof AaveOracleReplayPayloadSchema>;
-    try {
-      payload = AaveOracleReplayPayloadSchema.parse(JSON.parse(row.rawEvidence.payload ?? ''));
-    } catch {
-      return false;
-    }
-    const assetName = row.provider.endsWith(':collateral') ? 'collateral' : 'loan';
-    const asset = aaveOracleAssets(config).find((candidate) => candidate.name === assetName);
-    if (!asset) return false;
-    try {
-      const prices = decodeAaveOraclePrices(payload.priceCall.result);
-      const price = prices[assetName === 'collateral' ? 0 : 1];
-      if (price === undefined) return false;
-      decodeAaveOracleFeed(config, payload.feedCall.result, asset, payload, price);
-      aavePrices.set(
-        assetName,
-        usdPriceFromBaseUnit(
-          price,
-          decodeAaveOracleBaseCurrencyUnit(payload.baseCurrencyUnitCall.result)
-        )
-      );
-    } catch {
-      return false;
-    }
+/**
+ * Map the collected RedStone pilot rows to benchmark evidence against the Aave
+ * oracle prices; when the RedStone family is unavailable (never on conflict),
+ * fall back to the reviewed Coinbase Exchange tickers bound to the same assets.
+ */
+async function buildAaveBenchmarkEvidence(
+  rawRedstoneEvidence: Awaited<ReturnType<typeof collectRedstonePilotEvidence>>,
+  args: {
+    config: AavePilotConfig;
+    aaveOraclePricesUsd: { collateral: number; loan: number };
+    fetchImpl: FetchLike;
+    nowMs: number;
   }
-  if (aavePrices.size !== 2) return false;
-
-  const seen = new Set<string>();
-  for (const row of rows) {
-    const asset = row.provider.endsWith(':collateral') ? 'collateral' : 'loan';
-    const feed = REDSTONE_PILOT_FEEDS[asset];
-    if (seen.has(asset)) return false;
-    seen.add(asset);
-    const rawPayload = row.rawEvidence.payload;
-    const digest = row.rawEvidence.digest;
-    const [collateralAsset, loanAsset] = reserveAssets(config);
-    const expectedAssetId = assetId(config, asset === 'collateral' ? collateralAsset : loanAsset);
-    if (
-      row.kind !== 'oracle_assessment' ||
-      row.provider !== `${REDSTONE_DATA_SERVICE_ID}:${asset}` ||
-      row.source.sourceId !== row.provider ||
-      row.source.sourceType !== 'signed_attestation' ||
-      row.source.endpoint !== REDSTONE_AUTHENTICATED_GATEWAY_URL ||
-      row.source.contractAddress !== null ||
-      row.source.method !== REDSTONE_PILOT_METHOD ||
-      row.source.schemaVersion !== REDSTONE_PILOT_SCHEMA_VERSION ||
-      row.source.marketId !== marketId(config) ||
-      JSON.stringify(row.source.assetIds) !== JSON.stringify([expectedAssetId]) ||
-      row.maxAgeSeconds !== REDSTONE_PILOT_MAX_AGE_SECONDS ||
-      !rawPayload ||
-      !digest ||
-      keccak256(toBytes(rawPayload)).toLowerCase() !== digest.toLowerCase() ||
-      row.attestation?.uid !== digest ||
-      row.attestation.attester !== REDSTONE_DATA_SERVICE_ID
-    )
-      return false;
-
-    const verifiedPrice = verifyRedstonePilotPayload(rawPayload, feed.dataFeedId, {
-      nowMs,
-      authorizedSigners: options.authorizedSigners,
-    });
-    if (
-      !verifiedPrice ||
-      verifiedPrice.signerCount < 3 ||
-      row.observedAt !== verifiedPrice.observedAt
-    )
-      return false;
-    const observedAt = Date.parse(verifiedPrice.observedAt);
-    const retrievedAt = Date.parse(row.retrievedAt);
-    if (
-      !Number.isFinite(observedAt) ||
-      !Number.isFinite(retrievedAt) ||
-      retrievedAt < observedAt ||
-      retrievedAt - observedAt > REDSTONE_PILOT_MAX_AGE_SECONDS * 1_000 ||
-      nowMs - observedAt > REDSTONE_PILOT_MAX_AGE_SECONDS * 1_000
-    )
-      return false;
-
-    const aavePrice = aavePrices.get(asset);
-    if (!aavePrice) return false;
+) {
+  const { config, aaveOraclePricesUsd, fetchImpl, nowMs } = args;
+  const redstoneBenchmarkEvidence = rawRedstoneEvidence.map((row) => {
+    const asset =
+      row.dataFeedId === REDSTONE_PILOT_FEEDS.collateral.dataFeedId ? 'collateral' : 'loan';
+    const aavePrice = aaveOraclePricesUsd[asset];
+    const allowedDeviation = REDSTONE_PILOT_FEEDS[asset].maxDeviationPct;
     const deviationPct =
-      (Math.abs(aavePrice - verifiedPrice.priceUsd) / verifiedPrice.priceUsd) * 100;
-    const conflict = deviationPct > feed.maxDeviationPct;
-    if (
-      (conflict && (row.status !== 'CONFLICT' || row.verification.status !== 'failed')) ||
-      (!conflict && (row.status !== 'VERIFIED' || row.verification.status !== 'passed')) ||
-      row.verification.method !== 'provider_attestation' ||
-      !row.verification.independent ||
-      !row.verification.reference ||
-      !row.verification.reference.includes(`max-deviation=${feed.maxDeviationPct}%`)
-    )
-      return false;
-    if (
-      conflict &&
-      !row.verification.reference.includes(
-        `price-deviation=${deviationPct.toFixed(4)}% exceeds=${feed.maxDeviationPct}%`
-      )
-    )
-      return false;
-  }
-  return seen.size === rows.length;
-}
-
-/** Replay every VERIFIED observation through the reviewed market verifier; unknown markets fail closed. */
-export async function verifyTelegramEvidenceReplay(
-  value: unknown,
-  options: {
-    fetchImpl?: FetchLike;
-    nowMs?: number;
-    deadlineAt?: number;
-    authorizedSigners?: readonly string[];
-  } = {}
-): Promise<boolean> {
-  const contract = TelegramAssessmentEvidenceContractSchema.safeParse(value);
-  if (
-    !contract.success ||
-    contract.data.schema !== 'insight.telegram-assessment-evidence.v3' ||
-    !hasRequiredTelegramEvidenceCoverage(contract.data)
-  )
-    return false;
-  const input = contract.data.request.input;
-  const protocolId =
-    input && typeof input === 'object' && 'protocolId' in input
-      ? (input as { protocolId?: unknown }).protocolId
-      : null;
-  if (protocolId !== 'aave-v3-ethereum' && protocolId !== 'aave-v3-base') return false;
-  const config = aaveConfig(protocolId);
-  const verified = contract.data.observations.filter((row) => row.status === 'VERIFIED');
-  const redstoneConflicts = contract.data.observations.filter(
-    (row) => row.status === 'CONFLICT' && row.provider.startsWith(`${REDSTONE_DATA_SERVICE_ID}:`)
-  );
-  const replayRows = [...verified, ...redstoneConflicts];
-  if (replayRows.length === 0) return true;
-  if (
-    redstoneConflicts.some(
-      (row) =>
-        row.kind !== 'oracle_assessment' ||
-        !['redstone-primary-prod:collateral', 'redstone-primary-prod:loan'].includes(row.provider)
-    )
-  )
-    return false;
-  const protocolRows = verified.filter((row) => row.kind === 'protocol_parameters');
-  const oracleRows = verified.filter(
-    (row) =>
-      row.kind === 'oracle_assessment' && row.provider.startsWith(`${config.oracleProviderPrefix}:`)
-  );
-  const redstoneRows = [...verified, ...redstoneConflicts].filter(
-    (row) =>
-      row.kind === 'oracle_assessment' && row.provider.startsWith(`${REDSTONE_DATA_SERVICE_ID}:`)
-  );
-  const deadlineAt = options.deadlineAt ?? Date.now() + AAVE_PILOT_REQUEST_BUDGET_MS;
-  if (
-    protocolRows.length !== 1 ||
-    oracleRows.length !== 2 ||
-    redstoneRows.length !== 2 ||
-    protocolRows.length + oracleRows.length + redstoneRows.length !== replayRows.length
-  )
-    return false;
-  if (
-    verified.some((row) =>
-      row.kind === 'protocol_parameters'
-        ? row.provider !== config.sourceId
-        : row.kind === 'oracle_assessment'
-          ? !row.provider.startsWith(`${config.oracleProviderPrefix}:`) &&
-            !row.provider.startsWith(`${REDSTONE_DATA_SERVICE_ID}:`)
-          : true
-    )
-  )
-    return false;
-  const [protocolResults, oracleResults] = await Promise.all([
-    Promise.all(
-      protocolRows.map((row) =>
-        verifyAavePilotEvidence(protocolId, row, { ...options, deadlineAt })
-      )
-    ),
-    Promise.all([verifyAaveOracleEvidenceSet(protocolId, oracleRows, { ...options, deadlineAt })]),
-  ]);
-  const resolvedRedstone = await verifyRedstonePilotEvidenceSet(config, redstoneRows, oracleRows, {
-    nowMs: options.nowMs,
-    authorizedSigners: options.authorizedSigners,
+      row.status === 'VERIFIED' && row.priceUsd !== null
+        ? (Math.abs(aavePrice - row.priceUsd) / row.priceUsd) * 100
+        : null;
+    const conflict = deviationPct !== null && deviationPct > allowedDeviation;
+    const observation = {
+      ...row.observation,
+      verification: {
+        ...row.observation.verification,
+        status: conflict ? ('failed' as const) : row.observation.verification.status,
+        reference:
+          conflict && deviationPct !== null
+            ? `${row.observation.verification.reference ?? 'redstone-primary-prod'};price-deviation=${deviationPct.toFixed(4)}% exceeds=${allowedDeviation}%`
+            : row.observation.verification.reference,
+      },
+    };
+    return {
+      ...row,
+      observation,
+      status: conflict ? ('CONFLICT' as const) : row.status,
+      aavePriceUsd: aavePrice,
+      deviationPct,
+    };
   });
-  return [...protocolResults, ...oracleResults, resolvedRedstone].every(Boolean);
+  const redstoneConflict = redstoneBenchmarkEvidence.some((row) => row.status === 'CONFLICT');
+  const useCoinbaseFallback =
+    !redstoneConflict && redstoneBenchmarkEvidence.some((row) => row.status !== 'VERIFIED');
+  return useCoinbaseFallback
+    ? (
+        await collectCoinbaseAaveFallbackBenchmark({
+          config,
+          aaveOraclePricesUsd,
+          fetchImpl,
+          nowMs,
+        })
+      ).map((row) => ({
+        ...row,
+        aavePriceUsd:
+          row.provider === 'coinbase-exchange-ticker:ETH-USD'
+            ? aaveOraclePricesUsd.collateral
+            : aaveOraclePricesUsd.loan,
+      }))
+    : redstoneBenchmarkEvidence;
 }
 
 /** Read one exact Aave V3 reserve pair and retain bounded replay data. */
@@ -1560,13 +1472,34 @@ export async function collectAavePilotEvidence(
   const config = aaveConfig(protocolId);
   const fetchImpl = options.fetchImpl ?? fetch;
   const deadlineAt = Date.now() + AAVE_PILOT_REQUEST_BUDGET_MS;
-  const blockValue = await postRpc(
+  const diagnostics: DiagnosticSink = new Set<string>();
+  const latestBlockValue = await postRpc(
     config.sourceEndpoint,
     'eth_getBlockByNumber',
     ['latest', false],
     fetchImpl,
-    deadlineAt
+    deadlineAt,
+    diagnostics
   );
+  const latestBlock = z
+    .object({ number: z.string().regex(/^0x[\da-f]+$/i) })
+    .passthrough()
+    .parse(latestBlockValue);
+  const latestNumber = BigInt(latestBlock.number);
+  const pinDepth = BigInt(config.pinDepthBlocks);
+  if (latestNumber <= pinDepth) throw new Error('BASE_RPC_PIN_UNAVAILABLE');
+  let blockValue = latestBlockValue;
+  if (pinDepth > 0n) {
+    const pinnedTag = `0x${(latestNumber - pinDepth).toString(16)}`;
+    blockValue = await postRpc(
+      config.sourceEndpoint,
+      'eth_getBlockByNumber',
+      [pinnedTag, false],
+      fetchImpl,
+      deadlineAt,
+      diagnostics
+    );
+  }
   const block = z
     .object({
       number: z.string().regex(/^0x[\da-f]+$/i),
@@ -1618,7 +1551,8 @@ export async function collectAavePilotEvidence(
               'eth_call',
               [{ to: pool, data }, blockTag],
               fetchImpl,
-              deadlineAt
+              deadlineAt,
+              diagnostics
             )
           );
         return {
@@ -1635,14 +1569,16 @@ export async function collectAavePilotEvidence(
       'eth_call',
       [{ to: oraclePriceCall.to, data: oraclePriceCall.data }, blockTag],
       fetchImpl,
-      deadlineAt
+      deadlineAt,
+      diagnostics
     ),
     postRpc(
       config.sourceEndpoint,
       'eth_call',
       [{ to: oracleBaseCurrencyUnitCall.to, data: oracleBaseCurrencyUnitCall.data }, blockTag],
       fetchImpl,
-      deadlineAt
+      deadlineAt,
+      diagnostics
     ),
     Promise.all(
       oracleAssets.map((asset) => {
@@ -1652,7 +1588,8 @@ export async function collectAavePilotEvidence(
           'eth_call',
           [{ to: sourceCall.to, data: sourceCall.data }, blockTag],
           fetchImpl,
-          deadlineAt
+          deadlineAt,
+          diagnostics
         );
       })
     ),
@@ -1663,7 +1600,8 @@ export async function collectAavePilotEvidence(
           'eth_call',
           [{ to: call.to, data: call.data }, blockTag],
           fetchImpl,
-          deadlineAt
+          deadlineAt,
+          diagnostics
         )
       )
     ),
@@ -1725,21 +1663,24 @@ export async function collectAavePilotEvidence(
           'eth_call',
           [{ to: call.to, data: descriptionData }, blockTag],
           fetchImpl,
-          deadlineAt
+          deadlineAt,
+          diagnostics
         ),
         postRpc(
           config.sourceEndpoint,
           'eth_call',
           [{ to: call.to, data: call.data }, blockTag],
           fetchImpl,
-          deadlineAt
+          deadlineAt,
+          diagnostics
         ),
         postRpc(
           config.sourceEndpoint,
           'eth_call',
           [{ to: decimalsCall.to, data: decimalsCall.data }, blockTag],
           fetchImpl,
-          deadlineAt
+          deadlineAt,
+          diagnostics
         ),
       ]);
       return { asset, descriptionResult, roundResult, decimalsResult };
@@ -1843,6 +1784,7 @@ export async function collectAavePilotEvidence(
     fetchImpl,
     nowMs: retrievedMs,
     deadlineAt,
+    diagnostics,
   });
 
   const oraclePayloads = aaveOracleEvidencePayloads(config, {
@@ -1923,6 +1865,7 @@ export async function collectAavePilotEvidence(
     fetchImpl,
     nowMs: retrievedMs,
     deadlineAt,
+    diagnostics,
   });
   const [verificationPassed, oracleVerificationPassed] = await Promise.all([
     protocolVerificationPromise,
@@ -1933,34 +1876,11 @@ export async function collectAavePilotEvidence(
     collateral: usdPriceFromBaseUnit(oraclePrices[0] ?? 0n, oracleBaseCurrencyUnit),
     loan: usdPriceFromBaseUnit(oraclePrices[1] ?? 0n, oracleBaseCurrencyUnit),
   };
-  const benchmarkEvidence = rawRedstoneEvidence.map((row) => {
-    const asset =
-      row.dataFeedId === REDSTONE_PILOT_FEEDS.collateral.dataFeedId ? 'collateral' : 'loan';
-    const aavePrice = aaveOraclePricesUsd[asset];
-    const allowedDeviation = REDSTONE_PILOT_FEEDS[asset].maxDeviationPct;
-    const deviationPct =
-      row.status === 'VERIFIED' && row.priceUsd !== null
-        ? (Math.abs(aavePrice - row.priceUsd) / row.priceUsd) * 100
-        : null;
-    const conflict = deviationPct !== null && deviationPct > allowedDeviation;
-    const observation = {
-      ...row.observation,
-      verification: {
-        ...row.observation.verification,
-        status: conflict ? ('failed' as const) : row.observation.verification.status,
-        reference:
-          conflict && deviationPct !== null
-            ? `${row.observation.verification.reference ?? 'redstone-primary-prod'};price-deviation=${deviationPct.toFixed(4)}% exceeds=${allowedDeviation}%`
-            : row.observation.verification.reference,
-      },
-    };
-    return {
-      ...row,
-      observation,
-      status: conflict ? ('CONFLICT' as const) : row.status,
-      aavePriceUsd: aavePrice,
-      deviationPct,
-    };
+  const benchmarkEvidence = await buildAaveBenchmarkEvidence(rawRedstoneEvidence, {
+    config,
+    aaveOraclePricesUsd,
+    fetchImpl,
+    nowMs: retrievedMs,
   });
   const oracleEvidence = oracleObservations.map((observation) => ({
     kind: observation.kind,
@@ -2019,6 +1939,7 @@ export async function collectAavePilotEvidence(
     oracleEvidence,
     benchmarkEvidence,
     aaveOraclePricesUsd,
+    diagnostics: [...diagnostics],
   };
 }
 

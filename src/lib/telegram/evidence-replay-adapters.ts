@@ -1,0 +1,449 @@
+import { createHash } from 'node:crypto';
+
+import { keccak256, toBytes } from 'viem';
+import { z } from 'zod';
+
+import {
+  REDSTONE_AUTHENTICATED_GATEWAY_URL,
+  REDSTONE_DATA_SERVICE_ID,
+} from '@/lib/oracles/services/redstoneGateway';
+
+import {
+  AAVE_PILOT_REQUEST_BUDGET_MS,
+  AaveOracleReplayPayloadSchema,
+  aaveOracleAssets,
+  assetId,
+  decodeAaveOracleBaseCurrencyUnit,
+  decodeAaveOracleFeed,
+  decodeAaveOraclePrices,
+  type FetchLike,
+  marketId as aavePilotMarketId,
+  reserveAssets,
+  usdPriceFromBaseUnit,
+  verifyAaveOracleEvidenceSet,
+  verifyAavePilotEvidence,
+} from './aave-ethereum-pilot.ts';
+import { aaveConfig, type AavePilotConfig } from './aave-pilot-config.ts';
+import {
+  hasRequiredTelegramEvidenceCoverage,
+  TelegramAssessmentEvidenceContractSchema,
+  type TelegramAssessmentEvidenceContractV3,
+} from './evidence-contract.ts';
+import { readBoundedJson, verifyCoinbaseExchangeTickerReplay } from './http-replay-primitives.ts';
+import {
+  REDSTONE_PILOT_FEEDS,
+  REDSTONE_PILOT_MAX_AGE_SECONDS,
+  REDSTONE_PILOT_METHOD,
+  REDSTONE_PILOT_SCHEMA_VERSION,
+  type RedstonePilotAsset,
+  verifyRedstonePilotPayload,
+} from './redstone-pilot-evidence.ts';
+import { hasReviewedReplayRow } from './reviewed-evidence-profiles.ts';
+import { verifySolanaKaminoPilotEvidence } from './solana-kamino-pilot.ts';
+import { verifySparkEthereumPilotEvidence } from './spark-ethereum-pilot.ts';
+
+type Observation = TelegramAssessmentEvidenceContractV3['observations'][number];
+type ReplayOptions = {
+  fetchImpl?: typeof fetch;
+  nowMs?: number;
+  deadlineAt?: number;
+  authorizedSigners?: readonly string[];
+};
+
+const MAX_HTTP_BYTES = 4_000_000;
+
+const hyperliquidSummarySchema = z.object({
+  marketId: z.string(),
+  coin: z.string(),
+  assetIndex: z.number().int().nonnegative(),
+  markPx: z.number().finite().positive(),
+  oraclePx: z.number().finite().positive(),
+  openInterest: z.number().finite().nonnegative(),
+  bestBid: z.number().finite().positive(),
+  bestAsk: z.number().finite().positive(),
+  inputDigests: z.object({ contexts: z.string().length(64), book: z.string().length(64) }),
+});
+
+export function isRegisteredReplayAdapter(row: Observation): boolean {
+  return hasReviewedReplayRow(row);
+}
+
+/** Replay Hyperliquid info metaAndAssetCtxs + l2Book against the captured digest and prices. */
+export async function verifyHyperliquidInfoReplay(
+  row: Observation,
+  options: ReplayOptions = {}
+): Promise<boolean> {
+  if (
+    row.kind !== 'venue_market' ||
+    row.provider !== 'hyperliquid-info-api' ||
+    row.source.sourceType !== 'http_api' ||
+    row.source.sourceId !== row.provider ||
+    row.source.endpoint !== 'https://api.hyperliquid.xyz/info' ||
+    row.source.schemaVersion !== 'hyperliquid-hyperliquid-perp-v1' ||
+    row.source.method === null ||
+    !row.source.method.includes('metaAndAssetCtxs') ||
+    !row.source.method.includes('l2Book') ||
+    row.verification.method !== 'api_payload_replay' ||
+    row.rawEvidence.payload === null ||
+    row.rawEvidence.digest === null ||
+    keccak256(toBytes(row.rawEvidence.payload)).toLowerCase() !==
+      row.rawEvidence.digest.toLowerCase()
+  )
+    return false;
+  let captured: unknown;
+  try {
+    captured = JSON.parse(row.rawEvidence.payload);
+  } catch {
+    return false;
+  }
+  const summary = hyperliquidSummarySchema.safeParse(captured);
+  if (
+    !summary.success ||
+    summary.data.marketId !== row.source.marketId ||
+    !row.source.assetIds.includes(`hyperliquid:asset:${summary.data.coin.replace(/^xyz:/, '')}`)
+  )
+    return false;
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const dex = summary.data.coin.startsWith('xyz:') ? 'xyz' : undefined;
+  const infoUrl = 'https://api.hyperliquid.xyz/info';
+  try {
+    const [contexts, book] = await Promise.all([
+      readBoundedJson(infoUrl, fetchImpl, MAX_HTTP_BYTES, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type: 'metaAndAssetCtxs', ...(dex ? { dex } : {}) }),
+      }),
+      readBoundedJson(infoUrl, fetchImpl, MAX_HTTP_BYTES, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type: 'l2Book', coin: summary.data.coin }),
+      }),
+    ]);
+    if (
+      createHash('sha256').update(JSON.stringify(contexts.data)).digest('hex') !==
+        summary.data.inputDigests.contexts ||
+      createHash('sha256').update(JSON.stringify(book.data)).digest('hex') !==
+        summary.data.inputDigests.book
+    )
+      return false;
+    const metaAndCtxs = z
+      .tuple([
+        z.object({ universe: z.array(z.unknown()).max(10_000) }),
+        z.array(z.unknown()).max(10_000),
+      ])
+      .safeParse(contexts.data);
+    const flexibleNumber = z
+      .union([z.string().regex(/^-?\d+(?:\.\d+)?$/), z.number()])
+      .transform(Number);
+    const l2 = z
+      .object({
+        coin: z.string(),
+        time: z.number().int().positive(),
+        levels: z.tuple([
+          z.array(z.object({ px: flexibleNumber, sz: flexibleNumber })).min(1),
+          z.array(z.object({ px: flexibleNumber, sz: flexibleNumber })).min(1),
+        ]),
+      })
+      .safeParse(book.data);
+    if (!metaAndCtxs.success || !l2.success) return false;
+    const [meta, ctxs] = metaAndCtxs.data;
+    if (meta.universe.length !== ctxs.length || summary.data.assetIndex >= ctxs.length)
+      return false;
+    const universeEntry = meta.universe[summary.data.assetIndex];
+    const ctx = z
+      .object({
+        markPx: flexibleNumber,
+        oraclePx: flexibleNumber,
+        openInterest: flexibleNumber,
+      })
+      .safeParse(ctxs[summary.data.assetIndex]);
+    if (
+      !ctx.success ||
+      !universeEntry ||
+      typeof universeEntry !== 'object' ||
+      (universeEntry as { name?: unknown }).name !== summary.data.coin ||
+      ctx.data.markPx !== summary.data.markPx ||
+      ctx.data.oraclePx !== summary.data.oraclePx ||
+      ctx.data.openInterest !== summary.data.openInterest ||
+      l2.data.coin !== summary.data.coin ||
+      l2.data.levels[0][0]?.px !== Number(summary.data.bestBid) ||
+      l2.data.levels[1][0]?.px !== Number(summary.data.bestAsk) ||
+      new Date(l2.data.time).toISOString() !== row.observedAt
+    )
+      return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const HTTP_REPLAY_ADAPTERS: Record<
+  'coinbase-exchange-ticker' | 'hyperliquid-info-api',
+  (row: Observation, options: ReplayOptions) => Promise<boolean>
+> = {
+  'coinbase-exchange-ticker': verifyCoinbaseExchangeTickerReplay,
+  'hyperliquid-info-api': verifyHyperliquidInfoReplay,
+};
+
+/**
+ * Fail-closed replay dispatch: every VERIFIED observation must hit a registered
+ * adapter that actually replays successfully. Unregistered rows never pass.
+ */
+export async function dispatchTelegramEvidenceReplay(
+  value: unknown,
+  options: ReplayOptions = {}
+): Promise<boolean> {
+  const parsed = TelegramAssessmentEvidenceContractSchema.safeParse(value);
+  if (
+    !parsed.success ||
+    parsed.data.schema !== 'insight.telegram-assessment-evidence.v3' ||
+    !hasRequiredTelegramEvidenceCoverage(parsed.data)
+  )
+    return false;
+  const contract = parsed.data;
+  const rawInput: unknown = contract.request.input;
+  const input =
+    rawInput !== null && typeof rawInput === 'object' && !Array.isArray(rawInput)
+      ? (rawInput as Record<string, unknown>)
+      : {};
+  const protocolId = typeof input.protocolId === 'string' ? input.protocolId : null;
+  const verified = contract.observations.filter((row) => row.status === 'VERIFIED');
+  if (verified.length === 0) return true;
+  if (verified.some((row) => !isRegisteredReplayAdapter(row))) return false;
+
+  if (protocolId === 'aave-v3-ethereum' || protocolId === 'aave-v3-base')
+    return verifyTelegramEvidenceReplay(contract, options);
+  if (protocolId === 'kamino-lend-main-usdc')
+    return verifySolanaKaminoPilotEvidence(contract, options);
+  if (protocolId === 'spark-lend-ethereum')
+    return verifySparkEthereumPilotEvidence(contract, options);
+
+  const tasks: Array<Promise<boolean>> = [];
+  for (const row of verified) {
+    if (row.provider === 'hyperliquid-info-api')
+      tasks.push(HTTP_REPLAY_ADAPTERS['hyperliquid-info-api'](row, options));
+    else if (/^coinbase-exchange-ticker:[A-Z0-9]+-USD$/.test(row.provider))
+      tasks.push(HTTP_REPLAY_ADAPTERS['coinbase-exchange-ticker'](row, options));
+    else return false;
+  }
+  return (await Promise.all(tasks)).every(Boolean);
+}
+
+// eslint-disable-next-line complexity -- Keep source identity, signature, freshness, status and price cross-checks fail-closed together.
+async function verifyRedstonePilotEvidenceSet(
+  config: AavePilotConfig,
+  rows: TelegramAssessmentEvidenceContractV3['observations'],
+  aaveRows: TelegramAssessmentEvidenceContractV3['observations'],
+  options: { nowMs?: number; authorizedSigners?: readonly string[] }
+): Promise<boolean> {
+  if (rows.length === 0 || aaveRows.length !== 2) return false;
+  const nowMs = options.nowMs ?? Date.now();
+  const aavePrices = new Map<RedstonePilotAsset, number>();
+  for (const row of aaveRows) {
+    if (
+      row.provider !== `${config.oracleProviderPrefix}:collateral` &&
+      row.provider !== `${config.oracleProviderPrefix}:loan`
+    )
+      return false;
+    let payload: z.infer<typeof AaveOracleReplayPayloadSchema>;
+    try {
+      payload = AaveOracleReplayPayloadSchema.parse(JSON.parse(row.rawEvidence.payload ?? ''));
+    } catch {
+      return false;
+    }
+    const assetName = row.provider.endsWith(':collateral') ? 'collateral' : 'loan';
+    const asset = aaveOracleAssets(config).find((candidate) => candidate.name === assetName);
+    if (!asset) return false;
+    try {
+      const prices = decodeAaveOraclePrices(payload.priceCall.result);
+      const price = prices[assetName === 'collateral' ? 0 : 1];
+      if (price === undefined) return false;
+      decodeAaveOracleFeed(config, payload.feedCall.result, asset, payload, price);
+      aavePrices.set(
+        assetName,
+        usdPriceFromBaseUnit(
+          price,
+          decodeAaveOracleBaseCurrencyUnit(payload.baseCurrencyUnitCall.result)
+        )
+      );
+    } catch {
+      return false;
+    }
+  }
+  if (aavePrices.size !== 2) return false;
+
+  const seen = new Set<string>();
+  for (const row of rows) {
+    const asset = row.provider.endsWith(':collateral') ? 'collateral' : 'loan';
+    const feed = REDSTONE_PILOT_FEEDS[asset];
+    if (seen.has(asset)) return false;
+    seen.add(asset);
+    const rawPayload = row.rawEvidence.payload;
+    const digest = row.rawEvidence.digest;
+    const [collateralAsset, loanAsset] = reserveAssets(config);
+    const expectedAssetId = assetId(config, asset === 'collateral' ? collateralAsset : loanAsset);
+    if (
+      row.kind !== 'oracle_assessment' ||
+      row.provider !== `${REDSTONE_DATA_SERVICE_ID}:${asset}` ||
+      row.source.sourceId !== row.provider ||
+      row.source.sourceType !== 'signed_attestation' ||
+      row.source.endpoint !== REDSTONE_AUTHENTICATED_GATEWAY_URL ||
+      row.source.contractAddress !== null ||
+      row.source.method !== REDSTONE_PILOT_METHOD ||
+      row.source.schemaVersion !== REDSTONE_PILOT_SCHEMA_VERSION ||
+      row.source.marketId !== aavePilotMarketId(config) ||
+      JSON.stringify(row.source.assetIds) !== JSON.stringify([expectedAssetId]) ||
+      row.maxAgeSeconds !== REDSTONE_PILOT_MAX_AGE_SECONDS ||
+      !rawPayload ||
+      !digest ||
+      keccak256(toBytes(rawPayload)).toLowerCase() !== digest.toLowerCase() ||
+      row.attestation?.uid !== digest ||
+      row.attestation.attester !== REDSTONE_DATA_SERVICE_ID
+    )
+      return false;
+
+    const verifiedPrice = verifyRedstonePilotPayload(rawPayload, feed.dataFeedId, {
+      nowMs,
+      authorizedSigners: options.authorizedSigners,
+    });
+    if (
+      !verifiedPrice ||
+      verifiedPrice.signerCount < 3 ||
+      row.observedAt !== verifiedPrice.observedAt
+    )
+      return false;
+    const observedAt = Date.parse(verifiedPrice.observedAt);
+    const retrievedAt = Date.parse(row.retrievedAt);
+    if (
+      !Number.isFinite(observedAt) ||
+      !Number.isFinite(retrievedAt) ||
+      retrievedAt < observedAt ||
+      retrievedAt - observedAt > REDSTONE_PILOT_MAX_AGE_SECONDS * 1_000 ||
+      nowMs - observedAt > REDSTONE_PILOT_MAX_AGE_SECONDS * 1_000
+    )
+      return false;
+
+    const aavePrice = aavePrices.get(asset);
+    if (!aavePrice) return false;
+    const deviationPct =
+      (Math.abs(aavePrice - verifiedPrice.priceUsd) / verifiedPrice.priceUsd) * 100;
+    const conflict = deviationPct > feed.maxDeviationPct;
+    if (
+      (conflict && (row.status !== 'CONFLICT' || row.verification.status !== 'failed')) ||
+      (!conflict && (row.status !== 'VERIFIED' || row.verification.status !== 'passed')) ||
+      row.verification.method !== 'provider_attestation' ||
+      !row.verification.independent ||
+      !row.verification.reference ||
+      !row.verification.reference.includes(`max-deviation=${feed.maxDeviationPct}%`)
+    )
+      return false;
+    if (
+      conflict &&
+      !row.verification.reference.includes(
+        `price-deviation=${deviationPct.toFixed(4)}% exceeds=${feed.maxDeviationPct}%`
+      )
+    )
+      return false;
+  }
+  return seen.size === rows.length;
+}
+
+/** Replay every VERIFIED Aave observation through the reviewed market verifier; unknown markets fail closed. */
+export async function verifyTelegramEvidenceReplay(
+  value: unknown,
+  options: {
+    fetchImpl?: FetchLike;
+    nowMs?: number;
+    deadlineAt?: number;
+    authorizedSigners?: readonly string[];
+  } = {}
+): Promise<boolean> {
+  const contract = TelegramAssessmentEvidenceContractSchema.safeParse(value);
+  if (
+    !contract.success ||
+    contract.data.schema !== 'insight.telegram-assessment-evidence.v3' ||
+    !hasRequiredTelegramEvidenceCoverage(contract.data)
+  )
+    return false;
+  const input = contract.data.request.input;
+  const protocolId =
+    input && typeof input === 'object' && 'protocolId' in input
+      ? (input as { protocolId?: unknown }).protocolId
+      : null;
+  if (protocolId !== 'aave-v3-ethereum' && protocolId !== 'aave-v3-base') return false;
+  const config = aaveConfig(protocolId);
+  const verified = contract.data.observations.filter((row) => row.status === 'VERIFIED');
+  const isBenchmarkProvider = (provider: string) =>
+    provider.startsWith(`${REDSTONE_DATA_SERVICE_ID}:`) ||
+    provider.startsWith('coinbase-exchange-ticker:');
+  const benchmarkConflicts = contract.data.observations.filter(
+    (row) => row.status === 'CONFLICT' && isBenchmarkProvider(row.provider)
+  );
+  const replayRows = [...verified, ...benchmarkConflicts];
+  if (replayRows.length === 0) return true;
+  if (
+    benchmarkConflicts.some(
+      (row) =>
+        row.kind !== 'oracle_assessment' ||
+        ![
+          'redstone-primary-prod:collateral',
+          'redstone-primary-prod:loan',
+          'coinbase-exchange-ticker:ETH-USD',
+          'coinbase-exchange-ticker:USDC-USD',
+        ].includes(row.provider)
+    )
+  )
+    return false;
+  const protocolRows = verified.filter((row) => row.kind === 'protocol_parameters');
+  const oracleRows = verified.filter(
+    (row) =>
+      row.kind === 'oracle_assessment' && row.provider.startsWith(`${config.oracleProviderPrefix}:`)
+  );
+  const benchmarkRows = [...verified, ...benchmarkConflicts].filter(
+    (row) => row.kind === 'oracle_assessment' && isBenchmarkProvider(row.provider)
+  );
+  const deadlineAt = options.deadlineAt ?? Date.now() + AAVE_PILOT_REQUEST_BUDGET_MS;
+  const isRedstoneSet =
+    benchmarkRows.length === 2 &&
+    benchmarkRows.every((row) => row.provider.startsWith(`${REDSTONE_DATA_SERVICE_ID}:`));
+  const isCoinbaseSet =
+    benchmarkRows.length === 2 &&
+    benchmarkRows.every((row) => row.provider.startsWith('coinbase-exchange-ticker:'));
+  if (
+    protocolRows.length !== 1 ||
+    oracleRows.length !== 2 ||
+    !(isRedstoneSet || isCoinbaseSet) ||
+    protocolRows.length + oracleRows.length + benchmarkRows.length !== replayRows.length
+  )
+    return false;
+  if (
+    verified.some((row) =>
+      row.kind === 'protocol_parameters'
+        ? row.provider !== config.sourceId
+        : row.kind === 'oracle_assessment'
+          ? !row.provider.startsWith(`${config.oracleProviderPrefix}:`) &&
+            !isBenchmarkProvider(row.provider)
+          : true
+    )
+  )
+    return false;
+  const [protocolResults, oracleResults] = await Promise.all([
+    Promise.all(
+      protocolRows.map((row) =>
+        verifyAavePilotEvidence(protocolId, row, { ...options, deadlineAt })
+      )
+    ),
+    Promise.all([verifyAaveOracleEvidenceSet(protocolId, oracleRows, { ...options, deadlineAt })]),
+  ]);
+  const benchmarkResult = isRedstoneSet
+    ? await verifyRedstonePilotEvidenceSet(config, benchmarkRows, oracleRows, {
+        nowMs: options.nowMs,
+        authorizedSigners: options.authorizedSigners,
+      })
+    : (
+        await Promise.all(
+          benchmarkRows.map((row) => verifyCoinbaseExchangeTickerReplay(row, options))
+        )
+      ).every(Boolean);
+  return [...protocolResults, ...oracleResults, benchmarkResult].every(Boolean);
+}

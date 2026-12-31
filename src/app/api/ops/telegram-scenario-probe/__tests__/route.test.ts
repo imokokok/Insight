@@ -60,7 +60,7 @@ describe('GET /api/ops/telegram-scenario-probe', () => {
     const body = await response.json();
     expect(response.status).toBe(200);
     expect(body.status).toBe('ok');
-    expect(body.results).toHaveLength(4);
+    expect(body.results).toHaveLength(5);
     expect(body.results[0]).toMatchObject({
       caseId: 'lending_base_aave_weth_usdc',
       status: 'ok',
@@ -70,6 +70,11 @@ describe('GET /api/ops/telegram-scenario-probe', () => {
     expect(body.results[1]).toMatchObject({
       caseId: 'lending_base_aave_weth_usdc_zero_address',
       accountReadStatus: 'observed_empty',
+    });
+    expect(body.results[3]).toMatchObject({
+      caseId: 'perp_hyperliquid_btc_open_long',
+      status: 'ok',
+      verdict: 'CAUTION',
     });
     expect(typeof body.results[0].elapsedMs).toBe('number');
     expect(JSON.stringify(body)).not.toMatch(/0x[0-9a-f]{8,}/i);

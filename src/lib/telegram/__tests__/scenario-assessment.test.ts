@@ -8,9 +8,9 @@ import { readMorphoBlueMarket } from '@/lib/lending/morphoBlueMarketData';
 
 import { buildKeyRegistryConfig } from '../../attestations/keyRegistryConfig';
 import { verifyInsightTelegramScenarioAssessment } from '../bot-verification';
+import { aavePilotLimitations } from '../pilot-limitations';
 import {
   aavePilotReplayPassed,
-  aavePilotLimitations,
   applyTelegramEvidenceVerdictGate,
   createTelegramScenarioAssessment,
   readAsterAccount,
@@ -100,10 +100,10 @@ describe('Telegram scenario contract', () => {
     expect(limitation).toContain('regular guard fallback');
     expect(limitation).toContain('ALLOW evidence gate remains unmet');
     expect(aavePilotLimitations('aave-v3-ethereum', 'replay_incomplete').join(' ')).toContain(
-      'independent RedStone price checks did not pass'
+      'independent benchmark price checks did not pass'
     );
     expect(aavePilotLimitations('aave-v3-ethereum', 'verified').join(' ')).toContain(
-      'not separately read from chain state'
+      'Coinbase Exchange ticker fallback'
     );
   });
 
