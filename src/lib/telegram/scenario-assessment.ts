@@ -48,6 +48,7 @@ import type {
   PerpEvidenceStatus,
   PerpSourceEvidenceInput,
 } from '@/lib/perps/perpEvidence';
+import { escalatePerpGuardVerdict } from '@/lib/perps/perpGuardKernel';
 import { isXyzMacroAsset } from '@/lib/perps/xyzMacroMarkets';
 import { getBlockNumber } from '@/lib/protocols/importer/rpcClient';
 import { collectAavePilotEvidence } from '@/lib/telegram/aave-ethereum-pilot';
@@ -79,6 +80,12 @@ import {
   TelegramPreTradeCallerPolicySchema,
 } from '@/lib/telegram/telegramPreTradeSchema';
 import { buildThreeDimensionalResult } from '@/lib/telegram/three-dimensional-result';
+
+import {
+  aavePilotLimitations,
+  candidateLimitations,
+  sparkPilotLimitations,
+} from './pilot-limitations';
 
 const BASE_LENDING_PROTOCOLS = new Set(BaseLendingProtocolIdSchema.options);
 function expectedLendingChainId(protocolId: (typeof TELEGRAM_LENDING_PROTOCOL_IDS)[number]) {
@@ -476,7 +483,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-type PerpCandidateSelection =
+export type PerpCandidateSelection =
   | { kind: 'lighter'; marketId: number; expectedAsset: 'BTC' | 'ETH' }
   | { kind: 'hyperliquid'; asset: string }
   | { kind: 'aster'; asset: string }
@@ -567,29 +574,6 @@ function candidateOracleVerdict(status: PerpEvidenceStatus): string {
   if (status === 'VERIFIED') return 'SAFE';
   if (status === 'CONFLICT' || status === 'UNMAPPED') return 'DANGER';
   return 'UNAVAILABLE';
-}
-
-function candidateLimitations(
-  selection: PerpCandidateSelection,
-  status: PerpEvidenceStatus
-): string[] {
-  const hypeNote =
-    selection.kind !== 'lighter' && selection.asset === 'HYPE'
-      ? 'HYPE opens only with a fresh independent CoinGecko HYPE-USD reference; a missing, stale or venue-circular reference cannot support ALLOW. '
-      : '';
-  const xyzNote =
-    selection.kind === 'xyz'
-      ? 'xyz HIP-3 macro markets open only with a fresh independent public benchmark (CNBC index bar or front-month futures quote) and, for commodities, an exchange holiday calendar covering the local date; missing, stale, closed-session or conflicting references fail closed. '
-      : '';
-  const failureNote =
-    status === 'VERIFIED'
-      ? ''
-      : `The perps adapter reported ${status}; critical inputs failed closed and ALLOW is withheld. `;
-  return [
-    `${hypeNote}${xyzNote}${failureNote}These candidate observations are evidence-v3 SOURCE_REPORTED until identity-bound replay is registered; the Telegram evidence gate downgrades ALLOW to CAUTION and escalates unavailable/stale/conflicting sources.`,
-    'Variational, THORChain and HyperCore remain outside this perp allowlist.',
-    'Size and margin are caller-declared, and this assessment does not construct, authorize or submit an order.',
-  ];
 }
 
 function buildCandidatePerpAssessment(
@@ -903,14 +887,24 @@ export async function readAsterAccount(address: string): Promise<Record<string, 
   }
 }
 
+type AavePilotAttempt = {
+  pilot: Awaited<ReturnType<typeof collectAavePilotEvidence>> | null;
+  failureCode: string | null;
+};
+
 async function collectAavePilotForAssessment(
   protocolId: 'aave-v3-ethereum' | 'aave-v3-base' | null
-) {
-  if (!protocolId) return null;
+): Promise<AavePilotAttempt> {
+  if (!protocolId) return { pilot: null, failureCode: null };
   try {
-    return await collectAavePilotEvidence(protocolId);
-  } catch {
-    return null;
+    return { pilot: await collectAavePilotEvidence(protocolId), failureCode: null };
+  } catch (error) {
+    const failureCode =
+      error instanceof Error && /^[A-Z0-9_]{1,64}$/.test(error.message)
+        ? error.message
+        : 'BASE_RPC_UNAVAILABLE';
+    console.warn(`telegram.aave_pilot_unavailable code=${failureCode} protocol=${protocolId}`);
+    return { pilot: null, failureCode };
   }
 }
 
@@ -946,31 +940,6 @@ function aaveBaseGuardOptions(pilot: AavePilotResult | null) {
   };
 }
 
-export function aavePilotLimitations(
-  protocolId: string,
-  pilotState: 'unavailable' | 'replay_incomplete' | 'verified'
-): string[] {
-  if (protocolId !== 'aave-v3-ethereum' && protocolId !== 'aave-v3-base') return [];
-  if (pilotState === 'unavailable') {
-    return [
-      'The pinned Aave WETH/USDC pilot read or replay was unavailable for this assessment; only the regular guard fallback was used. No pinned pilot source evidence is included, so the ALLOW evidence gate remains unmet. The entered USD position values remain user-declared and are not read from a wallet.',
-    ];
-  }
-  if (pilotState === 'replay_incomplete') {
-    return [
-      'The pinned Aave WETH/USDC source reads were collected, but one or more reserve/oracle replays or independent RedStone price checks did not pass. Those pilot values were excluded from the guard risk inputs; the regular guard fallback was used, and the ALLOW evidence gate remains unmet. The entered USD position values remain user-declared and are not read from a wallet.',
-    ];
-  }
-  if (protocolId === 'aave-v3-base') {
-    return [
-      'This pilot is limited to Aave V3 Base WETH collateral and USDC debt. Reserve settings, Aave oracle source identities, feed descriptions, update times, feed decimals, and USD base-unit prices are replayed at a pinned block. Each price is checked against a fresh RedStone primary-production median backed by at least three distinct authorized signatures; deviations above the 0.5% WETH or 0.25% USDC thresholds block ALLOW. Those thresholds match the Aave reserve-overview snapshot dated 2026-12-18 and are not separately read from chain state. The entered USD position values remain user-declared and are not read from a wallet.',
-    ];
-  }
-  return [
-    'This pilot is limited to Aave V3 Ethereum WETH collateral and USDC debt. Reserve settings, Aave oracle source identities, feed descriptions, update times, feed decimals, and USD base-unit prices are replayed at a pinned block. Each price is checked against a fresh RedStone primary-production median backed by at least three distinct authorized signatures; deviations above the 0.5% WETH or 0.25% USDC thresholds block ALLOW. Those thresholds match the Aave reserve-overview snapshot dated 2026-12-18 and are not separately read from chain state. The entered USD position values remain user-declared and are not read from a wallet.',
-  ];
-}
-
 type SparkPilotResult = Awaited<ReturnType<typeof collectSparkEthereumPilotEvidence>>;
 
 export function sparkPilotReplayPassed(pilot: SparkPilotResult | null): pilot is SparkPilotResult {
@@ -987,26 +956,6 @@ export function sparkPilotReplayPassed(pilot: SparkPilotResult | null): pilot is
         row.priceUsd !== null
     )
   );
-}
-
-export function sparkPilotLimitations(
-  protocolId: string,
-  pilotState: 'unavailable' | 'replay_incomplete' | 'verified'
-): string[] {
-  if (protocolId !== 'spark-lend-ethereum') return [];
-  if (pilotState === 'unavailable') {
-    return [
-      'The pinned SparkLend WETH/USDC read or replay was unavailable; the standard guard fallback was used and the ALLOW evidence gate remains unmet. Spark USDC uses a fixed 1.00 source without an update timestamp, so a fresh independent Coinbase USDC-USD check is required. USD scenario values remain user-declared.',
-    ];
-  }
-  if (pilotState === 'replay_incomplete') {
-    return [
-      'SparkLend chain reads were collected, but one or more reserve/oracle replays or fresh independent Coinbase benchmark checks did not pass. Those pilot values were excluded from guard risk inputs; the standard guard fallback was used and the ALLOW evidence gate remains unmet. USD scenario values remain user-declared.',
-    ];
-  }
-  return [
-    'This SparkLend adapter is limited to Ethereum WETH collateral and USDC debt. WETH Aggor answers, source quorum, and on-chain age threshold are replayed at a pinned block with a stricter one-hour Insight freshness cap. USDC uses a fixed 1.00 source with no feed timestamp, so a fresh Coinbase USDC-USD trade window is mandatory. WETH is benchmarked against Coinbase ETH-USD through the canonical WETH9 1:1 wrapper. The 0.5% WETH and 0.25% USDC deviation bounds are Insight policy, not Spark reserve parameters. Entered USD position values remain user-declared.',
-  ];
 }
 
 type KaminoPilotResult = Awaited<ReturnType<typeof collectSolanaKaminoPilotEvidence>>;
@@ -1633,17 +1582,19 @@ async function collectLendingPilots(input: z.infer<typeof lending>) {
     input.protocolId === 'kamino-lend-main-usdc'
       ? await collectSolanaKaminoPilotEvidence(input.collateralValueUsd)
       : null;
-  const aavePilot = await collectAavePilotForAssessment(
-    input.protocolId === 'aave-v3-ethereum' || input.protocolId === 'aave-v3-base'
-      ? input.protocolId
-      : null
-  );
+  const { pilot: aavePilot, failureCode: aavePilotFailureCode } =
+    await collectAavePilotForAssessment(
+      input.protocolId === 'aave-v3-ethereum' || input.protocolId === 'aave-v3-base'
+        ? input.protocolId
+        : null
+    );
   const sparkPilot = await collectSparkPilotForAssessment(
     input.protocolId === 'spark-lend-ethereum'
   );
   return {
     kaminoPilot,
     aavePilot,
+    aavePilotFailureCode,
     sparkPilot,
     aavePilotVerified: aavePilotReplayPassed(aavePilot) ? aavePilot : null,
     sparkPilotVerified: sparkPilotReplayPassed(sparkPilot) ? sparkPilot : null,
@@ -1671,7 +1622,14 @@ async function evaluateLendingScenario(input: z.infer<typeof lending>, chainId: 
   const morphoBlueRead = morpho.read;
   const morphoBlueError = morpho.error;
   const pilots = await collectLendingPilots(input);
-  const { kaminoPilot, aavePilot, sparkPilot, aavePilotVerified, sparkPilotVerified } = pilots;
+  const {
+    kaminoPilot,
+    aavePilot,
+    aavePilotFailureCode,
+    sparkPilot,
+    aavePilotVerified,
+    sparkPilotVerified,
+  } = pilots;
   const hasLocalRead = Boolean(
     aavePilot || sparkPilot || kaminoPilot || morphoBlueRead || jupiterRead || hypercore.evm
   );
@@ -1796,6 +1754,7 @@ async function evaluateLendingScenario(input: z.infer<typeof lending>, chainId: 
 
   return {
     aavePilot,
+    aavePilotFailureCode,
     aavePilotVerified,
     sparkPilot,
     sparkPilotVerified,
@@ -1806,143 +1765,192 @@ async function evaluateLendingScenario(input: z.infer<typeof lending>, chainId: 
   };
 }
 
+type ParsedTelegramScenarioInput = z.infer<typeof TelegramScenarioInputSchema>;
+
+async function buildLendingScenarioAssessment(
+  request: Extract<ParsedTelegramScenarioInput, { scenario: 'base_lending' }>,
+  safeRequest: ReturnType<typeof publicScenarioRequest>
+): Promise<Record<string, unknown>> {
+  const input = request.input;
+  const chainId = input.chainId ?? 8453;
+  const {
+    aavePilot,
+    aavePilotFailureCode,
+    aavePilotVerified,
+    sparkPilot,
+    sparkPilotVerified,
+    kaminoPilot,
+    startBlock,
+    endBlock,
+    decisionRecord,
+  } = await evaluateLendingScenario(input, chainId);
+  const accountRead = input.accountAddress
+    ? await readPublicLendingPosition(input.protocolId, input.accountAddress)
+    : null;
+  const assessment = {
+    ...decisionRecord,
+    chainReadWindow: { chainId, startBlock, endBlock },
+    ...(aavePilot
+      ? {
+          chainReadBlock: {
+            number: aavePilot.chain.blockNumber,
+            hash: aavePilot.chain.blockHash,
+          },
+          sourceEvidence: [
+            aavePilot.evidence,
+            ...aavePilot.oracleEvidence,
+            ...aavePilot.benchmarkEvidence.map((row) => row.observation),
+          ],
+        }
+      : sparkPilot
+        ? {
+            chainReadBlock: {
+              number: sparkPilot.chain.blockNumber,
+              hash: sparkPilot.chain.blockHash,
+            },
+            sourceEvidence: [
+              sparkPilot.evidence,
+              ...sparkPilot.oracleEvidence,
+              ...sparkPilot.benchmarkEvidence.map((row) => row.evidence),
+            ],
+          }
+        : {}),
+    ...(accountRead ? { accountRead } : {}),
+    ...(aavePilotFailureCode || (aavePilot && !aavePilotVerified)
+      ? {
+          sourceDiagnostics: [
+            ...new Set(
+              [
+                ...(aavePilotFailureCode ? [aavePilotFailureCode] : []),
+                ...(aavePilot && !aavePilotVerified ? aavePilot.diagnostics : []),
+              ].filter((code) => /^[A-Z0-9_]{1,64}$/.test(code))
+            ),
+          ].slice(0, 8),
+        }
+      : {}),
+    schema: 'insight.telegram-lending-readonly-assessment.v1',
+    request: {
+      ...safeRequest,
+      input: { ...(safeRequest.input as Record<string, unknown>), chainId },
+    },
+    scope: {
+      ...(isRecord(decisionRecord.scope) ? decisionRecord.scope : {}),
+      chainId,
+      protocolId: input.protocolId,
+      transactionAuthority: 'none',
+    },
+    limitations: [
+      ...(Array.isArray(decisionRecord.limitations) ? decisionRecord.limitations : []),
+      ...buildLendingAssessmentLimitations({
+        protocolId: input.protocolId,
+        aavePilot,
+        aavePilotVerified,
+        sparkPilot,
+        sparkPilotVerified,
+        kaminoPilot,
+        accountRead,
+      }),
+    ],
+  };
+
+  return assessment;
+}
+
+async function buildPerpsScenarioAssessment(
+  request: Extract<ParsedTelegramScenarioInput, { scenario: 'hyperliquid_perps' }>,
+  safeRequest: ReturnType<typeof publicScenarioRequest>
+): Promise<Record<string, unknown>> {
+  const input = request.input;
+  const { accountAddress: _accountAddress, ...guardInput } = input;
+  const candidate = selectPerpCandidate(input);
+  let decision: object;
+  if (candidate) {
+    try {
+      decision = buildCandidatePerpAssessment(
+        input,
+        candidate,
+        await readCandidatePerpMarket(candidate)
+      );
+    } catch (error) {
+      decision = failClosedPerpAssessment(input, candidate, error);
+    }
+  } else if (
+    input.protocolId === 'hyperliquid-perps-mainnet' &&
+    (input.assetSymbol.toUpperCase() === 'BTC' || input.assetSymbol.toUpperCase() === 'ETH')
+  ) {
+    const [guard, evidenceRead] = await Promise.all([
+      assessHyperliquidPerpGuard(guardInput as Parameters<typeof assessHyperliquidPerpGuard>[0]),
+      readExpandedPerpMarket('hyperliquid', input.assetSymbol.toUpperCase()).catch(() => null),
+    ]);
+    decision = {
+      ...guard,
+      verdict: escalatePerpGuardVerdict(guard.verdict, evidenceRead?.decision ?? 'CAUTION'),
+      ...(evidenceRead ? { sourceEvidence: [...evidenceRead.sourceEvidence] } : {}),
+      ...(evidenceRead?.reasons?.length
+        ? { reasons: [...guard.reasons, ...evidenceRead.reasons] }
+        : {}),
+    };
+  } else {
+    decision =
+      input.protocolId === 'hyperliquid-perps-mainnet'
+        ? await assessHyperliquidPerpGuard(
+            guardInput as Parameters<typeof assessHyperliquidPerpGuard>[0]
+          )
+        : input.protocolId === HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID
+          ? await assessHyperliquidHip3PerpGuard(
+              guardInput as Parameters<typeof assessHyperliquidHip3PerpGuard>[0]
+            )
+          : await assessBnbPerpGuard(guardInput as Parameters<typeof assessBnbPerpGuard>[0]);
+  }
+  const decisionRecord = isRecord(decision) ? decision : {};
+  const assessment = {
+    ...decision,
+    ...(input.accountAddress
+      ? {
+          accountRead:
+            input.protocolId === 'hyperliquid-perps-mainnet' ||
+            input.protocolId === HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID
+              ? await readHyperliquidAccount(
+                  input.accountAddress,
+                  input.protocolId === HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID ? input.dex : undefined
+                )
+              : input.protocolId === BNB_PERP_GUARD_ASTER_PROTOCOL_ID
+                ? await readAsterAccount(input.accountAddress)
+                : null,
+        }
+      : {}),
+    schema: 'insight.telegram-perps-readonly-assessment.v2',
+    request: safeRequest,
+    scope: {
+      ...(isRecord(decisionRecord.scope) ? decisionRecord.scope : {}),
+      protocolId: input.protocolId,
+      transactionAuthority: 'none',
+    },
+    limitations: [
+      ...(Array.isArray(decisionRecord.limitations) ? decisionRecord.limitations : []),
+      input.accountAddress
+        ? `A temporary public account read was requested for ${input.protocolId}${input.dex ? ` (${input.dex})` : ''}; the address is not persisted. The proposed size and margin remain caller-declared, and this does not predict the venue liquidation engine.`
+        : 'This reads venue and oracle evidence, but not your wallet or open positions. Size and margin are your estimates; it does not predict the venue liquidation engine.',
+      'This report does not construct, authorize, or submit an order. Any separate venue interaction happens outside this assessment.',
+      ...(input.protocolId === HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID
+        ? [
+            'The deployer halt state is not independently verified by the available HIP-3 Info response; verify operational status with the DEX before acting.',
+          ]
+        : []),
+    ],
+  };
+
+  return assessment;
+}
+
 export async function createTelegramScenarioAssessment(raw: unknown) {
   const request = TelegramScenarioInputSchema.parse(raw);
   const safeRequest = publicScenarioRequest(request);
   let assessment: Record<string, unknown>;
   if (request.scenario === 'base_lending') {
-    const input = request.input;
-    const chainId = input.chainId ?? 8453;
-    const {
-      aavePilot,
-      aavePilotVerified,
-      sparkPilot,
-      sparkPilotVerified,
-      kaminoPilot,
-      startBlock,
-      endBlock,
-      decisionRecord,
-    } = await evaluateLendingScenario(input, chainId);
-    const accountRead = input.accountAddress
-      ? await readPublicLendingPosition(input.protocolId, input.accountAddress)
-      : null;
-    assessment = {
-      ...decisionRecord,
-      chainReadWindow: { chainId, startBlock, endBlock },
-      ...(aavePilot
-        ? {
-            chainReadBlock: {
-              number: aavePilot.chain.blockNumber,
-              hash: aavePilot.chain.blockHash,
-            },
-            sourceEvidence: [
-              aavePilot.evidence,
-              ...aavePilot.oracleEvidence,
-              ...aavePilot.benchmarkEvidence.map((row) => row.observation),
-            ],
-          }
-        : sparkPilot
-          ? {
-              chainReadBlock: {
-                number: sparkPilot.chain.blockNumber,
-                hash: sparkPilot.chain.blockHash,
-              },
-              sourceEvidence: [
-                sparkPilot.evidence,
-                ...sparkPilot.oracleEvidence,
-                ...sparkPilot.benchmarkEvidence.map((row) => row.evidence),
-              ],
-            }
-          : {}),
-      ...(accountRead ? { accountRead } : {}),
-      schema: 'insight.telegram-lending-readonly-assessment.v1',
-      request: {
-        ...safeRequest,
-        input: { ...(safeRequest.input as Record<string, unknown>), chainId },
-      },
-      scope: {
-        ...(isRecord(decisionRecord.scope) ? decisionRecord.scope : {}),
-        chainId,
-        protocolId: input.protocolId,
-        transactionAuthority: 'none',
-      },
-      limitations: [
-        ...(Array.isArray(decisionRecord.limitations) ? decisionRecord.limitations : []),
-        ...buildLendingAssessmentLimitations({
-          protocolId: input.protocolId,
-          aavePilot,
-          aavePilotVerified,
-          sparkPilot,
-          sparkPilotVerified,
-          kaminoPilot,
-          accountRead,
-        }),
-      ],
-    };
+    assessment = await buildLendingScenarioAssessment(request, safeRequest);
   } else if (request.scenario === 'hyperliquid_perps') {
-    const input = request.input;
-    const { accountAddress: _accountAddress, ...guardInput } = input;
-    const candidate = selectPerpCandidate(input);
-    let decision: object;
-    if (candidate) {
-      try {
-        decision = buildCandidatePerpAssessment(
-          input,
-          candidate,
-          await readCandidatePerpMarket(candidate)
-        );
-      } catch (error) {
-        decision = failClosedPerpAssessment(input, candidate, error);
-      }
-    } else {
-      decision =
-        input.protocolId === 'hyperliquid-perps-mainnet'
-          ? await assessHyperliquidPerpGuard(
-              guardInput as Parameters<typeof assessHyperliquidPerpGuard>[0]
-            )
-          : input.protocolId === HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID
-            ? await assessHyperliquidHip3PerpGuard(
-                guardInput as Parameters<typeof assessHyperliquidHip3PerpGuard>[0]
-              )
-            : await assessBnbPerpGuard(guardInput as Parameters<typeof assessBnbPerpGuard>[0]);
-    }
-    const decisionRecord = isRecord(decision) ? decision : {};
-    assessment = {
-      ...decision,
-      ...(input.accountAddress
-        ? {
-            accountRead:
-              input.protocolId === 'hyperliquid-perps-mainnet' ||
-              input.protocolId === HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID
-                ? await readHyperliquidAccount(
-                    input.accountAddress,
-                    input.protocolId === HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID ? input.dex : undefined
-                  )
-                : input.protocolId === BNB_PERP_GUARD_ASTER_PROTOCOL_ID
-                  ? await readAsterAccount(input.accountAddress)
-                  : null,
-          }
-        : {}),
-      schema: 'insight.telegram-perps-readonly-assessment.v2',
-      request: safeRequest,
-      scope: {
-        ...(isRecord(decisionRecord.scope) ? decisionRecord.scope : {}),
-        protocolId: input.protocolId,
-        transactionAuthority: 'none',
-      },
-      limitations: [
-        ...(Array.isArray(decisionRecord.limitations) ? decisionRecord.limitations : []),
-        input.accountAddress
-          ? `A temporary public account read was requested for ${input.protocolId}${input.dex ? ` (${input.dex})` : ''}; the address is not persisted. The proposed size and margin remain caller-declared, and this does not predict the venue liquidation engine.`
-          : 'This reads venue and oracle evidence, but not your wallet or open positions. Size and margin are your estimates; it does not predict the venue liquidation engine.',
-        'This report does not construct, authorize, or submit an order. Any separate venue interaction happens outside this assessment.',
-        ...(input.protocolId === HYPERLIQUID_HIP3_PERPS_PROTOCOL_ID
-          ? [
-              'The deployer halt state is not independently verified by the available HIP-3 Info response; verify operational status with the DEX before acting.',
-            ]
-          : []),
-      ],
-    };
+    assessment = await buildPerpsScenarioAssessment(request, safeRequest);
   } else {
     assessment = await createTelegramDexAssessment({
       input: request.input,

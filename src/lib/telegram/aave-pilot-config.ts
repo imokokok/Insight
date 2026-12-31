@@ -25,6 +25,8 @@ export type AavePilotConfig = {
   chainId: 1 | 8453;
   sourceEndpoint: string;
   replayEndpoint: string;
+  /** Confirmation depth applied to the pinned source block before replay. */
+  pinDepthBlocks: number;
   sourceId: string;
   oracleProviderPrefix: string;
   pool: string;
@@ -49,6 +51,7 @@ const AAVE_PILOT_CONFIGS: Record<AavePilotProtocolId, AavePilotConfig> = {
     chainId: 1,
     sourceEndpoint: 'https://eth.drpc.org',
     replayEndpoint: 'https://ethereum.publicnode.com',
+    pinDepthBlocks: 0,
     sourceId: 'aave-v3-ethereum-pool',
     oracleProviderPrefix: 'aave-v3-ethereum-oracle',
     pool: AaveV3Ethereum.POOL.toLowerCase(),
@@ -92,8 +95,11 @@ const AAVE_PILOT_CONFIGS: Record<AavePilotProtocolId, AavePilotConfig> = {
   'aave-v3-base': {
     protocolId: 'aave-v3-base',
     chainId: 8453,
-    sourceEndpoint: 'https://mainnet.base.org',
+    // ALCHEMY_BASE_RPC is provisioned to the production Worker by the release
+    // workflow; the public endpoint is a local-only fallback when unset.
+    sourceEndpoint: process.env.ALCHEMY_BASE_RPC?.trim() || 'https://mainnet.base.org',
     replayEndpoint: 'https://base.publicnode.com',
+    pinDepthBlocks: 2,
     sourceId: 'aave-v3-base-pool',
     oracleProviderPrefix: 'aave-v3-base-oracle',
     pool: AaveV3Base.POOL.toLowerCase(),

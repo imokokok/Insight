@@ -21,6 +21,13 @@ import {
   genericBaseLendingSourceIdentityMatches,
   hasGenericBaseLendingDeployment,
 } from './genericLendingEvidence.ts';
+import {
+  aaveCoinbaseBenchmarkIdentityMatches,
+  dexProfileSourceIdentityMatches,
+  hasReviewedReplayRow,
+  reviewedConsumerPointers,
+  reviewedProfileCoverage,
+} from './reviewed-evidence-profiles.ts';
 import { SOLANA_KAMINO_PILOT_IDENTITY } from './solana-kamino-identity.ts';
 
 const isoDateTime = z.string().datetime({ offset: true });
@@ -269,6 +276,8 @@ const MAX_INLINE_EVIDENCE_BYTES = 24 * 1_024;
 function hasCompleteCriticalObservationCoverage(
   contract: TelegramAssessmentEvidenceContractV3
 ): boolean {
+  const reviewed = reviewedProfileCoverage(contract);
+  if (reviewed !== null) return reviewed;
   const scenario = contract.request.scenario;
   const input = isRecord(contract.request.input) ? contract.request.input : {};
   const criticalRows = contract.observations.filter((row) =>
@@ -336,7 +345,8 @@ function hasCompleteCriticalObservationCoverage(
       venueRows.some((row) => row.provider === protocolId) &&
       hasExactProviders('oracle_assessment', ['insight-oracle:collateral', 'insight-oracle:loan']);
     // Adapter-backed candidates bind the venue source directly; a missing
-    // independent benchmark may legitimately leave no oracle observation.
+    // independent benchmark may legitimately leave no oracle observation, but
+    // it can never make the route allow-eligible (see summarize...).
     const adapterCoverage =
       venueRows.some((row) => PERP_ADAPTER_VENUE_PROVIDERS.has(row.provider)) &&
       oracleRows.length <= 1;
@@ -384,6 +394,10 @@ function sourceIdentityMatchesRequest(
 ): boolean {
   const input = isRecord(request.input) ? request.input : {};
   const { source } = observation;
+  const dexIdentity = dexProfileSourceIdentityMatches(observation, input);
+  if (dexIdentity !== null) return dexIdentity;
+  const aaveCoinbaseIdentity = aaveCoinbaseBenchmarkIdentityMatches(observation, input);
+  if (aaveCoinbaseIdentity !== null) return aaveCoinbaseIdentity;
   const weth = AaveV3Ethereum.ASSETS.WETH.UNDERLYING.toLowerCase();
   const usdc = AaveV3Ethereum.ASSETS.USDC.UNDERLYING.toLowerCase();
   const aaveMarketId = `eip155:1/aave-v3:${AaveV3Ethereum.POOL.toLowerCase()}:${weth}:${usdc}`;
@@ -872,6 +886,8 @@ function expectedConsumerPointers(
   row: Pick<TelegramAssessmentEvidenceContractV3['observations'][number], 'kind' | 'provider'>,
   request: JsonRecord
 ): string[] {
+  const reviewed = reviewedConsumerPointers(row, request);
+  if (reviewed !== null) return reviewed;
   if (request.scenario === 'base_lending') {
     if (row.kind === 'protocol_parameters') {
       const input = isRecord(request.input) ? request.input : {};
@@ -1060,24 +1076,13 @@ export function hasVerifiedTelegramObservationProof(
   return hasVerifiedSourceProof(observation);
 }
 
-// Static replay registration by source family: chain-state RPC and signed
-// provider attestations are verified by their property proof plus runtime
-// market verifier; HTTP payload replay is registered only for the reviewed
-// Coinbase public-trades family. Unregistered families stay SOURCE_REPORTED.
+// Static replay registration by reviewed source family. Runtime dispatch in
+// evidence-replay-adapters.ts remains fail-closed for any VERIFIED row whose
+// provider has no registered adapter.
 function hasReviewedReplayPath(
   observation: TelegramAssessmentEvidenceContractV3['observations'][number]
 ): boolean {
-  const { source, verification } = observation;
-  if (source.sourceType === 'evm_rpc' || source.sourceType === 'solana_rpc')
-    return verification.method === 'chain_state_replay';
-  if (source.sourceType === 'signed_attestation')
-    return verification.method === 'provider_attestation';
-  if (source.sourceType === 'http_api')
-    return (
-      verification.method === 'api_payload_replay' &&
-      observation.provider.startsWith('coinbase-public-trades:')
-    );
-  return false;
+  return hasReviewedReplayRow(observation);
 }
 
 function v3ObservationFailure(
@@ -1241,6 +1246,17 @@ export function summarizeTelegramAssessmentEvidence(
   if (!parsed.success || !hasCompleteCriticalObservationCoverage(parsed.data)) return null;
   const required = parsed.data.observations.filter((row) => row.requiredForAllow);
   const unverified = required.filter((row) => row.status !== 'VERIFIED');
+  // Adapter-backed perp venues must also carry one independent oracle
+  // benchmark row; a venue-only contract is never allow-eligible.
+  const benchmarkMissing =
+    parsed.data.request.scenario === 'hyperliquid_perps' &&
+    parsed.data.observations.some(
+      (row) => row.kind === 'venue_market' && PERP_ADAPTER_VENUE_PROVIDERS.has(row.provider)
+    ) &&
+    !parsed.data.observations.some((row) => row.kind === 'oracle_assessment');
+  const eligibilityReasons = benchmarkMissing
+    ? [{ provider: 'independent-benchmark', marketId: null, status: 'UNAVAILABLE' as const }]
+    : [];
   const priority: TelegramAssessmentEvidenceStatus[] = [
     'CONFLICT',
     'UNAVAILABLE',
@@ -1256,14 +1272,17 @@ export function summarizeTelegramAssessmentEvidence(
         'VERIFIED');
   return {
     status,
-    allowEligible: required.length > 0 && unverified.length === 0,
+    allowEligible: required.length > 0 && unverified.length === 0 && !benchmarkMissing,
     required: required.length,
     verified: required.length - unverified.length,
-    reasons: unverified.slice(0, 12).map((row) => ({
-      provider: row.provider,
-      marketId: row.source.marketId,
-      status: row.status,
-    })),
+    reasons: [
+      ...eligibilityReasons,
+      ...unverified.slice(0, 12).map((row) => ({
+        provider: row.provider,
+        marketId: row.source.marketId,
+        status: row.status,
+      })),
+    ],
   };
 }
 

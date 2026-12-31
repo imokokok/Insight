@@ -18,7 +18,6 @@ import {
   collectAavePilotEvidence,
   verifyAaveEthereumOracleEvidenceSet,
   verifyAaveEthereumPilotEvidence,
-  verifyTelegramEvidenceReplay,
 } from '../aave-ethereum-pilot';
 import { verifyInsightTelegramScenarioAssessment } from '../bot-verification';
 import {
@@ -27,6 +26,7 @@ import {
   normalizeInsightScenarioRequest,
   summarizeTelegramAssessmentEvidence,
 } from '../evidence-contract';
+import { verifyTelegramEvidenceReplay } from '../evidence-replay-adapters';
 import {
   applyTelegramEvidenceVerdictGate,
   TelegramScenarioInputSchema,

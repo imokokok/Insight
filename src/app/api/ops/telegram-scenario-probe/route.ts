@@ -75,6 +75,20 @@ const PROBE_CASES: readonly ProbeCase[] = [
     },
   },
   {
+    caseId: 'perp_hyperliquid_btc_open_long',
+    request: {
+      scenario: 'hyperliquid_perps',
+      input: {
+        protocolId: 'hyperliquid-perps-mainnet',
+        action: 'open_long',
+        assetSymbol: 'BTC',
+        marginAssetSymbol: 'USDC',
+        sizeUsd: 600,
+        marginValueUsd: 300,
+      },
+    },
+  },
+  {
     caseId: 'dex_base_aerodrome_0_01_weth_usdc',
     request: {
       scenario: 'dex_swap',
@@ -147,6 +161,7 @@ async function runCase(probe: ProbeCase): Promise<Record<string, unknown>> {
     const assessment = result.assessment as {
       verdict?: unknown;
       reasons?: unknown;
+      sourceDiagnostics?: unknown;
       accountRead?: {
         status?: unknown;
         collaterals?: unknown[];
@@ -183,6 +198,13 @@ async function runCase(probe: ProbeCase): Promise<Record<string, unknown>> {
       status: 'ok',
       verdict: typeof assessment.verdict === 'string' ? assessment.verdict : 'UNKNOWN',
       reasonCount: Array.isArray(assessment.reasons) ? assessment.reasons.length : 0,
+      ...(Array.isArray(assessment.sourceDiagnostics) && assessment.sourceDiagnostics.length > 0
+        ? {
+            sourceDiagnostics: assessment.sourceDiagnostics.filter(
+              (code): code is string => typeof code === 'string' && /^[A-Z0-9_]{1,64}$/.test(code)
+            ),
+          }
+        : {}),
       ...(accountReadStatus ? { accountReadStatus } : {}),
       ...(accountReadReason ? { accountReadReason } : {}),
       ...(accountRead?.status === 'unavailable' && typeof accountRead.errorSummary === 'string'

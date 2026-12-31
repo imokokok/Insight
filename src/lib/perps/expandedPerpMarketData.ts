@@ -26,7 +26,10 @@ import {
 } from './perpEvidence.ts';
 
 export const EXPANDED_PERP_CANDIDATES = {
-  hyperliquid: ['HYPE', 'SOL', 'XRP', 'DOGE', 'PEPE'],
+  // BTC and ETH are admitted to the evidence reader so the Hyperliquid guard
+  // can bind venue + independent Coinbase ticker rows without replacing its
+  // leverage and oracle-consensus risk checks.
+  hyperliquid: ['BTC', 'ETH', 'HYPE', 'SOL', 'XRP', 'DOGE', 'PEPE'],
   aster: ['HYPE', 'SOL', 'XRP', 'DOGE', 'PEPE'],
   xyz: ['SP500', 'XYZ100', 'GOLD', 'SILVER', 'CL', 'BRENTOIL'],
 } as const;
@@ -83,7 +86,7 @@ function cryptoExpectation(
   return cryptoBenchmarkExpectation(asset, [provider], [marketId]);
 }
 
-function summaryDigest(value: unknown): string {
+export function summaryDigest(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
 

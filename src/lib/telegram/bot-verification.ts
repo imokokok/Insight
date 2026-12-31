@@ -1,6 +1,5 @@
 import { hashTypedData, keccak256, toBytes, verifyTypedData } from 'viem';
 
-import { verifyTelegramEvidenceReplay } from '@/lib/telegram/aave-ethereum-pilot';
 import {
   evaluateTelegramEvidenceVerdictGate,
   hasVerifiedTelegramObservationProof,
@@ -9,9 +8,8 @@ import {
   summarizeTelegramAssessmentEvidence,
   TelegramAssessmentEvidenceContractSchema,
 } from '@/lib/telegram/evidence-contract';
+import { dispatchTelegramEvidenceReplay } from '@/lib/telegram/evidence-replay-adapters';
 import { telegramSourceReportedCautionAllowed } from '@/lib/telegram/scenario-capabilities';
-import { verifySolanaKaminoPilotEvidence } from '@/lib/telegram/solana-kamino-pilot';
-import { verifySparkEthereumPilotEvidence } from '@/lib/telegram/spark-ethereum-pilot';
 import {
   evaluateTelegramPreTradeCallerPolicy,
   TelegramPreTradeCallerPolicySchema,
@@ -256,17 +254,12 @@ export async function verifyInsightTelegramScenarioAssessment(input: {
   )
     throw new TypeError('SCENARIO_ATTESTATION_INVALID');
 
-  const requestInput = isRecord(request.input) ? request.input : {};
-  const defaultEvidenceReplay =
-    request.scenario === 'base_lending' && requestInput.protocolId === 'kamino-lend-main-usdc'
-      ? verifySolanaKaminoPilotEvidence
-      : request.scenario === 'base_lending' && requestInput.protocolId === 'spark-lend-ethereum'
-        ? verifySparkEthereumPilotEvidence
-        : verifyTelegramEvidenceReplay;
   if (
     evidence.data.schema === 'insight.telegram-assessment-evidence.v3' &&
     evidence.data.observations.some((row) => row.status === 'VERIFIED') &&
-    !(await (input.verifyEvidenceReplay ?? defaultEvidenceReplay)(assessment.evidenceContract))
+    !(await (input.verifyEvidenceReplay ?? dispatchTelegramEvidenceReplay)(
+      assessment.evidenceContract
+    ))
   )
     throw new TypeError('SCENARIO_EVIDENCE_REPLAY_FAILED');
 
