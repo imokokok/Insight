@@ -24,6 +24,7 @@ import { z } from 'zod';
 
 import type { ForwardOnlyD1Database } from '@/lib/d1/forwardOnlyFeedRegistryPublisher';
 import { TTLCache } from '@/lib/utils/cache';
+import { runInFlight } from '@/lib/utils/inFlightPromise';
 import { createLogger } from '@/lib/utils/logger';
 
 const logger = createLogger('manip-cost-baseline');
@@ -223,23 +224,15 @@ export async function getManipCostAdvisory(
   const cached = advisoryCache.get<ManipCostAdvisory>(key);
   if (cached !== null) return cloneAdvisory(cached);
 
-  let request = advisoryInFlight.get(key);
-  if (!request) {
-    request = loadManipCostAdvisory(databaseOverride, symbol);
-    advisoryInFlight.set(key, request);
+  const advisory = await runInFlight(advisoryInFlight, key, () =>
+    loadManipCostAdvisory(databaseOverride, symbol)
+  );
+  if (advisory) {
+    const ttl = cacheTtlFor(advisory);
+    if (ttl > 0) advisoryCache.set(key, cloneAdvisory(advisory), ttl);
+    return cloneAdvisory(advisory);
   }
-
-  try {
-    const advisory = await request;
-    if (advisory) {
-      const ttl = cacheTtlFor(advisory);
-      if (ttl > 0) advisoryCache.set(key, cloneAdvisory(advisory), ttl);
-      return cloneAdvisory(advisory);
-    }
-    return null;
-  } finally {
-    if (advisoryInFlight.get(key) === request) advisoryInFlight.delete(key);
-  }
+  return null;
 }
 
 async function loadManipCostAdvisory(

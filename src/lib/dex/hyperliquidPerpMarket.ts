@@ -8,6 +8,8 @@
  * quote.
  */
 
+import { runInFlight } from '@/lib/utils/inFlightPromise';
+
 export const HYPERLIQUID_INFO_URL = 'https://api.hyperliquid.xyz/info' as const;
 export const HYPERLIQUID_MAINNET_NETWORK = 'hyperliquid:mainnet' as const;
 
@@ -448,10 +450,8 @@ export async function getHyperliquidPerpMarketSnapshot(
   if (useCache) {
     const cached = cachedSnapshots.get(profile.id);
     if (cached && cached.expiresAt > nowMs) return cached.value;
-    const inFlight = inFlightSnapshots.get(profile.id);
-    if (inFlight) return inFlight;
   }
-  const request = (async (): Promise<HyperliquidPerpMarketSnapshot> => {
+  const load = async (): Promise<HyperliquidPerpMarketSnapshot> => {
     const state = await getHyperliquidPerpExecutionMarketState(profile, options);
     const bestBid = state.book.bids[0]!.price;
     const bestAsk = state.book.asks[0]!.price;
@@ -492,13 +492,11 @@ export async function getHyperliquidPerpMarketSnapshot(
       },
       estimates,
     };
-  })();
-  if (useCache) inFlightSnapshots.set(profile.id, request);
-  try {
-    const value = await request;
-    if (useCache) cachedSnapshots.set(profile.id, { value, expiresAt: nowMs + profile.cacheTtlMs });
+  };
+  if (!useCache) return load();
+  return runInFlight(inFlightSnapshots, profile.id, async () => {
+    const value = await load();
+    cachedSnapshots.set(profile.id, { value, expiresAt: nowMs + profile.cacheTtlMs });
     return value;
-  } finally {
-    if (useCache) inFlightSnapshots.delete(profile.id);
-  }
+  });
 }

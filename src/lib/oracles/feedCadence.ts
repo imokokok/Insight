@@ -1,6 +1,7 @@
 import { FEED_REGISTRY_KEY } from '@/lib/d1/feedRegistry';
 import { resolveInsightTimeseriesD1Database } from '@/lib/d1/insightTimeseriesD1';
 import { TTLCache } from '@/lib/utils/cache';
+import { runInFlight } from '@/lib/utils/inFlightPromise';
 
 /**
  * Cadence baselines are a collector-produced, non-price input to the pre-trade
@@ -103,21 +104,9 @@ export async function getFeedStalenessBaselineMap(
   const cached = baselineCache.get<Map<string, number | null>>(symbol);
   if (cached !== null) return new Map(cached);
 
-  let request = baselinesInFlight.get(symbol);
-  if (!request) {
-    request = loadFeedStalenessBaselineMap(symbol);
-    baselinesInFlight.set(symbol, request);
-    void request.then(
-      () => {
-        if (baselinesInFlight.get(symbol) === request) baselinesInFlight.delete(symbol);
-      },
-      () => {
-        if (baselinesInFlight.get(symbol) === request) baselinesInFlight.delete(symbol);
-      }
-    );
-  }
-
-  const result = await request;
+  const result = await runInFlight(baselinesInFlight, symbol, () =>
+    loadFeedStalenessBaselineMap(symbol)
+  );
   // Do not cache an unavailable baseline: its absence is deliberately
   // non-blocking, and a recovered database should be used immediately.
   if (result.size > 0) {
