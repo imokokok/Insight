@@ -1,9 +1,13 @@
 name: D1 Price Records Indexed Read-only Observation
 
+# Schedule removed 2027-01-01. The P2 "keep price_records empty for seven
+# consecutive scheduled daily slots" acceptance gate is superseded: the D1
+# hourly cutover (PR #1264 onward) writes price_records from the reviewed feed
+# registry publisher, so the table is intentionally populated, not empty. The
+# GitHub cron trigger also could not hit the fixed 13:17-14:17 UTC slot
+# (observed triggers landed 17:43-23:20 UTC), making the guard reject 20/20
+# scheduled runs. Keep workflow_dispatch for an ad-hoc indexed read-only probe.
 on:
-  schedule:
-    # Run daily at 21:17 Beijing, away from the existing retention window.
-    - cron: '17 13 * * *'
   workflow_dispatch: {}
 
 concurrency:

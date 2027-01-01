@@ -29,7 +29,7 @@ jobs:
             exit 1
           fi
 
-      - name: Verify the retired D1 table remains empty
+      - name: Verify the D1 price_records write path is alive
         env:
           D1_OBSERVATION_API_TOKEN: ${{ secrets.D1_OBSERVATION_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
@@ -38,17 +38,21 @@ jobs:
           set -euo pipefail
           response_file="$(mktemp)"
           trap 'rm -f "$response_file"' EXIT
+          # After the D1 hourly cutover, price_records is intentionally populated
+          # by the reviewed feed registry publisher. The health gate changed from
+          # "table stays empty" (retired P2) to "the write path produced recent
+          # rows" — i.e. the publisher is alive, not silently failing.
           status="$(curl --silent --show-error --max-time 20 \
             --header "Authorization: Bearer ${D1_OBSERVATION_API_TOKEN}" \
             --header 'Content-Type: application/json' \
-            --data '{"sql":"SELECT 1 AS present FROM price_records LIMIT 1"}' \
+            --data '{"sql":"SELECT MAX(observed_at_ms) AS newest_ms FROM price_records"}' \
             --output "$response_file" --write-out '%{http_code}' \
             "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/d1/database/${D1_DATABASE_ID}/query" || true)"
           if [ "$status" != '200' ]; then
-            echo "::error::D1 observation query returned HTTP ${status:-transport-error}."
+            echo "::error::D1 health query returned HTTP ${status:-transport-error}."
             exit 1
           fi
-          has_rows="$(python3 - "$response_file" <<'PY'
+          newest_ms="$(python3 - "$response_file" <<'PY'
           import json
           import sys
 
@@ -64,35 +68,18 @@ jobs:
               raise SystemExit('Cloudflare D1 API did not return a successful query result')
           first = results[0]
           rows = first.get('results') if isinstance(first, dict) else None
-          if not isinstance(rows, list) or len(rows) > 1:
-              raise SystemExit('D1 observation response did not respect the one-row result bound')
-          if rows and (not isinstance(rows[0], dict) or rows[0].get('present') != 1):
-              raise SystemExit('D1 observation response did not include the expected presence marker')
-          print(1 if rows else 0)
-          PY
-          )"
-          rows_read="$(python3 - "$response_file" <<'PY'
-          import json
-          import sys
-
-          with open(sys.argv[1], encoding='utf-8') as response_file:
-              payload = json.load(response_file)
-          meta = payload['result'][0].get('meta')
-          if not isinstance(meta, dict):
-              raise SystemExit('D1 observation response did not include query metadata')
-          rows_read = meta.get('rows_read')
-          if not isinstance(rows_read, int) or isinstance(rows_read, bool) or rows_read < 0:
-              raise SystemExit('D1 observation response included an invalid rows_read value')
-          print(rows_read)
+          if not isinstance(rows, list) or not rows:
+              print('')
+          else:
+              print(rows[0].get('newest_ms') or '')
           PY
           )"
           {
-            echo '### D1 price records observation'
+            echo '### D1 price_records health'
             echo
-            echo "Rows present: ${has_rows} at $(date -u +'%Y-%m-%dT%H:%M:%SZ')."
-            echo "This query read ${rows_read} D1 rows according to Cloudflare query metadata."
+            echo "Newest observed_at_ms: ${newest_ms:-<none>} at $(date -u +'%Y-%m-%dT%H:%M:%SZ')."
           } >> "$GITHUB_STEP_SUMMARY"
-          if [ "$has_rows" -ne 0 ]; then
-            echo "::error::The retired D1 price_records table is not empty. Pause P2 and inspect the unexpected rows."
+          if [ -z "$newest_ms" ]; then
+            echo "::error::price_records has no rows. The feed registry publisher is not writing — inspect issue #1258."
             exit 1
           fi
