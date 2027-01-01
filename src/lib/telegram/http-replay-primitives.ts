@@ -24,6 +24,16 @@ const coinbaseTickerSchema = z.object({
   time: z.string().datetime({ offset: true }),
 });
 
+/** Non-2xx (or bodyless) HTTP response; carries the status for bounded diagnostics. */
+export class ReplayHttpUnavailableError extends Error {
+  readonly status: number;
+  constructor(status: number) {
+    super('REPLAY_HTTP_UNAVAILABLE');
+    this.name = 'ReplayHttpUnavailableError';
+    this.status = status;
+  }
+}
+
 export async function readBoundedJson(
   url: string,
   fetchImpl: typeof fetch,
@@ -35,7 +45,8 @@ export async function readBoundedJson(
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     cache: 'no-store',
   });
-  if (!response.ok || !response.body) throw new Error('REPLAY_HTTP_UNAVAILABLE');
+  if (!response.ok || !response.body)
+    throw new ReplayHttpUnavailableError(typeof response.status === 'number' ? response.status : 0);
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let bytes = 0;

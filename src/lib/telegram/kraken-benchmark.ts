@@ -2,7 +2,7 @@ import { AaveV3Base } from '@aave-dao/aave-address-book';
 import { keccak256, toBytes } from 'viem';
 import { z } from 'zod';
 
-import { readBoundedJson } from './http-replay-primitives.ts';
+import { readBoundedJson, ReplayHttpUnavailableError } from './http-replay-primitives.ts';
 
 import type { AavePilotConfig } from './aave-pilot-config.ts';
 
@@ -100,39 +100,104 @@ export function krakenOhlcCandleByTime(
   return null;
 }
 
+export type KrakenBenchmarkUnavailableCode =
+  | `KRAKEN_FETCH_HTTP_${number}`
+  | 'KRAKEN_FETCH_TIMEOUT'
+  | 'KRAKEN_CANDLE_STALE'
+  | 'KRAKEN_PARSE_ERROR';
+
+type KrakenCandleSelection =
+  | {
+      selected: {
+        candle: KrakenOhlcCandle;
+        priceUsd: number;
+        observedMs: number;
+        observedAt: string;
+      };
+      failureCode: null;
+    }
+  | {
+      selected: null;
+      failureCode: 'KRAKEN_CANDLE_STALE' | 'KRAKEN_PARSE_ERROR';
+    };
+
+function selectKrakenCandle(
+  payload: unknown,
+  product: 'ETH-USD' | 'USDC-USD',
+  nowMs: number
+): KrakenCandleSelection {
+  const feed =
+    product === 'ETH-USD'
+      ? AAVE_KRAKEN_BENCHMARK_FEEDS.collateral
+      : AAVE_KRAKEN_BENCHMARK_FEEDS.loan;
+  const parsed = krakenOhlcResponseSchema.safeParse(payload);
+  if (!parsed.success || parsed.data.error.length !== 0)
+    return { selected: null, failureCode: 'KRAKEN_PARSE_ERROR' };
+  const rows = parsed.data.result[feed.canonicalPair];
+  if (!Array.isArray(rows)) return { selected: null, failureCode: 'KRAKEN_PARSE_ERROR' };
+  const nowSec = Math.floor(nowMs / 1_000);
+  let sawCandle = false;
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const candle = krakenOhlcCandleSchema.safeParse(rows[index]);
+    if (!candle.success) continue;
+    sawCandle = true;
+    if (candle.data[7] === 0) continue;
+    const closeSec = candle.data[0] + KRAKEN_OHLC_INTERVAL_SECONDS;
+    if (closeSec > nowSec) continue;
+    const ageSeconds = nowSec - closeSec;
+    if (ageSeconds > KRAKEN_OHLC_MAX_AGE_SECONDS)
+      return { selected: null, failureCode: 'KRAKEN_CANDLE_STALE' };
+    const priceUsd = Number(candle.data[4]);
+    if (!Number.isFinite(priceUsd) || priceUsd <= 0)
+      return { selected: null, failureCode: 'KRAKEN_PARSE_ERROR' };
+    const observedMs = closeSec * 1_000;
+    return {
+      selected: {
+        candle: candle.data,
+        priceUsd,
+        observedMs,
+        observedAt: new Date(observedMs).toISOString(),
+      },
+      failureCode: null,
+    };
+  }
+  return {
+    selected: null,
+    failureCode: sawCandle || rows.length === 0 ? 'KRAKEN_CANDLE_STALE' : 'KRAKEN_PARSE_ERROR',
+  };
+}
+
 /** Last completed 1m candle; its close time and OHLC tuple are immutable. */
 export function selectLastCompletedKrakenCandle(
   payload: unknown,
   product: 'ETH-USD' | 'USDC-USD',
   nowMs: number
 ): { candle: KrakenOhlcCandle; priceUsd: number; observedMs: number; observedAt: string } | null {
-  const feed =
-    product === 'ETH-USD'
-      ? AAVE_KRAKEN_BENCHMARK_FEEDS.collateral
-      : AAVE_KRAKEN_BENCHMARK_FEEDS.loan;
-  const parsed = krakenOhlcResponseSchema.safeParse(payload);
-  if (!parsed.success || parsed.data.error.length !== 0) return null;
-  const rows = parsed.data.result[feed.canonicalPair];
-  if (!Array.isArray(rows)) return null;
-  const nowSec = Math.floor(nowMs / 1_000);
-  for (let index = rows.length - 1; index >= 0; index -= 1) {
-    const candle = krakenOhlcCandleSchema.safeParse(rows[index]);
-    if (!candle.success || candle.data[7] === 0) continue;
-    const closeSec = candle.data[0] + KRAKEN_OHLC_INTERVAL_SECONDS;
-    if (closeSec > nowSec) continue;
-    const ageSeconds = nowSec - closeSec;
-    if (ageSeconds > KRAKEN_OHLC_MAX_AGE_SECONDS) return null;
-    const priceUsd = Number(candle.data[4]);
-    if (!Number.isFinite(priceUsd) || priceUsd <= 0) return null;
-    const observedMs = closeSec * 1_000;
-    return {
-      candle: candle.data,
-      priceUsd,
-      observedMs,
-      observedAt: new Date(observedMs).toISOString(),
-    };
+  return selectKrakenCandle(payload, product, nowMs).selected;
+}
+
+function krakenUnavailableCodeFromError(error: unknown): KrakenBenchmarkUnavailableCode {
+  if (error instanceof ReplayHttpUnavailableError) {
+    return error.status >= 100 && error.status <= 599
+      ? `KRAKEN_FETCH_HTTP_${error.status}`
+      : 'KRAKEN_FETCH_TIMEOUT';
   }
-  return null;
+  const name =
+    typeof error === 'object' && error !== null && 'name' in error
+      ? String((error as { name?: unknown }).name)
+      : '';
+  if (name === 'TimeoutError' || name === 'AbortError') return 'KRAKEN_FETCH_TIMEOUT';
+  if (error instanceof SyntaxError) return 'KRAKEN_PARSE_ERROR';
+  if (error instanceof Error) {
+    if (error.message === 'REPLAY_HTTP_TOO_LARGE') return 'KRAKEN_PARSE_ERROR';
+    if (error instanceof TypeError || error.message === 'REPLAY_HTTP_UNAVAILABLE')
+      return 'KRAKEN_FETCH_TIMEOUT';
+  }
+  return 'KRAKEN_PARSE_ERROR';
+}
+
+function logKrakenUnavailable(code: KrakenBenchmarkUnavailableCode): void {
+  console.warn(`telegram.kraken_benchmark_unavailable code=${code}`);
 }
 
 /** Collect the reviewed Kraken benchmark for both Aave WETH/USDC legs. */
@@ -158,10 +223,16 @@ export async function collectKrakenAaveBenchmark(args: {
       const aavePrice = args.aaveOraclePricesUsd[asset];
       try {
         const { data, rawPayload } = await readBoundedJson(endpoint, fetchImpl, 8_192);
-        const selected = selectLastCompletedKrakenCandle(data, feed.product, nowMs);
-        if (!selected || selected.observedMs > nowMs) {
+        const selection = selectKrakenCandle(data, feed.product, nowMs);
+        if (!selection.selected) {
+          logKrakenUnavailable(selection.failureCode);
           return unavailableRow(provider, endpoint, feed.product, expectedAssetId, nowMs);
         }
+        if (selection.selected.observedMs > nowMs) {
+          logKrakenUnavailable('KRAKEN_CANDLE_STALE');
+          return unavailableRow(provider, endpoint, feed.product, expectedAssetId, nowMs);
+        }
+        const selected = selection.selected;
         const deviationPct =
           Number.isFinite(aavePrice) && aavePrice > 0
             ? (Math.abs(aavePrice - selected.priceUsd) / selected.priceUsd) * 100
@@ -202,7 +273,8 @@ export async function collectKrakenAaveBenchmark(args: {
             },
           },
         };
-      } catch {
+      } catch (error) {
+        logKrakenUnavailable(krakenUnavailableCodeFromError(error));
         return unavailableRow(provider, endpoint, feed.product, expectedAssetId, nowMs);
       }
     })
