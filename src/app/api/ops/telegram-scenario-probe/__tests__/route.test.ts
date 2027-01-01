@@ -105,7 +105,54 @@ describe('GET /api/ops/telegram-scenario-probe', () => {
       reasonCodes: ['BENCHMARK_CONSENSUS_INSUFFICIENT'],
     });
     expect(JSON.stringify(body)).not.toMatch(
-      /0x[0-9a-f]{8,}|bad code|secret [^=[\s]|secret=[^\s]/i
+      /0x[0-9a-f]{8,}|bad code|secret [^=[\s]|secret=(?!\[redacted\])[^\s]/i
     );
+  });
+
+  it('runs only the requested case when ?case= is supplied', async () => {
+    const { GET } = await import('../route');
+    const response = await GET(
+      new Request(
+        'https://www.oracleinsight.xyz/api/ops/telegram-scenario-probe?case=perp_hyperliquid_btc_open_long'
+      )
+    );
+    const body = await response.json();
+    expect(response.status).toBe(200);
+    expect(body.results).toHaveLength(1);
+    expect(body.results[0]).toMatchObject({
+      caseId: 'perp_hyperliquid_btc_open_long',
+      status: 'ok',
+    });
+    expect(mockCreateAssessment).toHaveBeenCalledTimes(1);
+    expect(mockCreateAssessment).toHaveBeenCalledWith(
+      expect.objectContaining({ scenario: 'hyperliquid_perps' })
+    );
+  });
+
+  it('rejects unknown ?case= values without running any assessment', async () => {
+    const { GET } = await import('../route');
+    const response = await GET(
+      new Request('https://www.oracleinsight.xyz/api/ops/telegram-scenario-probe?case=nope')
+    );
+    const body = await response.json();
+    expect(response.status).toBe(400);
+    expect(body.error).toBe('unknown_probe_case');
+    expect(body.available).toContain('lending_base_aave_weth_usdc');
+    expect(mockCreateAssessment).not.toHaveBeenCalled();
+  });
+
+  it('exposes the redacted cause summary for unexpected failures', async () => {
+    const cause = new Error('fetch failed https://rpc.example/secret-key token=abc123');
+    const error = new Error('Pre-trade audit persistence failed', { cause });
+    mockCreateAssessment.mockRejectedValue(error);
+    const { GET } = await import('../route');
+    const response = await GET(request());
+    const body = await response.json();
+    expect(response.status).toBe(503);
+    expect(body.results[0]).toMatchObject({
+      errorSummary: 'Pre-trade audit persistence failed',
+      causeSummary: 'fetch failed [url] token=[redacted]',
+    });
+    expect(JSON.stringify(body)).not.toMatch(/secret-key|abc123/);
   });
 });

@@ -25,6 +25,8 @@ export function safeDiagnosticText(value: unknown): string | undefined {
       /["']?\b(authorization|api[-_ ]?key|access[-_ ]?token|token|secret|password)\b["']?\s*[:=]\s*["']?[^"'\s,;}\]]+/gi,
       '$1=[redacted]'
     )
+    // Bare "secret <value>" / "token <value>" prose without a separator.
+    .replace(/\b(secret|token|password)\b\s+[^\s,;}\]]+/gi, '$1=[redacted]')
     .replace(/\b0x[a-f\d]{40,64}\b/gi, '[address]')
     .replace(/\beyJ[a-z\d_-]+\.[a-z\d_-]+\.[a-z\d_-]+\b/gi, '[token]')
     .replace(/\s+/g, ' ')
@@ -86,11 +88,14 @@ export function assessmentFailureDiagnostics(error: unknown): Record<string, str
   const code = safeDiagnosticText(record.code);
   const component = safeDiagnosticText(details.component);
   const operation = safeDiagnosticText(details.operation);
+  // The redacted cause text is the only signal that separates "the upstream
+  // rejected us" (rate limit, subrequest budget, schema error) from "the
+  // assessment logic failed". safeDiagnosticText strips URLs, tokens and
+  // addresses before the text leaves the server.
   const causeSummary =
-    details.component === 'consensus-price-service'
-      ? (safeDiagnosticText(details.originalError) ??
-        (cause ? safeDiagnosticText(cause.message) : undefined))
-      : undefined;
+    (details.component === 'consensus-price-service'
+      ? safeDiagnosticText(details.originalError)
+      : undefined) ?? (cause ? safeDiagnosticText(cause.message) : undefined);
   const causeName = cause ? safeDiagnosticText(cause.name) : undefined;
 
   if (name) fields.errorName = name;

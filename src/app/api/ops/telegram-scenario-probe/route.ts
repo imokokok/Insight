@@ -236,6 +236,7 @@ async function runCase(probe: ProbeCase): Promise<Record<string, unknown>> {
       ...(diagnostics.errorName ? { errorName: diagnostics.errorName } : {}),
       ...(diagnostics.errorCode ? { errorCode: diagnostics.errorCode } : {}),
       ...(diagnostics.causeName ? { causeName: diagnostics.causeName } : {}),
+      ...(diagnostics.causeSummary ? { causeSummary: diagnostics.causeSummary } : {}),
       ...(safeDiagnosticText(error instanceof Error ? error.message : undefined)
         ? {
             errorSummary: safeDiagnosticText(error instanceof Error ? error.message : undefined),
@@ -257,18 +258,50 @@ function readPacingDelayMs(): number {
   return Math.min(parsed, 10_000);
 }
 
+/** Case ids requested via `?case=`; absent means run every fixed probe case. */
+function selectProbeCases(
+  request: Request
+): { cases: readonly ProbeCase[] } | { unknownCaseId: string } {
+  const requested = new URL(request.url).searchParams
+    .getAll('case')
+    .map((value) => value.trim())
+    .filter(Boolean);
+  if (requested.length === 0) return { cases: PROBE_CASES };
+  const byId = new Map(PROBE_CASES.map((probe) => [probe.caseId, probe]));
+  const cases: ProbeCase[] = [];
+  for (const caseId of requested) {
+    const probe = byId.get(caseId);
+    if (!probe) return { unknownCaseId: caseId };
+    if (!cases.includes(probe)) cases.push(probe);
+  }
+  return { cases };
+}
+
 export async function GET(request: Request) {
   const unauthorized = verifyCronSecret(request);
   if (unauthorized) return unauthorized;
+  const selection = selectProbeCases(request);
+  if ('unknownCaseId' in selection) {
+    return NextResponse.json(
+      {
+        error: 'unknown_probe_case',
+        caseId: selection.unknownCaseId,
+        available: PROBE_CASES.map((probe) => probe.caseId),
+      },
+      { status: 400, headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
   const results: Record<string, unknown>[] = [];
   // Cases run back-to-back inside one Worker isolate. Each scenario fans out
   // dozens of outbound requests (pilot RPC replays, consensus provider
   // sweeps), and Workers share an egress IP pool — running them with zero
   // spacing trips public-RPC rate limits mid-run and turns every case after
   // the first heavy one into a false "all endpoints failed". Space the cases
-  // out so each probe measures the assessment, not the probe itself.
+  // out so each probe measures the assessment, not the probe itself. Prefer
+  // calling one `?case=` per HTTP request so each case gets a fresh Worker
+  // invocation (and its own subrequest budget).
   const pacingDelayMs = readPacingDelayMs();
-  for (const [index, probe] of PROBE_CASES.entries()) {
+  for (const [index, probe] of selection.cases.entries()) {
     if (index > 0 && pacingDelayMs > 0) {
       await new Promise((resolve) => setTimeout(resolve, pacingDelayMs));
     }
