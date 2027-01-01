@@ -1,7 +1,7 @@
 name: Coverage SLO
 
 # Schedule disabled 2027-01-01: migrated to the insight-web Cloudflare Worker
-# Cron Trigger ('2,32 * * * *' in cloudflare.config.ts), which dispatches to
+# Cron Trigger ('*/30 * * * *' in cloudflare.config.ts), which dispatches to
 # /api/cron/coverage-slo with internal CRON_SECRET + cf-scheduled trigger auth.
 # Keep workflow_dispatch so a 1800-second slot can still be collected manually.
 on:

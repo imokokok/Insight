@@ -35,25 +35,22 @@ const ACTIVE_MARKET_FEED_KEYS: readonly string[] = [];
 
 // Must match triggers.scheduled({ schedule }) in cloudflare.config.ts:
 // Cloudflare sets controller.cron to the expression that fired.
-const COVERAGE_SLO_CRON = '2,32 * * * *';
-const FEED_OPERATIONS_WATCH_CRON = '7,37 * * * *';
+const MIGRATED_CRON = '*/30 * * * *';
+const MIGRATED_CRON_TASKS = ['coverage-slo', 'feed-operations-watch'] as const;
+type MigratedCronTask = (typeof MIGRATED_CRON_TASKS)[number];
 
-async function dispatchMigratedCron(controller: ScheduledController): Promise<boolean> {
-  const task =
-    controller.cron === COVERAGE_SLO_CRON
-      ? 'coverage-slo'
-      : controller.cron === FEED_OPERATIONS_WATCH_CRON
-        ? 'feed-operations-watch'
-        : null;
-  if (!task) return false;
-
+async function runMigratedCronTask(
+  task: MigratedCronTask,
+  cron: string,
+  scheduledTime: number
+): Promise<void> {
   const startedAtMs = Date.now();
   console.info(
     JSON.stringify({
       event: 'cf_cron_dispatch',
       task,
-      cron: controller.cron,
-      scheduled_time_utc: new Date(controller.scheduledTime).toISOString(),
+      cron,
+      scheduled_time_utc: new Date(scheduledTime).toISOString(),
     })
   );
 
@@ -73,7 +70,7 @@ async function dispatchMigratedCron(controller: ScheduledController): Promise<bo
     JSON.stringify({
       event: 'cf_cron_complete',
       task,
-      cron: controller.cron,
+      cron,
       status: response.status,
       duration_ms: Date.now() - startedAtMs,
       body,
@@ -82,6 +79,22 @@ async function dispatchMigratedCron(controller: ScheduledController): Promise<bo
   if (!response.ok) {
     throw new Error(`cf_cron_failed:${task}:${response.status}`);
   }
+}
+
+async function dispatchMigratedCron(controller: ScheduledController): Promise<boolean> {
+  if (controller.cron !== MIGRATED_CRON) return false;
+
+  // Run both tasks on the single free-tier trigger: isolate failures so a
+  // coverage-slo outage never skips the feed-operations stale check.
+  const failures: string[] = [];
+  for (const task of MIGRATED_CRON_TASKS) {
+    try {
+      await runMigratedCronTask(task, controller.cron, controller.scheduledTime);
+    } catch (error) {
+      failures.push(error instanceof Error ? error.message : String(error));
+    }
+  }
+  if (failures.length > 0) throw new Error(failures.join('; '));
   return true;
 }
 
