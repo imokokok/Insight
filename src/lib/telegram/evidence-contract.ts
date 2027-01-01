@@ -2059,7 +2059,20 @@ function buildV3Observations(
     if (descriptor) used.add(key);
     return v3Observation(row, descriptor, request);
   });
-  if (used.size !== descriptors.length) throw new Error('SCENARIO_EVIDENCE_SOURCE_UNBOUND');
+  if (used.size !== descriptors.length) {
+    // When the reviewed benchmark family is unavailable (e.g. the Worker egress
+    // could not fetch Kraken), surface that bounded cause instead of reporting
+    // an evidence-binding bug as SOURCE_UNBOUND.
+    const benchmarkUnavailable = descriptors.some(
+      (item) =>
+        item.kind === 'oracle_assessment' &&
+        reviewedAaveBenchmarkFamily(item.provider) !== null &&
+        item.rawPayload === null &&
+        item.verification.status !== 'passed'
+    );
+    if (benchmarkUnavailable) throw new Error('SCENARIO_BENCHMARK_UNAVAILABLE');
+    throw new Error('SCENARIO_EVIDENCE_SOURCE_UNBOUND');
+  }
   const payloadBytes = result.reduce(
     (total, row) =>
       total +

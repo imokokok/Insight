@@ -70,6 +70,16 @@ function makeJsonResponse(body: string): Response {
   } as unknown as Response;
 }
 
+function makeFailureResponse(status: number): Response {
+  return {
+    ok: false,
+    status,
+    headers: { get: () => null },
+    body: null,
+    text: async () => '',
+  } as unknown as Response;
+}
+
 const BASE_WETH = AaveV3Base.ASSETS.WETH.UNDERLYING.toLowerCase();
 const BASE_USDC = AaveV3Base.ASSETS.USDC.UNDERLYING.toLowerCase();
 const BASE_POOL = AaveV3Base.POOL.toLowerCase();
@@ -133,7 +143,7 @@ function baselineSourceEvidence(benchmarkObservations: unknown[]) {
   ];
 }
 
-function assessmentWith(benchmarkObservations: unknown[]) {
+function assessmentWith(benchmarkObservations: unknown[], parameterSource = 'aave-v3-base-pool') {
   return createTelegramAssessmentEvidenceContract({
     scenario: 'base_lending',
     input: {
@@ -150,7 +160,7 @@ function assessmentWith(benchmarkObservations: unknown[]) {
       scope: { chainId: 8453, protocolId: 'aave-v3-base' },
       chainReadWindow: { chainId: 8453, startBlock: '100', endBlock: '100' },
       chainReadBlock: { number: '100', hash: `0x${'1'.repeat(64)}` },
-      market: { parameterSource: 'aave-v3-base-pool' },
+      market: { parameterSource },
       oracleChecks: {},
       sourceEvidence: baselineSourceEvidence(benchmarkObservations),
     },
@@ -322,6 +332,109 @@ describe('Base Aave 503 regression suite', () => {
       })
     ).toBe(false);
     expect(AAVE_KRAKEN_BENCHMARK_FEEDS.loan.product).toBe('USDC-USD');
+  });
+
+  it('A6: Kraken failure logs a bounded code and keeps the rows unverified', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const config = {
+      collateral: { assetAddress: BASE_WETH },
+      loan: { assetAddress: BASE_USDC },
+      chainId: 8453,
+    } as never;
+    const cases: Array<{ code: string; fetchImpl: typeof fetch }> = [
+      {
+        code: 'KRAKEN_FETCH_HTTP_429',
+        fetchImpl: (async () => makeFailureResponse(429)) as unknown as typeof fetch,
+      },
+      {
+        code: 'KRAKEN_FETCH_HTTP_403',
+        fetchImpl: (async () => makeFailureResponse(403)) as unknown as typeof fetch,
+      },
+      {
+        code: 'KRAKEN_FETCH_TIMEOUT',
+        fetchImpl: (async () => {
+          const error = new Error('The operation was aborted due to timeout');
+          error.name = 'TimeoutError';
+          throw error;
+        }) as unknown as typeof fetch,
+      },
+      {
+        code: 'KRAKEN_CANDLE_STALE',
+        fetchImpl: (async (input: string | URL | Request) => {
+          const product: 'ETH-USD' | 'USDC-USD' = String(input).includes('ETHUSD')
+            ? 'ETH-USD'
+            : 'USDC-USD';
+          const staleCloseSec = Math.floor(NOW_MS / 1_000) - 300;
+          return makeJsonResponse(JSON.stringify(krakenPayload(product, staleCloseSec)));
+        }) as unknown as typeof fetch,
+      },
+      {
+        code: 'KRAKEN_PARSE_ERROR',
+        fetchImpl: (async () => makeJsonResponse('not-json')) as unknown as typeof fetch,
+      },
+    ];
+    try {
+      for (const scenario of cases) {
+        warn.mockClear();
+        const rows = await collectKrakenAaveBenchmark({
+          config,
+          aaveOraclePricesUsd: { collateral: 1_600, loan: 1 },
+          fetchImpl: scenario.fetchImpl,
+          nowMs: NOW_MS,
+        });
+        expect(rows.map((row) => row.status)).toEqual(['UNAVAILABLE', 'UNAVAILABLE']);
+        for (const row of rows) {
+          expect(row.status).not.toBe('VERIFIED');
+          expect(row.observation.verification.status).toBe('not_attempted');
+          expect(row.observation.rawPayload).toBeNull();
+        }
+        expect(warn.mock.calls.map((call) => call[0])).toEqual([
+          `telegram.kraken_benchmark_unavailable code=${scenario.code}`,
+          `telegram.kraken_benchmark_unavailable code=${scenario.code}`,
+        ]);
+      }
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('A6: reports benchmark unavailable separately from genuine SOURCE_UNBOUND', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const config = {
+      collateral: { assetAddress: BASE_WETH },
+      loan: { assetAddress: BASE_USDC },
+      chainId: 8453,
+    } as never;
+    try {
+      const failedRows = await collectKrakenAaveBenchmark({
+        config,
+        aaveOraclePricesUsd: { collateral: 1_600, loan: 1 },
+        fetchImpl: (async () => makeFailureResponse(429)) as unknown as typeof fetch,
+        nowMs: NOW_MS,
+      });
+      expect(() =>
+        assessmentWith(
+          failedRows.map((row) => row.observation),
+          'on-chain'
+        )
+      ).toThrow('SCENARIO_BENCHMARK_UNAVAILABLE');
+
+      const { fetchImpl } = krakenFetch({ 'USDC-USD': '1.0000' });
+      const verifiedRows = await collectKrakenAaveBenchmark({
+        config,
+        aaveOraclePricesUsd: { collateral: 1_600, loan: 1 },
+        fetchImpl,
+        nowMs: NOW_MS,
+      });
+      expect(() =>
+        assessmentWith(
+          verifiedRows.map((row) => row.observation),
+          'on-chain'
+        )
+      ).toThrow('SCENARIO_EVIDENCE_SOURCE_UNBOUND');
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
 
