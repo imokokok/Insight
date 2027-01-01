@@ -14,7 +14,9 @@ import { createTelegramScenarioAssessment } from '@/lib/telegram/scenario-assess
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
-export const maxDuration = 60;
+// Five paced cases (5s spacing) plus full assessment fanout stays well under
+// two minutes even when upstream sources are slow and retried.
+export const maxDuration = 120;
 
 interface ProbeCase {
   caseId: string;
@@ -246,11 +248,32 @@ async function runCase(probe: ProbeCase): Promise<Record<string, unknown>> {
   }
 }
 
+/** Bounded pacing between probe cases; env override exists for tests/ops. */
+function readPacingDelayMs(): number {
+  const raw = process.env.TELEGRAM_SCENARIO_PROBE_PACING_MS?.trim();
+  if (!raw) return 5_000;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed < 0) return 5_000;
+  return Math.min(parsed, 10_000);
+}
+
 export async function GET(request: Request) {
   const unauthorized = verifyCronSecret(request);
   if (unauthorized) return unauthorized;
   const results: Record<string, unknown>[] = [];
-  for (const probe of PROBE_CASES) results.push(await runCase(probe));
+  // Cases run back-to-back inside one Worker isolate. Each scenario fans out
+  // dozens of outbound requests (pilot RPC replays, consensus provider
+  // sweeps), and Workers share an egress IP pool — running them with zero
+  // spacing trips public-RPC rate limits mid-run and turns every case after
+  // the first heavy one into a false "all endpoints failed". Space the cases
+  // out so each probe measures the assessment, not the probe itself.
+  const pacingDelayMs = readPacingDelayMs();
+  for (const [index, probe] of PROBE_CASES.entries()) {
+    if (index > 0 && pacingDelayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, pacingDelayMs));
+    }
+    results.push(await runCase(probe));
+  }
   const status = results.every((row) => row.status === 'ok') ? 'ok' : 'degraded';
   return NextResponse.json(
     { status, checkedAt: new Date().toISOString(), results },

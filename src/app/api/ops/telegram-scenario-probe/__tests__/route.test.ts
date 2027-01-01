@@ -20,12 +20,17 @@ jest.mock('@/app/.well-known/oracle-keys.json/route', () => ({
 const request = () => new Request('https://www.oracleinsight.xyz/api/ops/telegram-scenario-probe');
 
 describe('GET /api/ops/telegram-scenario-probe', () => {
+  const originalPacing = process.env.TELEGRAM_SCENARIO_PROBE_PACING_MS;
+
   afterEach(() => {
     jest.restoreAllMocks();
+    if (originalPacing === undefined) delete process.env.TELEGRAM_SCENARIO_PROBE_PACING_MS;
+    else process.env.TELEGRAM_SCENARIO_PROBE_PACING_MS = originalPacing;
   });
 
   beforeEach(() => {
     jest.clearAllMocks();
+    process.env.TELEGRAM_SCENARIO_PROBE_PACING_MS = '0';
     mockVerifyCronSecret.mockReturnValue(null);
     mockGetOracleKeys.mockResolvedValue({ json: async () => ({ keys: [] }) });
     mockVerifyScenarioAssessment.mockResolvedValue({});
