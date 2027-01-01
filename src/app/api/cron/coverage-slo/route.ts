@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 
-import { verifyCronSecret } from '@/lib/api/cronAuth';
+import { verifyWorkerCronTrigger } from '@/lib/api/cronAuth';
 import {
   collectCoverageSlo,
   getCoverageAlertChanges,
@@ -13,7 +13,9 @@ import { createRequestDeadline, RequestDeadlineExceededError } from '@/lib/utils
 export const maxDuration = 240;
 const COVERAGE_ROUTE_DEADLINE_MS = 225_000;
 export async function GET(request: Request) {
-  const auth = verifyCronSecret(request);
+  // Dispatched by the insight-web Cloudflare Cron Trigger via src/worker.ts.
+  // Rejects direct public requests (missing trigger header or secret) with 401.
+  const auth = await verifyWorkerCronTrigger(request);
   if (auth) return auth;
   const deadline = createRequestDeadline(
     request.signal,

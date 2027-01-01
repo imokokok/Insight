@@ -1,5 +1,6 @@
 import { env, waitUntil } from 'cloudflare:workers';
 
+import { CRON_TRIGGER_HEADER, CRON_TRIGGER_VALUE } from '@/lib/api/cronAuth';
 import { installCoverageSloWorkerBindingResolver } from '@/lib/d1/coverageSloRepository';
 import {
   installFeedCadenceWorkerBindingResolver,
@@ -32,6 +33,58 @@ const logger = createLogger('ForwardOnlyFeedRegistryPublisher');
 // closed until a reviewed, complete binding list can be read and persisted.
 const ACTIVE_MARKET_FEED_KEYS: readonly string[] = [];
 
+// Must match triggers.scheduled({ schedule }) in cloudflare.config.ts:
+// Cloudflare sets controller.cron to the expression that fired.
+const COVERAGE_SLO_CRON = '2,32 * * * *';
+const FEED_OPERATIONS_WATCH_CRON = '7,37 * * * *';
+
+async function dispatchMigratedCron(controller: ScheduledController): Promise<boolean> {
+  const task =
+    controller.cron === COVERAGE_SLO_CRON
+      ? 'coverage-slo'
+      : controller.cron === FEED_OPERATIONS_WATCH_CRON
+        ? 'feed-operations-watch'
+        : null;
+  if (!task) return false;
+
+  const startedAtMs = Date.now();
+  console.info(
+    JSON.stringify({
+      event: 'cf_cron_dispatch',
+      task,
+      cron: controller.cron,
+      scheduled_time_utc: new Date(controller.scheduledTime).toISOString(),
+    })
+  );
+
+  const request = new Request(`https://www.oracleinsight.xyz/api/cron/${task}`, {
+    headers: {
+      Authorization: `Bearer ${env.CRON_SECRET ?? ''}`,
+      [CRON_TRIGGER_HEADER]: CRON_TRIGGER_VALUE,
+    },
+  });
+  const handler =
+    task === 'coverage-slo'
+      ? (await import('@/app/api/cron/coverage-slo/route')).GET
+      : (await import('@/app/api/cron/feed-operations-watch/route')).GET;
+  const response = await handler(request);
+  const body = (await response.text()).slice(0, 1000);
+  console.info(
+    JSON.stringify({
+      event: 'cf_cron_complete',
+      task,
+      cron: controller.cron,
+      status: response.status,
+      duration_ms: Date.now() - startedAtMs,
+      body,
+    })
+  );
+  if (!response.ok) {
+    throw new Error(`cf_cron_failed:${task}:${response.status}`);
+  }
+  return true;
+}
+
 installFeedRegistryWorkerBindingResolver(() => env.INSIGHT_TIMESERIES);
 installProtocolRiskWorkerBindingResolver(() => env.INSIGHT_TIMESERIES);
 installFeedCadenceWorkerBindingResolver(() => env.INSIGHT_TIMESERIES);
@@ -51,6 +104,8 @@ export async function scheduled(
   runtimeEnv: { INSIGHT_TIMESERIES: ForwardOnlyD1Database },
   _context: ExecutionContext
 ): Promise<void> {
+  if (await dispatchMigratedCron(controller)) return;
+
   if (ACTIVE_MARKET_FEED_KEYS.length === 0) {
     console.warn(
       JSON.stringify({

@@ -63,3 +63,40 @@ function verifyBearerSecret(request: Request, secret: string | undefined): NextR
 export function verifyCronSecret(request: Request): NextResponse | null {
   return verifyBearerSecret(request, process.env.CRON_SECRET);
 }
+
+/**
+ * Header stamped by src/worker.ts when a Cloudflare Cron Trigger dispatches to
+ * an internal cron HTTP route. A public request never carries this header.
+ */
+export const CRON_TRIGGER_HEADER = 'x-insight-cron-trigger';
+export const CRON_TRIGGER_VALUE = 'cf-scheduled';
+
+/**
+ * Resolve CRON_SECRET in both runtimes. Cloudflare Workers expose secrets on
+ * the `cloudflare:workers` env binding rather than `process.env`; Node/Jest
+ * callers fall back to `process.env.CRON_SECRET`.
+ */
+export async function resolveWorkerCronSecret(): Promise<string | undefined> {
+  try {
+    const workerModule = (await import('cloudflare:workers')) as {
+      env?: Record<string, unknown>;
+    };
+    const secret = workerModule.env?.CRON_SECRET;
+    if (typeof secret === 'string' && secret.length > 0) return secret;
+  } catch {
+    // Not running inside a Cloudflare Worker.
+  }
+  return process.env.CRON_SECRET;
+}
+
+/**
+ * Fail-closed authentication for cron HTTP routes invoked by Cloudflare Cron
+ * Triggers. Requires both the internal trigger header and a timing-safe
+ * CRON_SECRET Bearer token; a direct public hit gets 401.
+ */
+export async function verifyWorkerCronTrigger(request: Request): Promise<NextResponse | null> {
+  if (request.headers.get(CRON_TRIGGER_HEADER) !== CRON_TRIGGER_VALUE) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+  return verifyBearerSecret(request, await resolveWorkerCronSecret());
+}
