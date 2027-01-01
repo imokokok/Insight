@@ -9,7 +9,7 @@ import {
 } from '../evidence-replay-adapters.ts';
 import { verifyCoinbaseExchangeTickerReplay } from '../http-replay-primitives.ts';
 import {
-  aaveCoinbaseBenchmarkIdentityMatches,
+  aaveBenchmarkIdentityMatches,
   AAVE_BASE_WETH_ASSET_ID,
   dexProfileSourceIdentityMatches,
   hasReviewedReplayRow,
@@ -475,7 +475,7 @@ describe('dexProfileSourceIdentityMatches', () => {
   });
 });
 
-describe('aaveCoinbaseBenchmarkIdentityMatches', () => {
+describe('aaveBenchmarkIdentityMatches', () => {
   const baseInput = { protocolId: 'aave-v3-base', chainId: 8453 };
 
   it('binds the ETH-USD fallback to the Base WETH asset id', () => {
@@ -491,7 +491,7 @@ describe('aaveCoinbaseBenchmarkIdentityMatches', () => {
         assetIds: [AAVE_BASE_WETH_ASSET_ID],
       },
     };
-    expect(aaveCoinbaseBenchmarkIdentityMatches(baseBound as never, baseInput)).toBe(true);
+    expect(aaveBenchmarkIdentityMatches(baseBound as never, baseInput)).toBe(true);
   });
 
   it('rejects the fallback when the asset id points at another chain', () => {
@@ -507,7 +507,7 @@ describe('aaveCoinbaseBenchmarkIdentityMatches', () => {
         assetIds: ['eip155:1/erc20:0x0000000000000000000000000000000000000000'],
       },
     };
-    expect(aaveCoinbaseBenchmarkIdentityMatches(ethereumBound as never, baseInput)).toBe(false);
+    expect(aaveBenchmarkIdentityMatches(ethereumBound as never, baseInput)).toBe(false);
   });
 
   it('rejects the fallback for non-Aave protocols', () => {
@@ -524,7 +524,7 @@ describe('aaveCoinbaseBenchmarkIdentityMatches', () => {
       },
     };
     expect(
-      aaveCoinbaseBenchmarkIdentityMatches(generic as never, { protocolId: 'spark-lend-ethereum' })
+      aaveBenchmarkIdentityMatches(generic as never, { protocolId: 'spark-lend-ethereum' })
     ).toBe(false);
   });
 });

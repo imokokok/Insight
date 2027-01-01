@@ -1,6 +1,17 @@
 import { keccak256, toBytes } from 'viem';
 import { z } from 'zod';
 
+import {
+  AAVE_KRAKEN_BENCHMARK_FEEDS,
+  isKrakenBenchmarkProvider,
+  KRAKEN_OHLC_MAX_AGE_SECONDS,
+  KRAKEN_OHLC_METHOD,
+  KRAKEN_OHLC_SCHEMA_VERSION,
+  krakenOhlcCandleByTime,
+  krakenOhlcCandleSchema,
+  krakenOhlcResponseSchema,
+} from './kraken-benchmark.ts';
+
 import type { TelegramAssessmentEvidenceContractV3 } from './evidence-contract.ts';
 
 type Observation = TelegramAssessmentEvidenceContractV3['observations'][number];
@@ -96,6 +107,88 @@ export async function verifyCoinbaseExchangeTickerReplay(
       replayed.data.price === parsedCaptured.data.price &&
       replayed.data.time === parsedCaptured.data.time &&
       new Date(Date.parse(replayed.data.time)).toISOString() === row.observedAt
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Replay a Kraken 1m completed OHLC candle against the exact captured candle
+ * tuple. Completed Kraken candles are immutable, so the exact tuple match is
+ * deterministic and still fails closed if the source or endpoint changes.
+ */
+export async function verifyKrakenOhlc1mReplay(
+  row: Observation,
+  options: { fetchImpl?: typeof fetch; nowMs?: number } = {}
+): Promise<boolean> {
+  if (!isKrakenBenchmarkProvider(row.provider)) return false;
+  const product = row.provider === 'kraken-ohlc-1m:ETH-USD' ? 'ETH-USD' : 'USDC-USD';
+  const feed =
+    product === 'ETH-USD'
+      ? AAVE_KRAKEN_BENCHMARK_FEEDS.collateral
+      : AAVE_KRAKEN_BENCHMARK_FEEDS.loan;
+  if (
+    row.kind !== 'oracle_assessment' ||
+    row.source.sourceType !== 'http_api' ||
+    row.source.sourceId !== row.provider ||
+    row.source.marketId !== `kraken:spot:${product}` ||
+    row.source.schemaVersion !== KRAKEN_OHLC_SCHEMA_VERSION ||
+    row.source.method !== KRAKEN_OHLC_METHOD ||
+    row.verification.method !== 'api_payload_replay' ||
+    row.maxAgeSeconds !== KRAKEN_OHLC_MAX_AGE_SECONDS ||
+    row.rawEvidence.payload === null ||
+    row.rawEvidence.digest === null ||
+    keccak256(toBytes(row.rawEvidence.payload)).toLowerCase() !==
+      row.rawEvidence.digest.toLowerCase()
+  )
+    return false;
+  let endpoint: URL;
+  try {
+    endpoint = new URL(row.source.endpoint ?? '');
+  } catch {
+    return false;
+  }
+  if (
+    endpoint.origin !== 'https://api.kraken.com' ||
+    endpoint.pathname !== '/0/public/OHLC' ||
+    endpoint.searchParams.get('pair') !== feed.pair ||
+    endpoint.searchParams.get('interval') !== '1'
+  )
+    return false;
+  const observedMs = Date.parse(row.observedAt ?? '');
+  const nowMs = options.nowMs ?? Date.now();
+  const sinceRaw = endpoint.searchParams.get('since');
+  const since = sinceRaw !== null && /^(0|[1-9][0-9]*)$/.test(sinceRaw) ? Number(sinceRaw) : null;
+  if (since === null || since > nowMs / 1_000 || nowMs / 1_000 - since > 600) return false;
+  if (
+    !Number.isFinite(observedMs) ||
+    observedMs > nowMs ||
+    nowMs - observedMs > KRAKEN_OHLC_MAX_AGE_SECONDS * 1_000
+  )
+    return false;
+  let captured: unknown;
+  try {
+    captured = JSON.parse(row.rawEvidence.payload);
+  } catch {
+    return false;
+  }
+  const capturedCandle = krakenOhlcCandleByTime(captured, product, observedMs / 1_000 - 60);
+  const parsedCaptured = krakenOhlcResponseSchema.safeParse(captured);
+  if (!capturedCandle || !parsedCaptured.success || Number(capturedCandle[4]) <= 0) return false;
+  try {
+    const { data } = await readBoundedJson(
+      endpoint.toString(),
+      options.fetchImpl ?? fetch,
+      TICKER_MAX_BYTES
+    );
+    const replayed = krakenOhlcCandleSchema.safeParse(
+      krakenOhlcCandleByTime(data, product, capturedCandle[0])
+    );
+    return (
+      replayed.success &&
+      JSON.stringify(replayed.data) === JSON.stringify(capturedCandle) &&
+      replayed.data[4] === capturedCandle[4]
     );
   } catch {
     return false;

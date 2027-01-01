@@ -21,10 +21,12 @@ import {
   genericBaseLendingSourceIdentityMatches,
   hasGenericBaseLendingDeployment,
 } from './genericLendingEvidence.ts';
+import { krakenBenchmarkProvider } from './kraken-benchmark.ts';
 import {
-  aaveCoinbaseBenchmarkIdentityMatches,
+  aaveBenchmarkIdentityMatches,
   dexProfileSourceIdentityMatches,
   hasReviewedReplayRow,
+  reviewedAaveBenchmarkFamily,
   reviewedConsumerPointers,
   reviewedProfileCoverage,
 } from './reviewed-evidence-profiles.ts';
@@ -273,6 +275,22 @@ const PERP_ADAPTER_VENUE_PROVIDERS = new Set([
 ]);
 const MAX_INLINE_EVIDENCE_BYTES = 24 * 1_024;
 
+/** Resolve the reviewed benchmark family actually present in Aave oracle rows. */
+function aaveBenchmarkProvidersFromRows(
+  rows: TelegramAssessmentEvidenceContractV3['observations']
+): [string, string] | [] {
+  const families = new Set(
+    rows
+      .map((row) => reviewedAaveBenchmarkFamily(row.provider))
+      .filter((family): family is 'redstone' | 'kraken' => family !== null)
+  );
+  if (families.size !== 1) return [];
+  const [family] = [...families];
+  if (family === 'redstone')
+    return ['redstone-primary-prod:collateral', 'redstone-primary-prod:loan'];
+  return [krakenBenchmarkProvider('collateral'), krakenBenchmarkProvider('loan')];
+}
+
 function hasCompleteCriticalObservationCoverage(
   contract: TelegramAssessmentEvidenceContractV3
 ): boolean {
@@ -325,8 +343,7 @@ function hasCompleteCriticalObservationCoverage(
             ? [
                 `${aaveOraclePrefix}:collateral`,
                 `${aaveOraclePrefix}:loan`,
-                'redstone-primary-prod:collateral',
-                'redstone-primary-prod:loan',
+                ...aaveBenchmarkProvidersFromRows(rowsOfKind('oracle_assessment')),
               ]
             : ['insight-oracle:collateral', 'insight-oracle:loan']),
     ];
@@ -396,8 +413,8 @@ function sourceIdentityMatchesRequest(
   const { source } = observation;
   const dexIdentity = dexProfileSourceIdentityMatches(observation, input);
   if (dexIdentity !== null) return dexIdentity;
-  const aaveCoinbaseIdentity = aaveCoinbaseBenchmarkIdentityMatches(observation, input);
-  if (aaveCoinbaseIdentity !== null) return aaveCoinbaseIdentity;
+  const aaveBenchmarkIdentity = aaveBenchmarkIdentityMatches(observation, input);
+  if (aaveBenchmarkIdentity !== null) return aaveBenchmarkIdentity;
   const weth = AaveV3Ethereum.ASSETS.WETH.UNDERLYING.toLowerCase();
   const usdc = AaveV3Ethereum.ASSETS.USDC.UNDERLYING.toLowerCase();
   const aaveMarketId = `eip155:1/aave-v3:${AaveV3Ethereum.POOL.toLowerCase()}:${weth}:${usdc}`;
@@ -1549,29 +1566,42 @@ function kaminoPilotRows(
   ];
 }
 
-function redstonePilotRows(assessment: JsonRecord, retrievedAt: string): ObservationRows {
+/** Bind benchmark rows to the reviewed family actually present in sourceEvidence. */
+function aaveBenchmarkPilotRows(assessment: JsonRecord, retrievedAt: string): ObservationRows {
   const sourceEvidence = Array.isArray(assessment.sourceEvidence) ? assessment.sourceEvidence : [];
-  return (['collateral', 'loan'] as const).map((asset) => {
-    const provider = `redstone-primary-prod:${asset}`;
-    const descriptor = sourceEvidence.find(
-      (item) => isRecord(item) && item.kind === 'oracle_assessment' && item.provider === provider
-    );
-    if (!isRecord(descriptor))
-      return sourceRow('oracle_assessment', provider, retrievedAt, { status: 'unavailable' });
-    const observedAt = validDate(descriptor.observedAt);
-    const rawPayload = descriptor.rawPayload;
-    const digest = descriptor.payloadDigest;
-    return sourceRow('oracle_assessment', provider, retrievedAt, {
-      status: typeof rawPayload === 'string' && observedAt ? 'observed' : 'unavailable',
-      observedAt,
-      freshnessSeconds:
-        observedAt && Date.parse(retrievedAt) >= Date.parse(observedAt)
-          ? (Date.parse(retrievedAt) - Date.parse(observedAt)) / 1_000
-          : null,
-      attestation:
-        typeof digest === 'string' ? { uid: digest, attester: 'redstone-primary-prod' } : null,
+  const benchmarkDescriptors = sourceEvidence.filter(
+    (item) =>
+      isRecord(item) &&
+      item.kind === 'oracle_assessment' &&
+      typeof item.provider === 'string' &&
+      reviewedAaveBenchmarkFamily(item.provider) !== null
+  );
+  if (benchmarkDescriptors.length > 0) {
+    return benchmarkDescriptors.map((descriptor) => {
+      const provider = String(descriptor.provider);
+      const family = reviewedAaveBenchmarkFamily(provider);
+      const observedAt = validDate(descriptor.observedAt);
+      const rawPayload = descriptor.rawPayload;
+      const digest = descriptor.payloadDigest;
+      return sourceRow('oracle_assessment', provider, retrievedAt, {
+        status: typeof rawPayload === 'string' && observedAt ? 'observed' : 'unavailable',
+        observedAt,
+        freshnessSeconds:
+          observedAt && Date.parse(retrievedAt) >= Date.parse(observedAt)
+            ? (Date.parse(retrievedAt) - Date.parse(observedAt)) / 1_000
+            : null,
+        attestation:
+          family === 'redstone' && typeof digest === 'string'
+            ? { uid: digest, attester: 'redstone-primary-prod' }
+            : null,
+      });
     });
-  });
+  }
+  return (['collateral', 'loan'] as const).map((asset) =>
+    sourceRow('oracle_assessment', `redstone-primary-prod:${asset}`, retrievedAt, {
+      status: 'unavailable',
+    })
+  );
 }
 
 function inputSources(
@@ -1722,12 +1752,12 @@ function lendingObservations(assessment: JsonRecord, retrievedAt: string): Obser
         : isAavePilot
           ? [
               ...aaveOracleRows(assessment, retrievedAt, chain),
-              ...redstonePilotRows(assessment, retrievedAt),
+              ...aaveBenchmarkPilotRows(assessment, retrievedAt),
             ]
           : isAaveBasePilot
             ? [
                 ...aaveOracleRows(assessment, retrievedAt, chain, 'aave-v3-base-oracle'),
-                ...redstonePilotRows(assessment, retrievedAt),
+                ...aaveBenchmarkPilotRows(assessment, retrievedAt),
               ]
             : oracleRows(assessment.oracleChecks, retrievedAt)),
   ];

@@ -1,5 +1,14 @@
 import { AaveV3Base, AaveV3Ethereum } from '@aave-dao/aave-address-book';
 
+import {
+  AAVE_KRAKEN_BENCHMARK_FEEDS,
+  isKrakenBenchmarkProvider,
+  KRAKEN_OHLC_MAX_AGE_SECONDS,
+  KRAKEN_OHLC_METHOD,
+  KRAKEN_OHLC_SCHEMA_VERSION,
+  krakenBenchmarkAssetFromProvider,
+  krakenBenchmarkProvider,
+} from './kraken-benchmark.ts';
 import { TELEGRAM_DEX_PROFILES, type TelegramDexProfileId } from './scenario-profiles.ts';
 
 import type { TelegramAssessmentEvidenceContractV3 } from './evidence-contract.ts';
@@ -19,6 +28,7 @@ export type ReviewedReplayAdapterId =
   | 'aave-oracle-chain-state'
   | 'redstone-provider-attestation'
   | 'coinbase-exchange-ticker'
+  | 'kraken-ohlc-1m'
   | 'coinbase-public-trades'
   | 'hyperliquid-info-api'
   | 'solana-kamino-chain-state'
@@ -62,6 +72,20 @@ function isWethUsdcPair(input: JsonRecord): boolean {
   );
 }
 
+/** Recognized Aave benchmark families: RedStone primary attestation or Kraken 1m OHLC. */
+export function reviewedAaveBenchmarkFamily(provider: string): 'redstone' | 'kraken' | null {
+  if (/^redstone-primary-prod:(collateral|loan)$/.test(provider)) return 'redstone';
+  if (isKrakenBenchmarkProvider(provider)) return 'kraken';
+  return null;
+}
+
+export function reviewedAaveBenchmarkProvider(
+  asset: 'collateral' | 'loan',
+  family: 'redstone' | 'kraken'
+): string {
+  return family === 'redstone' ? `redstone-primary-prod:${asset}` : krakenBenchmarkProvider(asset);
+}
+
 function aaveRoles(chain: 'ethereum' | 'base'): readonly ReviewedEvidenceRole[] {
   const prefix = chain === 'base' ? 'aave-v3-base' : 'aave-v3-ethereum';
   const poolProvider = `${prefix}-pool`;
@@ -96,7 +120,7 @@ function aaveRoles(chain: 'ethereum' | 'base'): readonly ReviewedEvidenceRole[] 
       kind: 'oracle_assessment',
       provider: 'redstone-primary-prod:collateral',
       sourceFamily: 'signed_attestation',
-      alternativeProviders: ['coinbase-exchange-ticker:ETH-USD'],
+      alternativeProviders: [krakenBenchmarkProvider('collateral')],
       consumerPointers: ['/input/collateralSymbol'],
       verifier: 'redstone-provider-attestation',
     },
@@ -104,7 +128,7 @@ function aaveRoles(chain: 'ethereum' | 'base'): readonly ReviewedEvidenceRole[] 
       kind: 'oracle_assessment',
       provider: 'redstone-primary-prod:loan',
       sourceFamily: 'signed_attestation',
-      alternativeProviders: ['coinbase-exchange-ticker:USDC-USD'],
+      alternativeProviders: [krakenBenchmarkProvider('loan')],
       consumerPointers: ['/input/loanSymbol'],
       verifier: 'redstone-provider-attestation',
     },
@@ -184,12 +208,15 @@ export const REVIEWED_HTTP_REPLAY_PROVIDERS = new Set([
   'coinbase-public-trades:usdc',
   'coinbase-public-trades:collateral',
   'coinbase-public-trades:loan',
+  krakenBenchmarkProvider('collateral'),
+  krakenBenchmarkProvider('loan'),
 ]);
 
 export function isReviewedHttpReplayProvider(provider: string): boolean {
   return (
     REVIEWED_HTTP_REPLAY_PROVIDERS.has(provider) ||
-    /^coinbase-public-trades:[A-Z]+-USD$/.test(provider)
+    /^coinbase-public-trades:[A-Z]+-USD$/.test(provider) ||
+    isKrakenBenchmarkProvider(provider)
   );
 }
 
@@ -200,6 +227,7 @@ export function isReviewedHttpReplayProvider(provider: string): boolean {
  */
 export function hasReviewedReplayRow(row: {
   provider: string;
+  maxAgeSeconds?: number | null;
   source: {
     sourceType: string;
     endpoint: string | null;
@@ -240,6 +268,29 @@ export function hasReviewedReplayRow(row: {
       source.schemaVersion === 'coinbase-exchange-ticker-v1' &&
       source.method === 'GET /products/{product}/ticker; public last trade' &&
       source.marketId === `coinbase:spot:${coinbaseTicker[1]}`
+    );
+  }
+  if (isKrakenBenchmarkProvider(row.provider)) {
+    const asset = krakenBenchmarkAssetFromProvider(row.provider);
+    const feed = asset ? AAVE_KRAKEN_BENCHMARK_FEEDS[asset] : null;
+    let endpoint: URL;
+    try {
+      endpoint = new URL(source.endpoint ?? '');
+    } catch {
+      return false;
+    }
+    return (
+      asset !== null &&
+      feed !== null &&
+      endpoint.origin === 'https://api.kraken.com' &&
+      endpoint.pathname === '/0/public/OHLC' &&
+      endpoint.searchParams.get('pair') === feed.pair &&
+      endpoint.searchParams.get('interval') === '1' &&
+      /^(0|[1-9][0-9]*)$/.test(endpoint.searchParams.get('since') ?? '') &&
+      source.schemaVersion === KRAKEN_OHLC_SCHEMA_VERSION &&
+      source.method === KRAKEN_OHLC_METHOD &&
+      source.marketId === `kraken:spot:${feed.product}` &&
+      row.maxAgeSeconds === KRAKEN_OHLC_MAX_AGE_SECONDS
     );
   }
   return isReviewedHttpReplayProvider(row.provider);
@@ -305,19 +356,19 @@ export function reviewedProfileCoverage(
     const loanOracleRows = criticalRows.filter(
       (row) => row.kind === 'oracle_assessment' && row.provider === `${oraclePrefix}:loan`
     );
-    const benchmarkProviders = ['redstone-primary-prod:', 'coinbase-exchange-ticker:'];
-    const collateralBenchmarkRows = criticalRows.filter(
-      (row) =>
-        row.kind === 'oracle_assessment' &&
-        benchmarkProviders.some((prefix) => row.provider.startsWith(prefix)) &&
-        row.provider.endsWith(':collateral')
+    const benchmarkRow = (asset: 'collateral' | 'loan') =>
+      criticalRows.filter(
+        (row) =>
+          row.kind === 'oracle_assessment' &&
+          (row.provider === reviewedAaveBenchmarkProvider(asset, 'redstone') ||
+            row.provider === reviewedAaveBenchmarkProvider(asset, 'kraken'))
+      );
+    const collateralBenchmarkRows = benchmarkRow('collateral');
+    const loanBenchmarkRows = benchmarkRow('loan');
+    const collateralFamily = reviewedAaveBenchmarkFamily(
+      collateralBenchmarkRows[0]?.provider ?? ''
     );
-    const loanBenchmarkRows = criticalRows.filter(
-      (row) =>
-        row.kind === 'oracle_assessment' &&
-        benchmarkProviders.some((prefix) => row.provider.startsWith(prefix)) &&
-        row.provider.endsWith(':loan')
-    );
+    const loanFamily = reviewedAaveBenchmarkFamily(loanBenchmarkRows[0]?.provider ?? '');
     return (
       criticalRows.length === 5 &&
       criticalRows.filter((row) => row.kind === 'protocol_parameters').length === 1 &&
@@ -327,8 +378,8 @@ export function reviewedProfileCoverage(
       collateralBenchmarkRows.length === 1 &&
       loanBenchmarkRows.length === 1 &&
       // Both benchmarks must come from the same reviewed family.
-      collateralBenchmarkRows[0]?.provider.startsWith('redstone-primary-prod:') ===
-        loanBenchmarkRows[0]?.provider.startsWith('redstone-primary-prod:')
+      collateralFamily !== null &&
+      collateralFamily === loanFamily
     );
   }
   if (profile.id === 'hyperliquid-mainnet-crypto') {
@@ -389,16 +440,16 @@ export function dexProfileSourceIdentityMatches(
   );
 }
 
-/** Benchmark identity for the reviewed Aave Coinbase-exchange fallback feed. */
-export function aaveCoinbaseBenchmarkIdentityMatches(
+/** Benchmark identity for the reviewed Aave fallback feeds (Kraken 1m OHLC, legacy Coinbase ticker). */
+export function aaveBenchmarkIdentityMatches(
   observation: Observation,
   input: JsonRecord
 ): boolean | null {
-  if (
-    observation.provider !== 'coinbase-exchange-ticker:ETH-USD' &&
-    observation.provider !== 'coinbase-exchange-ticker:USDC-USD'
-  )
-    return null;
+  const isCoinbase =
+    observation.provider === 'coinbase-exchange-ticker:ETH-USD' ||
+    observation.provider === 'coinbase-exchange-ticker:USDC-USD';
+  const isKraken = isKrakenBenchmarkProvider(observation.provider);
+  if (!isCoinbase && !isKraken) return null;
   const isCollateral = observation.provider.endsWith(':ETH-USD');
   if (input.protocolId !== 'aave-v3-base' && input.protocolId !== 'aave-v3-ethereum') return false;
   const chainId = input.chainId === 8453 ? 8453 : 1;
@@ -413,6 +464,26 @@ export function aaveCoinbaseBenchmarkIdentityMatches(
     return false;
   }
   const product = isCollateral ? 'ETH-USD' : 'USDC-USD';
+  if (isKraken) {
+    const asset = krakenBenchmarkAssetFromProvider(observation.provider);
+    const feed = asset ? AAVE_KRAKEN_BENCHMARK_FEEDS[asset] : null;
+    return (
+      asset !== null &&
+      feed !== null &&
+      observation.kind === 'oracle_assessment' &&
+      source.sourceType === 'http_api' &&
+      endpoint.origin === 'https://api.kraken.com' &&
+      endpoint.pathname === '/0/public/OHLC' &&
+      endpoint.searchParams.get('pair') === feed.pair &&
+      endpoint.searchParams.get('interval') === '1' &&
+      /^(0|[1-9][0-9]*)$/.test(endpoint.searchParams.get('since') ?? '') &&
+      source.method === KRAKEN_OHLC_METHOD &&
+      source.schemaVersion === KRAKEN_OHLC_SCHEMA_VERSION &&
+      source.marketId === `kraken:spot:${product}` &&
+      observation.maxAgeSeconds === KRAKEN_OHLC_MAX_AGE_SECONDS &&
+      JSON.stringify(source.assetIds) === JSON.stringify([expectedAssetId])
+    );
+  }
   return (
     observation.kind === 'oracle_assessment' &&
     source.sourceType === 'http_api' &&

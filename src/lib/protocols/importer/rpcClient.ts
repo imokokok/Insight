@@ -2,7 +2,13 @@ import { CHAINLINK_RPC_CONFIG } from '@/lib/oracles/services/chainlinkDataSource
 import { RpcClientWithFallback, type RpcBlockTag } from '@/lib/oracles/utils/rpcClientWithFallback';
 import { isDomainOrSubdomain } from '@/lib/utils/urlHost';
 
-const rpcClient = new RpcClientWithFallback({ contextLabel: 'position-import' });
+// Endpoint health is invocation-scoped: a module-level client would carry a
+// failed endpoint flag across Worker requests (or across scenario probe cases
+// sharing one isolate) and make a later healthy chain read fail with
+// "All RPC endpoints failed for position-import/<chain>".
+function createRpcClient(): RpcClientWithFallback {
+  return new RpcClientWithFallback({ contextLabel: 'position-import' });
+}
 
 export async function readContract(
   chainId: number,
@@ -14,7 +20,14 @@ export async function readContract(
   if (!config) {
     throw new Error(`No RPC config for chain ${chainId}`);
   }
-  return rpcClient.ethCall(String(chainId), config.endpoints, to, data, undefined, blockTag);
+  return createRpcClient().ethCall(
+    String(chainId),
+    config.endpoints,
+    to,
+    data,
+    undefined,
+    blockTag
+  );
 }
 
 export async function getLogs(
@@ -55,7 +68,7 @@ export async function getLogs(
   const logEndpoints = config.endpoints.filter(
     (endpoint) => !isDomainOrSubdomain(endpoint, 'alchemy.com')
   );
-  return rpcClient.getLogs(String(chainId) + '-logs', logEndpoints, normalized);
+  return createRpcClient().getLogs(String(chainId) + '-logs', logEndpoints, normalized);
 }
 
 export async function getBlockNumber(chainId: number): Promise<bigint> {
@@ -63,5 +76,5 @@ export async function getBlockNumber(chainId: number): Promise<bigint> {
   if (!config) {
     throw new Error(`No RPC config for chain ${chainId}`);
   }
-  return rpcClient.getBlockNumber(String(chainId), config.endpoints);
+  return createRpcClient().getBlockNumber(String(chainId), config.endpoints);
 }
