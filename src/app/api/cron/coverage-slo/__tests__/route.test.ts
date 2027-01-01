@@ -1,4 +1,5 @@
 /** @jest-environment node */
+import { CRON_TRIGGER_HEADER, CRON_TRIGGER_VALUE } from '@/lib/api/cronAuth';
 import {
   collectCoverageSlo,
   getCoverageAlertChanges,
@@ -27,6 +28,15 @@ it('requires actual cron authentication before sampling', async () => {
   expect(response.status).toBe(401);
   expect(collectCoverageSlo).not.toHaveBeenCalled();
 });
+it('returns 401 when the CF cron trigger header is missing', async () => {
+  const response = await GET(
+    new Request('https://test/api/cron/coverage-slo', {
+      headers: { Authorization: 'Bearer test-coverage-cron' },
+    })
+  );
+  expect(response.status).toBe(401);
+  expect(collectCoverageSlo).not.toHaveBeenCalled();
+});
 it('keeps historical SLO alerts separate from a healthy latest sample', async () => {
   jest.mocked(collectCoverageSlo).mockResolvedValue([]);
   jest.mocked(getCoverageSlo).mockResolvedValue({
@@ -42,7 +52,10 @@ it('keeps historical SLO alerts separate from a healthy latest sample', async ()
   } as Awaited<ReturnType<typeof getCoverageSlo>>);
   const response = await GET(
     new Request('https://test/api/cron/coverage-slo', {
-      headers: { Authorization: 'Bearer test-coverage-cron' },
+      headers: {
+        Authorization: 'Bearer test-coverage-cron',
+        [CRON_TRIGGER_HEADER]: CRON_TRIGGER_VALUE,
+      },
     })
   );
   expect(response.status).toBe(200);
@@ -70,7 +83,10 @@ it('reports an unhealthy latest sample independently of the rolling SLO', async 
   } as Awaited<ReturnType<typeof getCoverageSlo>>);
   const response = await GET(
     new Request('https://test/api/cron/coverage-slo', {
-      headers: { Authorization: 'Bearer test-coverage-cron' },
+      headers: {
+        Authorization: 'Bearer test-coverage-cron',
+        [CRON_TRIGGER_HEADER]: CRON_TRIGGER_VALUE,
+      },
     })
   );
 
@@ -97,7 +113,10 @@ it('surfaces only a new incident as a workflow failure signal', async () => {
   });
   const response = await GET(
     new Request('https://test/api/cron/coverage-slo', {
-      headers: { Authorization: 'Bearer test-coverage-cron' },
+      headers: {
+        Authorization: 'Bearer test-coverage-cron',
+        [CRON_TRIGGER_HEADER]: CRON_TRIGGER_VALUE,
+      },
     })
   );
   expect((await response.json()).newFailures).toEqual([
@@ -108,7 +127,10 @@ it('fails the run on persistence failure', async () => {
   jest.mocked(collectCoverageSlo).mockRejectedValue(new Error('storage unavailable'));
   const response = await GET(
     new Request('https://test/api/cron/coverage-slo', {
-      headers: { Authorization: 'Bearer test-coverage-cron' },
+      headers: {
+        Authorization: 'Bearer test-coverage-cron',
+        [CRON_TRIGGER_HEADER]: CRON_TRIGGER_VALUE,
+      },
     })
   );
   expect(response.status).toBe(503);
@@ -117,7 +139,10 @@ it('returns a safe stage code for an unavailable coverage database read', async 
   jest.mocked(collectCoverageSlo).mockRejectedValue(new Error('COVERAGE_SLO_READ_FAILED'));
   const response = await GET(
     new Request('https://test/api/cron/coverage-slo', {
-      headers: { Authorization: 'Bearer test-coverage-cron' },
+      headers: {
+        Authorization: 'Bearer test-coverage-cron',
+        [CRON_TRIGGER_HEADER]: CRON_TRIGGER_VALUE,
+      },
     })
   );
   expect(response.status).toBe(503);
@@ -131,7 +156,10 @@ it('forwards the route deadline signal to every coverage stage', async () => {
     .mockResolvedValue({ targets: [] } as Awaited<ReturnType<typeof getCoverageSlo>>);
   const response = await GET(
     new Request('https://test/api/cron/coverage-slo', {
-      headers: { Authorization: 'Bearer test-coverage-cron' },
+      headers: {
+        Authorization: 'Bearer test-coverage-cron',
+        [CRON_TRIGGER_HEADER]: CRON_TRIGGER_VALUE,
+      },
     })
   );
 
@@ -156,7 +184,10 @@ it('returns a retryable deadline code before the platform hard timeout', async (
     .mockRejectedValue(new RequestDeadlineExceededError('Coverage collection deadline exceeded'));
   const response = await GET(
     new Request('https://test/api/cron/coverage-slo', {
-      headers: { Authorization: 'Bearer test-coverage-cron' },
+      headers: {
+        Authorization: 'Bearer test-coverage-cron',
+        [CRON_TRIGGER_HEADER]: CRON_TRIGGER_VALUE,
+      },
     })
   );
 

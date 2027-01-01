@@ -1,8 +1,10 @@
 name: Feed Operations Watch
 
+# Schedule disabled 2027-01-01: migrated to the insight-web Cloudflare Worker
+# Cron Trigger ('7,37 * * * *' in cloudflare.config.ts), which runs the
+# registry/snapshot stale check via /api/cron/feed-operations-watch.
+# Keep workflow_dispatch for manual checks, recovery dispatch and issue tracking.
 on:
-  schedule:
-    - cron: '7,37 * * * *'
   workflow_dispatch: {}
 
 permissions:

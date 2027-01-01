@@ -109,7 +109,8 @@ test('Coverage SLO migration keeps the dispatcher declarations explicit', async 
 test('Coverage SLO workflow runs its direct D1 runner without the retired Supabase ledger', async () => {
   const workflow = await readFile(workflowUrl, 'utf8');
 
-  assert.match(workflow, /cron: '12,27,42,57 \* \* \* \*'/);
+  assert.doesNotMatch(workflow, /^  schedule:\s*$/m);
+  assert.match(workflow, /Cloudflare Worker[\s\S]*Cron Trigger/);
   assert.match(workflow, /workflow_dispatch:[\s\S]*scheduled_for:/);
   assert.doesNotMatch(workflow, /dispatch_id:/);
   assert.doesNotMatch(workflow, /SUPABASE_/);
