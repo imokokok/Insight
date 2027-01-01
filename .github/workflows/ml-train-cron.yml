@@ -1,12 +1,12 @@
 name: ML Model Retrain
 
+# Schedule disabled 2027-01-01: the export step depends on the retired
+# Supabase Archive B project (hardcoded oikujlppvmbpaucxgelv.supabase.co, now
+# ENOTFOUND) and on the frozen Turso price database. Every scheduled run was a
+# deterministic failure (~4 min of red CI). Keep workflow_dispatch so training
+# can be re-run manually once the export is re-pointed at the D1
+# hourly_price_snapshots / official reviewed data sources.
 on:
-  schedule:
-    # Every 3 days at 07:00 UTC (days 1, 4, 7, ... 28, 31). GitHub Actions cron
-    # does not support a true "every 3 days" step across month boundaries; this
-    # is close enough and stays off the top/bottom of the hour to avoid the
-    # GitHub cron load peak.
-    - cron: '0 7 */3 * *'
   workflow_dispatch:
     inputs:
       lookback_weeks:

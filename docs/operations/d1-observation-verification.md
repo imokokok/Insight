@@ -1,5 +1,23 @@
 # Verify seven days of D1 observation schedule continuity
 
+> **Status — P2 closed 2027-01-01 (superseded by the D1 hourly cutover).**
+> The "seven consecutive successful scheduled daily runs + empty price_records
+> table" acceptance gate is retired. The D1 hourly cutover (PR #1264 onward)
+> writes `price_records` from the reviewed feed registry publisher, so the table
+> is intentionally populated, not empty; the empty-table gate can never hold in
+> the current architecture. In addition, the GitHub cron trigger could not hit
+> the fixed 13:17–14:17 UTC slot (observed triggers landed 17:43–23:20 UTC), so
+> the window guard rejected 20/20 scheduled runs and the seven-day continuity
+> requirement was theoretically unreachable. The scheduled trigger of
+> `d1-price-records-observation.yml` has been removed; the workflow remains
+> available via `workflow_dispatch` for an ad-hoc indexed read-only probe. The
+> former retention probe was re-pointed from "table must stay empty" to "the
+> publisher write path is alive" (newest `observed_at_ms` present).
+>
+> This document is retained as the decision record for the closure; the verifier
+> and window-guard scripts remain in the tree but are no longer wired to a
+> schedule.
+
 This local verifier checks schedule continuity for the D1 observation workflow. A PASS means seven consecutive daily slots have a completed, successful scheduled run from the configured workflow on main. It does not prove that the D1 table is empty.
 
 The verifier reads the cron expression from .github/workflows/d1-price-records-observation.yml. The current schedule is 17 13 \* \* \* in GitHub's default UTC, or 13:17 UTC each day. The start date is an explicit YYYY-MM-DD value, and the verifier checks that date plus the next six UTC dates.
