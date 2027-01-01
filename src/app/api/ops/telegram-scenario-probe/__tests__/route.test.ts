@@ -155,4 +155,31 @@ describe('GET /api/ops/telegram-scenario-probe', () => {
     });
     expect(JSON.stringify(body)).not.toMatch(/secret-key|abc123/);
   });
+
+  it('exposes bounded evidence binding diagnostics on probe failure', async () => {
+    const error = Object.assign(new Error('SCENARIO_BENCHMARK_CONFLICT'), {
+      evidenceBinding: {
+        descriptorCount: 5,
+        usedCount: 4,
+        unmatched: [{ provider: 'aave-v3-base-pool', kind: 'protocol_parameters' }],
+        benchmarkRows: [{ provider: 'kraken-ohlc-1m:ETH-USD', verificationStatus: 'failed' }],
+      },
+    });
+    mockCreateAssessment.mockRejectedValue(error);
+    const { GET } = await import('../route');
+    const response = await GET(request());
+    const body = await response.json();
+    expect(response.status).toBe(503);
+    expect(body.results[0]).toMatchObject({
+      status: 'unavailable',
+      code: 'SCENARIO_BENCHMARK_CONFLICT',
+      failureCode: 'SCENARIO_BENCHMARK_CONFLICT',
+      evidenceBinding: {
+        descriptorCount: 5,
+        usedCount: 4,
+        unmatched: [{ provider: 'aave-v3-base-pool', kind: 'protocol_parameters' }],
+        benchmarkRows: [{ provider: 'kraken-ohlc-1m:ETH-USD', verificationStatus: 'failed' }],
+      },
+    });
+  });
 });

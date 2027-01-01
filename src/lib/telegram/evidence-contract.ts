@@ -18,6 +18,10 @@ import { XYZ_REFERENCES } from '../perps/perpBenchmarks.ts';
 import { isXyzMacroAsset } from '../perps/xyzMacroMarkets.ts';
 
 import {
+  buildEvidenceBindingDiagnostics,
+  evidenceBindingError,
+} from './evidence-binding-diagnostics.ts';
+import {
   genericBaseLendingSourceIdentityMatches,
   hasGenericBaseLendingDeployment,
 } from './genericLendingEvidence.ts';
@@ -2060,18 +2064,28 @@ function buildV3Observations(
     return v3Observation(row, descriptor, request);
   });
   if (used.size !== descriptors.length) {
+    const evidenceBinding = buildEvidenceBindingDiagnostics(descriptors, used, assessment);
+    const benchmarkDescriptors = descriptors.filter(
+      (item) =>
+        item.kind === 'oracle_assessment' && reviewedAaveBenchmarkFamily(item.provider) !== null
+    );
+    // A benchmark row can be fetched with a non-null payload and still fail
+    // verification (CONFLICT, e.g. Aave vs Kraken price deviation beyond the
+    // reviewed threshold). Keep that distinct from a genuine binding drop.
+    const benchmarkConflict = benchmarkDescriptors.some(
+      (item) => item.rawPayload !== null && item.verification.status === 'failed'
+    );
+    if (benchmarkConflict)
+      throw evidenceBindingError('SCENARIO_BENCHMARK_CONFLICT', evidenceBinding);
     // When the reviewed benchmark family is unavailable (e.g. the Worker egress
     // could not fetch Kraken), surface that bounded cause instead of reporting
     // an evidence-binding bug as SOURCE_UNBOUND.
-    const benchmarkUnavailable = descriptors.some(
-      (item) =>
-        item.kind === 'oracle_assessment' &&
-        reviewedAaveBenchmarkFamily(item.provider) !== null &&
-        item.rawPayload === null &&
-        item.verification.status !== 'passed'
+    const benchmarkUnavailable = benchmarkDescriptors.some(
+      (item) => item.rawPayload === null && item.verification.status !== 'passed'
     );
-    if (benchmarkUnavailable) throw new Error('SCENARIO_BENCHMARK_UNAVAILABLE');
-    throw new Error('SCENARIO_EVIDENCE_SOURCE_UNBOUND');
+    if (benchmarkUnavailable)
+      throw evidenceBindingError('SCENARIO_BENCHMARK_UNAVAILABLE', evidenceBinding);
+    throw evidenceBindingError('SCENARIO_EVIDENCE_SOURCE_UNBOUND', evidenceBinding);
   }
   const payloadBytes = result.reduce(
     (total, row) =>

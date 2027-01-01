@@ -106,3 +106,10 @@ export function assessmentFailureDiagnostics(error: unknown): Record<string, str
   if (causeSummary) fields.causeSummary = causeSummary;
   return fields;
 }
+
+/** Bounded descriptors attached to evidence-binding failures (probe/ops surface). */
+export function assessmentEvidenceBinding(error: unknown): unknown {
+  if (!(error instanceof Error)) return undefined;
+  const binding = (error as Error & { evidenceBinding?: unknown }).evidenceBinding;
+  return binding && typeof binding === 'object' ? binding : undefined;
+}
