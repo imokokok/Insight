@@ -28,6 +28,7 @@ export interface EvidenceBindingDiagnostics {
   descriptorCount: number;
   usedCount: number;
   marketParameterSource: string | null;
+  sourceDiagnostics: string[];
   unmatched: EvidenceBindingDescriptorDiagnostic[];
   benchmarkRows: EvidenceBindingBenchmarkDiagnostic[];
 }
@@ -192,12 +193,22 @@ export function buildEvidenceBindingDiagnostics(
   const aavePrices = readAaveOraclePrices(descriptors);
   const assessmentRecord = isRecord(assessment) ? assessment : {};
   const market = isRecord(assessmentRecord.market) ? assessmentRecord.market : {};
+  const sourceDiagnostics = Array.isArray(assessmentRecord.sourceDiagnostics)
+    ? [
+        ...new Set(
+          assessmentRecord.sourceDiagnostics.filter(
+            (code): code is string => typeof code === 'string' && /^[A-Z0-9_]{1,64}$/.test(code)
+          )
+        ),
+      ].slice(0, 8)
+    : [];
   const unmatched = descriptors.filter((item) => !used.has(`${item.kind}\u0000${item.provider}`));
   return {
     descriptorCount: descriptors.length,
     usedCount: used.size,
     marketParameterSource:
       typeof market.parameterSource === 'string' ? market.parameterSource : null,
+    sourceDiagnostics,
     unmatched: unmatched.map((item) => evidenceDescriptorDiagnostic(item, aavePrices)),
     benchmarkRows: descriptors
       .filter(

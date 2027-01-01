@@ -113,3 +113,13 @@ export function assessmentEvidenceBinding(error: unknown): unknown {
   const binding = (error as Error & { evidenceBinding?: unknown }).evidenceBinding;
   return binding && typeof binding === 'object' ? binding : undefined;
 }
+
+/** Bounded pilot/replay diagnostics attached to evidence-binding failures (probe/ops surface). */
+export function assessmentSourceDiagnostics(error: unknown): string[] | undefined {
+  if (!(error instanceof Error)) return undefined;
+  const binding = (error as Error & { evidenceBinding?: unknown }).evidenceBinding;
+  if (!isRecord(binding) || !Array.isArray(binding.sourceDiagnostics)) return undefined;
+  return binding.sourceDiagnostics.filter(
+    (code): code is string => typeof code === 'string' && /^[A-Z0-9_]{1,64}$/.test(code)
+  );
+}

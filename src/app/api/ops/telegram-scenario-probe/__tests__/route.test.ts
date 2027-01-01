@@ -161,6 +161,7 @@ describe('GET /api/ops/telegram-scenario-probe', () => {
       evidenceBinding: {
         descriptorCount: 5,
         usedCount: 4,
+        sourceDiagnostics: ['BASE_REPLAY_LAG', 'not a code'],
         unmatched: [{ provider: 'aave-v3-base-pool', kind: 'protocol_parameters' }],
         benchmarkRows: [{ provider: 'kraken-ohlc-1m:ETH-USD', verificationStatus: 'failed' }],
       },
@@ -174,9 +175,11 @@ describe('GET /api/ops/telegram-scenario-probe', () => {
       status: 'unavailable',
       code: 'SCENARIO_BENCHMARK_CONFLICT',
       failureCode: 'SCENARIO_BENCHMARK_CONFLICT',
+      sourceDiagnostics: ['BASE_REPLAY_LAG'],
       evidenceBinding: {
         descriptorCount: 5,
         usedCount: 4,
+        sourceDiagnostics: ['BASE_REPLAY_LAG', 'not a code'],
         unmatched: [{ provider: 'aave-v3-base-pool', kind: 'protocol_parameters' }],
         benchmarkRows: [{ provider: 'kraken-ohlc-1m:ETH-USD', verificationStatus: 'failed' }],
       },

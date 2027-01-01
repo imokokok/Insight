@@ -143,7 +143,11 @@ function baselineSourceEvidence(benchmarkObservations: unknown[]) {
   ];
 }
 
-function assessmentWithEvidence(sourceEvidence: unknown[], parameterSource = 'aave-v3-base-pool') {
+function assessmentWithEvidence(
+  sourceEvidence: unknown[],
+  parameterSource = 'aave-v3-base-pool',
+  extra: Record<string, unknown> = {}
+) {
   return createTelegramAssessmentEvidenceContract({
     scenario: 'base_lending',
     input: {
@@ -163,6 +167,7 @@ function assessmentWithEvidence(sourceEvidence: unknown[], parameterSource = 'aa
       market: { parameterSource },
       oracleChecks: {},
       sourceEvidence,
+      ...extra,
     },
   });
 }
@@ -528,6 +533,60 @@ describe('Base Aave 503 regression suite', () => {
       verificationStatus: 'passed',
       benchmarkPriceUsd: 1,
       aaveOraclePriceUsd: 1,
+    });
+  });
+
+  it('A8: exposes replay failure diagnostics on the binding failure', async () => {
+    const base = makeBaseRpcFetch();
+    const replayLagFetch: typeof fetch = async (input, init) => {
+      const endpoint = String(input);
+      const raw = String(init?.body ?? '');
+      if (endpoint.includes('base.publicnode.com') && !raw.trimStart().startsWith('[')) {
+        const parsed = JSON.parse(raw) as { id: number; method: string };
+        if (parsed.method === 'eth_getBlockByNumber') {
+          return {
+            ok: true,
+            headers: { get: () => null },
+            body: null,
+            text: async () => JSON.stringify({ jsonrpc: '2.0', id: parsed.id, result: null }),
+          } as Response;
+        }
+      }
+      return base.fetchImpl(input, init);
+    };
+    const pilot = await collectAaveBasePilotEvidence({
+      fetchImpl: replayLagFetch,
+      now: () => new Date(NOW_MS),
+      redstone: { apiKey: '', nowMs: NOW_MS },
+    });
+    expect(pilot.evidence.verification.status).toBe('not_attempted');
+    expect(pilot.diagnostics).toContain('BASE_REPLAY_LAG');
+
+    let caught: (Error & { evidenceBinding?: Record<string, unknown> }) | null = null;
+    try {
+      assessmentWithEvidence(
+        [
+          pilot.evidence,
+          ...pilot.oracleEvidence,
+          ...pilot.benchmarkEvidence.map((row) => row.observation),
+        ],
+        'on-chain',
+        { sourceDiagnostics: [...pilot.diagnostics, 'bad code'] }
+      );
+    } catch (error) {
+      caught = error as Error & { evidenceBinding?: Record<string, unknown> };
+    }
+    expect(caught?.message).toBe('SCENARIO_EVIDENCE_SOURCE_UNBOUND');
+    const binding = caught?.evidenceBinding as {
+      sourceDiagnostics: string[];
+      unmatched: Array<Record<string, unknown>>;
+    };
+    expect(binding.sourceDiagnostics).toContain('BASE_REPLAY_LAG');
+    expect(binding.sourceDiagnostics).not.toContain('bad code');
+    expect(binding.unmatched[0]).toMatchObject({
+      provider: 'aave-v3-base-pool',
+      kind: 'protocol_parameters',
+      verificationStatus: 'not_attempted',
     });
   });
 });
