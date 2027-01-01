@@ -80,6 +80,6 @@ test('failure fallback carries the bounded error code for diagnosis', () => {
   const en = scenarioAssessmentFailureMessage('SOME_NEW_FAILURE_CODE', true, 'en');
   assert.match(en, /error code: SOME_NEW_FAILURE_CODE/);
   const sanitized = scenarioAssessmentFailureMessage('bad-input!<>&{}', true, 'zh');
-  assert.match(sanitized, /错误码：badinput/);
+  assert.match(sanitized, /错误码：bad-input/);
   assert.doesNotMatch(sanitized, /[<>&{}!]/);
 });

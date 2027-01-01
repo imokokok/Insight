@@ -75,7 +75,7 @@ export function scenarioAssessmentFailureMessage(
     // Bounded diagnostics: surface the internal failure code (truncated and
     // restricted to the code alphabet) so users can report failures without
     // exposing server internals.
-    const boundedCode = code.replace(/[^A-Z0-9_]/g, '').slice(0, 48) || 'UNKNOWN';
+    const boundedCode = code.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 48) || 'UNKNOWN';
     message = zh
       ? `本次未能生成可验证的评估结果（错误码：${boundedCode}）。请从 /menu 重新开始；若问题持续，请使用 /support 联系支持并附上错误码。`
       : `A verifiable assessment could not be produced (error code: ${boundedCode}). Restart from /menu; if it persists, contact /support with the error code.`;
