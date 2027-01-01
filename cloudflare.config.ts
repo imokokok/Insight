@@ -36,10 +36,11 @@ export default defineConfig({
       triggers.fetch({ pattern: 'oracleinsight.xyz/*', zone: 'oracleinsight.xyz' }),
       triggers.fetch({ pattern: 'www.oracleinsight.xyz/*', zone: 'oracleinsight.xyz' }),
       // CF Cron Triggers invoke scheduled() in src/worker.ts, where controller.cron
-      // equals the matching expression. Both run every 30 minutes (48/day) and
-      // dispatch to protected internal routes with CRON_SECRET + cf-scheduled auth.
-      triggers.scheduled({ schedule: '2,32 * * * *' }), // coverage-slo (1800s slots)
-      triggers.scheduled({ schedule: '7,37 * * * *' }), // feed-operations-watch
+      // equals the matching expression. One 30-minute trigger (48/day) runs both
+      // coverage-slo and feed-operations-watch through protected internal routes
+      // with CRON_SECRET + cf-scheduled auth, staying within the Workers Free
+      // account limit of 5 cron triggers.
+      triggers.scheduled({ schedule: '*/30 * * * *' }),
     ],
     workersDev: false,
     entrypoint: 'src/worker.ts',
