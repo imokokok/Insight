@@ -38,8 +38,11 @@ jobs:
       - name: Read slot continuity and prepared quota snapshots
         id: report
         env:
-          TURSO_OPS_DATABASE_URL: ${{ secrets.TURSO_OPS_DATABASE_URL }}
-          TURSO_OPS_AUTH_TOKEN: ${{ secrets.TURSO_WATCHDOG_READONLY_AUTH_TOKEN }}
+          # Slot continuity now reads D1 price_records.observed_at_ms (the feed
+          # registry publisher heartbeat) instead of the retired Turso
+          # snapshot_slots table.
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          D1_OBSERVATION_API_TOKEN: ${{ secrets.D1_OBSERVATION_API_TOKEN }}
           SNAPSHOT_SLOT_INTERVAL_MS: ${{ vars.SNAPSHOT_SLOT_INTERVAL_MS }}
           WATCHDOG_SLOT_WINDOW_HOURS: '48'
           TURSO_ROWS_READ: ${{ vars.TURSO_ROWS_READ }}
