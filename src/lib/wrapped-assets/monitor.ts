@@ -3,6 +3,7 @@ import { fetchPriceWithDatabase } from '@/lib/oracles/base/databaseOperations';
 import { findAffectedProtocols } from '@/lib/risk/findAffectedProtocols';
 import { TTLCache } from '@/lib/utils/cache';
 import { roundTo } from '@/lib/utils/format';
+import { runInFlight } from '@/lib/utils/inFlightPromise';
 import { createLogger } from '@/lib/utils/logger';
 import { Blockchain, OracleProvider } from '@/types/oracle';
 import type { PriceData } from '@/types/oracle';
@@ -135,18 +136,7 @@ export async function calculateWrappedAssetSnapshot(symbol: string): Promise<Wra
     return cached;
   }
 
-  const pending = snapshotInFlight.get(cacheKey);
-  if (pending) return pending;
-
-  const request = loadWrappedAssetSnapshot(symbol);
-  snapshotInFlight.set(cacheKey, request);
-  try {
-    return await request;
-  } finally {
-    if (snapshotInFlight.get(cacheKey) === request) {
-      snapshotInFlight.delete(cacheKey);
-    }
-  }
+  return runInFlight(snapshotInFlight, cacheKey, () => loadWrappedAssetSnapshot(symbol));
 }
 
 async function loadWrappedAssetSnapshot(symbol: string): Promise<WrappedAssetSnapshot> {

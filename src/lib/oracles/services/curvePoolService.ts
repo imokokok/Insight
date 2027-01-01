@@ -1,5 +1,6 @@
 import { encodeFunctionData as viemEncodeFunctionData } from 'viem';
 
+import { runInFlight } from '@/lib/utils/inFlightPromise';
 import { createLogger } from '@/lib/utils/logger';
 
 import { OracleCache } from '../base';
@@ -80,7 +81,7 @@ class CurvePoolService {
   private rpcClient = new RpcClientWithFallback({ contextLabel: 'curve' });
   private cache = new OracleCache();
   private cacheTTL = 30000;
-  private inFlightRequests: Map<string, Promise<unknown>> = new Map();
+  private inFlightRequests = new Map<string, Promise<CurvePriceResult>>();
 
   private async ethCall(
     chainId: number,
@@ -145,18 +146,9 @@ class CurvePoolService {
     if (cached) return cached;
 
     const dedupeKey = `inflight-${cacheKey}`;
-    const inFlight = this.inFlightRequests.get(dedupeKey);
-    if (inFlight) return inFlight as Promise<CurvePriceResult>;
-
-    const requestPromise = this._executeGetPoolPrice(pool, tokenIn, tokenOut, signal);
-    this.inFlightRequests.set(dedupeKey, requestPromise);
-
-    try {
-      const result = await requestPromise;
-      return result as CurvePriceResult;
-    } finally {
-      this.inFlightRequests.delete(dedupeKey);
-    }
+    return runInFlight(this.inFlightRequests, dedupeKey, () =>
+      this._executeGetPoolPrice(pool, tokenIn, tokenOut, signal)
+    );
   }
 
   private async _executeGetPoolPrice(

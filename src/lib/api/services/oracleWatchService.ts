@@ -8,6 +8,7 @@ import {
 import { classifyMlRisk, scorePreTradeMultiHorizon } from '@/lib/ml/inference';
 import { TTLCache } from '@/lib/utils/cache';
 import { roundTo } from '@/lib/utils/format';
+import { runInFlight } from '@/lib/utils/inFlightPromise';
 
 import { getConsensusPrice, type ConsensusPriceResponse } from './consensusPriceService';
 import { fetchHistoricalOracleState, type HistoricalOracleState } from './oracleWatchHistory';
@@ -351,11 +352,8 @@ export async function getOracleWatchSignal(
   const key = cacheKey(symbol, chain);
   const cached = oracleWatchCache.get<OracleWatchResult>(key);
   if (cached) return cached;
-  const pending = pendingSignals.get(key);
-  if (pending) return pending;
-
   const generation = cacheGeneration;
-  const read = (async () => {
+  return runInFlight(pendingSignals, key, async () => {
     const previous = lastSignals.get(key);
     const baseline = await computeOracleWatchSignal(symbol, chain, {
       maxProviders: ORACLE_WATCH_MAX_PROVIDERS_PER_REFRESH,
@@ -377,18 +375,12 @@ export async function getOracleWatchSignal(
       }
     }
     return final;
-  })()
-    .then((result) => {
-      if (generation === cacheGeneration) {
-        oracleWatchCache.set(key, result, ORACLE_WATCH_CACHE_TTL_MS);
-      }
-      return result;
-    })
-    .finally(() => {
-      if (pendingSignals.get(key) === read) pendingSignals.delete(key);
-    });
-  pendingSignals.set(key, read);
-  return read;
+  }).then((result) => {
+    if (generation === cacheGeneration) {
+      oracleWatchCache.set(key, result, ORACLE_WATCH_CACHE_TTL_MS);
+    }
+    return result;
+  });
 }
 
 async function computeOracleWatchSignal(

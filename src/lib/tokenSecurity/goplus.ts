@@ -15,6 +15,7 @@
 
 import { createHash } from 'node:crypto';
 
+import { runInFlight } from '@/lib/utils/inFlightPromise';
 import { createLogger } from '@/lib/utils/logger';
 
 const logger = createLogger('GoPlusTokenSecurity');
@@ -235,28 +236,20 @@ export async function fetchGoPlusTokenSecurity(
     return cached.value;
   }
 
-  let request = inFlight.get(key);
   let startedRequest = false;
-  if (!request) {
+  const result = await runInFlight(inFlight, key, () => {
     startedRequest = true;
-    request = fetchOnce(chainId, address, fetchImpl, onOutcome);
-    inFlight.set(key, request);
+    return fetchOnce(chainId, address, fetchImpl, onOutcome);
+  });
+  // A concurrent caller did not initiate a second scan, but it still
+  // received the same completed evidence (or explicit lack of evidence).
+  // Preserve the debug lane contract without exposing a timing-dependent
+  // internal state to the API.
+  if (!startedRequest) {
+    onOutcome?.(result ? 'fetched' : 'cached_null');
   }
-
-  try {
-    const result = await request;
-    // A concurrent caller did not initiate a second scan, but it still
-    // received the same completed evidence (or explicit lack of evidence).
-    // Preserve the debug lane contract without exposing a timing-dependent
-    // internal state to the API.
-    if (!startedRequest) {
-      onOutcome?.(result ? 'fetched' : 'cached_null');
-    }
-    cache.set(key, { value: result, expiresAt: Date.now() + GOPLUS_CACHE_TTL_MS });
-    return result;
-  } finally {
-    if (inFlight.get(key) === request) inFlight.delete(key);
-  }
+  cache.set(key, { value: result, expiresAt: Date.now() + GOPLUS_CACHE_TTL_MS });
+  return result;
 }
 
 async function fetchOnce(

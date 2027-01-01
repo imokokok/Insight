@@ -4,6 +4,7 @@ import {
   SOLANA_MAINNET_CAIP2,
   SOLANA_MAINNET_GENESIS_HASH,
 } from '@/lib/execution/solanaSimulation';
+import { runInFlight } from '@/lib/utils/inFlightPromise';
 
 import { parseJupiterRouteStepWeight } from './jupiterRouteStepWeight';
 
@@ -408,11 +409,9 @@ export async function getSolanaJupiterRouteSnapshot(
   if (useCache) {
     const cached = cachedSnapshots.get(profile.id);
     if (cached && cached.expiresAt > nowMs) return cached.value;
-    const inFlight = inFlightSnapshots.get(profile.id);
-    if (inFlight) return inFlight;
   }
 
-  const request = (async (): Promise<SolanaJupiterRouteSnapshot> => {
+  const load = async (): Promise<SolanaJupiterRouteSnapshot> => {
     const fetcher = options.fetcher ?? fetch;
     const finalizedSlot = await verifiedFinalizedSlot(endpoints, fetcher, options.signal);
     const quotes = await Promise.all(
@@ -442,13 +441,11 @@ export async function getSolanaJupiterRouteSnapshot(
       finalizedSlot,
       quotes,
     };
-  })();
-  if (useCache) inFlightSnapshots.set(profile.id, request);
-  try {
-    const value = await request;
-    if (useCache) cachedSnapshots.set(profile.id, { value, expiresAt: nowMs + profile.cacheTtlMs });
+  };
+  if (!useCache) return load();
+  return runInFlight(inFlightSnapshots, profile.id, async () => {
+    const value = await load();
+    cachedSnapshots.set(profile.id, { value, expiresAt: nowMs + profile.cacheTtlMs });
     return value;
-  } finally {
-    if (useCache) inFlightSnapshots.delete(profile.id);
-  }
+  });
 }

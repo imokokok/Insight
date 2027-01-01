@@ -4,6 +4,7 @@ import {
   hasAvailableD1RiskAsset,
 } from '@/lib/protocols/dynamicData';
 import { TTLCache } from '@/lib/utils/cache';
+import { runInFlight } from '@/lib/utils/inFlightPromise';
 import type { Blockchain } from '@/types/oracle';
 
 import type { AffectedProtocol } from './types';
@@ -60,19 +61,10 @@ export async function findAffectedProtocols(
   const cacheKey = `${normalizedSymbol}:${includeBorrowRole ? 'cb' : 'c'}:${normalizedDivergence}`;
   let cached = affectedProtocolsCache.get<CachedAffectedProtocol[]>(cacheKey);
   if (!cached) {
-    let request = affectedProtocolsInFlight.get(cacheKey);
-    if (!request) {
-      request = loadAffectedProtocols(normalizedSymbol, includeBorrowRole, normalizedDivergence);
-      affectedProtocolsInFlight.set(cacheKey, request);
-    }
-    try {
-      cached = await request;
-      affectedProtocolsCache.set(cacheKey, cached, AFFECTED_PROTOCOLS_CACHE_TTL_MS);
-    } finally {
-      if (affectedProtocolsInFlight.get(cacheKey) === request) {
-        affectedProtocolsInFlight.delete(cacheKey);
-      }
-    }
+    cached = await runInFlight(affectedProtocolsInFlight, cacheKey, () =>
+      loadAffectedProtocols(normalizedSymbol, includeBorrowRole, normalizedDivergence)
+    );
+    affectedProtocolsCache.set(cacheKey, cached, AFFECTED_PROTOCOLS_CACHE_TTL_MS);
   }
 
   // The summary is caller-specific wording. Cache only the data-derived

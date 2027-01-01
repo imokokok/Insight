@@ -7,6 +7,7 @@ import {
 } from '@/lib/d1/hourlyHistory';
 import { TTLCache } from '@/lib/utils/cache';
 import { roundTo } from '@/lib/utils/format';
+import { runInFlight } from '@/lib/utils/inFlightPromise';
 import { createLogger, normalizeError } from '@/lib/utils/logger';
 
 const logger = createLogger('oracle-watch-history');
@@ -193,9 +194,7 @@ async function loadCompletedHistory(asset: string, now: number): Promise<HourlyP
   const key = JSON.stringify([symbol, since, hour]);
   const cached = historyCache.get<HourlyPoint[]>(key);
   if (cached) return cached;
-  const pending = historyReads.get(key);
-  if (pending) return pending;
-  const read = (async () => {
+  return runInFlight(historyReads, key, async () => {
     // The hourly snapshot history lives in the insight-timeseries D1 archive
     // since the legacy Supabase/Turso feed stores were retired (2026-12-23);
     // the 30h baseline is computed locally (JS port of the
@@ -225,9 +224,7 @@ async function loadCompletedHistory(asset: string, now: number): Promise<HourlyP
     const cacheTtl = points.length > 0 ? COMPLETED_HISTORY_CACHE_TTL_MS : 60_000;
     historyCache.set(key, points, cacheTtl);
     return points;
-  })().finally(() => historyReads.delete(key));
-  historyReads.set(key, read);
-  return read;
+  });
 }
 
 /**

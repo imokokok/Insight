@@ -14,6 +14,7 @@ import { reputationService } from '@/lib/oracles/services/reputationService';
 import { getAllActiveFeedsByProviderWithStatus } from '@/lib/oracles/utils/dynamicFeedResolver';
 import { extractBaseSymbol, isUsdDenominatedFeedSymbol } from '@/lib/oracles/utils/oracleDataUtils';
 import { mapWithConcurrency } from '@/lib/utils/concurrency';
+import { runInFlight } from '@/lib/utils/inFlightPromise';
 import { createLogger } from '@/lib/utils/logger';
 import { OracleProvider, Blockchain, type PriceData } from '@/types/oracle';
 
@@ -214,20 +215,14 @@ function fetchProviderPrice(
 ): Promise<FetchProviderPriceResult> {
   if (signal || freshRead) return readProviderPrice(provider, symbol, chain, signal, freshRead);
   const key = JSON.stringify([provider, symbol, chain ?? null, registryVersionHash]);
-  const existing = pendingPrices.get(key);
-  if (existing) return existing;
-  if (pendingPrices.size >= 128) {
+  if (!pendingPrices.has(key) && pendingPrices.size >= 128) {
     return Promise.resolve({
       provider,
       status: 'error',
       errorMessage: 'Feed read capacity exceeded',
     });
   }
-  const pending = readProviderPrice(provider, symbol, chain).finally(() => {
-    pendingPrices.delete(key);
-  });
-  pendingPrices.set(key, pending);
-  return pending;
+  return runInFlight(pendingPrices, key, () => readProviderPrice(provider, symbol, chain));
 }
 
 function calculateDataAgeSeconds(priceData: PriceData): number | null {
