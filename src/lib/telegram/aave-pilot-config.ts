@@ -97,8 +97,11 @@ const AAVE_PILOT_CONFIGS: Record<AavePilotProtocolId, AavePilotConfig> = {
     chainId: 8453,
     // ALCHEMY_BASE_RPC is provisioned to the production Worker by the release
     // workflow; the public endpoint is a local-only fallback when unset.
+    // Replay uses the same provisioned endpoint as collection: the fixed public
+    // replay node (base.publicnode.com) rate-limited the production Worker
+    // egress with HTTP 429, leaving protocol_parameters not_attempted.
     sourceEndpoint: process.env.ALCHEMY_BASE_RPC?.trim() || 'https://mainnet.base.org',
-    replayEndpoint: 'https://base.publicnode.com',
+    replayEndpoint: process.env.ALCHEMY_BASE_RPC?.trim() || 'https://mainnet.base.org',
     pinDepthBlocks: 2,
     sourceId: 'aave-v3-base-pool',
     oracleProviderPrefix: 'aave-v3-base-oracle',
