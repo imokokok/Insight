@@ -457,6 +457,20 @@ describe('dexProfileSourceIdentityMatches', () => {
     expect(dexProfileSourceIdentityMatches(dexRow() as never, dexInput)).toBe(true);
   });
 
+  it('binds checksummed marketId and assetIds (production collectors emit EIP-55 case)', () => {
+    // Regression for the 2027-01-01 production UNMAPPED: the Aerodrome quote
+    // carried a checksummed pool address inside marketId and assetIds, the
+    // matcher compared raw lowercase strings and the row fell to UNMAPPED.
+    const checksummed = dexRow({
+      marketId: `eip155:8453/v3-pool:${POOL}`,
+      assetIds: [
+        'eip155:8453/erc20:0x4200000000000000000000000000000000000006',
+        'eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
+      ],
+    });
+    expect(dexProfileSourceIdentityMatches(checksummed as never, dexInput)).toBe(true);
+  });
+
   it('keeps an unmapped pool identity rejected so the row cannot masquerade as the reviewed pool', () => {
     const wrongPool = dexRow({
       contractAddress: '0x1111111111111111111111111111111111111111',
