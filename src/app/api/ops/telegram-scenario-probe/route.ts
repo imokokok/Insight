@@ -4,6 +4,7 @@ import { GET as getOracleKeys } from '@/app/.well-known/oracle-keys.json/route';
 
 import { verifyCronSecret } from '@/lib/api/cronAuth';
 import {
+  assessmentEvidenceBinding,
   assessmentFailureCode,
   assessmentFailureDiagnostics,
   assessmentFailureStage,
@@ -227,12 +228,14 @@ async function runCase(probe: ProbeCase): Promise<Record<string, unknown>> {
     // exactly as a real caller would see them. Only enum-like fields are
     // exposed; free-text summaries stay server-side by design.
     const diagnostics = assessmentFailureDiagnostics(error);
+    const evidenceBinding = assessmentEvidenceBinding(error);
     return {
       caseId: probe.caseId,
       status: 'unavailable',
       code: safeCode(error),
       failureCode: assessmentFailureCode(error),
       failureStage: assessmentFailureStage(error),
+      ...(evidenceBinding ? { evidenceBinding } : {}),
       ...(diagnostics.errorName ? { errorName: diagnostics.errorName } : {}),
       ...(diagnostics.errorCode ? { errorCode: diagnostics.errorCode } : {}),
       ...(diagnostics.causeName ? { causeName: diagnostics.causeName } : {}),

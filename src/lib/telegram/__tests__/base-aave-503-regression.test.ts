@@ -143,7 +143,7 @@ function baselineSourceEvidence(benchmarkObservations: unknown[]) {
   ];
 }
 
-function assessmentWith(benchmarkObservations: unknown[], parameterSource = 'aave-v3-base-pool') {
+function assessmentWithEvidence(sourceEvidence: unknown[], parameterSource = 'aave-v3-base-pool') {
   return createTelegramAssessmentEvidenceContract({
     scenario: 'base_lending',
     input: {
@@ -162,9 +162,13 @@ function assessmentWith(benchmarkObservations: unknown[], parameterSource = 'aav
       chainReadBlock: { number: '100', hash: `0x${'1'.repeat(64)}` },
       market: { parameterSource },
       oracleChecks: {},
-      sourceEvidence: baselineSourceEvidence(benchmarkObservations),
+      sourceEvidence,
     },
   });
+}
+
+function assessmentWith(benchmarkObservations: unknown[], parameterSource = 'aave-v3-base-pool') {
+  return assessmentWithEvidence(baselineSourceEvidence(benchmarkObservations), parameterSource);
 }
 
 describe('Base Aave 503 regression suite', () => {
@@ -435,6 +439,96 @@ describe('Base Aave 503 regression suite', () => {
     } finally {
       warn.mockRestore();
     }
+  });
+
+  it('A7: benchmark conflict carries verification, deviation and candle age diagnostics', async () => {
+    const config = {
+      collateral: { assetAddress: BASE_WETH },
+      loan: { assetAddress: BASE_USDC },
+      chainId: 8453,
+    } as never;
+    // Kraken ETH close 1700 vs Aave oracle 1600: 5.88% deviation exceeds 0.5% -> CONFLICT.
+    const { fetchImpl } = krakenFetch({ 'ETH-USD': '1700.00', 'USDC-USD': '1.0000' });
+    const conflictRows = await collectKrakenAaveBenchmark({
+      config,
+      aaveOraclePricesUsd: { collateral: 1_600, loan: 1 },
+      fetchImpl,
+      nowMs: NOW_MS,
+    });
+    expect(conflictRows[0]?.status).toBe('CONFLICT');
+    expect(conflictRows[0]?.observation.verification.status).toBe('failed');
+    expect(conflictRows[0]?.observation.rawPayload).not.toBeNull();
+
+    const oraclePayload = JSON.stringify({
+      priceCall: {
+        result: encodeFunctionResult({
+          abi: ORACLE_ABI,
+          functionName: 'getAssetsPrices',
+          result: [160_000_000_000n, 100_000_000n],
+        }),
+      },
+      baseCurrencyUnitCall: {
+        result: encodeFunctionResult({
+          abi: ORACLE_ABI,
+          functionName: 'BASE_CURRENCY_UNIT',
+          result: 100_000_000n,
+        }),
+      },
+    });
+    const descriptors = baselineSourceEvidence(conflictRows.map((row) => row.observation)).map(
+      (item) =>
+        item.kind === 'oracle_assessment' && item.provider === 'aave-v3-base-oracle:collateral'
+          ? {
+              ...item,
+              rawPayload: oraclePayload,
+              payloadDigest: keccak256(toBytes(oraclePayload)),
+            }
+          : item
+    );
+
+    let caught: (Error & { evidenceBinding?: Record<string, unknown> }) | null = null;
+    try {
+      assessmentWithEvidence(descriptors, 'on-chain');
+    } catch (error) {
+      caught = error as Error & { evidenceBinding?: Record<string, unknown> };
+    }
+    expect(caught?.message).toBe('SCENARIO_BENCHMARK_CONFLICT');
+    const binding = caught?.evidenceBinding as {
+      descriptorCount: number;
+      usedCount: number;
+      marketParameterSource: string | null;
+      unmatched: Array<Record<string, unknown>>;
+      benchmarkRows: Array<Record<string, unknown>>;
+    };
+    expect(binding.descriptorCount).toBe(5);
+    expect(binding.usedCount).toBe(4);
+    expect(binding.marketParameterSource).toBe('on-chain');
+    expect(binding.unmatched).toHaveLength(1);
+    expect(binding.unmatched[0]).toMatchObject({
+      provider: 'aave-v3-base-pool',
+      kind: 'protocol_parameters',
+      verificationStatus: 'passed',
+      rawPayloadNull: false,
+    });
+    const eth = binding.benchmarkRows.find((row) => row.provider === 'kraken-ohlc-1m:ETH-USD');
+    expect(eth).toMatchObject({
+      status: 'CONFLICT',
+      verificationStatus: 'failed',
+      rawPayloadNull: false,
+      benchmarkPriceUsd: 1700,
+      aaveOraclePriceUsd: 1600,
+      maxDeviationPct: 0.5,
+    });
+    expect(eth?.priceDeviationPct).toBeCloseTo(5.8824, 3);
+    expect(Number(eth?.candleAgeSeconds)).toBeGreaterThanOrEqual(30);
+    expect(Number(eth?.candleAgeSeconds)).toBeLessThan(31);
+    const usdc = binding.benchmarkRows.find((row) => row.provider === 'kraken-ohlc-1m:USDC-USD');
+    expect(usdc).toMatchObject({
+      status: 'VERIFIED',
+      verificationStatus: 'passed',
+      benchmarkPriceUsd: 1,
+      aaveOraclePriceUsd: 1,
+    });
   });
 });
 
