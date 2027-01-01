@@ -1,10 +1,8 @@
 #!/usr/bin/env node
 import { readFileSync } from 'node:fs';
-import { resolve, dirname } from 'node:path';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-const WORKFLOW_PATH = resolve(REPO_ROOT, '.github/workflows/d1-price-records-observation.yml');
 const TARGET_REPOSITORY = 'imokokok/Insight';
 export const TARGET_WORKFLOW_ID = 446690746;
 const TARGET_WORKFLOW_PATH = '.github/workflows/d1-price-records-observation.yml@refs/heads/main';
@@ -510,8 +508,11 @@ function runCli(): void {
 
     const raw = readFileSync(args.inputPath === '-' ? 0 : args.inputPath, 'utf8');
     const metadata = JSON.parse(raw) as unknown;
-    const workflowText = readFileSync(WORKFLOW_PATH, 'utf8');
-    const schedule = parseWorkflowSchedule(workflowText);
+    // P2 closed 2027-01-01: the workflow no longer carries a schedule, but this
+    // verifier is retained as a historical tool. Pin its slot so the CLI stays
+    // self-contained instead of failing to parse an (intentionally absent)
+    // on.schedule section.
+    const schedule = { cron: '17 13 * * *', minute: 17, hour: 13 };
     const result = verifyRunMetadata(metadata, args.startDate, schedule);
     console.log(formatVerificationReport(result));
     if (!result.passed) process.exitCode = 1;
