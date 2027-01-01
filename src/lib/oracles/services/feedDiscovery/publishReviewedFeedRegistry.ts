@@ -99,19 +99,32 @@ export async function publishReviewedFeedRegistry(database: ForwardOnlyD1Databas
     attachTwapUsdReferences(activeRows, observations, Date.now());
 
     // Use a single monotonic observation instant at or after every source's
-    // cutoff, so a few seconds of local-clock skew against on-chain timestamps
-    // never trips the forward-only contract's future-source-time guard.
+    // cutoff AND every observation's source timestamp, so a few seconds of
+    // local-clock skew against on-chain timestamps never trips the forward-only
+    // contract's future-source-time guard.
     const asOfMs = Math.max(
       Date.now(),
       ...[...completeEvidence.values()].flatMap((evidence) => [
         Date.parse(evidence.observedAtUtc ?? ''),
         Date.parse(evidence.sourceCutoffUtc ?? ''),
-      ])
+      ]),
+      ...observations.map((observation) => observation.sourceTimestampMs)
     );
     const asOfUtc = new Date(asOfMs).toISOString();
     for (const evidence of completeEvidence.values()) {
       evidence.observedAtUtc = asOfUtc;
       evidence.sourceCutoffUtc = asOfUtc;
+    }
+    // The same monotonic instant must back every observation that is persisted
+    // to price_records / hourly snapshots. Sources stamped their rows with the
+    // collection start (`startedAtMs`), but an on-chain update timestamp can be
+    // a few seconds ahead of the local clock; the forward-only guard rejects a
+    // source time later than the observation time. Rewriting only the evidence
+    // bundle left the persisted observations on the stale start instant, which
+    // made the hourly registry publish fail with "Invalid observation time
+    // evidence" (issue #1258). Align every observation to `asOfMs` now.
+    for (const observation of observations) {
+      observation.observedAtMs = asOfMs;
     }
     const providerEvidence = FORWARD_ONLY_FEED_PROVIDER_IDS.map(
       (providerId) =>
