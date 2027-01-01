@@ -5,6 +5,7 @@ import {
   collectAaveBasePilotEvidence,
   verifyAaveBasePilotEvidence,
 } from '../aave-ethereum-pilot.ts';
+import { aaveConfig } from '../aave-pilot-config.ts';
 import {
   createTelegramAssessmentEvidenceContract,
   summarizeTelegramAssessmentEvidence,
@@ -537,13 +538,15 @@ describe('Base Aave 503 regression suite', () => {
   });
 
   it('A8: exposes replay failure diagnostics on the binding failure', async () => {
+    const baseConfig = aaveConfig('aave-v3-base');
+    expect(baseConfig.replayEndpoint).toBe(baseConfig.sourceEndpoint);
+    expect(baseConfig.replayEndpoint).not.toContain('publicnode');
     const base = makeBaseRpcFetch();
     const replayLagFetch: typeof fetch = async (input, init) => {
-      const endpoint = String(input);
       const raw = String(init?.body ?? '');
-      if (endpoint.includes('base.publicnode.com') && !raw.trimStart().startsWith('[')) {
-        const parsed = JSON.parse(raw) as { id: number; method: string };
-        if (parsed.method === 'eth_getBlockByNumber') {
+      if (raw && !raw.trimStart().startsWith('[')) {
+        const parsed = JSON.parse(raw) as { id: number; method: string; params?: unknown[] };
+        if (parsed.method === 'eth_getBlockByNumber' && parsed.params?.[0] === '0x64') {
           return {
             ok: true,
             headers: { get: () => null },
