@@ -1,14 +1,16 @@
-import { createClient } from '@libsql/client';
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 
 const MAX_SLOT_ROWS = 1000;
 const DEFAULT_WINDOW_HOURS = 48;
-const QUERY_TIMEOUT_MS = 10_000;
+const QUERY_TIMEOUT_MS = 20_000;
+// Same database the feed registry publisher writes to (see
+// scripts/d1-price-records-observation.mts D1_DATABASE_ID).
+const DEFAULT_D1_DATABASE_ID = 'c23c2775-998b-48a5-b428-7b53e25a3d24';
 
 export interface SlotContinuity {
   status: 'healthy' | 'degraded' | 'unknown';
-  source: 'Turso snapshot_slots.slot_ms primary key';
+  source: 'D1 price_records.observed_at_ms publisher heartbeat';
   windowHours: number;
   expectedIntervalMs: number | null;
   sampledRows: number | null;
@@ -66,7 +68,7 @@ export function assessSlotContinuity(
   ) {
     return {
       status: 'unknown',
-      source: 'Turso snapshot_slots.slot_ms primary key',
+      source: 'D1 price_records.observed_at_ms publisher heartbeat',
       windowHours,
       expectedIntervalMs: null,
       sampledRows: null,
@@ -79,7 +81,7 @@ export function assessSlotContinuity(
   if (slotsDescending.length === 0) {
     return {
       status: 'degraded',
-      source: 'Turso snapshot_slots.slot_ms primary key',
+      source: 'D1 price_records.observed_at_ms publisher heartbeat',
       windowHours,
       expectedIntervalMs: intervalMs,
       sampledRows: 0,
@@ -96,7 +98,7 @@ export function assessSlotContinuity(
   if (uniqueSlots.length !== slotsDescending.length || uniqueSlots.length > MAX_SLOT_ROWS) {
     return {
       status: 'unknown',
-      source: 'Turso snapshot_slots.slot_ms primary key',
+      source: 'D1 price_records.observed_at_ms publisher heartbeat',
       windowHours,
       expectedIntervalMs: intervalMs,
       sampledRows: slotsDescending.length,
@@ -115,7 +117,7 @@ export function assessSlotContinuity(
   if (expected.length > MAX_SLOT_ROWS) {
     return {
       status: 'unknown',
-      source: 'Turso snapshot_slots.slot_ms primary key',
+      source: 'D1 price_records.observed_at_ms publisher heartbeat',
       windowHours,
       expectedIntervalMs: intervalMs,
       sampledRows: uniqueSlots.length,
@@ -132,7 +134,7 @@ export function assessSlotContinuity(
   const stale = lastDueSlot - newestSlotMs > intervalMs;
   return {
     status: missingSlots.length > 0 || stale ? 'degraded' : 'healthy',
-    source: 'Turso snapshot_slots.slot_ms primary key',
+    source: 'D1 price_records.observed_at_ms publisher heartbeat',
     windowHours,
     expectedIntervalMs: intervalMs,
     sampledRows: uniqueSlots.length,
@@ -306,12 +308,14 @@ function quotaMetrics(env: NodeJS.ProcessEnv, nowMs: number): ProviderMetric[] {
 }
 
 async function readSlots(env: NodeJS.ProcessEnv, nowMs: number): Promise<SlotContinuity> {
-  const url = env.TURSO_OPS_DATABASE_URL;
-  const authToken = env.TURSO_OPS_AUTH_TOKEN;
+  const accountId = env.CLOUDFLARE_ACCOUNT_ID;
+  const authToken = env.D1_OBSERVATION_API_TOKEN;
+  const databaseId = env.D1_DATABASE_ID || DEFAULT_D1_DATABASE_ID;
   const interval = positiveInteger(env.SNAPSHOT_SLOT_INTERVAL_MS);
   const windowHours = positiveInteger(env.WATCHDOG_SLOT_WINDOW_HOURS, DEFAULT_WINDOW_HOURS);
-  const base = {
-    source: 'Turso snapshot_slots.slot_ms primary key' as const,
+  const base: SlotContinuity = {
+    status: 'unknown',
+    source: 'D1 price_records.observed_at_ms publisher heartbeat',
     windowHours: windowHours ?? DEFAULT_WINDOW_HOURS,
     expectedIntervalMs: interval ?? null,
     sampledRows: null,
@@ -320,7 +324,7 @@ async function readSlots(env: NodeJS.ProcessEnv, nowMs: number): Promise<SlotCon
     newestSlotMs: null,
   };
   if (
-    !url ||
+    !accountId ||
     !authToken ||
     interval === undefined ||
     windowHours === undefined ||
@@ -328,9 +332,8 @@ async function readSlots(env: NodeJS.ProcessEnv, nowMs: number): Promise<SlotCon
   ) {
     return {
       ...base,
-      status: 'unknown',
       reason:
-        'TURSO_OPS_DATABASE_URL, TURSO_OPS_AUTH_TOKEN, and a bounded SNAPSHOT_SLOT_INTERVAL_MS are required.',
+        'CLOUDFLARE_ACCOUNT_ID, D1_OBSERVATION_API_TOKEN, and a bounded SNAPSHOT_SLOT_INTERVAL_MS are required.',
     };
   }
 
@@ -338,7 +341,6 @@ async function readSlots(env: NodeJS.ProcessEnv, nowMs: number): Promise<SlotCon
   if (expectedLimit > MAX_SLOT_ROWS) {
     return {
       ...base,
-      status: 'unknown',
       reason: `Configured slot sample would exceed hard limit ${MAX_SLOT_ROWS}.`,
     };
   }
@@ -346,30 +348,57 @@ async function readSlots(env: NodeJS.ProcessEnv, nowMs: number): Promise<SlotCon
   const lastDueSlot = Math.floor(nowMs / interval) * interval - interval;
   const firstExpectedSlot =
     Math.ceil((lastDueSlot - windowHours * 60 * 60 * 1000) / interval) * interval;
-  const client = createClient({ url, authToken, timeout: QUERY_TIMEOUT_MS });
+
+  // The feed registry publisher writes price_records.observed_at_ms at each
+  // hourly publish. Distinct observed_at_ms values that align to the configured
+  // interval are the post-cutover heartbeat, replacing the retired Turso
+  // snapshot_slots table.
+  const sql =
+    'SELECT DISTINCT observed_at_ms FROM price_records ' +
+    'WHERE observed_at_ms >= ? AND observed_at_ms <= ? ' +
+    'ORDER BY observed_at_ms DESC LIMIT ?';
   try {
-    const result = await client.execute({
-      sql: 'SELECT slot_ms FROM snapshot_slots WHERE slot_ms >= ? AND slot_ms <= ? ORDER BY slot_ms DESC LIMIT ?',
-      args: [firstExpectedSlot, lastDueSlot, expectedLimit],
-    });
-    const slots = result.rows.map((row) => Number(row.slot_ms));
+    const response = await fetch(
+      `https://api.cloudflare.com/client/v4/accounts/${accountId}/d1/database/${databaseId}/query`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${authToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ sql, params: [firstExpectedSlot, lastDueSlot, expectedLimit] }),
+        signal: AbortSignal.timeout(QUERY_TIMEOUT_MS),
+      }
+    );
+    if (!response.ok) {
+      return {
+        ...base,
+        reason: `D1 slot query returned HTTP ${response.status}.`,
+      };
+    }
+    const payload = (await response.json()) as {
+      success?: boolean;
+      result?: Array<{ results?: Array<{ observed_at_ms?: number | null }> }>;
+    };
+    if (payload.success !== true || !Array.isArray(payload.result) || !payload.result[0]) {
+      return { ...base, reason: 'D1 slot query did not return a successful result set.' };
+    }
+    const rows = payload.result[0].results ?? [];
+    const slots = rows.map((row) => Number(row.observed_at_ms));
     if (slots.some((slot) => !Number.isSafeInteger(slot))) {
       return {
         ...base,
         status: 'unknown',
-        sampledRows: result.rows.length,
-        reason: 'Turso returned a non-integer slot_ms value.',
+        sampledRows: rows.length,
+        reason: 'D1 returned a non-integer observed_at_ms value.',
       };
     }
     return assessSlotContinuity(slots, nowMs, interval, windowHours);
   } catch (error) {
     return {
       ...base,
-      status: 'unknown',
-      reason: `Turso slot read failed (${error instanceof Error ? error.name : 'unknown error'}).`,
+      reason: `D1 slot read failed (${error instanceof Error ? error.name : 'unknown error'}).`,
     };
-  } finally {
-    await client.close();
   }
 }
 
