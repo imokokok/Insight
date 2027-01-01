@@ -43,6 +43,50 @@ test('lending, perpetual, and swap text commands bind reviewed inputs in both la
   assert.equal(perp?.request.input?.sizeUsd, 1000);
   assert.equal(perp?.request.input?.marginValueUsd, 500);
 
+  for (const asset of ['SOL', 'XRP', 'DOGE', 'PEPE', 'HYPE']) {
+    const expanded = parseScenarioCommand('perp', `long ${asset} 1000 500`);
+    assert.equal(expanded?.scenario, 'hyperliquid_perps', asset);
+    assert.equal(expanded?.request.input?.assetSymbol, asset, asset);
+    assert.equal(expanded?.request.input?.protocolId, 'hyperliquid-perps-mainnet', asset);
+  }
+
+  const lendingEthereum = parseScenarioCommand(
+    'lending',
+    'supply WETH USDC 10000 0 aave-v3-ethereum'
+  );
+  assert.equal(lendingEthereum?.scenario, 'base_lending');
+  assert.deepEqual(lendingEthereum?.request.input, {
+    chainId: 1,
+    protocolId: 'aave-v3-ethereum',
+    action: 'supply',
+    collateralSymbol: 'WETH',
+    loanSymbol: 'USDC',
+    collateralValueUsd: 10000,
+    debtValueUsd: 0,
+  });
+
+  const lendingBnb = parseScenarioCommand('lending', 'supply WETH USDC 10000 0 venus-core-bnb');
+  assert.deepEqual(lendingBnb?.request.input, {
+    chainId: 56,
+    protocolId: 'venus-core-bnb',
+    action: 'supply',
+    collateralSymbol: 'WETH',
+    loanSymbol: 'USDC',
+    collateralValueUsd: 10000,
+    debtValueUsd: 0,
+  });
+
+  // supply-only protocols reject borrow; market-reference protocols stay form-only.
+  assert.equal(
+    parseScenarioCommand('lending', 'borrow WETH USDC 10000 2500 kamino-lend-main-usdc'),
+    null
+  );
+  assert.equal(
+    parseScenarioCommand('lending', 'supply WETH USDC 10000 0 morpho-blue-ethereum'),
+    null
+  );
+  assert.equal(parseScenarioCommand('lending', 'supply WETH USDC 10000 0 not-a-protocol'), null);
+
   for (const [pair, profileId] of [
     ['weth-usdc', 'base-aerodrome-slipstream-weth-usdc-cl100'],
     ['usdc-usdt', 'base-aerodrome-slipstream-usdc-usdt-cl1'],
@@ -57,12 +101,15 @@ test('lending, perpetual, and swap text commands bind reviewed inputs in both la
     const now = Math.floor(Date.now() / 1000);
     assert.ok(deadline > now && deadline <= now + 601);
   }
+
+  const directProfile = parseScenarioCommand('swap', 'base-uniswap-v3-weth-usdc-500 forward 0.01');
+  assert.equal(directProfile?.scenario, 'dex_swap');
+  assert.equal(directProfile?.request.input?.profileId, 'base-uniswap-v3-weth-usdc-500');
 });
 
 test('invalid text commands fail closed without applying defaults', () => {
   assert.equal(parseScenarioCommand('lending', 'borrow WETH USDC -10 2500'), null);
   assert.equal(parseScenarioCommand('lending', 'supply WBTC USDC 10000 2500'), null);
-  assert.equal(parseScenarioCommand('perp', 'long SOL 1000 500'), null);
   assert.equal(parseScenarioCommand('perp', 'long BTC 0 500'), null);
   assert.equal(parseScenarioCommand('swap', 'weth-usdc forward 0'), null);
   assert.equal(parseScenarioCommand('swap', 'unknown-pair forward 0.01'), null);

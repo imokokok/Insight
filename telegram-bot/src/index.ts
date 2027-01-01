@@ -34,6 +34,7 @@ import {
 import { verifyInsightBaseAgentSwapGuardDecision } from './base-agent-swap-guard-assessment.js';
 import { commandOf, isUnknownBotCommand, type BotCommand } from './command-parser.ts';
 import { createInsightFetcher } from './insight-fetch.js';
+import { marketCatalogMessage } from './market-catalog.ts';
 import { marketUsage } from './market-preview-format.ts';
 import { isMarketPreview, marketPreviewMessage, parseMarketPreview } from './market-preview.ts';
 import { fitTelegramSummary } from './message-budget.js';
@@ -53,7 +54,7 @@ import {
   scenarioFormInvalid,
   scenarioFormPrompt,
 } from './result-presentation.js';
-import { parseScenarioCommand } from './scenario-command.ts';
+import { parseScenarioCommand, scenarioCommandUsage } from './scenario-command.ts';
 import { accountReadMatchesEvidence } from './scenario-evidence.js';
 import {
   parseScenarioAccountAddressData,
@@ -2470,7 +2471,8 @@ export default {
         command.command === 'support' ||
         command.command === 'privacy' ||
         command.command === 'cancel' ||
-        command.command === 'language') &&
+        command.command === 'language' ||
+        command.command === 'markets') &&
       message.chat.id <= 0
     ) {
       await sendTelegramMessage(
@@ -2560,6 +2562,8 @@ export default {
         locale === 'zh'
           ? `已达到请求上限：每个聊天滚动 1 小时内最多 ${MAX_SCENARIO_REQUESTS_PER_HOUR} 次场景评估请求，滚动 1 天内最多 ${MAX_SCENARIO_REQUESTS_PER_DAY} 次。请稍后再试。`
           : `Request limit reached: each chat can make up to ${MAX_SCENARIO_REQUESTS_PER_HOUR} scenario requests in any rolling hour and ${MAX_SCENARIO_REQUESTS_PER_DAY} in any rolling day. Please try again later.`;
+    } else if (command.command === 'markets') {
+      reply = marketCatalogMessage(locale);
     } else if (command.command === 'market' && isMarketPreview(command.args)) {
       const request = parseMarketPreview(command.args);
       if (!request) {
@@ -2690,11 +2694,15 @@ export default {
             : 'The secure form for this scene is unavailable. No assessment was started; try /menu again later.';
         if (formUrl) replyMarkup = scenarioFormKeyboard(scenarioForForm, formUrl, locale);
       } else if (!scenarioCommand) {
+        const usage = scenarioCommandUsage(
+          command.command === 'lending' ? 'lending' : command.command === 'perp' ? 'perp' : 'swap',
+          locale
+        );
         reply = formUrl
-          ? scenarioFormInvalid(locale)
+          ? `${usage}\n\n${scenarioFormInvalid(locale)}`
           : locale === 'zh'
-            ? '参数格式或数值无效；未发起评估，也未使用默认值。此场景表单当前不可用，请稍后使用 /menu 重试。'
-            : 'The values are invalid. No assessment was started and no defaults were applied. The secure form is unavailable; try /menu again later.';
+            ? `${usage}\n\n参数格式或数值无效；未发起评估，也未使用默认值。此场景表单当前不可用，请稍后使用 /menu 重试。`
+            : `${usage}\n\nThe values are invalid. No assessment was started and no defaults were applied. The secure form is unavailable; try /menu again later.`;
         if (formUrl) replyMarkup = scenarioFormKeyboard(scenarioForForm, formUrl, locale);
       } else {
         try {
@@ -2811,8 +2819,8 @@ export default {
             : 'Use /menu to choose lending, perpetuals, or DEX assessments. Review the credit cost before confirming. Use /account for credits, /status for account-service status, and /support for help. The bot does not connect a wallet or place trades.';
         reply +=
           locale === 'zh'
-            ? '\n只读市场预览：/market hypercore-spot HYPE buy 1、/market xyz-catalog SP500、/market robinhood-stock AAPL、/market variational BTC-PERP perpetual size_1k。'
-            : '\nRead-only market previews: /market hypercore-spot HYPE buy 1, /market xyz-catalog SP500, /market robinhood-stock AAPL, /market variational BTC-PERP perpetual size_1k.';
+            ? '\n已审核市场目录：/markets；只读市场预览：/market hypercore-spot HYPE buy 1、/market xyz-catalog SP500、/market robinhood-stock AAPL、/market variational BTC-PERP perpetual size_1k。'
+            : '\nReviewed market catalog: /markets; read-only market previews: /market hypercore-spot HYPE buy 1, /market xyz-catalog SP500, /market robinhood-stock AAPL, /market variational BTC-PERP perpetual size_1k.';
         replyMarkup = homeKeyboard(locale);
       } else if (command.command === 'cancel') {
         await env.STATE.getByName(String(message.chat.id)).clearPendingAssessmentState(

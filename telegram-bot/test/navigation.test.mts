@@ -171,6 +171,7 @@ test('localized command menus list supported commands', () => {
         'perp',
         'swap',
         'market',
+        'markets',
         'account',
         'link',
         'unlink',

@@ -10,6 +10,7 @@ export type BotCommand =
   | 'language'
   | 'cancel'
   | 'market'
+  | 'markets'
   | 'link'
   | 'unlink'
   | 'account'
@@ -20,7 +21,7 @@ export type BotCommand =
   | 'unknown';
 
 const COMMAND_PATTERN =
-  /^\/(start|help|menu|usage|history|status|support|privacy|language|cancel|market|link|unlink|account|lending|perp|swap)(?:@[a-z0-9_]+)?(?:\s+([\s\S]*))?$/i;
+  /^\/(start|help|menu|usage|history|status|support|privacy|language|cancel|market|markets|link|unlink|account|lending|perp|swap)(?:@[a-z0-9_]+)?(?:\s+([\s\S]*))?$/i;
 
 export function commandOf(text: string): { command: BotCommand; args: string } | null {
   const normalizedText = text.trim();
@@ -42,6 +43,7 @@ export function commandOf(text: string): { command: BotCommand; args: string } |
     command !== 'language' &&
     command !== 'cancel' &&
     command !== 'market' &&
+    command !== 'markets' &&
     command !== 'link' &&
     command !== 'unlink' &&
     command !== 'account' &&

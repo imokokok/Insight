@@ -4,7 +4,7 @@ import test from 'node:test';
 import { commandOf, isUnknownBotCommand } from '../src/command-parser.ts';
 
 test('scenario commands and market previews are recognized', () => {
-  for (const command of ['lending', 'perp', 'swap', 'market'] as const) {
+  for (const command of ['lending', 'perp', 'swap', 'market', 'markets'] as const) {
     assert.deepEqual(commandOf('/' + command + '@InsightAssistant'), { command, args: '' });
   }
 });
@@ -16,7 +16,7 @@ test('localized navigation and unknown commands', () => {
 });
 
 test('recognizes unknown commands without responding to ordinary text', () => {
-  for (const text of ['/helpp', '/HELPP@InsightMarketCheckBot extra', '  /markets  ']) {
+  for (const text of ['/helpp', '/HELPP@InsightMarketCheckBot extra', '  /marketss  ']) {
     assert.equal(isUnknownBotCommand(text), true);
   }
   for (const text of [
@@ -24,6 +24,7 @@ test('recognizes unknown commands without responding to ordinary text', () => {
     'https://example.com',
     '/',
     '/help',
+    '/markets',
     '/market xyz-catalog SP500',
     '返回场景列表',
   ]) {
