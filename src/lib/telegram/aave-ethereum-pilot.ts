@@ -430,6 +430,20 @@ function recordDiagnostic(sink: DiagnosticSink | undefined, code: string): void 
   if (sink && sink.size < 8) sink.add(code);
 }
 
+/**
+ * Transient upstream 429s must not fail a whole assessment. Retry exactly once
+ * after a bounded backoff, only while the replay deadline allows it, so the
+ * retry never amplifies subrequest pressure.
+ */
+const RPC_RATE_LIMIT_RETRY_DELAY_MS = 400;
+
+async function delayForRateLimitRetry(deadlineAt?: number): Promise<boolean> {
+  if (deadlineAt !== undefined && Date.now() + RPC_RATE_LIMIT_RETRY_DELAY_MS >= deadlineAt)
+    return false;
+  await new Promise((resolve) => setTimeout(resolve, RPC_RATE_LIMIT_RETRY_DELAY_MS));
+  return true;
+}
+
 async function postRpc(
   endpoint: string,
   method: 'eth_getBlockByNumber' | 'eth_call',
@@ -438,48 +452,62 @@ async function postRpc(
   deadlineAt?: number,
   diagnostics?: DiagnosticSink
 ): Promise<unknown> {
-  const timeoutMs =
-    deadlineAt === undefined ? RPC_TIMEOUT_MS : Math.min(RPC_TIMEOUT_MS, deadlineAt - Date.now());
-  if (timeoutMs <= 0) {
-    recordDiagnostic(diagnostics, 'BASE_RPC_TIMEOUT');
-    throw new Error('AAVE_PILOT_DEADLINE_EXCEEDED');
-  }
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetchImpl(endpoint, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-      signal: controller.signal,
-    });
-    if (!response.ok) {
-      const code =
-        response.status === 429
-          ? isBaseEndpoint(endpoint)
-            ? 'BASE_RPC_RATE_LIMITED'
-            : 'AAVE_PILOT_RPC_RATE_LIMITED'
-          : isBaseEndpoint(endpoint)
-            ? 'BASE_RPC_UNAVAILABLE'
-            : 'AAVE_PILOT_RPC_UNAVAILABLE';
+  for (let attempt = 0; ; attempt++) {
+    const timeoutMs =
+      deadlineAt === undefined ? RPC_TIMEOUT_MS : Math.min(RPC_TIMEOUT_MS, deadlineAt - Date.now());
+    if (timeoutMs <= 0) {
+      recordDiagnostic(diagnostics, 'BASE_RPC_TIMEOUT');
+      throw new Error('AAVE_PILOT_DEADLINE_EXCEEDED');
+    }
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetchImpl(endpoint, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        if (response.status === 429 && attempt === 0) {
+          const retried = await delayForRateLimitRetry(deadlineAt);
+          if (retried) {
+            recordDiagnostic(
+              diagnostics,
+              isBaseEndpoint(endpoint)
+                ? 'BASE_RPC_RATE_LIMITED_RETRY'
+                : 'AAVE_PILOT_RPC_RATE_LIMITED_RETRY'
+            );
+            continue;
+          }
+        }
+        const code =
+          response.status === 429
+            ? isBaseEndpoint(endpoint)
+              ? 'BASE_RPC_RATE_LIMITED'
+              : 'AAVE_PILOT_RPC_RATE_LIMITED'
+            : isBaseEndpoint(endpoint)
+              ? 'BASE_RPC_UNAVAILABLE'
+              : 'AAVE_PILOT_RPC_UNAVAILABLE';
+        recordDiagnostic(diagnostics, code);
+        throw new Error(code);
+      }
+      const body = await readBoundedResponseText(response, MAX_RPC_RESPONSE_BYTES);
+      const parsed: unknown = JSON.parse(body);
+      const reply = RpcReplySchema.safeParse(parsed);
+      if (!reply.success || reply.data.error || !Object.hasOwn(reply.data, 'result')) {
+        recordDiagnostic(diagnostics, 'AAVE_PILOT_RPC_RESPONSE_INVALID');
+        throw new Error('AAVE_PILOT_RPC_RESPONSE_INVALID');
+      }
+      return reply.data.result;
+    } catch (error) {
+      if (error instanceof Error && /^(BASE|AAVE_PILOT)_/.test(error.message)) throw error;
+      const code = isBaseEndpoint(endpoint) ? 'BASE_RPC_TIMEOUT' : 'AAVE_PILOT_RPC_TIMEOUT';
       recordDiagnostic(diagnostics, code);
       throw new Error(code);
+    } finally {
+      clearTimeout(timeout);
     }
-    const body = await readBoundedResponseText(response, MAX_RPC_RESPONSE_BYTES);
-    const parsed: unknown = JSON.parse(body);
-    const reply = RpcReplySchema.safeParse(parsed);
-    if (!reply.success || reply.data.error || !Object.hasOwn(reply.data, 'result')) {
-      recordDiagnostic(diagnostics, 'AAVE_PILOT_RPC_RESPONSE_INVALID');
-      throw new Error('AAVE_PILOT_RPC_RESPONSE_INVALID');
-    }
-    return reply.data.result;
-  } catch (error) {
-    if (error instanceof Error && /^(BASE|AAVE_PILOT)_/.test(error.message)) throw error;
-    const code = isBaseEndpoint(endpoint) ? 'BASE_RPC_TIMEOUT' : 'AAVE_PILOT_RPC_TIMEOUT';
-    recordDiagnostic(diagnostics, code);
-    throw new Error(code);
-  } finally {
-    clearTimeout(timeout);
   }
 }
 
@@ -499,56 +527,73 @@ async function postRpcBatch(
   const results: unknown[] = [];
   for (let offset = 0; offset < calls.length; offset += RPC_BATCH_SIZE) {
     const chunk = calls.slice(offset, offset + RPC_BATCH_SIZE);
-    const timeoutMs =
-      deadlineAt === undefined ? RPC_TIMEOUT_MS : Math.min(RPC_TIMEOUT_MS, deadlineAt - Date.now());
-    if (timeoutMs <= 0) {
-      recordDiagnostic(diagnostics, 'BASE_RPC_TIMEOUT');
-      throw new Error('AAVE_PILOT_DEADLINE_EXCEEDED');
-    }
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      const response = await fetchImpl(endpoint, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(
-          chunk.map((call, index) => ({ jsonrpc: '2.0', id: index + 1, ...call }))
-        ),
-        signal: controller.signal,
-      });
-      if (!response.ok) {
-        const code =
-          response.status === 429
-            ? isBaseEndpoint(endpoint)
-              ? 'BASE_RPC_RATE_LIMITED'
-              : 'AAVE_PILOT_RPC_RATE_LIMITED'
-            : isBaseEndpoint(endpoint)
-              ? 'BASE_RPC_UNAVAILABLE'
-              : 'AAVE_PILOT_RPC_UNAVAILABLE';
+    for (let attempt = 0; ; attempt++) {
+      const timeoutMs =
+        deadlineAt === undefined
+          ? RPC_TIMEOUT_MS
+          : Math.min(RPC_TIMEOUT_MS, deadlineAt - Date.now());
+      if (timeoutMs <= 0) {
+        recordDiagnostic(diagnostics, 'BASE_RPC_TIMEOUT');
+        throw new Error('AAVE_PILOT_DEADLINE_EXCEEDED');
+      }
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const response = await fetchImpl(endpoint, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(
+            chunk.map((call, index) => ({ jsonrpc: '2.0', id: index + 1, ...call }))
+          ),
+          signal: controller.signal,
+        });
+        if (!response.ok) {
+          if (response.status === 429 && attempt === 0) {
+            const retried = await delayForRateLimitRetry(deadlineAt);
+            if (retried) {
+              recordDiagnostic(
+                diagnostics,
+                isBaseEndpoint(endpoint)
+                  ? 'BASE_RPC_RATE_LIMITED_RETRY'
+                  : 'AAVE_PILOT_RPC_RATE_LIMITED_RETRY'
+              );
+              continue;
+            }
+          }
+          const code =
+            response.status === 429
+              ? isBaseEndpoint(endpoint)
+                ? 'BASE_RPC_RATE_LIMITED'
+                : 'AAVE_PILOT_RPC_RATE_LIMITED'
+              : isBaseEndpoint(endpoint)
+                ? 'BASE_RPC_UNAVAILABLE'
+                : 'AAVE_PILOT_RPC_UNAVAILABLE';
+          recordDiagnostic(diagnostics, code);
+          throw new Error(code);
+        }
+        const body = await readBoundedResponseText(response, MAX_RPC_RESPONSE_BYTES);
+        const parsed = RpcBatchReplySchema.safeParse(JSON.parse(body));
+        if (
+          !parsed.success ||
+          parsed.data.length !== chunk.length ||
+          parsed.data.some(
+            (reply, index) =>
+              reply.id !== index + 1 || reply.error !== undefined || !Object.hasOwn(reply, 'result')
+          )
+        ) {
+          recordDiagnostic(diagnostics, 'AAVE_PILOT_RPC_RESPONSE_INVALID');
+          throw new Error('AAVE_PILOT_RPC_RESPONSE_INVALID');
+        }
+        results.push(...parsed.data.map((reply) => reply.result));
+        break;
+      } catch (error) {
+        if (error instanceof Error && /^(BASE|AAVE_PILOT)_/.test(error.message)) throw error;
+        const code = isBaseEndpoint(endpoint) ? 'BASE_RPC_TIMEOUT' : 'AAVE_PILOT_RPC_TIMEOUT';
         recordDiagnostic(diagnostics, code);
         throw new Error(code);
+      } finally {
+        clearTimeout(timeout);
       }
-      const body = await readBoundedResponseText(response, MAX_RPC_RESPONSE_BYTES);
-      const parsed = RpcBatchReplySchema.safeParse(JSON.parse(body));
-      if (
-        !parsed.success ||
-        parsed.data.length !== chunk.length ||
-        parsed.data.some(
-          (reply, index) =>
-            reply.id !== index + 1 || reply.error !== undefined || !Object.hasOwn(reply, 'result')
-        )
-      ) {
-        recordDiagnostic(diagnostics, 'AAVE_PILOT_RPC_RESPONSE_INVALID');
-        throw new Error('AAVE_PILOT_RPC_RESPONSE_INVALID');
-      }
-      results.push(...parsed.data.map((reply) => reply.result));
-    } catch (error) {
-      if (error instanceof Error && /^(BASE|AAVE_PILOT)_/.test(error.message)) throw error;
-      const code = isBaseEndpoint(endpoint) ? 'BASE_RPC_TIMEOUT' : 'AAVE_PILOT_RPC_TIMEOUT';
-      recordDiagnostic(diagnostics, code);
-      throw new Error(code);
-    } finally {
-      clearTimeout(timeout);
     }
   }
   return results;

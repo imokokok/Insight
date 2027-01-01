@@ -75,7 +75,10 @@ function assertCandidate(venue: ExpandedPerpVenue, asset: string) {
 }
 
 function isCryptoAsset(asset: string): asset is CryptoPerpAsset {
-  return ['HYPE', 'SOL', 'XRP', 'DOGE', 'PEPE'].includes(asset);
+  // BTC and ETH must fetch the independent Coinbase ticker benchmark too: the
+  // Hyperliquid guard path admits them to this reader specifically so the
+  // evidence contract can bind venue + benchmark rows and reach ALLOW.
+  return ['BTC', 'ETH', 'HYPE', 'SOL', 'XRP', 'DOGE', 'PEPE'].includes(asset);
 }
 
 function cryptoExpectation(

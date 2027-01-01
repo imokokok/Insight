@@ -429,14 +429,18 @@ export function dexProfileSourceIdentityMatches(
   }
   const pool = source.contractAddress?.toLowerCase();
   if (!pool || !/^0x[\da-f]{40}$/.test(pool)) return false;
+  // EVM address identity is case-insensitive: collectors may emit checksummed
+  // pool or asset addresses inside marketId and assetIds, so normalize both
+  // sides before the exact-shape comparison. Normalization never widens the
+  // match: the shapes, count and chain prefix stay exact.
   return (
     source.sourceType === 'evm_rpc' &&
     source.sourceId === profile.venue &&
     source.method === 'QuoterV2.quoteExactInputSingle' &&
     source.schemaVersion === 'v1' &&
-    source.marketId === `eip155:${profile.chainId}/v3-pool:${pool}` &&
+    (source.marketId ?? '').toLowerCase() === `eip155:${profile.chainId}/v3-pool:${pool}` &&
     source.assetIds.length === 2 &&
-    source.assetIds.every((id) => /^eip155:\d+\/erc20:0x[\da-f]{40}$/.test(id))
+    source.assetIds.every((id) => /^eip155:\d+\/erc20:0x[\da-f]{40}$/.test(id.toLowerCase()))
   );
 }
 

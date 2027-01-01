@@ -72,3 +72,14 @@ test('assessment captions omit oversized lines without cutting identifiers or se
     'Result: CAUTION\nCost: 20\nSee expanded details or the attachment for the rest.'
   );
 });
+
+test('failure fallback carries the bounded error code for diagnosis', () => {
+  const zh = scenarioAssessmentFailureMessage('SCENARIO_EVIDENCE_REPLAY_FAILED', true, 'zh');
+  assert.match(zh, /错误码：SCENARIO_EVIDENCE_REPLAY_FAILED/);
+  assert.match(zh, /未扣费或已完成冲正/);
+  const en = scenarioAssessmentFailureMessage('SOME_NEW_FAILURE_CODE', true, 'en');
+  assert.match(en, /error code: SOME_NEW_FAILURE_CODE/);
+  const sanitized = scenarioAssessmentFailureMessage('bad-input!<>&{}', true, 'zh');
+  assert.match(sanitized, /错误码：bad-input/);
+  assert.doesNotMatch(sanitized, /[<>&{}!]/);
+});

@@ -312,6 +312,51 @@ describe('Base Aave 503 regression suite', () => {
     expect(endpoints.length).toBeLessThan(50);
   });
 
+  it('A5: transient upstream 429 retries once and still verifies (bounded retry)', async () => {
+    const base = makeBaseRpcFetch();
+    let rpc429s = 0;
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const endpoint = String(input);
+      const body = init?.body ? String(init.body) : '';
+      const isRpcPost = !endpoint.includes('api.kraken.com') && body.includes('"jsonrpc"');
+      if (isRpcPost && rpc429s === 0) {
+        rpc429s += 1;
+        return makeFailureResponse(429);
+      }
+      return base.fetchImpl(input, init);
+    };
+    const collected = await collectAaveBasePilotEvidence({
+      fetchImpl,
+      now: () => new Date(NOW_MS),
+      redstone: { apiKey: '', nowMs: NOW_MS },
+    });
+    const observation = {
+      ...collected.evidence,
+      status: 'VERIFIED',
+      chain: {
+        chainId: 8453,
+        blockNumber: collected.chain.blockNumber,
+        blockHash: collected.chain.blockHash,
+        readWindow: {
+          startBlock: collected.chain.blockNumber,
+          endBlock: collected.chain.blockNumber,
+        },
+      },
+      rawEvidence: {
+        locator: null,
+        payload: collected.evidence.rawPayload,
+        digestAlgorithm: 'keccak256',
+        digest: collected.evidence.payloadDigest,
+      },
+    };
+    const protocolOk = await verifyAaveBasePilotEvidence(observation, {
+      fetchImpl,
+      nowMs: NOW_MS,
+    });
+    expect(protocolOk).toBe(true);
+    expect(rpc429s).toBe(1);
+  });
+
   it('A4: unregistered benchmark providers still fail closed', async () => {
     const { fetchImpl } = krakenFetch();
     const [row] = (

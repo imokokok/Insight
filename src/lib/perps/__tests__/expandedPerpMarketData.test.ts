@@ -353,3 +353,57 @@ test('provides dated holiday calendars for CME commodities and ICE Brent', () =>
   expect(brent.dates['2026-12-28']).toBe('closed');
   expect(brent.source).toContain('ice.com');
 });
+
+test('fetches the independent Coinbase benchmark for BTC and reaches VERIFIED', async () => {
+  const btcContexts = [{ universe: [{ name: 'BTC', szDecimals: 5, maxLeverage: 40 }] }];
+  const btcSnapshot = { ...snapshot, coin: 'BTC' };
+  const urls: string[] = [];
+  const streamResponse = (payload: unknown) => {
+    const bytes = new TextEncoder().encode(JSON.stringify(payload));
+    return {
+      ok: true,
+      status: 200,
+      body: {
+        getReader() {
+          let sent = false;
+          return {
+            read: async () =>
+              sent
+                ? { done: true, value: undefined }
+                : ((sent = true), { done: false, value: bytes }),
+            cancel: async () => undefined,
+          };
+        },
+      },
+    } as unknown as Response;
+  };
+  const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    urls.push(url);
+    if (url.startsWith('https://api.exchange.coinbase.com/products/BTC-USD/ticker')) {
+      return streamResponse({
+        price: '100',
+        time: new Date(now - 1_000).toISOString(),
+      });
+    }
+    const body = typeof init?.body === 'string' ? JSON.parse(init.body) : {};
+    if (body.type === 'metaAndAssetCtxs') return streamResponse([btcContexts[0], ctx]);
+    if (body.type === 'l2Book') return streamResponse(btcSnapshot);
+    throw new Error(`unexpected fetch: ${url}`);
+  }) as unknown as typeof fetch;
+
+  // Regression for 2027-01-01: BTC/ETH were admitted to this reader for the
+  // Hyperliquid guard evidence path, but the benchmark gate excluded them, so
+  // the contract carried a venue-only row and ALLOW was structurally withheld.
+  const result = await readExpandedPerpMarket('hyperliquid', 'BTC', fetcher, undefined, {
+    nowMs: now,
+  });
+  expect(urls).toContain('https://api.exchange.coinbase.com/products/BTC-USD/ticker');
+  expect(result).toMatchObject({
+    status: 'VERIFIED',
+    allowEligible: true,
+    marketId: 'hyperliquid:perp:BTC:0',
+  });
+  expect(result.benchmark).toMatchObject({ provider: 'coinbase-exchange-ticker:BTC-USD' });
+  expect(result.sourceEvidence).toHaveLength(2);
+});

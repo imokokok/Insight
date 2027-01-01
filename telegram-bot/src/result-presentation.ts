@@ -72,9 +72,13 @@ export function scenarioAssessmentFailureMessage(
       ? '当前数据源或评估服务暂不可用，没有生成可信结果。请稍后重新打开场景并获取最新数据。'
       : 'A data source or the assessment service is temporarily unavailable. No trusted result was produced. Reopen the scenario later to fetch fresh data.';
   } else {
+    // Bounded diagnostics: surface the internal failure code (truncated and
+    // restricted to the code alphabet) so users can report failures without
+    // exposing server internals.
+    const boundedCode = code.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 48) || 'UNKNOWN';
     message = zh
-      ? '本次未能生成可验证的评估结果。请从 /menu 重新开始；若问题持续，请使用 /support 联系支持。'
-      : 'A verifiable assessment could not be produced. Restart from /menu; use /support if the problem continues.';
+      ? `本次未能生成可验证的评估结果（错误码：${boundedCode}）。请从 /menu 重新开始；若问题持续，请使用 /support 联系支持并附上错误码。`
+      : `A verifiable assessment could not be produced (error code: ${boundedCode}). Restart from /menu; if it persists, contact /support with the error code.`;
   }
 
   const billingStatus = refundConfirmed
