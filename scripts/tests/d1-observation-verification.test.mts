@@ -8,7 +8,6 @@ import { fileURLToPath } from 'node:url';
 import {
   formatVerificationReport,
   parseStartDate,
-  parseWorkflowSchedule,
   TARGET_WORKFLOW_ID,
   verifyRunMetadata,
 } from '../maintenance/verify-d1-observation.mts';
@@ -18,7 +17,10 @@ const workflowPath = resolve(root, '.github/workflows/d1-price-records-observati
 const verifierPath = resolve(root, 'scripts/maintenance/verify-d1-observation.mts');
 const workflow = readFileSync(workflowPath, 'utf8');
 const verifierSource = readFileSync(verifierPath, 'utf8');
-const schedule = parseWorkflowSchedule(workflow);
+// The retired workflow no longer carries a schedule (P2 closed 2027-01-01).
+// The verifier logic below is still unit-tested against a fixed schedule shape,
+// but it is no longer parsed out of the checked-in workflow file.
+const schedule = { cron: '17 13 * * *', minute: 17, hour: 13 };
 const EXPECTED_WORKFLOW_ID = TARGET_WORKFLOW_ID;
 
 function verify(metadata: unknown, startDate = '2026-12-01') {
@@ -40,13 +42,13 @@ function makeRuns(startDate: string): Array<Record<string, unknown>> {
   }));
 }
 
-test('reads the daily schedule from the checked-in workflow and interprets it as UTC', () => {
-  assert.deepEqual(schedule, { cron: '17 13 * * *', minute: 17, hour: 13 });
+test('the retired workflow keeps manual dispatch and no longer carries a schedule (P2 closed 2027-01-01)', () => {
+  // P2 is superseded by the D1 hourly cutover and the fixed-slot GitHub cron
+  // was unreachable. The verifier below is retained as a historical record; the
+  // workflow itself must no longer carry a scheduled trigger.
   assert.match(workflow, /^  workflow_dispatch: \{\}$/m);
-  assert.throws(
-    () => parseWorkflowSchedule('on:\n  schedule:\n    - cron: "0 13 * * 1"\n'),
-    /daily cron expression/
-  );
+  assert.doesNotMatch(workflow, /^  schedule:\s*$/m);
+  assert.doesNotMatch(workflow, /^    - cron:/m);
 });
 
 test('passes exactly seven consecutive successful schedule slots', () => {

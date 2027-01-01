@@ -64,7 +64,11 @@ test('the workflow is read-only, production-gated, main-only, and has no user SQ
   assert.match(workflow, /^\s+environment: Production$/m);
   assert.match(workflow, /^\s+if: github\.ref == 'refs\/heads\/main'$/m);
   assert.match(workflow, /^  workflow_dispatch: \{\}$/m);
-  assert.match(workflow, /^    - cron: '[0-9* ,/-]+'$/m);
+  // The scheduled trigger was removed 2027-01-01: the P2 "empty table for seven
+  // days" gate is superseded by the D1 hourly cutover, and GitHub cron could
+  // not hit the fixed 13:17 UTC slot. Only manual dispatch remains.
+  assert.doesNotMatch(workflow, /^  schedule:\s*$/m);
+  assert.doesNotMatch(workflow, /^    - cron:/m);
   assert.match(workflow, /CLOUDFLARE_ACCOUNT_ID: \$\{\{ vars\.CLOUDFLARE_ACCOUNT_ID \}\}/);
   assert.match(workflow, /D1_OBSERVATION_API_TOKEN: \$\{\{ secrets\.D1_OBSERVATION_API_TOKEN \}\}/);
   assert.deepEqual(workflow.match(/\$\{\{\s*secrets\.[^}]+\}\}/g), [
