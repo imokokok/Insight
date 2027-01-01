@@ -1,6 +1,7 @@
 import { readActiveFeedRegistryFromWorkerIfBound } from '@/lib/d1/feedRegistry';
 import type { FeedRegistryProviderStatus } from '@/lib/d1/feedRegistry';
 import { type OracleFeed } from '@/lib/supabase/queries';
+import { isCrossRequestPromiseError } from '@/lib/utils/inFlightPromise';
 import { createLogger } from '@/lib/utils/logger';
 import { Blockchain } from '@/types/oracle';
 
@@ -167,8 +168,16 @@ async function loadAllActiveFeeds(): Promise<AllFeedsCacheEntry | null> {
   if (Date.now() < registryFailureUntilMs) return null;
 
   // Deduplicate concurrent callers — the cron job and dashboard SSR may
-  // both request this in the same tick.
-  if (allFeedsFetchPromise) return allFeedsFetchPromise;
+  // both request this in the same tick. A promise stranded by an earlier
+  // Worker request is evicted instead of failing this one.
+  if (allFeedsFetchPromise) {
+    try {
+      return await allFeedsFetchPromise;
+    } catch (error) {
+      if (!isCrossRequestPromiseError(error)) throw error;
+      allFeedsFetchPromise = null;
+    }
+  }
 
   const generation = cacheGeneration;
   const fetchPromise: Promise<AllFeedsCacheEntry | null> = (async () => {

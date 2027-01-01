@@ -8,6 +8,7 @@ import {
 } from 'viem';
 
 import { CHAINLINK_RPC_CONFIG } from '@/lib/oracles/services/chainlinkDataSources/rpcConfig';
+import { runInFlight } from '@/lib/utils/inFlightPromise';
 
 /** Bounded JSON-RPC retry budget for transient public-endpoint failures. */
 const RPC_MAX_ATTEMPTS = 5;
@@ -1256,20 +1257,16 @@ export async function getUniswapV3MarketSnapshot(
   if (cacheEnabled) {
     const cached = cachedSnapshots.get(profile.id);
     if (cached && cached.expiresAt > nowMs) return cached.value;
-    const inFlight = inFlightSnapshots.get(profile.id);
-    if (inFlight) return inFlight;
   }
 
   const rpc = options.rpc ?? new UniswapV3MarketRpcClient(profile.chainId, profile.rpcEndpoints);
-  const request = fetchSnapshot(profile, rpc, nowMs, options.signal);
-  if (cacheEnabled) inFlightSnapshots.set(profile.id, request);
-  try {
-    const value = await request;
+  const load = async () => {
+    const value = await fetchSnapshot(profile, rpc, nowMs, options.signal);
     if (cacheEnabled) {
       cachedSnapshots.set(profile.id, { value, expiresAt: nowMs + profile.cacheTtlMs });
     }
     return value;
-  } finally {
-    if (cacheEnabled) inFlightSnapshots.delete(profile.id);
-  }
+  };
+  if (!cacheEnabled) return load();
+  return runInFlight(inFlightSnapshots, profile.id, load);
 }

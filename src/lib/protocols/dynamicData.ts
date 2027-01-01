@@ -8,6 +8,7 @@ import {
 } from '@/lib/protocols/protocolRiskScope';
 import { createServiceRoleClient } from '@/lib/supabase/server';
 import { TTLCache } from '@/lib/utils/cache';
+import { runInFlight } from '@/lib/utils/inFlightPromise';
 import { createLogger } from '@/lib/utils/logger';
 
 import {
@@ -215,10 +216,7 @@ async function getDynamicDataForProtocols(
     dynamicDataCache.delete(cacheKey);
   }
 
-  const pending = dynamicDataInFlight.get(cacheKey);
-  if (pending) return pending;
-
-  const request = (async () => {
+  return runInFlight(dynamicDataInFlight, cacheKey, async () => {
     const [metricsByProtocol, riskParamsByProtocol] = await Promise.all([
       fetchLatestMetrics(canonicalProtocolIds),
       fetchLatestRiskParams(canonicalProtocolIds),
@@ -278,16 +276,7 @@ async function getDynamicDataForProtocols(
 
     dynamicDataCache.set(cacheKey, result, DYNAMIC_DATA_CACHE_TTL_MS);
     return result;
-  })();
-
-  dynamicDataInFlight.set(cacheKey, request);
-  try {
-    return await request;
-  } finally {
-    if (dynamicDataInFlight.get(cacheKey) === request) {
-      dynamicDataInFlight.delete(cacheKey);
-    }
-  }
+  });
 }
 
 async function getDynamicDataForProtocol(protocolId: string): Promise<DynamicProtocolData> {

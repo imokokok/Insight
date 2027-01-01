@@ -9,6 +9,7 @@ import {
 
 import { BASE_USDC_ADDRESS } from '@/lib/constants/tokenAddresses';
 import { CHAINLINK_RPC_CONFIG } from '@/lib/oracles/services/chainlinkDataSources/rpcConfig';
+import { runInFlight } from '@/lib/utils/inFlightPromise';
 
 import {
   uniswapV3ArithmeticMeanTick,
@@ -881,22 +882,18 @@ export async function getAerodromeSlipstreamMarketSnapshotForProfile(
   if (cacheEnabled) {
     const cached = cachedSnapshots.get(profile.id);
     if (cached && cached.expiresAt > nowMs) return cached.value;
-    const inFlight = inFlightSnapshots.get(profile.id);
-    if (inFlight) return inFlight;
   }
 
   const rpc = options.rpc ?? new AerodromeSlipstreamRpcClient(profile.rpcEndpoints);
-  const request = fetchSnapshot(profile, rpc, nowMs, options.signal);
-  if (cacheEnabled) inFlightSnapshots.set(profile.id, request);
-  try {
-    const value = await request;
+  const load = async () => {
+    const value = await fetchSnapshot(profile, rpc, nowMs, options.signal);
     if (cacheEnabled) {
       cachedSnapshots.set(profile.id, { value, expiresAt: nowMs + profile.cacheTtlMs });
     }
     return value;
-  } finally {
-    if (cacheEnabled) inFlightSnapshots.delete(profile.id);
-  }
+  };
+  if (!cacheEnabled) return load();
+  return runInFlight(inFlightSnapshots, profile.id, load);
 }
 
 /**

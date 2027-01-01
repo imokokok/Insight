@@ -22,6 +22,7 @@ import {
 } from '@/lib/dataRights/evidenceRights';
 import { TTLCache } from '@/lib/utils/cache';
 import { roundTo } from '@/lib/utils/format';
+import { runInFlight } from '@/lib/utils/inFlightPromise';
 import { createLogger } from '@/lib/utils/logger';
 
 const logger = createLogger('MarketReferenceClient');
@@ -120,13 +121,8 @@ export async function getMarketReference(symbol: string): Promise<MarketReferenc
   const cacheKey = JSON.stringify([key, sources]);
   const cached = cache.get<{ ref: MarketReference | null }>(cacheKey);
   if (cached !== null) return cached.ref && isFresh(cached.ref) ? cached.ref : null;
-  const pending = inFlight.get(cacheKey);
-  if (pending) return pending;
-
-  const request = loadMarketReference(key, sources);
-  inFlight.set(cacheKey, request);
-  try {
-    const ref = await request;
+  return runInFlight(inFlight, cacheKey, async () => {
+    const ref = await loadMarketReference(key, sources);
     // Brief negative caching absorbs unsupported-symbol polling and outages.
     const remainingFreshMs = ref
       ? MAX_REF_AGE_HOURS * 3_600_000 - (Date.now() - Date.parse(ref.refHour))
@@ -137,9 +133,7 @@ export async function getMarketReference(symbol: string): Promise<MarketReferenc
       ref ? Math.min(MARKET_REFERENCE_CACHE_TTL_MS, Math.max(0, remainingFreshMs)) : 15_000
     );
     return ref;
-  } finally {
-    inFlight.delete(cacheKey);
-  }
+  });
 }
 
 async function loadMarketReference(

@@ -17,6 +17,7 @@ import { feedCacheKey, hasCacheableSourceTime } from '@/lib/oracles/utils/feedCa
 import { withOracleRetry, ORACLE_RETRY_PRESETS } from '@/lib/oracles/utils/retry';
 import { buildApiVerification, buildEvmVerification } from '@/lib/oracles/utils/verificationUtils';
 import { roundTo } from '@/lib/utils/format';
+import { runInFlight } from '@/lib/utils/inFlightPromise';
 import { createLogger, normalizeError } from '@/lib/utils/logger';
 import { toMilliseconds } from '@/lib/utils/timestamp';
 import {
@@ -183,44 +184,37 @@ export class RedStoneClient extends BaseOracleClient {
 
     if (pushFeed) {
       const inFlightKey = `${pushFeed.chainId}:${pushFeed.address}`;
-      let pending = this.pushInFlight.get(inFlightKey);
-      if (!pending) {
-        pending = (async () => {
-          const reading = await readRedstonePushAggregator(pushFeed, { signal });
-          if (!reading) return null;
-          const priceData: PriceData = {
-            provider: this.name,
-            symbol,
-            price: reading.price,
-            timestamp: reading.timestampMs,
-            decimals: 8,
-            confidence: 0.97,
-            confidenceSource: 'estimated',
-            confidenceInterval: this.generateConfidenceInterval(reading.price, symbol),
-            change24h: 0,
-            change24hPercent: 0,
-            source: 'redstone-push-onchain',
-            dataSource: 'real',
-            roundId: reading.roundId,
-            answeredInRound: reading.answeredInRound,
-            ingestionTimestamp: Date.now(),
-            verification: {
-              ...buildEvmVerification(
-                pushFeed.address,
-                pushFeed.chainId,
-                'aggregator-v3-latestRoundData'
-              ),
-              sourceTimestamp: Math.floor(reading.timestampMs / 1000),
-            },
-          };
-          this.cache.set(cacheKey, priceData, REDSTONE_PUSH_CACHE_TTL_MS);
-          return priceData;
-        })().finally(() => {
-          this.pushInFlight.delete(inFlightKey);
-        });
-        this.pushInFlight.set(inFlightKey, pending);
-      }
-      const pushPrice = await pending;
+      const pushPrice = await runInFlight(this.pushInFlight, inFlightKey, async () => {
+        const reading = await readRedstonePushAggregator(pushFeed, { signal });
+        if (!reading) return null;
+        const priceData: PriceData = {
+          provider: this.name,
+          symbol,
+          price: reading.price,
+          timestamp: reading.timestampMs,
+          decimals: 8,
+          confidence: 0.97,
+          confidenceSource: 'estimated',
+          confidenceInterval: this.generateConfidenceInterval(reading.price, symbol),
+          change24h: 0,
+          change24hPercent: 0,
+          source: 'redstone-push-onchain',
+          dataSource: 'real',
+          roundId: reading.roundId,
+          answeredInRound: reading.answeredInRound,
+          ingestionTimestamp: Date.now(),
+          verification: {
+            ...buildEvmVerification(
+              pushFeed.address,
+              pushFeed.chainId,
+              'aggregator-v3-latestRoundData'
+            ),
+            sourceTimestamp: Math.floor(reading.timestampMs / 1000),
+          },
+        };
+        this.cache.set(cacheKey, priceData, REDSTONE_PUSH_CACHE_TTL_MS);
+        return priceData;
+      });
       if (pushPrice) return pushPrice;
       // This symbol is registered as a reviewed on-chain Push feed. The
       // authenticated gateway is a distinct, unregistered source, so falling

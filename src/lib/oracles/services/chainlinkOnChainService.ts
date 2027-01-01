@@ -1,5 +1,6 @@
 import { decodeFunctionResult, encodeFunctionData as viemEncodeFunctionData } from 'viem';
 
+import { runInFlight } from '@/lib/utils/inFlightPromise';
 import { createLogger } from '@/lib/utils/logger';
 import { nowInSeconds } from '@/lib/utils/time';
 
@@ -298,13 +299,9 @@ class ChainlinkOnChainService {
     // so it bypasses coalescing with any in-flight pre-change fetch.
     if (forceRefresh) return this.fetchFeedMetadata(chainId, feedAddress, signal, blockTag);
     const coalesceKey = `${chainId}:${feedAddress.toLowerCase()}`;
-    const pending = this.pendingMetadata.get(coalesceKey);
-    if (pending) return pending;
-    const request = this.fetchFeedMetadata(chainId, feedAddress, signal, blockTag).finally(() => {
-      this.pendingMetadata.delete(coalesceKey);
-    });
-    this.pendingMetadata.set(coalesceKey, request);
-    return request;
+    return runInFlight(this.pendingMetadata, coalesceKey, () =>
+      this.fetchFeedMetadata(chainId, feedAddress, signal, blockTag)
+    );
   }
 
   private async fetchFeedMetadata(
@@ -632,24 +629,9 @@ class ChainlinkOnChainService {
       return this.readPrice(symbol, chainId, cacheKey, signal, feedAddressOverride, blockTag);
     }
 
-    const pending = this.pendingReads.get(cacheKey);
-    if (pending) {
-      logger.debug('Coalescing in-flight Chainlink read', { symbol, chainId });
-      return pending;
-    }
-
-    const read = this.readPrice(
-      symbol,
-      chainId,
-      cacheKey,
-      undefined,
-      feedAddressOverride,
-      blockTag
-    ).finally(() => {
-      this.pendingReads.delete(cacheKey);
-    });
-    this.pendingReads.set(cacheKey, read);
-    return read;
+    return runInFlight(this.pendingReads, cacheKey, () =>
+      this.readPrice(symbol, chainId, cacheKey, undefined, feedAddressOverride, blockTag)
+    );
   }
 
   private async readPrice(

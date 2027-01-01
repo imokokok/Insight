@@ -1,3 +1,5 @@
+import { isCrossRequestPromiseError } from '@/lib/utils/inFlightPromise';
+
 import {
   evaluateFeedFreshness,
   type FeedFreshnessDecision,
@@ -120,16 +122,25 @@ export class FeedObservationCache<T> {
     if (!bypass) {
       const inflight = this.pending.get(key);
       if (inflight) {
-        const result = await inflight;
-        // Each caller can have different age and TTL requirements.
-        const entry: Entry<T> = {
-          value: result.value,
-          sourceUpdatedAtMs: request.sourceUpdatedAtMs(result.value),
-          validUntilMs: request.validUntilMs?.(result.value) ?? null,
-          observedAtMs: result.observedAtMs,
-          nextCheckAtMs: result.nextCheckAtMs,
-        };
-        return this.result(entry, request, this.now(), 'coalesced');
+        try {
+          const result = await inflight;
+          // Each caller can have different age and TTL requirements.
+          const entry: Entry<T> = {
+            value: result.value,
+            sourceUpdatedAtMs: request.sourceUpdatedAtMs(result.value),
+            validUntilMs: request.validUntilMs?.(result.value) ?? null,
+            observedAtMs: result.observedAtMs,
+            nextCheckAtMs: result.nextCheckAtMs,
+          };
+          return this.result(entry, request, this.now(), 'coalesced');
+        } catch (error) {
+          // A promise stranded by an ended Worker request can never settle, so
+          // its finally never released the load slot; release it here and
+          // continue with a fresh load in this request.
+          if (!isCrossRequestPromiseError(error)) throw error;
+          if (this.pending.get(key) === inflight) this.pending.delete(key);
+          this.activeLoads = Math.max(0, this.activeLoads - 1);
+        }
       }
     }
     if (this.activeLoads >= this.maxPending) throw new Error('Feed observation capacity exceeded');

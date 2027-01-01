@@ -32,6 +32,7 @@
 
 import { createServiceRoleClient } from '@/lib/supabase/server';
 import { TTLCache } from '@/lib/utils/cache';
+import { isCrossRequestPromiseError } from '@/lib/utils/inFlightPromise';
 import { createLogger } from '@/lib/utils/logger';
 
 const logger = createLogger('ops-issuance-control');
@@ -154,7 +155,14 @@ let pendingRead: Promise<IssuanceControlSnapshot> | null = null;
 export async function readIssuanceControl(): Promise<IssuanceControlSnapshot> {
   const cached = issuanceControlCache.get<IssuanceControlSnapshot>(ISSUANCE_CONTROL_CACHE_KEY);
   if (cached) return cached;
-  if (pendingRead) return pendingRead;
+  if (pendingRead) {
+    try {
+      return await pendingRead;
+    } catch (error) {
+      if (!isCrossRequestPromiseError(error)) throw error;
+      pendingRead = null;
+    }
+  }
   pendingRead = (async () => {
     try {
       const { data, error } = await createServiceRoleClient()

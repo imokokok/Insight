@@ -2,6 +2,7 @@ import { encodeFunctionData } from 'viem';
 
 import { getChainlinkRPCConfig } from '@/lib/oracles/services/chainlinkDataSources';
 import { RpcClientWithFallback } from '@/lib/oracles/utils/rpcClientWithFallback';
+import { runInFlight } from '@/lib/utils/inFlightPromise';
 import { createLogger, normalizeError } from '@/lib/utils/logger';
 
 const logger = createLogger('lst-exchange-rate');
@@ -100,16 +101,9 @@ class LSTExchangeRateService {
       return cached.rate;
     }
 
-    const pending = this.inFlight.get(cacheKey);
-    if (pending) return pending;
-
-    const request = this.loadExchangeRate(config, chainId, cacheKey);
-    this.inFlight.set(cacheKey, request);
-    try {
-      return await request;
-    } finally {
-      if (this.inFlight.get(cacheKey) === request) this.inFlight.delete(cacheKey);
-    }
+    return runInFlight(this.inFlight, cacheKey, () =>
+      this.loadExchangeRate(config, chainId, cacheKey)
+    );
   }
 
   private async loadExchangeRate(
