@@ -12,7 +12,7 @@ import {
   type AavePilotProtocolId,
   type FeedPolicy,
 } from './aave-pilot-config';
-import { collectCoinbaseAaveFallbackBenchmark } from './coinbase-benchmark.ts';
+import { collectKrakenAaveBenchmark, krakenBenchmarkProvider } from './kraken-benchmark.ts';
 import { collectRedstonePilotEvidence } from './redstone-pilot-collector';
 import { REDSTONE_PILOT_FEEDS } from './redstone-pilot-evidence';
 
@@ -126,6 +126,26 @@ const RpcReplySchema = z
       .optional(),
   })
   .strict();
+
+const RpcBatchReplySchema = z.array(
+  z
+    .object({
+      jsonrpc: z.literal('2.0'),
+      id: z.number().int().positive(),
+      result: z.unknown().optional(),
+      error: z
+        .object({ code: z.number().int(), message: z.string().max(1_000) })
+        .strict()
+        .optional(),
+    })
+    .strict()
+);
+
+// JSON-RPC 2.0 batching collapses independent eth_call reads into one HTTP
+// subrequest. Cloudflare Workers cap subrequests at 50 per invocation, and a
+// single Base Aave assessment + verification fans out well over that when each
+// call is its own POST.
+const RPC_BATCH_SIZE = 16;
 
 const AaveReserveReplayPayloadSchema = z
   .object({
@@ -461,6 +481,77 @@ async function postRpc(
   } finally {
     clearTimeout(timeout);
   }
+}
+
+type RpcBatchCall = {
+  method: 'eth_getBlockByNumber' | 'eth_call';
+  params: unknown[];
+};
+
+/** Execute independent JSON-RPC calls in bounded batches, preserving result order. */
+async function postRpcBatch(
+  endpoint: string,
+  calls: readonly RpcBatchCall[],
+  fetchImpl: FetchLike,
+  deadlineAt?: number,
+  diagnostics?: DiagnosticSink
+): Promise<unknown[]> {
+  const results: unknown[] = [];
+  for (let offset = 0; offset < calls.length; offset += RPC_BATCH_SIZE) {
+    const chunk = calls.slice(offset, offset + RPC_BATCH_SIZE);
+    const timeoutMs =
+      deadlineAt === undefined ? RPC_TIMEOUT_MS : Math.min(RPC_TIMEOUT_MS, deadlineAt - Date.now());
+    if (timeoutMs <= 0) {
+      recordDiagnostic(diagnostics, 'BASE_RPC_TIMEOUT');
+      throw new Error('AAVE_PILOT_DEADLINE_EXCEEDED');
+    }
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetchImpl(endpoint, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(
+          chunk.map((call, index) => ({ jsonrpc: '2.0', id: index + 1, ...call }))
+        ),
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        const code =
+          response.status === 429
+            ? isBaseEndpoint(endpoint)
+              ? 'BASE_RPC_RATE_LIMITED'
+              : 'AAVE_PILOT_RPC_RATE_LIMITED'
+            : isBaseEndpoint(endpoint)
+              ? 'BASE_RPC_UNAVAILABLE'
+              : 'AAVE_PILOT_RPC_UNAVAILABLE';
+        recordDiagnostic(diagnostics, code);
+        throw new Error(code);
+      }
+      const body = await readBoundedResponseText(response, MAX_RPC_RESPONSE_BYTES);
+      const parsed = RpcBatchReplySchema.safeParse(JSON.parse(body));
+      if (
+        !parsed.success ||
+        parsed.data.length !== chunk.length ||
+        parsed.data.some(
+          (reply, index) =>
+            reply.id !== index + 1 || reply.error !== undefined || !Object.hasOwn(reply, 'result')
+        )
+      ) {
+        recordDiagnostic(diagnostics, 'AAVE_PILOT_RPC_RESPONSE_INVALID');
+        throw new Error('AAVE_PILOT_RPC_RESPONSE_INVALID');
+      }
+      results.push(...parsed.data.map((reply) => reply.result));
+    } catch (error) {
+      if (error instanceof Error && /^(BASE|AAVE_PILOT)_/.test(error.message)) throw error;
+      const code = isBaseEndpoint(endpoint) ? 'BASE_RPC_TIMEOUT' : 'AAVE_PILOT_RPC_TIMEOUT';
+      recordDiagnostic(diagnostics, code);
+      throw new Error(code);
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+  return results;
 }
 
 /** Bounded retry when an independent replay node has not yet synced the pinned block. */
@@ -1042,105 +1133,76 @@ async function replayAaveOracleEvidence(
   try {
     const priceCall = aaveOraclePriceCall(config);
     const baseCurrencyUnitCall = aaveOracleBaseCurrencyUnitCall(config);
-    const [block, priceResult, baseCurrencyUnitResult, assetResults] = await Promise.all([
+    const calls: RpcBatchCall[] = [
+      { method: 'eth_call', params: [{ to: priceCall.to, data: priceCall.data }, blockTag] },
+      {
+        method: 'eth_call',
+        params: [{ to: baseCurrencyUnitCall.to, data: baseCurrencyUnitCall.data }, blockTag],
+      },
+    ];
+    const assetCallOffsets: Array<{ start: number; adapterCount: number }> = [];
+    for (const asset of expectedAssets) {
+      const payload = payloadByName.get(asset.name);
+      if (!payload) throw new Error('AAVE_PILOT_ORACLE_EVIDENCE_INVALID');
+      assetCallOffsets.push({ start: calls.length, adapterCount: payload.adapterCalls.length });
+      calls.push(
+        {
+          method: 'eth_call',
+          params: [
+            { to: config.oracle, data: aaveOracleSourceCall(config, asset.assetAddress).data },
+            blockTag,
+          ],
+        },
+        {
+          method: 'eth_call',
+          params: [
+            { to: payload.feedDescriptionCall.to, data: payload.feedDescriptionCall.data },
+            blockTag,
+          ],
+        },
+        {
+          method: 'eth_call',
+          params: [
+            { to: payload.feedDecimalsCall.to, data: payload.feedDecimalsCall.data },
+            blockTag,
+          ],
+        },
+        {
+          method: 'eth_call',
+          params: [{ to: payload.feedCall.to, data: payload.feedCall.data }, blockTag],
+        },
+        ...payload.adapterCalls.map((call) => ({
+          method: 'eth_call' as const,
+          params: [{ to: call.to, data: call.data }, blockTag],
+        }))
+      );
+    }
+    const [block, results] = await Promise.all([
       readReplayBlock(config.replayEndpoint, blockTag, fetchImpl, deadlineAt, diagnostics),
-      postRpc(
-        config.replayEndpoint,
-        'eth_call',
-        [{ to: priceCall.to, data: priceCall.data }, blockTag],
-        fetchImpl,
-        deadlineAt
-      ),
-      postRpc(
-        config.replayEndpoint,
-        'eth_call',
-        [
-          {
-            to: baseCurrencyUnitCall.to,
-            data: baseCurrencyUnitCall.data,
-          },
-          blockTag,
-        ],
-        fetchImpl,
-        deadlineAt
-      ),
-      Promise.all(
-        expectedAssets.map(async (asset) => {
-          const payload = payloadByName.get(asset.name);
-          if (!payload) throw new Error('AAVE_PILOT_ORACLE_EVIDENCE_INVALID');
-          const [
-            sourceResult,
-            feedDescriptionResult,
-            feedDecimalsResult,
-            feedResult,
-            ...adapterResults
-          ] = await Promise.all([
-            postRpc(
-              config.replayEndpoint,
-              'eth_call',
-              [
-                {
-                  to: config.oracle,
-                  data: aaveOracleSourceCall(config, asset.assetAddress).data,
-                },
-                blockTag,
-              ],
-              fetchImpl,
-              deadlineAt
-            ),
-            postRpc(
-              config.replayEndpoint,
-              'eth_call',
-              [
-                {
-                  to: payload.feedDescriptionCall.to,
-                  data: payload.feedDescriptionCall.data,
-                },
-                blockTag,
-              ],
-              fetchImpl,
-              deadlineAt
-            ),
-            postRpc(
-              config.replayEndpoint,
-              'eth_call',
-              [
-                {
-                  to: payload.feedDecimalsCall.to,
-                  data: payload.feedDecimalsCall.data,
-                },
-                blockTag,
-              ],
-              fetchImpl,
-              deadlineAt
-            ),
-            postRpc(
-              config.replayEndpoint,
-              'eth_call',
-              [{ to: payload.feedCall.to, data: payload.feedCall.data }, blockTag],
-              fetchImpl,
-              deadlineAt
-            ),
-            ...payload.adapterCalls.map((call) =>
-              postRpc(
-                config.replayEndpoint,
-                'eth_call',
-                [{ to: call.to, data: call.data }, blockTag],
-                fetchImpl,
-                deadlineAt
-              )
-            ),
-          ]);
-          return {
-            sourceResult,
-            feedDescriptionResult,
-            feedDecimalsResult,
-            feedResult,
-            adapterResults,
-          };
-        })
-      ),
+      postRpcBatch(config.replayEndpoint, calls, fetchImpl, deadlineAt, diagnostics),
     ]);
+    if (results.length !== calls.length) return false;
+    const priceResult = results[0];
+    const baseCurrencyUnitResult = results[1];
+    const assetResults = expectedAssets.map((asset, index) => {
+      const offset = assetCallOffsets[index];
+      const payload = payloadByName.get(asset.name);
+      if (!offset || !payload) return null;
+      const [
+        sourceResult,
+        feedDescriptionResult,
+        feedDecimalsResult,
+        feedResult,
+        ...adapterResults
+      ] = results.slice(offset.start, offset.start + 4 + offset.adapterCount);
+      return {
+        sourceResult,
+        feedDescriptionResult,
+        feedDecimalsResult,
+        feedResult,
+        adapterResults,
+      };
+    });
     const parsedBlock = z
       .object({ number: z.string(), hash: z.string(), timestamp: z.string() })
       .passthrough()
@@ -1341,7 +1403,7 @@ export async function verifyAavePilotEvidence(
   const fetchImpl = options.fetchImpl ?? fetch;
   const blockTag = `0x${BigInt(payload.blockNumber).toString(16)}`;
   try {
-    const [block, ...results] = await Promise.all([
+    const [block, results] = await Promise.all([
       readReplayBlock(
         config.replayEndpoint,
         blockTag,
@@ -1349,14 +1411,15 @@ export async function verifyAavePilotEvidence(
         options.deadlineAt,
         options.diagnostics
       ),
-      ...payload.calls.map((call) =>
-        postRpc(
-          config.replayEndpoint,
-          'eth_call',
-          [{ to: call.to, data: call.data }, blockTag],
-          fetchImpl,
-          options.deadlineAt
-        )
+      postRpcBatch(
+        config.replayEndpoint,
+        payload.calls.map((call) => ({
+          method: 'eth_call' as const,
+          params: [{ to: call.to, data: call.data }, blockTag],
+        })),
+        fetchImpl,
+        options.deadlineAt,
+        options.diagnostics
       ),
     ]);
     const parsedBlock = z
@@ -1398,7 +1461,7 @@ export async function verifyAaveBasePilotEvidence(
 /**
  * Map the collected RedStone pilot rows to benchmark evidence against the Aave
  * oracle prices; when the RedStone family is unavailable (never on conflict),
- * fall back to the reviewed Coinbase Exchange tickers bound to the same assets.
+ * fall back to the reviewed Kraken 1m completed OHLC candles bound to the same assets.
  */
 async function buildAaveBenchmarkEvidence(
   rawRedstoneEvidence: Awaited<ReturnType<typeof collectRedstonePilotEvidence>>,
@@ -1440,11 +1503,11 @@ async function buildAaveBenchmarkEvidence(
     };
   });
   const redstoneConflict = redstoneBenchmarkEvidence.some((row) => row.status === 'CONFLICT');
-  const useCoinbaseFallback =
+  const useKrakenFallback =
     !redstoneConflict && redstoneBenchmarkEvidence.some((row) => row.status !== 'VERIFIED');
-  return useCoinbaseFallback
+  return useKrakenFallback
     ? (
-        await collectCoinbaseAaveFallbackBenchmark({
+        await collectKrakenAaveBenchmark({
           config,
           aaveOraclePricesUsd,
           fetchImpl,
@@ -1453,7 +1516,7 @@ async function buildAaveBenchmarkEvidence(
       ).map((row) => ({
         ...row,
         aavePriceUsd:
-          row.provider === 'coinbase-exchange-ticker:ETH-USD'
+          row.provider === krakenBenchmarkProvider('collateral')
             ? aaveOraclePricesUsd.collateral
             : aaveOraclePricesUsd.loan,
       }))
@@ -1528,84 +1591,66 @@ export async function collectAavePilotEvidence(
     },
     nowMs: options.redstone?.nowMs ?? Date.now(),
   });
-  const [
-    calls,
-    oraclePriceResult,
-    oracleBaseCurrencyUnitResult,
-    oracleSourceResultsRaw,
-    adapterResultsRaw,
-  ] = await Promise.all([
-    Promise.all(
-      assets.map(async (assetAddress) => {
-        const data = encodeFunctionData({
-          abi: AAVE_POOL_CONFIGURATION_ABI,
-          functionName: 'getConfiguration',
-          args: [assetAddress as `0x${string}`],
-        });
-        const result = z
-          .string()
-          .regex(/^0x[\da-f]{64}$/i)
-          .parse(
-            await postRpc(
-              config.sourceEndpoint,
-              'eth_call',
-              [{ to: pool, data }, blockTag],
-              fetchImpl,
-              deadlineAt,
-              diagnostics
-            )
-          );
-        return {
-          assetId: assetId(config, assetAddress),
-          assetAddress,
-          to: pool,
-          data,
-          result: result.toLowerCase(),
-        };
-      })
-    ),
-    postRpc(
-      config.sourceEndpoint,
-      'eth_call',
-      [{ to: oraclePriceCall.to, data: oraclePriceCall.data }, blockTag],
-      fetchImpl,
-      deadlineAt,
-      diagnostics
-    ),
-    postRpc(
-      config.sourceEndpoint,
-      'eth_call',
-      [{ to: oracleBaseCurrencyUnitCall.to, data: oracleBaseCurrencyUnitCall.data }, blockTag],
-      fetchImpl,
-      deadlineAt,
-      diagnostics
-    ),
-    Promise.all(
-      oracleAssets.map((asset) => {
-        const sourceCall = aaveOracleSourceCall(config, asset.assetAddress);
-        return postRpc(
-          config.sourceEndpoint,
-          'eth_call',
-          [{ to: sourceCall.to, data: sourceCall.data }, blockTag],
-          fetchImpl,
-          deadlineAt,
-          diagnostics
-        );
-      })
-    ),
-    Promise.all(
-      adapterCallDefinitions.map((call) =>
-        postRpc(
-          config.sourceEndpoint,
-          'eth_call',
-          [{ to: call.to, data: call.data }, blockTag],
-          fetchImpl,
-          deadlineAt,
-          diagnostics
-        )
-      )
-    ),
-  ]);
+  const poolCallDefinitions = assets.map((assetAddress) => ({
+    assetId: assetId(config, assetAddress),
+    assetAddress,
+    to: pool,
+    data: encodeFunctionData({
+      abi: AAVE_POOL_CONFIGURATION_ABI,
+      functionName: 'getConfiguration',
+      args: [assetAddress as `0x${string}`],
+    }),
+  }));
+  const oracleSourceCallDefinitions = oracleAssets.map((asset) => ({
+    asset,
+    ...aaveOracleSourceCall(config, asset.assetAddress),
+  }));
+  const firstBatchCalls: RpcBatchCall[] = [
+    ...poolCallDefinitions.map((call) => ({
+      method: 'eth_call' as const,
+      params: [{ to: call.to, data: call.data }, blockTag],
+    })),
+    {
+      method: 'eth_call',
+      params: [{ to: oraclePriceCall.to, data: oraclePriceCall.data }, blockTag],
+    },
+    {
+      method: 'eth_call',
+      params: [
+        { to: oracleBaseCurrencyUnitCall.to, data: oracleBaseCurrencyUnitCall.data },
+        blockTag,
+      ],
+    },
+    ...oracleSourceCallDefinitions.map((call) => ({
+      method: 'eth_call' as const,
+      params: [{ to: call.to, data: call.data }, blockTag],
+    })),
+    ...adapterCallDefinitions.map((call) => ({
+      method: 'eth_call' as const,
+      params: [{ to: call.to, data: call.data }, blockTag],
+    })),
+  ];
+  const firstResults = await postRpcBatch(
+    config.sourceEndpoint,
+    firstBatchCalls,
+    fetchImpl,
+    deadlineAt,
+    diagnostics
+  );
+  const poolCount = poolCallDefinitions.length;
+  const oracleSourceOffset = poolCount + 2;
+  const adapterOffset = oracleSourceOffset + oracleSourceCallDefinitions.length;
+  const calls = poolCallDefinitions.map((call, index) => {
+    const result = z
+      .string()
+      .regex(/^0x[\da-f]{64}$/i)
+      .parse(firstResults[index]);
+    return { ...call, result: result.toLowerCase() };
+  });
+  const oraclePriceResult = firstResults[poolCount];
+  const oracleBaseCurrencyUnitResult = firstResults[poolCount + 1];
+  const oracleSourceResultsRaw = firstResults.slice(oracleSourceOffset, adapterOffset);
+  const adapterResultsRaw = firstResults.slice(adapterOffset);
   const oraclePriceCallResult = z
     .string()
     .regex(/^0x[\da-f]+$/i)
@@ -1649,43 +1694,35 @@ export async function collectAavePilotEvidence(
       },
     ])
   ) as Record<'collateral' | 'loan', { to: string; data: string }>;
-  const feedReadsRaw = await Promise.all(
-    oracleAssets.map(async (asset) => {
-      const call = feedCallDefinitions[asset.name];
-      const decimalsCall = aaveFeedDecimalsCall(call.to);
-      const descriptionData = encodeFunctionData({
-        abi: AAVE_AGGREGATOR_DESCRIPTION_ABI,
-        functionName: 'description',
-      });
-      const [descriptionResult, roundResult, decimalsResult] = await Promise.all([
-        postRpc(
-          config.sourceEndpoint,
-          'eth_call',
-          [{ to: call.to, data: descriptionData }, blockTag],
-          fetchImpl,
-          deadlineAt,
-          diagnostics
-        ),
-        postRpc(
-          config.sourceEndpoint,
-          'eth_call',
-          [{ to: call.to, data: call.data }, blockTag],
-          fetchImpl,
-          deadlineAt,
-          diagnostics
-        ),
-        postRpc(
-          config.sourceEndpoint,
-          'eth_call',
-          [{ to: decimalsCall.to, data: decimalsCall.data }, blockTag],
-          fetchImpl,
-          deadlineAt,
-          diagnostics
-        ),
-      ]);
-      return { asset, descriptionResult, roundResult, decimalsResult };
-    })
+  const feedBatchCalls: RpcBatchCall[] = oracleAssets.flatMap((asset) => {
+    const call = feedCallDefinitions[asset.name];
+    const decimalsCall = aaveFeedDecimalsCall(call.to);
+    const descriptionData = encodeFunctionData({
+      abi: AAVE_AGGREGATOR_DESCRIPTION_ABI,
+      functionName: 'description',
+    });
+    return [
+      { method: 'eth_call' as const, params: [{ to: call.to, data: descriptionData }, blockTag] },
+      { method: 'eth_call' as const, params: [{ to: call.to, data: call.data }, blockTag] },
+      {
+        method: 'eth_call' as const,
+        params: [{ to: decimalsCall.to, data: decimalsCall.data }, blockTag],
+      },
+    ];
+  });
+  const feedResults = await postRpcBatch(
+    config.sourceEndpoint,
+    feedBatchCalls,
+    fetchImpl,
+    deadlineAt,
+    diagnostics
   );
+  const feedReadsRaw = oracleAssets.map((asset, index) => ({
+    asset,
+    descriptionResult: feedResults[index * 3],
+    roundResult: feedResults[index * 3 + 1],
+    decimalsResult: feedResults[index * 3 + 2],
+  }));
   const feedDescriptionCallResults = Object.fromEntries(
     feedReadsRaw.map(({ asset, descriptionResult, roundResult }) => {
       const encoded = z

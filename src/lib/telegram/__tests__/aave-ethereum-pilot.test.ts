@@ -175,147 +175,148 @@ function mockFetch(
   const calls: Array<{ endpoint: string; method: string }> = [];
   const fetchImpl: typeof fetch = async (input, init) => {
     const endpoint = String(input);
-    const body = JSON.parse(String(init?.body)) as {
-      id: number;
-      method: string;
-      params: unknown[];
-    };
+    const parsedBody = JSON.parse(String(init?.body)) as
+      | { id: number; method: string; params: unknown[] }
+      | Array<{ id: number; method: string; params: unknown[] }>;
+    const batch = Array.isArray(parsedBody) ? parsedBody : [parsedBody];
     endpoints.push(endpoint);
-    calls.push({ endpoint, method: body.method });
-    let result: unknown;
-    if (body.method === 'eth_getBlockByNumber') {
-      result = {
-        ...block,
-        ...(options.blockHashMismatch && endpoint.includes('publicnode')
-          ? { hash: `0x${'2'.repeat(64)}` }
-          : {}),
-      };
-    } else {
-      const call = body.params[0] as { to: string; data: `0x${string}` };
-      if (call.to.toLowerCase() === pool) {
-        const decoded = decodeFunctionData({ abi: POOL_CONFIGURATION_ABI, data: call.data });
-        const assetAddress = String(decoded.args[0]).toLowerCase();
-        result = configurations.get(assetAddress);
-        if (options.replayMismatch && endpoint.includes('publicnode')) {
-          result = `0x${'0'.repeat(64)}`;
-        }
-      } else if (call.to.toLowerCase() === AaveV3Ethereum.ORACLE.toLowerCase()) {
-        const decoded = decodeFunctionData({ abi: AAVE_ORACLE_ABI, data: call.data });
-        if (decoded.functionName === 'BASE_CURRENCY_UNIT') {
-          result = encodeFunctionResult({
-            abi: AAVE_ORACLE_ABI,
-            functionName: 'BASE_CURRENCY_UNIT',
-            result: 100_000_000n,
-          });
-        } else if (decoded.functionName === 'getAssetsPrices') {
-          const prices = [2_000_000_000_00n, 100_000_000n];
-          result = encodeFunctionResult({
-            abi: AAVE_ORACLE_ABI,
-            functionName: 'getAssetsPrices',
-            result:
-              options.oracleReplayMismatch && endpoint.includes('publicnode')
-                ? [prices[0] ?? 1n, (prices[1] ?? 1n) + 1n]
-                : prices,
-          });
-        } else {
+    for (const item of batch) calls.push({ endpoint, method: item.method });
+    const reply = batch.map((body) => {
+      let result: unknown;
+      if (body.method === 'eth_getBlockByNumber') {
+        result = {
+          ...block,
+          ...(options.blockHashMismatch && endpoint.includes('publicnode')
+            ? { hash: `0x${'2'.repeat(64)}` }
+            : {}),
+        };
+      } else {
+        const call = body.params[0] as { to: string; data: `0x${string}` };
+        if (call.to.toLowerCase() === pool) {
+          const decoded = decodeFunctionData({ abi: POOL_CONFIGURATION_ABI, data: call.data });
           const assetAddress = String(decoded.args[0]).toLowerCase();
-          const source =
-            assetAddress === weth
-              ? AaveV3Ethereum.ASSETS.WETH.ORACLE
-              : AaveV3Ethereum.ASSETS.USDC.ORACLE;
-          result = encodeFunctionResult({
-            abi: AAVE_ORACLE_ABI,
-            functionName: 'getSourceOfAsset',
-            result:
-              options.oracleSourceMismatch && endpoint.includes('drpc')
-                ? `0x${'9'.repeat(40)}`
-                : source,
-          });
-        }
-      } else if (call.to.toLowerCase() === AaveV3Ethereum.ASSETS.USDC.ORACLE.toLowerCase()) {
-        const decoded = decodeFunctionData({
-          abi: PRICE_CAP_ADAPTER_ABI,
-          data: call.data,
-        });
-        result = encodeFunctionResult({
-          abi: PRICE_CAP_ADAPTER_ABI,
-          functionName: decoded.functionName,
-          result:
-            decoded.functionName === 'ASSET_TO_USD_AGGREGATOR'
-              ? options.oracleFeedAddressMismatch
-                ? alternateUsdcFeed
-                : usdcFeed
-              : 100_000_000n,
-        });
-      } else if (
-        call.to.toLowerCase() === AaveV3Ethereum.ASSETS.WETH.ORACLE.toLowerCase() ||
-        call.to.toLowerCase() === usdcFeed ||
-        (options.oracleFeedAddressMismatch && call.to.toLowerCase() === alternateUsdcFeed)
-      ) {
-        const isWeth = call.to.toLowerCase() === AaveV3Ethereum.ASSETS.WETH.ORACLE.toLowerCase();
-        const descriptionSelector = encodeFunctionData({
-          abi: AAVE_AGGREGATOR_DESCRIPTION_ABI,
-          functionName: 'description',
-        }).slice(0, 10);
-        const decimalsSelector = encodeFunctionData({
-          abi: AAVE_AGGREGATOR_DECIMALS_ABI,
-          functionName: 'decimals',
-        }).slice(0, 10);
-        if (call.data.slice(0, 10).toLowerCase() === decimalsSelector.toLowerCase()) {
-          result = encodeFunctionResult({
-            abi: AAVE_AGGREGATOR_DECIMALS_ABI,
-            functionName: 'decimals',
-            result: options.oracleFeedDecimalsMismatch && isWeth ? 18 : 8,
-          });
-        } else if (call.data.slice(0, 10).toLowerCase() === descriptionSelector.toLowerCase()) {
-          result = encodeFunctionResult({
-            abi: AAVE_AGGREGATOR_DESCRIPTION_ABI,
-            functionName: 'description',
-            result:
-              options.oracleFeedDescriptionMismatch && !isWeth
-                ? 'DAI / USD'
-                : isWeth
-                  ? 'ETH / USD'
-                  : 'USDC / USD',
-          });
-        } else {
+          result = configurations.get(assetAddress);
+          if (options.replayMismatch && endpoint.includes('publicnode')) {
+            result = `0x${'0'.repeat(64)}`;
+          }
+        } else if (call.to.toLowerCase() === AaveV3Ethereum.ORACLE.toLowerCase()) {
+          const decoded = decodeFunctionData({ abi: AAVE_ORACLE_ABI, data: call.data });
+          if (decoded.functionName === 'BASE_CURRENCY_UNIT') {
+            result = encodeFunctionResult({
+              abi: AAVE_ORACLE_ABI,
+              functionName: 'BASE_CURRENCY_UNIT',
+              result: 100_000_000n,
+            });
+          } else if (decoded.functionName === 'getAssetsPrices') {
+            const prices = [2_000_000_000_00n, 100_000_000n];
+            result = encodeFunctionResult({
+              abi: AAVE_ORACLE_ABI,
+              functionName: 'getAssetsPrices',
+              result:
+                options.oracleReplayMismatch && endpoint.includes('publicnode')
+                  ? [prices[0] ?? 1n, (prices[1] ?? 1n) + 1n]
+                  : prices,
+            });
+          } else {
+            const assetAddress = String(decoded.args[0]).toLowerCase();
+            const source =
+              assetAddress === weth
+                ? AaveV3Ethereum.ASSETS.WETH.ORACLE
+                : AaveV3Ethereum.ASSETS.USDC.ORACLE;
+            result = encodeFunctionResult({
+              abi: AAVE_ORACLE_ABI,
+              functionName: 'getSourceOfAsset',
+              result:
+                options.oracleSourceMismatch && endpoint.includes('drpc')
+                  ? `0x${'9'.repeat(40)}`
+                  : source,
+            });
+          }
+        } else if (call.to.toLowerCase() === AaveV3Ethereum.ASSETS.USDC.ORACLE.toLowerCase()) {
           const decoded = decodeFunctionData({
-            abi: AAVE_AGGREGATOR_ABI,
+            abi: PRICE_CAP_ADAPTER_ABI,
             data: call.data,
           });
-          const staleSeconds =
-            options.oracleFeedStale && isWeth
-              ? 3_601
-              : options.oracleLoanFeedStale && !isWeth
-                ? 82_801
-                : 1;
-          const updatedAt = BigInt(blockTimestamp - staleSeconds);
-          const answer =
-            isWeth && options.oracleFeedPriceMismatch
-              ? 1_990_000_000_00n
-              : isWeth
-                ? 2_000_000_000_00n
-                : 101_000_000n;
           result = encodeFunctionResult({
-            abi: AAVE_AGGREGATOR_ABI,
+            abi: PRICE_CAP_ADAPTER_ABI,
             functionName: decoded.functionName,
-            result: [1n, answer, updatedAt, updatedAt, 1n],
+            result:
+              decoded.functionName === 'ASSET_TO_USD_AGGREGATOR'
+                ? options.oracleFeedAddressMismatch
+                  ? alternateUsdcFeed
+                  : usdcFeed
+                : 100_000_000n,
           });
+        } else if (
+          call.to.toLowerCase() === AaveV3Ethereum.ASSETS.WETH.ORACLE.toLowerCase() ||
+          call.to.toLowerCase() === usdcFeed ||
+          (options.oracleFeedAddressMismatch && call.to.toLowerCase() === alternateUsdcFeed)
+        ) {
+          const isWeth = call.to.toLowerCase() === AaveV3Ethereum.ASSETS.WETH.ORACLE.toLowerCase();
+          const descriptionSelector = encodeFunctionData({
+            abi: AAVE_AGGREGATOR_DESCRIPTION_ABI,
+            functionName: 'description',
+          }).slice(0, 10);
+          const decimalsSelector = encodeFunctionData({
+            abi: AAVE_AGGREGATOR_DECIMALS_ABI,
+            functionName: 'decimals',
+          }).slice(0, 10);
+          if (call.data.slice(0, 10).toLowerCase() === decimalsSelector.toLowerCase()) {
+            result = encodeFunctionResult({
+              abi: AAVE_AGGREGATOR_DECIMALS_ABI,
+              functionName: 'decimals',
+              result: options.oracleFeedDecimalsMismatch && isWeth ? 18 : 8,
+            });
+          } else if (call.data.slice(0, 10).toLowerCase() === descriptionSelector.toLowerCase()) {
+            result = encodeFunctionResult({
+              abi: AAVE_AGGREGATOR_DESCRIPTION_ABI,
+              functionName: 'description',
+              result:
+                options.oracleFeedDescriptionMismatch && !isWeth
+                  ? 'DAI / USD'
+                  : isWeth
+                    ? 'ETH / USD'
+                    : 'USDC / USD',
+            });
+          } else {
+            const decoded = decodeFunctionData({
+              abi: AAVE_AGGREGATOR_ABI,
+              data: call.data,
+            });
+            const staleSeconds =
+              options.oracleFeedStale && isWeth
+                ? 3_601
+                : options.oracleLoanFeedStale && !isWeth
+                  ? 82_801
+                  : 1;
+            const updatedAt = BigInt(blockTimestamp - staleSeconds);
+            const answer =
+              isWeth && options.oracleFeedPriceMismatch
+                ? 1_990_000_000_00n
+                : isWeth
+                  ? 2_000_000_000_00n
+                  : 101_000_000n;
+            result = encodeFunctionResult({
+              abi: AAVE_AGGREGATOR_ABI,
+              functionName: decoded.functionName,
+              result: [1n, answer, updatedAt, updatedAt, 1n],
+            });
+          }
+        } else {
+          throw new Error('Unexpected Aave contract');
         }
-      } else {
-        throw new Error('Unexpected Aave contract');
       }
-    }
+      return {
+        jsonrpc: '2.0',
+        id: options.rpcReplyIdMismatch && endpoint.includes('publicnode') ? body.id + 1 : body.id,
+        result,
+      };
+    });
     return {
       ok: true,
       headers: { get: () => null },
       body: null,
-      text: async () =>
-        JSON.stringify({
-          jsonrpc: '2.0',
-          id: options.rpcReplyIdMismatch && endpoint.includes('publicnode') ? body.id + 1 : body.id,
-          result,
-        }),
+      text: async () => JSON.stringify(Array.isArray(parsedBody) ? reply : reply[0]),
     } as Response;
   };
   return { fetchImpl, endpoints, calls };
@@ -363,96 +364,98 @@ function mockBaseFetch(options: { oracleFeedStale?: boolean; capMismatch?: boole
   const endpoints: string[] = [];
   const fetchImpl: typeof fetch = async (input, init) => {
     const endpoint = String(input);
-    const body = JSON.parse(String(init?.body)) as {
-      id: number;
-      method: string;
-      params: unknown[];
-    };
+    const parsedBody = JSON.parse(String(init?.body)) as
+      | { id: number; method: string; params: unknown[] }
+      | Array<{ id: number; method: string; params: unknown[] }>;
+    const batch = Array.isArray(parsedBody) ? parsedBody : [parsedBody];
     endpoints.push(endpoint);
-    let result: unknown;
-    if (body.method === 'eth_getBlockByNumber') {
-      result = block;
-    } else {
-      const call = body.params[0] as { to: string; data: `0x${string}` };
-      const to = call.to.toLowerCase();
-      if (to === basePool) {
-        const decoded = decodeFunctionData({ abi: POOL_CONFIGURATION_ABI, data: call.data });
-        result = baseConfigurations.get(String(decoded.args[0]).toLowerCase());
-      } else if (to === baseOracle) {
-        const decoded = decodeFunctionData({ abi: AAVE_ORACLE_ABI, data: call.data });
-        if (decoded.functionName === 'BASE_CURRENCY_UNIT') {
+    const reply = batch.map((body) => {
+      let result: unknown;
+      if (body.method === 'eth_getBlockByNumber') {
+        result = block;
+      } else {
+        const call = body.params[0] as { to: string; data: `0x${string}` };
+        const to = call.to.toLowerCase();
+        if (to === basePool) {
+          const decoded = decodeFunctionData({ abi: POOL_CONFIGURATION_ABI, data: call.data });
+          result = baseConfigurations.get(String(decoded.args[0]).toLowerCase());
+        } else if (to === baseOracle) {
+          const decoded = decodeFunctionData({ abi: AAVE_ORACLE_ABI, data: call.data });
+          if (decoded.functionName === 'BASE_CURRENCY_UNIT') {
+            result = encodeFunctionResult({
+              abi: AAVE_ORACLE_ABI,
+              functionName: 'BASE_CURRENCY_UNIT',
+              result: 100_000_000n,
+            });
+          } else if (decoded.functionName === 'getAssetsPrices') {
+            result = encodeFunctionResult({
+              abi: AAVE_ORACLE_ABI,
+              functionName: 'getAssetsPrices',
+              result: [200_000_000_000n, 100_000_000n],
+            });
+          } else {
+            const assetAddress = String(decoded.args[0]).toLowerCase();
+            result = encodeFunctionResult({
+              abi: AAVE_ORACLE_ABI,
+              functionName: 'getSourceOfAsset',
+              result: assetAddress === baseWeth ? baseWethFeed : baseUsdcAdapter,
+            });
+          }
+        } else if (to === baseUsdcAdapter) {
+          const decoded = decodeFunctionData({ abi: PRICE_CAP_ADAPTER_ABI, data: call.data });
           result = encodeFunctionResult({
-            abi: AAVE_ORACLE_ABI,
-            functionName: 'BASE_CURRENCY_UNIT',
-            result: 100_000_000n,
+            abi: PRICE_CAP_ADAPTER_ABI,
+            functionName: decoded.functionName,
+            result:
+              decoded.functionName === 'ASSET_TO_USD_AGGREGATOR'
+                ? baseUsdcFeed
+                : options.capMismatch
+                  ? 103_000_000n
+                  : 104_000_000n,
           });
-        } else if (decoded.functionName === 'getAssetsPrices') {
-          result = encodeFunctionResult({
-            abi: AAVE_ORACLE_ABI,
-            functionName: 'getAssetsPrices',
-            result: [200_000_000_000n, 100_000_000n],
-          });
-        } else {
-          const assetAddress = String(decoded.args[0]).toLowerCase();
-          result = encodeFunctionResult({
-            abi: AAVE_ORACLE_ABI,
-            functionName: 'getSourceOfAsset',
-            result: assetAddress === baseWeth ? baseWethFeed : baseUsdcAdapter,
-          });
-        }
-      } else if (to === baseUsdcAdapter) {
-        const decoded = decodeFunctionData({ abi: PRICE_CAP_ADAPTER_ABI, data: call.data });
-        result = encodeFunctionResult({
-          abi: PRICE_CAP_ADAPTER_ABI,
-          functionName: decoded.functionName,
-          result:
-            decoded.functionName === 'ASSET_TO_USD_AGGREGATOR'
-              ? baseUsdcFeed
-              : options.capMismatch
-                ? 103_000_000n
-                : 104_000_000n,
-        });
-      } else if (to === baseWethFeed || to === baseUsdcFeed) {
-        const isWeth = to === baseWethFeed;
-        const descriptionSelector = encodeFunctionData({
-          abi: AAVE_AGGREGATOR_DESCRIPTION_ABI,
-          functionName: 'description',
-        }).slice(0, 10);
-        const decimalsSelector = encodeFunctionData({
-          abi: AAVE_AGGREGATOR_DECIMALS_ABI,
-          functionName: 'decimals',
-        }).slice(0, 10);
-        if (call.data.slice(0, 10).toLowerCase() === decimalsSelector.toLowerCase()) {
-          result = encodeFunctionResult({
-            abi: AAVE_AGGREGATOR_DECIMALS_ABI,
-            functionName: 'decimals',
-            result: 8,
-          });
-        } else if (call.data.slice(0, 10).toLowerCase() === descriptionSelector.toLowerCase()) {
-          result = encodeFunctionResult({
+        } else if (to === baseWethFeed || to === baseUsdcFeed) {
+          const isWeth = to === baseWethFeed;
+          const descriptionSelector = encodeFunctionData({
             abi: AAVE_AGGREGATOR_DESCRIPTION_ABI,
             functionName: 'description',
-            result: isWeth ? 'ETH / USD' : 'USDC / USD',
-          });
+          }).slice(0, 10);
+          const decimalsSelector = encodeFunctionData({
+            abi: AAVE_AGGREGATOR_DECIMALS_ABI,
+            functionName: 'decimals',
+          }).slice(0, 10);
+          if (call.data.slice(0, 10).toLowerCase() === decimalsSelector.toLowerCase()) {
+            result = encodeFunctionResult({
+              abi: AAVE_AGGREGATOR_DECIMALS_ABI,
+              functionName: 'decimals',
+              result: 8,
+            });
+          } else if (call.data.slice(0, 10).toLowerCase() === descriptionSelector.toLowerCase()) {
+            result = encodeFunctionResult({
+              abi: AAVE_AGGREGATOR_DESCRIPTION_ABI,
+              functionName: 'description',
+              result: isWeth ? 'ETH / USD' : 'USDC / USD',
+            });
+          } else {
+            const staleSeconds = options.oracleFeedStale && isWeth ? 1_201 : 1;
+            const updatedAt = BigInt(blockTimestamp - staleSeconds);
+            const answer = isWeth ? 200_000_000_000n : 100_000_000n;
+            result = encodeFunctionResult({
+              abi: AAVE_AGGREGATOR_ABI,
+              functionName: 'latestRoundData',
+              result: [1n, answer, updatedAt, updatedAt, 1n],
+            });
+          }
         } else {
-          const staleSeconds = options.oracleFeedStale && isWeth ? 1_201 : 1;
-          const updatedAt = BigInt(blockTimestamp - staleSeconds);
-          const answer = isWeth ? 200_000_000_000n : 100_000_000n;
-          result = encodeFunctionResult({
-            abi: AAVE_AGGREGATOR_ABI,
-            functionName: 'latestRoundData',
-            result: [1n, answer, updatedAt, updatedAt, 1n],
-          });
+          throw new Error('Unexpected Base Aave contract');
         }
-      } else {
-        throw new Error('Unexpected Base Aave contract');
       }
-    }
+      return { jsonrpc: '2.0', id: body.id, result };
+    });
     return {
       ok: true,
       headers: { get: () => null },
       body: null,
-      text: async () => JSON.stringify({ jsonrpc: '2.0', id: body.id, result }),
+      text: async () => JSON.stringify(Array.isArray(parsedBody) ? reply : reply[0]),
     } as Response;
   };
   return { fetchImpl, endpoints };

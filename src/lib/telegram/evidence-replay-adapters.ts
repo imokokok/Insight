@@ -29,7 +29,11 @@ import {
   TelegramAssessmentEvidenceContractSchema,
   type TelegramAssessmentEvidenceContractV3,
 } from './evidence-contract.ts';
-import { readBoundedJson, verifyCoinbaseExchangeTickerReplay } from './http-replay-primitives.ts';
+import {
+  readBoundedJson,
+  verifyCoinbaseExchangeTickerReplay,
+  verifyKrakenOhlc1mReplay,
+} from './http-replay-primitives.ts';
 import {
   REDSTONE_PILOT_FEEDS,
   REDSTONE_PILOT_MAX_AGE_SECONDS,
@@ -224,6 +228,8 @@ export async function dispatchTelegramEvidenceReplay(
       tasks.push(HTTP_REPLAY_ADAPTERS['hyperliquid-info-api'](row, options));
     else if (/^coinbase-exchange-ticker:[A-Z0-9]+-USD$/.test(row.provider))
       tasks.push(HTTP_REPLAY_ADAPTERS['coinbase-exchange-ticker'](row, options));
+    else if (/^kraken-ohlc-1m:(ETH-USD|USDC-USD)$/.test(row.provider))
+      tasks.push(verifyKrakenOhlc1mReplay(row, options));
     else return false;
   }
   return (await Promise.all(tasks)).every(Boolean);
@@ -375,7 +381,8 @@ export async function verifyTelegramEvidenceReplay(
   const verified = contract.data.observations.filter((row) => row.status === 'VERIFIED');
   const isBenchmarkProvider = (provider: string) =>
     provider.startsWith(`${REDSTONE_DATA_SERVICE_ID}:`) ||
-    provider.startsWith('coinbase-exchange-ticker:');
+    provider.startsWith('coinbase-exchange-ticker:') ||
+    provider.startsWith('kraken-ohlc-1m:');
   const benchmarkConflicts = contract.data.observations.filter(
     (row) => row.status === 'CONFLICT' && isBenchmarkProvider(row.provider)
   );
@@ -390,6 +397,8 @@ export async function verifyTelegramEvidenceReplay(
           'redstone-primary-prod:loan',
           'coinbase-exchange-ticker:ETH-USD',
           'coinbase-exchange-ticker:USDC-USD',
+          'kraken-ohlc-1m:ETH-USD',
+          'kraken-ohlc-1m:USDC-USD',
         ].includes(row.provider)
     )
   )
@@ -409,10 +418,13 @@ export async function verifyTelegramEvidenceReplay(
   const isCoinbaseSet =
     benchmarkRows.length === 2 &&
     benchmarkRows.every((row) => row.provider.startsWith('coinbase-exchange-ticker:'));
+  const isKrakenSet =
+    benchmarkRows.length === 2 &&
+    benchmarkRows.every((row) => row.provider.startsWith('kraken-ohlc-1m:'));
   if (
     protocolRows.length !== 1 ||
     oracleRows.length !== 2 ||
-    !(isRedstoneSet || isCoinbaseSet) ||
+    !(isRedstoneSet || isCoinbaseSet || isKrakenSet) ||
     protocolRows.length + oracleRows.length + benchmarkRows.length !== replayRows.length
   )
     return false;
@@ -442,7 +454,11 @@ export async function verifyTelegramEvidenceReplay(
       })
     : (
         await Promise.all(
-          benchmarkRows.map((row) => verifyCoinbaseExchangeTickerReplay(row, options))
+          benchmarkRows.map((row) =>
+            isKrakenSet
+              ? verifyKrakenOhlc1mReplay(row, options)
+              : verifyCoinbaseExchangeTickerReplay(row, options)
+          )
         )
       ).every(Boolean);
   return [...protocolResults, ...oracleResults, benchmarkResult].every(Boolean);
