@@ -101,7 +101,15 @@ function prepareFeedPriceObservation(
   const observedMs = integer(input.observedAtMs, 'observation timestamp');
   const ttlMs = integer(input.ttlMs, 'TTL', 1);
   if (sourceMs > observedMs || typeof input.sourceTimestampIsOracleUpdate !== 'boolean') {
-    throw new Error('Invalid observation time evidence');
+    // Include bounded, non-secret identity context so a future failure is
+    // diagnosable from the log instead of an undifferentiated message.
+    throw new Error(
+      'Invalid observation time evidence: ' +
+        `provider=${input.providerId} network=${input.networkId} ` +
+        `naturalKey=${input.naturalKey} symbol=${symbol} source=${source} ` +
+        `sourceTimestampMs=${sourceMs} observedAtMs=${observedMs} ` +
+        `driftMs=${sourceMs - observedMs}`
+    );
   }
   const confidence =
     input.confidenceE4 === undefined ? null : integer(input.confidenceE4, 'confidence');

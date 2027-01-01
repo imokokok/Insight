@@ -362,6 +362,31 @@ describe('publishReviewedFeedRegistry', () => {
     );
   });
 
+  it('aligns every observation observedAtMs to the monotonic asOfMs even when a source timestamp is ahead of collection start (issue #1258)', async () => {
+    // Reproduce the forward-only regression: an on-chain update timestamp that
+    // lands a few seconds after the collection start instant must not reject the
+    // observation. The publisher must rebase every observation's observedAtMs
+    // onto the single asOfMs used for the evidence bundle.
+    const aheadMs = Date.now() + 5_000; // source timestamp in the "future" vs local clock
+    jest.mocked(collectChainlinkForwardOnlyFeedRegistrySnapshot).mockImplementation(async () => {
+      const base = sourceFixture('chainlink');
+      base.observations[0].sourceTimestampMs = aheadMs;
+      return base as never;
+    });
+
+    await publishReviewedFeedRegistry(fakeDb);
+
+    const persisted = jest.mocked(recordFeedPriceObservations).mock.calls.at(-1)![1];
+    const chainlink = (
+      persisted as Array<{ providerId: string; observedAtMs: number; sourceTimestampMs: number }>
+    ).find((observation) => observation.providerId === 'chainlink');
+    expect(chainlink).toBeDefined();
+    // The observation instant must be at or after the (ahead) source timestamp,
+    // otherwise prepareFeedPriceObservation would throw "Invalid observation time
+    // evidence".
+    expect(chainlink!.observedAtMs).toBeGreaterThanOrEqual(chainlink!.sourceTimestampMs);
+  });
+
   it('records a source_unavailable failure and rethrows when any collection fails', async () => {
     jest
       .mocked(collectChainlinkForwardOnlyFeedRegistrySnapshot)
