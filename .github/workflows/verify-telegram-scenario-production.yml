@@ -22,12 +22,29 @@ jobs:
             echo "CRON_SECRET is required for the Telegram scenario probes" >&2
             exit 1
           fi
-          for path in api/ops/telegram-dex-probe api/ops/telegram-scenario-probe; do
-            response_path="${RUNNER_TEMP}/$(basename "${path}").json"
-            status=$(curl -sS -o "${response_path}" -w '%{http_code}' --retry 2 --retry-delay 5 \
+          status=$(curl -sS -o "${RUNNER_TEMP}/telegram-dex-probe.json" -w '%{http_code}' \
+            --retry 2 --retry-delay 5 \
+            -H "Authorization: Bearer ${CRON_SECRET}" \
+            "${PROBE_BASE_URL}/api/ops/telegram-dex-probe")
+          echo "api/ops/telegram-dex-probe HTTP ${status}"
+          cat "${RUNNER_TEMP}/telegram-dex-probe.json"
+          echo
+          # Each scenario case is its own HTTP request so it gets a fresh
+          # Worker invocation and its own subrequest budget; batching every
+          # case into one invocation turns shared resource exhaustion into
+          # false failures for the cases that run later.
+          for case_id in \
+            lending_base_aave_weth_usdc \
+            lending_base_aave_weth_usdc_zero_address \
+            lending_base_aave_weth_usdc_real_position \
+            perp_hyperliquid_btc_open_long \
+            dex_base_aerodrome_0_01_weth_usdc; do
+            response_path="${RUNNER_TEMP}/scenario-${case_id}.json"
+            status=$(curl -sS -o "${response_path}" -w '%{http_code}' \
+              --retry 2 --retry-delay 5 \
               -H "Authorization: Bearer ${CRON_SECRET}" \
-              "${PROBE_BASE_URL}/${path}")
-            echo "${path} HTTP ${status}"
+              "${PROBE_BASE_URL}/api/ops/telegram-scenario-probe?case=${case_id}")
+            echo "api/ops/telegram-scenario-probe?case=${case_id} HTTP ${status}"
             cat "${response_path}"
             echo
           done
