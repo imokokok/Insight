@@ -8,6 +8,7 @@ import {
   assessmentFailureCode,
   assessmentFailureDiagnostics,
   assessmentFailureStage,
+  assessmentSourceDiagnostics,
   safeDiagnosticText,
 } from '@/lib/telegram/assessment-failure';
 import { verifyInsightTelegramScenarioAssessment } from '@/lib/telegram/bot-verification';
@@ -229,6 +230,7 @@ async function runCase(probe: ProbeCase): Promise<Record<string, unknown>> {
     // exposed; free-text summaries stay server-side by design.
     const diagnostics = assessmentFailureDiagnostics(error);
     const evidenceBinding = assessmentEvidenceBinding(error);
+    const sourceDiagnostics = assessmentSourceDiagnostics(error);
     return {
       caseId: probe.caseId,
       status: 'unavailable',
@@ -236,6 +238,7 @@ async function runCase(probe: ProbeCase): Promise<Record<string, unknown>> {
       failureCode: assessmentFailureCode(error),
       failureStage: assessmentFailureStage(error),
       ...(evidenceBinding ? { evidenceBinding } : {}),
+      ...(sourceDiagnostics !== undefined ? { sourceDiagnostics } : {}),
       ...(diagnostics.errorName ? { errorName: diagnostics.errorName } : {}),
       ...(diagnostics.errorCode ? { errorCode: diagnostics.errorCode } : {}),
       ...(diagnostics.causeName ? { causeName: diagnostics.causeName } : {}),
