@@ -10,6 +10,7 @@ import {
   type TelegramAssessmentEvidenceStatus,
   type TelegramAssessmentEvidenceContractV3,
 } from './evidence-contract';
+import { RETRY_429_BACKOFF_MS } from './http-replay-primitives';
 
 const SOURCE_ENDPOINT = 'https://eth.drpc.org';
 const REPLAY_ENDPOINT = 'https://ethereum-rpc.publicnode.com';
@@ -431,15 +432,26 @@ async function rpcRequest(
 ): Promise<unknown> {
   const timeoutMs = Math.min(RPC_TIMEOUT_MS, deadlineAt - Date.now());
   if (timeoutMs <= 0) throw new Error('SPARK_EVIDENCE_DEADLINE_EXCEEDED');
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetchImpl(endpoint, {
+  const post = () => {
+    const attemptMs = Math.max(Math.min(RPC_TIMEOUT_MS, deadlineAt - Date.now()), 1);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), attemptMs);
+    return fetchImpl(endpoint, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(request),
       signal: controller.signal,
-    });
+    }).finally(() => clearTimeout(timer));
+  };
+  try {
+    // Transient upstream 429 no longer fails a whole replay: retry exactly once
+    // after a bounded backoff while the deadline allows. 429 means the request
+    // never executed, so comparison semantics are unchanged.
+    let response = await post();
+    if (response.status === 429 && deadlineAt - Date.now() > RETRY_429_BACKOFF_MS) {
+      await new Promise((resolve) => setTimeout(resolve, RETRY_429_BACKOFF_MS));
+      response = await post();
+    }
     if (!response.ok) throw new Error('SPARK_EVIDENCE_RPC_UNAVAILABLE');
     const raw: unknown = JSON.parse(await readBoundedText(response, MAX_RPC_RESPONSE_BYTES));
     const parsed = JsonRpcReplySchema.safeParse(raw);
@@ -448,8 +460,6 @@ async function rpcRequest(
     return parsed.data.result;
   } catch {
     throw new Error('SPARK_EVIDENCE_RPC_UNAVAILABLE');
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -468,15 +478,24 @@ async function rpcBatch(
   }));
   const timeoutMs = Math.min(RPC_TIMEOUT_MS, deadlineAt - Date.now());
   if (timeoutMs <= 0) throw new Error('SPARK_EVIDENCE_DEADLINE_EXCEEDED');
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetchImpl(endpoint, {
+  const post = () => {
+    const attemptMs = Math.max(Math.min(RPC_TIMEOUT_MS, deadlineAt - Date.now()), 1);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), attemptMs);
+    return fetchImpl(endpoint, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(requests),
       signal: controller.signal,
-    });
+    }).finally(() => clearTimeout(timer));
+  };
+  try {
+    // Bounded single retry on transient 429, mirroring rpcRequest above.
+    let response = await post();
+    if (response.status === 429 && deadlineAt - Date.now() > RETRY_429_BACKOFF_MS) {
+      await new Promise((resolve) => setTimeout(resolve, RETRY_429_BACKOFF_MS));
+      response = await post();
+    }
     if (!response.ok) throw new Error('SPARK_EVIDENCE_RPC_UNAVAILABLE');
     const raw: unknown = JSON.parse(await readBoundedText(response, MAX_RPC_RESPONSE_BYTES));
     const parsed = z.array(JsonRpcReplySchema).length(requests.length).safeParse(raw);
@@ -495,8 +514,6 @@ async function rpcBatch(
     });
   } catch {
     throw new Error('SPARK_EVIDENCE_RPC_UNAVAILABLE');
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -801,7 +818,12 @@ async function collectCoinbaseEvidence(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   let responseRaw: string;
   try {
-    const response = await options.fetchImpl(endpoint, { signal: controller.signal });
+    // Bounded single retry on transient 429 while the deadline allows.
+    let response = await options.fetchImpl(endpoint, { signal: controller.signal });
+    if (response.status === 429 && options.deadlineAt - Date.now() > RETRY_429_BACKOFF_MS) {
+      await new Promise((resolve) => setTimeout(resolve, RETRY_429_BACKOFF_MS));
+      response = await options.fetchImpl(endpoint, { signal: controller.signal });
+    }
     if (!response.ok) throw new Error('COINBASE_UNAVAILABLE');
     responseRaw = await readBoundedText(response, MAX_EVIDENCE_BYTES);
   } catch {

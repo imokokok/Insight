@@ -389,6 +389,30 @@ describe('Spark Ethereum WETH/USDC evidence pilot', () => {
     expect(mock.rpcEndpoints).toContain(REPLAY_ENDPOINT);
   });
 
+  it('retries a transient replay RPC 429 once and still verifies', async () => {
+    const { instant, mock, evidenceContract } = await collectCase();
+    let rpc429s = 0;
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const endpoint = String(input);
+      const body = init?.body ? String(init.body) : '';
+      if (endpoint === REPLAY_ENDPOINT && rpc429s === 0 && body.includes('"jsonrpc"')) {
+        rpc429s += 1;
+        return new Response('rate limited', { status: 429 });
+      }
+      return mock.fetchImpl(input, init);
+    };
+    const review = summarizeTelegramAssessmentEvidence(evidenceContract);
+    expect(applyTelegramEvidenceVerdictGate('ALLOW', review!)).toBe('ALLOW');
+    await expect(
+      verifySparkEthereumPilotEvidence(evidenceContract, {
+        fetchImpl,
+        nowMs: instant,
+        deadlineAt: Date.now() + 30_000,
+      })
+    ).resolves.toBe(true);
+    expect(rpc429s).toBe(1);
+  });
+
   it('keeps unavailable Coinbase evidence verifiable while holding the verdict at CAUTION', async () => {
     const { instant, mock, evidenceContract } = await collectCase({
       coinbaseUnavailableProduct: 'USDC-USD',
