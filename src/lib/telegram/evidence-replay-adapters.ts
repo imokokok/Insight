@@ -52,6 +52,8 @@ type ReplayOptions = {
   nowMs?: number;
   deadlineAt?: number;
   authorizedSigners?: readonly string[];
+  /** Optional sink for failed provider names, used by ops probes only. */
+  replayDiagnostics?: string[];
 };
 
 const MAX_HTTP_BYTES = 4_000_000;
@@ -238,17 +240,31 @@ export async function dispatchTelegramEvidenceReplay(
   if (protocolId === 'spark-lend-ethereum')
     return verifySparkEthereumPilotEvidence(contract, options);
 
-  const tasks: Array<Promise<boolean>> = [];
+  const tasks: Array<{ provider: string; result: Promise<boolean> }> = [];
   for (const row of verified) {
     if (row.provider === 'hyperliquid-info-api')
-      tasks.push(HTTP_REPLAY_ADAPTERS['hyperliquid-info-api'](row, options));
+      tasks.push({
+        provider: row.provider,
+        result: HTTP_REPLAY_ADAPTERS['hyperliquid-info-api'](row, options),
+      });
     else if (/^coinbase-exchange-ticker:[A-Z0-9]+-USD$/.test(row.provider))
-      tasks.push(HTTP_REPLAY_ADAPTERS['coinbase-exchange-ticker'](row, options));
+      tasks.push({
+        provider: row.provider,
+        result: HTTP_REPLAY_ADAPTERS['coinbase-exchange-ticker'](row, options),
+      });
     else if (/^kraken-ohlc-1m:(ETH-USD|USDC-USD)$/.test(row.provider))
-      tasks.push(verifyKrakenOhlc1mReplay(row, options));
-    else return false;
+      tasks.push({ provider: row.provider, result: verifyKrakenOhlc1mReplay(row, options) });
+    else {
+      options.replayDiagnostics?.push(`unregistered:${row.provider}`);
+      return false;
+    }
   }
-  return (await Promise.all(tasks)).every(Boolean);
+  const outcomes = await Promise.all(
+    tasks.map(async (task) => ({ provider: task.provider, ok: await task.result }))
+  );
+  for (const outcome of outcomes)
+    if (!outcome.ok) options.replayDiagnostics?.push(outcome.provider);
+  return outcomes.every((outcome) => outcome.ok);
 }
 
 // eslint-disable-next-line complexity -- Keep source identity, signature, freshness, status and price cross-checks fail-closed together.
