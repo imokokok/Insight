@@ -20,7 +20,7 @@ function streamResponse(payload: unknown, status = 200): Response {
   } as unknown as Response;
 }
 
-describe('readBoundedJson transient 429 handling', () => {
+describe('readBoundedJson transient failure handling', () => {
   it('retries exactly once after a 429 and parses the retried payload', async () => {
     const calls: number[] = [];
     const fetchImpl: typeof fetch = async () => {
@@ -55,5 +55,29 @@ describe('readBoundedJson transient 429 handling', () => {
       readBoundedJson('https://example.test/data', fetchImpl, 1_000)
     ).rejects.toMatchObject({ name: 'ReplayHttpUnavailableError', status: 404 });
     expect(calls).toBe(1);
+  });
+
+  it('retries exactly once after a transient 5xx', async () => {
+    let calls = 0;
+    const fetchImpl: typeof fetch = async () => {
+      calls += 1;
+      if (calls === 1) return streamResponse({ error: 'bad gateway' }, 502);
+      return streamResponse({ ok: true, attempt: calls });
+    };
+    const result = await readBoundedJson('https://example.test/data', fetchImpl, 1_000);
+    expect(result.data).toMatchObject({ ok: true, attempt: 2 });
+    expect(calls).toBe(2);
+  });
+
+  it('retries exactly once after an aborted fetch', async () => {
+    let calls = 0;
+    const fetchImpl: typeof fetch = async () => {
+      calls += 1;
+      if (calls === 1) throw new Error('AbortError');
+      return streamResponse({ ok: true, attempt: calls });
+    };
+    const result = await readBoundedJson('https://example.test/data', fetchImpl, 1_000);
+    expect(result.data).toMatchObject({ ok: true, attempt: 2 });
+    expect(calls).toBe(2);
   });
 });

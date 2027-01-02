@@ -18,7 +18,11 @@ import { REDSTONE_PILOT_FEEDS } from './redstone-pilot-evidence';
 
 export const AAVE_PILOT_REQUEST_BUDGET_MS = 12_000;
 const RPC_TIMEOUT_MS = 8_000;
-const MAX_RPC_RESPONSE_BYTES = 16 * 1_024;
+// A 16-call RPC batch on Ethereum mainnet can legitimately return well over
+// 100 KB (getReservesList plus multiple eth_call responses). Keep the stream
+// bound generous enough for real batches while still rejecting oversized or
+// unbounded upstream responses.
+const MAX_RPC_RESPONSE_BYTES = 512 * 1_024;
 
 export type { AavePilotProtocolId } from './aave-pilot-config';
 

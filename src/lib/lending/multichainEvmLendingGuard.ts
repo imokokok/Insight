@@ -5,7 +5,6 @@
  * the decision rather than falling back to registry estimates.
  */
 
-import { IUiPoolDataProvider_ABI } from '@aave-dao/aave-address-book/abis';
 import { decodeFunctionResult, encodeFunctionData } from 'viem';
 import { z } from 'zod';
 
@@ -530,22 +529,6 @@ function summarize(result: PreTradeSafetyResult): OracleCheckSummary {
     providerFanout: summarizeProviderFanout(result),
   };
 }
-function aaveReserve(value: unknown) {
-  const raw = value as Record<string, unknown>;
-  return {
-    underlyingAsset: lowerAddress(String(raw.underlyingAsset)),
-    baseLTVasCollateral: BigInt(raw.baseLTVasCollateral as bigint | number | string),
-    reserveLiquidationThreshold: BigInt(
-      raw.reserveLiquidationThreshold as bigint | number | string
-    ),
-    usageAsCollateralEnabled: raw.usageAsCollateralEnabled === true,
-    borrowingEnabled: raw.borrowingEnabled === true,
-    isActive: raw.isActive === true,
-    isFrozen: raw.isFrozen === true,
-    isPaused: raw.isPaused === true,
-    priceOracle: lowerAddress(String(raw.priceOracle)),
-  };
-}
 function decimalValue(value: unknown): bigint {
   if (typeof value === 'bigint' || typeof value === 'number' || typeof value === 'string') {
     return BigInt(value);
@@ -555,6 +538,39 @@ function decimalValue(value: unknown): bigint {
     return decimalValue((value as { value: unknown }).value);
   }
   throw new Error('Expected a Dolomite decimal value');
+}
+
+/**
+ * Aave V3 Pool.getConfiguration returns a packed uint256 that has been stable
+ * across every V3 deployment. Unlike UiPoolDataProvider.getReservesData (whose
+ * tuple layout varies between address-book releases and can exceed 199 KB on
+ * Ethereum mainnet), a direct configuration read is small and version-proof.
+ */
+const AAVE_V3_POOL_CONFIGURATION_ABI = [
+  {
+    type: 'function',
+    name: 'getConfiguration',
+    stateMutability: 'view',
+    inputs: [{ name: 'asset', type: 'address' }],
+    outputs: [
+      {
+        name: 'configuration',
+        type: 'tuple',
+        components: [{ name: 'data', type: 'uint256' }],
+      },
+    ],
+  },
+] as const;
+
+function decodeAaveConfiguration(raw: string): bigint {
+  const decoded = decodeFunctionResult({
+    abi: AAVE_V3_POOL_CONFIGURATION_ABI,
+    functionName: 'getConfiguration',
+    data: raw as `0x${string}`,
+  });
+  if (!decoded || typeof decoded.data !== 'bigint')
+    throw new Error('Aave reserve configuration returned invalid ABI data');
+  return decoded.data;
 }
 
 async function resolveAaveRisk(
@@ -569,49 +585,63 @@ async function resolveAaveRisk(
   if (!collateralAddress || !loanAddress) {
     throw new Error('Declared assets are outside the reviewed Aave direct-call asset set');
   }
-  const callData = encodeFunctionData({
-    abi: IUiPoolDataProvider_ABI,
-    functionName: 'getReservesData',
-    args: [market.poolAddressesProvider],
-  });
-  const raw = await readContract(input.chainId, market.uiPoolDataProvider, callData, blockTag);
-  const [reserves] = decodeFunctionResult({
-    abi: IUiPoolDataProvider_ABI,
-    functionName: 'getReservesData',
-    data: raw as `0x${string}`,
-  }) as [readonly unknown[], unknown];
-  const entries = new Map(
-    reserves.map((reserve) => {
-      const parsed = aaveReserve(reserve);
-      return [parsed.underlyingAsset, parsed] as const;
-    })
-  );
-  const collateral = entries.get(collateralAddress);
-  const loan = entries.get(loanAddress);
-  if (!collateral || !loan) throw new Error('Aave live reserve list omitted a reviewed asset');
+  const [collateralRaw, loanRaw, oracleRaw] = await Promise.all([
+    readContract(
+      input.chainId,
+      market.pool,
+      encodeFunctionData({
+        abi: AAVE_V3_POOL_CONFIGURATION_ABI,
+        functionName: 'getConfiguration',
+        args: [collateralAddress],
+      }),
+      blockTag
+    ),
+    readContract(
+      input.chainId,
+      market.pool,
+      encodeFunctionData({
+        abi: AAVE_V3_POOL_CONFIGURATION_ABI,
+        functionName: 'getConfiguration',
+        args: [loanAddress],
+      }),
+      blockTag
+    ),
+    readContract(
+      input.chainId,
+      market.poolAddressesProvider,
+      encodeFunctionData({ abi: SPARK_ADDRESSES_PROVIDER_ABI, functionName: 'getPriceOracle' }),
+      blockTag
+    ),
+  ]);
+  const collateral = decodeAaveConfiguration(collateralRaw);
+  const loan = decodeAaveConfiguration(loanRaw);
+  const oracleAddress = decodeAddressWord(oracleRaw);
   if (
-    !collateral.isActive ||
-    collateral.isFrozen ||
-    collateral.isPaused ||
-    !collateral.usageAsCollateralEnabled
+    reserveConfigurationBit(collateral, 56) !== 1n ||
+    reserveConfigurationBit(collateral, 57) === 1n ||
+    reserveConfigurationBit(collateral, 60) === 1n
   ) {
-    throw new Error('Aave collateral reserve is inactive, frozen, paused, or collateral-disabled');
+    throw new Error('Aave collateral reserve is inactive, frozen, or paused');
   }
-  if (!loan.isActive || loan.isFrozen || loan.isPaused || !loan.borrowingEnabled) {
+  if (
+    reserveConfigurationBit(loan, 56) !== 1n ||
+    reserveConfigurationBit(loan, 57) === 1n ||
+    reserveConfigurationBit(loan, 58) !== 1n ||
+    reserveConfigurationBit(loan, 60) === 1n
+  ) {
     throw new Error('Aave loan reserve is inactive, frozen, paused, or borrow-disabled');
   }
-  const maxLtv = Number(collateral.baseLTVasCollateral) / 10_000;
-  const liquidationLtv = Number(collateral.reserveLiquidationThreshold) / 10_000;
+  const maxLtv = Number(reserveConfigurationBit(collateral, 0, 16)) / 10_000;
+  const liquidationLtv = Number(reserveConfigurationBit(collateral, 16, 16)) / 10_000;
   if (!(maxLtv > 0 && maxLtv < 1 && liquidationLtv >= maxLtv && liquidationLtv <= 1)) {
     throw new Error('Aave collateral reserve returned invalid live LTV controls');
   }
-  if (/^0x0{40}$/i.test(collateral.priceOracle))
-    throw new Error('Aave reserve returned a zero oracle');
+  if (/^0x0{40}$/i.test(oracleAddress)) throw new Error('Aave reserve returned a zero oracle');
   return {
     maxLtv,
     liquidationLtv,
     source: 'aave-live',
-    oracleAddress: collateral.priceOracle,
+    oracleAddress,
     marketId: null,
     marketAddress: null,
     collateralVaultAddress: null,

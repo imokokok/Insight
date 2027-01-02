@@ -2,8 +2,19 @@ import { AaveV3Base } from '@aave-dao/aave-address-book';
 import { keccak256, toBytes } from 'viem';
 
 import {
+  COMPOUND_V3_BASE_COLLATERAL_ASSETS,
+  COMPOUND_V3_BASE_COMET,
+  COMPOUND_V3_BASE_USDC,
+  MOONWELL_BASE_COMPTROLLER,
+  MOONWELL_BASE_MARKETS,
+} from '../lending/baseLendingProtocols.ts';
+import {
   aaveV3EvmMarket,
   aaveV3EvmUnderlyingForSymbol,
+  COMPOUND_V3_ARBITRUM_COMET,
+  COMPOUND_V3_ARBITRUM_USDC,
+  compoundV3ArbitrumAssetForSymbol,
+  VENUS_CORE_POOL_COMPTROLLER,
   type AaveV3EvmProtocolId,
 } from '../lending/multichainEvmLendingProtocols.ts';
 
@@ -83,29 +94,79 @@ const GENERIC_BASE_LENDING_DEPLOYMENTS: Readonly<
   'aave-v3-polygon': {
     chainId: 137,
     pool: aaveV3EvmMarket('aave-v3-polygon').pool.toLowerCase(),
-    contract: aaveV3EvmMarket('aave-v3-polygon').uiPoolDataProvider.toLowerCase(),
+    contract: aaveV3EvmMarket('aave-v3-polygon').pool.toLowerCase(),
     parameterProvider: 'aave-live',
-    method: 'UiPoolDataProvider.getReservesData(address) at pinned block',
+    method: 'Aave V3 Pool.getConfiguration(address) at pinned block',
     schemaVersion: 'aave-v3-evm-reserves-v1',
     underlyings: aaveEvmUnderlyings('aave-v3-polygon'),
   },
   'aave-v3-arbitrum': {
     chainId: 42161,
     pool: aaveV3EvmMarket('aave-v3-arbitrum').pool.toLowerCase(),
-    contract: aaveV3EvmMarket('aave-v3-arbitrum').uiPoolDataProvider.toLowerCase(),
+    contract: aaveV3EvmMarket('aave-v3-arbitrum').pool.toLowerCase(),
     parameterProvider: 'aave-live',
-    method: 'UiPoolDataProvider.getReservesData(address) at pinned block',
+    method: 'Aave V3 Pool.getConfiguration(address) at pinned block',
     schemaVersion: 'aave-v3-evm-reserves-v1',
     underlyings: aaveEvmUnderlyings('aave-v3-arbitrum'),
   },
   'aave-v3-bnb': {
     chainId: 56,
     pool: aaveV3EvmMarket('aave-v3-bnb').pool.toLowerCase(),
-    contract: aaveV3EvmMarket('aave-v3-bnb').uiPoolDataProvider.toLowerCase(),
+    contract: aaveV3EvmMarket('aave-v3-bnb').pool.toLowerCase(),
     parameterProvider: 'aave-live',
-    method: 'UiPoolDataProvider.getReservesData(address) at pinned block',
+    method: 'Aave V3 Pool.getConfiguration(address) at pinned block',
     schemaVersion: 'aave-v3-evm-reserves-v1',
     underlyings: aaveEvmUnderlyings('aave-v3-bnb'),
+  },
+  'venus-core-bnb': {
+    chainId: 56,
+    pool: VENUS_CORE_POOL_COMPTROLLER.toLowerCase(),
+    contract: VENUS_CORE_POOL_COMPTROLLER.toLowerCase(),
+    parameterProvider: 'venus-live',
+    method: 'Venus Core Comptroller.markets(address) at pinned block',
+    schemaVersion: 'venus-core-bnb-markets-v1',
+    underlyings: {
+      // BNB Chain wrapped native ETH and native USDC, the assets behind the
+      // guard's vETH and vUSDC market entries.
+      WETH: '0x2170ed0880ac9a755fd29b2688956bd959f933f8',
+      USDC: '0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d',
+    },
+  },
+  'compound-v3-base': {
+    chainId: 8453,
+    pool: COMPOUND_V3_BASE_COMET.toLowerCase(),
+    contract: COMPOUND_V3_BASE_COMET.toLowerCase(),
+    parameterProvider: 'compound-comet',
+    method: 'Compound V3 Comet.getAssetInfoByAddress(address) at pinned block',
+    schemaVersion: 'compound-v3-base-comet-v1',
+    underlyings: {
+      WETH: COMPOUND_V3_BASE_COLLATERAL_ASSETS.WETH.toLowerCase(),
+      USDC: COMPOUND_V3_BASE_USDC.toLowerCase(),
+    },
+  },
+  'compound-v3-arbitrum': {
+    chainId: 42161,
+    pool: COMPOUND_V3_ARBITRUM_COMET.toLowerCase(),
+    contract: COMPOUND_V3_ARBITRUM_COMET.toLowerCase(),
+    parameterProvider: 'compound-comet',
+    method: 'Compound V3 Comet.getAssetInfoByAddress(address) at pinned block',
+    schemaVersion: 'compound-v3-arbitrum-comet-v1',
+    underlyings: {
+      WETH: (compoundV3ArbitrumAssetForSymbol('WETH') ?? '').toLowerCase(),
+      USDC: COMPOUND_V3_ARBITRUM_USDC.toLowerCase(),
+    },
+  },
+  'moonwell-base': {
+    chainId: 8453,
+    pool: MOONWELL_BASE_COMPTROLLER.toLowerCase(),
+    contract: MOONWELL_BASE_COMPTROLLER.toLowerCase(),
+    parameterProvider: 'moonwell-market',
+    method: 'Moonwell Comptroller.markets(address) at pinned block',
+    schemaVersion: 'moonwell-base-markets-v1',
+    underlyings: {
+      WETH: MOONWELL_BASE_MARKETS.WETH.toLowerCase(),
+      USDC: MOONWELL_BASE_MARKETS.USDC.toLowerCase(),
+    },
   },
 };
 const GENERIC_ORACLE_METHOD = 'Insight pre-trade consensus attestation (schema v2)';

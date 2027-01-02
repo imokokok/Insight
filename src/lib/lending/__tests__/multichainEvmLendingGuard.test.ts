@@ -6,7 +6,11 @@ import {
   MultichainEvmLendingGuardInputSchema,
   assessMultichainEvmLendingGuard,
 } from '../multichainEvmLendingGuard';
-import { SPARKLEND_ETHEREUM_MARKET } from '../multichainEvmLendingProtocols';
+import {
+  aaveV3EvmMarket,
+  aaveV3EvmUnderlyingForSymbol,
+  SPARKLEND_ETHEREUM_MARKET,
+} from '../multichainEvmLendingProtocols';
 
 jest.mock('../sameBlockOraclePrice', () => {
   const actual = jest.requireActual('../sameBlockOraclePrice');
@@ -83,6 +87,22 @@ const SPARK_POOL_ABI = [
 function encodeSparkResult(abi: Abi, functionName: string, result: unknown): Hex {
   return encodeFunctionResult({ abi, functionName, result } as never);
 }
+
+const AAVE_POOL_ABI = [
+  {
+    type: 'function',
+    name: 'getConfiguration',
+    stateMutability: 'view',
+    inputs: [{ name: 'asset', type: 'address' }],
+    outputs: [
+      {
+        name: 'configuration',
+        type: 'tuple',
+        components: [{ name: 'data', type: 'uint256' }],
+      },
+    ],
+  },
+] as const;
 
 describe('Multichain EVM Lending Guard', () => {
   it('reads and validates the pinned SparkLend deployment before accepting WETH/USDC risk', async () => {
@@ -359,6 +379,56 @@ describe('Multichain EVM Lending Guard', () => {
     expect(result).toMatchObject({
       verdict: 'ALLOW',
       market: { parameterSource: 'fluid-vault-t1', marketAddress: vault },
+    });
+  });
+
+  it('reads Aave V3 Ethereum live LTV controls via Pool.getConfiguration', async () => {
+    const readContractMock = jest.mocked(readContract);
+    const market = aaveV3EvmMarket('aave-v3-ethereum');
+    const weth = aaveV3EvmUnderlyingForSymbol('aave-v3-ethereum', 'WETH')?.toLowerCase();
+    const oracleAddress = '0x1234567890123456789012345678901234567890' as const;
+    readContractMock.mockImplementation(async (_chainId, to, data) => {
+      if (to === market.poolAddressesProvider) {
+        const decoded = decodeFunctionData({ abi: SPARK_PROVIDER_ABI, data });
+        expect(decoded.functionName).toBe('getPriceOracle');
+        return encodeSparkResult(SPARK_PROVIDER_ABI, 'getPriceOracle', oracleAddress);
+      }
+      expect(to).toBe(market.pool);
+      const decoded = decodeFunctionData({ abi: AAVE_POOL_ABI, data });
+      expect(decoded.functionName).toBe('getConfiguration');
+      const asset = String(decoded.args[0]).toLowerCase();
+      const configuration =
+        asset === weth
+          ? 8_100n | (8_400n << 16n) | (1n << 56n)
+          : (7_800n << 16n) | (1n << 56n) | (1n << 58n);
+      return encodeFunctionResult({
+        abi: AAVE_POOL_ABI,
+        functionName: 'getConfiguration',
+        result: { data: configuration },
+      } as never);
+    });
+
+    const result = await assessMultichainEvmLendingGuard(
+      {
+        chainId: 1,
+        protocolId: 'aave-v3-ethereum',
+        action: 'borrow',
+        collateralSymbol: 'WETH',
+        loanSymbol: 'USDC',
+        collateralValueUsd: 10_000,
+        debtValueUsd: 2_500,
+      },
+      { checkOracle: jest.fn().mockResolvedValue(oracle) }
+    );
+    expect(readContractMock).toHaveBeenCalledTimes(3);
+    expect(result).toMatchObject({
+      verdict: 'ALLOW',
+      market: {
+        parameterSource: 'aave-live',
+        oracleAddress,
+        maxLtv: 0.81,
+        liquidationLtv: 0.84,
+      },
     });
   });
 });
