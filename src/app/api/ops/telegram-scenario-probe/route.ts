@@ -200,7 +200,7 @@ function safeReasonCodes(error: unknown): string[] {
 async function runCase(probe: ProbeCase): Promise<Record<string, unknown>> {
   const startedAt = Date.now();
   const request =
-    probe.caseId === 'dex_base_aerodrome_0_01_weth_usdc'
+    probe.request.scenario === 'dex_swap'
       ? {
           ...probe.request,
           input: {
