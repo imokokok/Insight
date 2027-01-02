@@ -1,5 +1,3 @@
-import { createHash } from 'node:crypto';
-
 import { keccak256, toBytes } from 'viem';
 import { z } from 'zod';
 
@@ -30,6 +28,8 @@ import {
   type TelegramAssessmentEvidenceContractV3,
 } from './evidence-contract.ts';
 import {
+  deviationBps,
+  LATEST_VALUE_REPLAY_WINDOW_SECONDS,
   readBoundedJson,
   verifyCoinbaseExchangeTickerReplay,
   verifyKrakenOhlc1mReplay,
@@ -72,7 +72,15 @@ export function isRegisteredReplayAdapter(row: Observation): boolean {
   return hasReviewedReplayRow(row);
 }
 
-/** Replay Hyperliquid info metaAndAssetCtxs + l2Book against the captured digest and prices. */
+/**
+ * Replay Hyperliquid info metaAndAssetCtxs + l2Book for source identity plus
+ * time and price continuity. The venue only returns the latest values, so the
+ * captured response digests and exact prices cannot be re-observed: replay
+ * instead requires the same universe entry and coin, book time at or after
+ * capture within the replay window, and mark/oracle/book-top prices inside a
+ * deviation band of the captured summary (same band the independent benchmark
+ * uses against this venue).
+ */
 export async function verifyHyperliquidInfoReplay(
   row: Observation,
   options: ReplayOptions = {}
@@ -107,6 +115,14 @@ export async function verifyHyperliquidInfoReplay(
     !row.source.assetIds.includes(`hyperliquid:asset:${summary.data.coin.replace(/^xyz:/, '')}`)
   )
     return false;
+  const capturedMs = Date.parse(row.observedAt ?? '');
+  const nowMs = options.nowMs ?? Date.now();
+  if (
+    !Number.isFinite(capturedMs) ||
+    capturedMs > nowMs ||
+    nowMs - capturedMs > LATEST_VALUE_REPLAY_WINDOW_SECONDS * 1_000
+  )
+    return false;
   const fetchImpl = options.fetchImpl ?? fetch;
   const dex = summary.data.coin.startsWith('xyz:') ? 'xyz' : undefined;
   const infoUrl = 'https://api.hyperliquid.xyz/info';
@@ -123,13 +139,6 @@ export async function verifyHyperliquidInfoReplay(
         body: JSON.stringify({ type: 'l2Book', coin: summary.data.coin }),
       }),
     ]);
-    if (
-      createHash('sha256').update(JSON.stringify(contexts.data)).digest('hex') !==
-        summary.data.inputDigests.contexts ||
-      createHash('sha256').update(JSON.stringify(book.data)).digest('hex') !==
-        summary.data.inputDigests.book
-    )
-      return false;
     const metaAndCtxs = z
       .tuple([
         z.object({ universe: z.array(z.unknown()).max(10_000) }),
@@ -166,16 +175,23 @@ export async function verifyHyperliquidInfoReplay(
       !universeEntry ||
       typeof universeEntry !== 'object' ||
       (universeEntry as { name?: unknown }).name !== summary.data.coin ||
-      ctx.data.markPx !== summary.data.markPx ||
-      ctx.data.oraclePx !== summary.data.oraclePx ||
-      ctx.data.openInterest !== summary.data.openInterest ||
       l2.data.coin !== summary.data.coin ||
-      l2.data.levels[0][0]?.px !== Number(summary.data.bestBid) ||
-      l2.data.levels[1][0]?.px !== Number(summary.data.bestAsk) ||
-      new Date(l2.data.time).toISOString() !== row.observedAt
+      l2.data.time < capturedMs ||
+      l2.data.time - capturedMs > LATEST_VALUE_REPLAY_WINDOW_SECONDS * 1_000
     )
       return false;
-    return true;
+    // The Hyperliquid mark is the venue's own price; the same 150 bps band the
+    // independent benchmark uses against this venue binds replay continuity.
+    const HL_REPLAY_MAX_DEVIATION_BPS = 150;
+    const bestBid = l2.data.levels[0][0]?.px;
+    const bestAsk = l2.data.levels[1][0]?.px;
+    if (bestBid === undefined || bestAsk === undefined) return false;
+    return (
+      deviationBps(ctx.data.markPx, summary.data.markPx) <= HL_REPLAY_MAX_DEVIATION_BPS &&
+      deviationBps(ctx.data.oraclePx, summary.data.oraclePx) <= HL_REPLAY_MAX_DEVIATION_BPS &&
+      deviationBps(bestBid, summary.data.bestBid) <= HL_REPLAY_MAX_DEVIATION_BPS &&
+      deviationBps(bestAsk, summary.data.bestAsk) <= HL_REPLAY_MAX_DEVIATION_BPS
+    );
   } catch {
     return false;
   }

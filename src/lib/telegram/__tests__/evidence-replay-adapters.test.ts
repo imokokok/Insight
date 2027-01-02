@@ -134,6 +134,28 @@ const HL_SUMMARY = {
   },
 };
 const CB_TICKER = { price: '100.50', time: '2026-12-29T00:00:00Z' };
+// Live sources move between capture and replay; these stay inside the
+// latest-value replay window and deviation band.
+const CB_TICKER_MOVED = { price: '100.75', time: '2026-12-29T00:00:30Z' };
+const CB_TICKER_REGRESSED = { price: '100.50', time: '2026-12-28T23:59:30Z' };
+const USDC_TICKER = { price: '1.0000', time: '2026-12-29T00:00:00Z' };
+const USDC_TICKER_MOVED = { price: '1.0020', time: '2026-12-29T00:00:30Z' };
+const USDC_TICKER_BEYOND = { price: '1.0080', time: '2026-12-29T00:00:30Z' };
+const CB_TICKER_JUMPED = { price: '105.00', time: '2026-12-29T00:00:30Z' };
+const HL_CONTEXTS_MOVED = [
+  { universe: [{ name: 'BTC' }, { name: 'ETH' }] },
+  [
+    { markPx: '100.6', oraclePx: '100.5', openInterest: '12.8' },
+    { markPx: '2000', oraclePx: '2001', openInterest: '3' },
+  ],
+];
+const HL_BOOK_MOVED = { ...HL_BOOK, time: OBSERVED_MS + 20_000 };
+const HL_BOOK_JUMPED = {
+  ...HL_BOOK,
+  time: OBSERVED_MS + 20_000,
+  levels: [[{ px: '95.00', sz: '1.2' }], [{ px: '95.02', sz: '0.8' }]],
+};
+const HL_BOOK_REGRESSED = { ...HL_BOOK, time: OBSERVED_MS - 20_000 };
 
 function hyperliquidVenueRow(status: 'VERIFIED' | 'SOURCE_REPORTED'): Record<string, unknown> {
   const payload = JSON.stringify(HL_SUMMARY);
@@ -159,19 +181,26 @@ function hyperliquidVenueRow(status: 'VERIFIED' | 'SOURCE_REPORTED'): Record<str
 }
 
 function coinbaseTickerRow(status: 'VERIFIED' | 'SOURCE_REPORTED'): Record<string, unknown> {
-  const payload = JSON.stringify(CB_TICKER);
+  return coinbaseTickerRowFor('BTC-USD', JSON.stringify(CB_TICKER), status);
+}
+
+function coinbaseTickerRowFor(
+  product: string,
+  payload: string,
+  status: 'VERIFIED' | 'SOURCE_REPORTED'
+): Record<string, unknown> {
   return makeRow({
     kind: 'oracle_assessment',
-    provider: 'coinbase-exchange-ticker:BTC-USD',
+    provider: `coinbase-exchange-ticker:${product}`,
     status,
     source: {
       sourceType: 'http_api',
-      sourceId: 'coinbase-exchange-ticker:BTC-USD',
-      endpoint: 'https://api.exchange.coinbase.com/products/BTC-USD/ticker',
+      sourceId: `coinbase-exchange-ticker:${product}`,
+      endpoint: `https://api.exchange.coinbase.com/products/${product}/ticker`,
       method: 'GET /products/{product}/ticker; public last trade',
       schemaVersion: 'coinbase-exchange-ticker-v1',
-      marketId: 'coinbase:spot:BTC-USD',
-      assetIds: ['eip155:1/erc20:0x0000000000000000000000000000000000000000'],
+      marketId: `coinbase:spot:${product}`,
+      assetIds: [`coinbase:product:${product}`],
     },
     payload,
     verification: {
@@ -202,24 +231,52 @@ function fakeJsonResponse(data: unknown): Response {
   } as unknown as Response;
 }
 
-function replayFetch(route: 'clean' | 'tamperedBook' | 'tamperedTicker'): typeof fetch {
+type ReplayRoute = 'clean' | 'moved' | 'regressed' | 'jumped' | 'tamperedBook' | 'tamperedTicker';
+
+function replayFetch(route: ReplayRoute): typeof fetch {
   return (async (url: unknown, init?: { body?: unknown }) => {
     const urlText = String(url);
     if (urlText.startsWith('https://api.hyperliquid.xyz/info')) {
       const body = JSON.parse(String(init?.body ?? '{}')) as { type?: string; coin?: string };
-      if (body.type === 'metaAndAssetCtxs') return fakeJsonResponse(HL_CONTEXTS);
+      if (body.type === 'metaAndAssetCtxs') {
+        return fakeJsonResponse(
+          route === 'moved' || route === 'jumped' ? HL_CONTEXTS_MOVED : HL_CONTEXTS
+        );
+      }
       if (body.type === 'l2Book' && body.coin === 'BTC') {
         const book =
-          route === 'tamperedBook'
-            ? { ...HL_BOOK, levels: [[{ px: '100.48', sz: '1.2' }], HL_BOOK.levels[1]] }
-            : HL_BOOK;
+          route === 'moved'
+            ? HL_BOOK_MOVED
+            : route === 'jumped'
+              ? HL_BOOK_JUMPED
+              : route === 'regressed'
+                ? HL_BOOK_REGRESSED
+                : route === 'tamperedBook'
+                  ? { ...HL_BOOK, levels: [[{ px: '100.48', sz: '1.2' }], HL_BOOK.levels[1]] }
+                  : HL_BOOK;
         return fakeJsonResponse(book);
       }
       return fakeJsonResponse({ error: 'not found' });
     }
     if (urlText.startsWith('https://api.exchange.coinbase.com/products/BTC-USD/ticker')) {
-      const ticker = route === 'tamperedTicker' ? { ...CB_TICKER, price: '101.00' } : CB_TICKER;
+      const ticker =
+        route === 'moved'
+          ? CB_TICKER_MOVED
+          : route === 'regressed'
+            ? CB_TICKER_REGRESSED
+            : route === 'jumped' || route === 'tamperedTicker'
+              ? CB_TICKER_JUMPED
+              : CB_TICKER;
       return fakeJsonResponse(ticker);
+    }
+    if (urlText.startsWith('https://api.exchange.coinbase.com/products/USDC-USD/ticker')) {
+      const usdc =
+        route === 'moved'
+          ? USDC_TICKER_MOVED
+          : route === 'jumped'
+            ? USDC_TICKER_BEYOND
+            : USDC_TICKER;
+      return fakeJsonResponse(usdc);
     }
     return fakeJsonResponse({ error: 'not found' });
   }) as typeof fetch;
@@ -282,14 +339,67 @@ describe('verifyCoinbaseExchangeTickerReplay', () => {
   it('passes when the replayed ticker matches price, time and observedAt', async () => {
     const row = coinbaseTickerRow('VERIFIED');
     await expect(
-      verifyCoinbaseExchangeTickerReplay(row as never, { fetchImpl: replayFetch('clean') })
+      verifyCoinbaseExchangeTickerReplay(row as never, {
+        fetchImpl: replayFetch('clean'),
+        nowMs: OBSERVED_MS + 5_000,
+      })
     ).resolves.toBe(true);
   });
 
-  it('fails when the replayed price differs from the captured payload', async () => {
+  it('passes when the last trade advanced inside the window and deviation band', async () => {
     const row = coinbaseTickerRow('VERIFIED');
     await expect(
-      verifyCoinbaseExchangeTickerReplay(row as never, { fetchImpl: replayFetch('tamperedTicker') })
+      verifyCoinbaseExchangeTickerReplay(row as never, {
+        fetchImpl: replayFetch('moved'),
+        nowMs: OBSERVED_MS + 45_000,
+      })
+    ).resolves.toBe(true);
+  });
+
+  it('fails when the replayed last trade moves beyond the deviation band', async () => {
+    const row = coinbaseTickerRow('VERIFIED');
+    await expect(
+      verifyCoinbaseExchangeTickerReplay(row as never, {
+        fetchImpl: replayFetch('jumped'),
+        nowMs: OBSERVED_MS + 45_000,
+      })
+    ).resolves.toBe(false);
+  });
+
+  it('fails when the replayed last trade regresses before the captured trade', async () => {
+    const row = coinbaseTickerRow('VERIFIED');
+    await expect(
+      verifyCoinbaseExchangeTickerReplay(row as never, {
+        fetchImpl: replayFetch('regressed'),
+        nowMs: OBSERVED_MS + 45_000,
+      })
+    ).resolves.toBe(false);
+  });
+
+  it('fails without calling fetch when the capture is older than the replay window', async () => {
+    const row = coinbaseTickerRow('VERIFIED');
+    await expect(
+      verifyCoinbaseExchangeTickerReplay(row as never, {
+        fetchImpl: rejectingFetch(),
+        nowMs: OBSERVED_MS + 200_000,
+      })
+    ).resolves.toBe(false);
+  });
+
+  it('binds USDC-USD to the tighter stablecoin deviation band', async () => {
+    const within = coinbaseTickerRowFor('USDC-USD', JSON.stringify(USDC_TICKER), 'VERIFIED');
+    await expect(
+      verifyCoinbaseExchangeTickerReplay(within as never, {
+        fetchImpl: replayFetch('moved'),
+        nowMs: OBSERVED_MS + 45_000,
+      })
+    ).resolves.toBe(true);
+    const beyond = coinbaseTickerRowFor('USDC-USD', JSON.stringify(USDC_TICKER), 'VERIFIED');
+    await expect(
+      verifyCoinbaseExchangeTickerReplay(beyond as never, {
+        fetchImpl: replayFetch('jumped'),
+        nowMs: OBSERVED_MS + 45_000,
+      })
     ).resolves.toBe(false);
   });
 
@@ -309,17 +419,53 @@ describe('verifyCoinbaseExchangeTickerReplay', () => {
 });
 
 describe('verifyHyperliquidInfoReplay', () => {
-  it('passes when digests, universe entry, ctx prices and book top match (string px accepted)', async () => {
+  it('passes when identity, book time and prices match the captured summary', async () => {
     const row = hyperliquidVenueRow('VERIFIED');
     await expect(
-      verifyHyperliquidInfoReplay(row as never, { fetchImpl: replayFetch('clean') })
+      verifyHyperliquidInfoReplay(row as never, {
+        fetchImpl: replayFetch('clean'),
+        nowMs: OBSERVED_MS + 5_000,
+      })
     ).resolves.toBe(true);
   });
 
-  it('fails when the replayed book digest no longer matches the captured summary', async () => {
+  it('passes when the live venue moved inside the window and deviation band', async () => {
     const row = hyperliquidVenueRow('VERIFIED');
     await expect(
-      verifyHyperliquidInfoReplay(row as never, { fetchImpl: replayFetch('tamperedBook') })
+      verifyHyperliquidInfoReplay(row as never, {
+        fetchImpl: replayFetch('moved'),
+        nowMs: OBSERVED_MS + 45_000,
+      })
+    ).resolves.toBe(true);
+  });
+
+  it('fails when the live venue moves beyond the deviation band', async () => {
+    const row = hyperliquidVenueRow('VERIFIED');
+    await expect(
+      verifyHyperliquidInfoReplay(row as never, {
+        fetchImpl: replayFetch('jumped'),
+        nowMs: OBSERVED_MS + 45_000,
+      })
+    ).resolves.toBe(false);
+  });
+
+  it('fails when the replayed book time regresses before the capture', async () => {
+    const row = hyperliquidVenueRow('VERIFIED');
+    await expect(
+      verifyHyperliquidInfoReplay(row as never, {
+        fetchImpl: replayFetch('regressed'),
+        nowMs: OBSERVED_MS + 45_000,
+      })
+    ).resolves.toBe(false);
+  });
+
+  it('fails without calling fetch when the capture is older than the replay window', async () => {
+    const row = hyperliquidVenueRow('VERIFIED');
+    await expect(
+      verifyHyperliquidInfoReplay(row as never, {
+        fetchImpl: rejectingFetch(),
+        nowMs: OBSERVED_MS + 200_000,
+      })
     ).resolves.toBe(false);
   });
 
@@ -354,7 +500,23 @@ describe('dispatchTelegramEvidenceReplay', () => {
       hyperliquidRequest
     );
     await expect(
-      dispatchTelegramEvidenceReplay(contract, { fetchImpl: replayFetch('clean') })
+      dispatchTelegramEvidenceReplay(contract, {
+        fetchImpl: replayFetch('clean'),
+        nowMs: OBSERVED_MS + 5_000,
+      })
+    ).resolves.toBe(true);
+  });
+
+  it('replays a perp contract whose live sources moved inside the replay window', async () => {
+    const contract = makeV3Contract(
+      [hyperliquidVenueRow('VERIFIED'), coinbaseTickerRow('VERIFIED')],
+      hyperliquidRequest
+    );
+    await expect(
+      dispatchTelegramEvidenceReplay(contract, {
+        fetchImpl: replayFetch('moved'),
+        nowMs: OBSERVED_MS + 45_000,
+      })
     ).resolves.toBe(true);
   });
 
@@ -389,10 +551,16 @@ describe('dispatchTelegramEvidenceReplay', () => {
       hyperliquidRequest
     );
     await expect(
-      dispatchTelegramEvidenceReplay(contract, { fetchImpl: replayFetch('tamperedBook') })
+      dispatchTelegramEvidenceReplay(contract, {
+        fetchImpl: replayFetch('jumped'),
+        nowMs: OBSERVED_MS + 45_000,
+      })
     ).resolves.toBe(false);
     await expect(
-      dispatchTelegramEvidenceReplay(contract, { fetchImpl: replayFetch('tamperedTicker') })
+      dispatchTelegramEvidenceReplay(contract, {
+        fetchImpl: replayFetch('tamperedTicker'),
+        nowMs: OBSERVED_MS + 45_000,
+      })
     ).resolves.toBe(false);
   });
 
