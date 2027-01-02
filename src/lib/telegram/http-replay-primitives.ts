@@ -65,10 +65,28 @@ export async function readBoundedJson(
   return { data: JSON.parse(rawPayload) as unknown, rawPayload };
 }
 
-/** Replay a Coinbase Exchange ticker against the exact product, price and timestamp. */
+/**
+ * Latest-value HTTP sources (public last-trade tickers, live order books)
+ * cannot be replayed by byte equality: every trade or book update moves the
+ * response, so exact-match replay fails in production even when the source is
+ * perfectly healthy. Replay instead proves source identity (unchanged checks:
+ * provider, endpoint, method, captured-payload digest) plus time and price
+ * continuity with the captured payload: the replayed latest value must be at
+ * or after the captured one, within the replay window, and inside a small
+ * deviation band (stablecoins tighter than volatile crypto).
+ */
+export const LATEST_VALUE_REPLAY_WINDOW_SECONDS = 120;
+const COINBASE_REPLAY_MAX_DEVIATION_BPS = 150;
+const COINBASE_STABLECOIN_REPLAY_MAX_DEVIATION_BPS = 25;
+
+export function deviationBps(replayed: number, captured: number): number {
+  return (Math.abs(replayed - captured) / captured) * 10_000;
+}
+
+/** Replay a Coinbase Exchange ticker against product identity and price/time continuity. */
 export async function verifyCoinbaseExchangeTickerReplay(
   row: Observation,
-  options: { fetchImpl?: typeof fetch } = {}
+  options: { fetchImpl?: typeof fetch; nowMs?: number } = {}
 ): Promise<boolean> {
   const match = /^coinbase-exchange-ticker:([A-Z0-9]+-USD)$/.exec(row.provider);
   if (!match) return false;
@@ -106,6 +124,12 @@ export async function verifyCoinbaseExchangeTickerReplay(
   }
   const parsedCaptured = coinbaseTickerSchema.safeParse(captured);
   if (!parsedCaptured.success) return false;
+  const capturedMs = Date.parse(parsedCaptured.data.time);
+  if (!Number.isFinite(capturedMs) || new Date(capturedMs).toISOString() !== row.observedAt)
+    return false;
+  const nowMs = options.nowMs ?? Date.now();
+  if (capturedMs > nowMs || nowMs - capturedMs > LATEST_VALUE_REPLAY_WINDOW_SECONDS * 1_000)
+    return false;
   try {
     const { data } = await readBoundedJson(
       endpoint.toString(),
@@ -113,12 +137,22 @@ export async function verifyCoinbaseExchangeTickerReplay(
       TICKER_MAX_BYTES
     );
     const replayed = coinbaseTickerSchema.safeParse(data);
-    return (
-      replayed.success &&
-      replayed.data.price === parsedCaptured.data.price &&
-      replayed.data.time === parsedCaptured.data.time &&
-      new Date(Date.parse(replayed.data.time)).toISOString() === row.observedAt
-    );
+    if (!replayed.success) return false;
+    const replayedMs = Date.parse(replayed.data.time);
+    if (
+      !Number.isFinite(replayedMs) ||
+      replayedMs < capturedMs ||
+      replayedMs - capturedMs > LATEST_VALUE_REPLAY_WINDOW_SECONDS * 1_000
+    )
+      return false;
+    const replayedPrice = Number(replayed.data.price);
+    const capturedPrice = Number(parsedCaptured.data.price);
+    if (!Number.isFinite(replayedPrice) || replayedPrice <= 0 || capturedPrice <= 0) return false;
+    const maxDeviationBps =
+      product === 'USDC-USD'
+        ? COINBASE_STABLECOIN_REPLAY_MAX_DEVIATION_BPS
+        : COINBASE_REPLAY_MAX_DEVIATION_BPS;
+    return deviationBps(replayedPrice, capturedPrice) <= maxDeviationBps;
   } catch {
     return false;
   }
