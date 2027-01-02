@@ -35,6 +35,12 @@ import { verifyInsightBaseAgentSwapGuardDecision } from './base-agent-swap-guard
 import { commandOf, isUnknownBotCommand, type BotCommand } from './command-parser.ts';
 import { createInsightFetcher } from './insight-fetch.js';
 import { marketCatalogMessage } from './market-catalog.ts';
+import {
+  marketCatalogKeyboard,
+  marketPickerCommand,
+  marketPickerKeyboard,
+  marketPickerTitle,
+} from './market-pickers.ts';
 import { marketUsage } from './market-preview-format.ts';
 import { isMarketPreview, marketPreviewMessage, parseMarketPreview } from './market-preview.ts';
 import { fitTelegramSummary } from './message-budget.js';
@@ -2485,6 +2491,93 @@ export default {
             : 'Confirmed. Reading current data and assessing.'
         );
         command = { command: 'scenario-run', args: '' };
+      } else if (callbackData.startsWith('catalog:')) {
+        const target = callbackData.slice('catalog:'.length);
+        const catalogScenario =
+          target === 'lending'
+            ? 'base_lending'
+            : target === 'perp'
+              ? 'hyperliquid_perps'
+              : target === 'swap'
+                ? 'dex_swap'
+                : target === 'home'
+                  ? 'home'
+                  : null;
+        if (!catalogScenario) {
+          await answerTelegramCallback(
+            env,
+            callback.id,
+            locale === 'zh'
+              ? '此按钮已过期，请使用 /start 打开最新菜单。'
+              : 'This button has expired. Use /start for a fresh menu.'
+          );
+          return new Response('ok');
+        }
+        const catalogText =
+          catalogScenario === 'home'
+            ? marketCatalogMessage(locale)
+            : marketPickerTitle(catalogScenario, locale);
+        const catalogMarkup =
+          catalogScenario === 'home'
+            ? marketCatalogKeyboard(locale)
+            : marketPickerKeyboard(
+                catalogScenario,
+                locale,
+                scenarioMiniAppUrl(env, catalogScenario, locale)
+              );
+        await answerTelegramCallback(env, callback.id);
+        if (message.message_id) {
+          const edited = await editTelegramMessage(
+            env,
+            message.chat.id,
+            message.message_id,
+            catalogText,
+            catalogMarkup
+          );
+          if (edited) return new Response('ok');
+        }
+        await sendTelegramMessage(env, message.chat.id, catalogText, catalogMarkup);
+        return new Response('ok');
+      } else if (callbackData.startsWith('pick:')) {
+        // A picker click is a shortcut to a canonical text command: it lands
+        // on the quoted confirmation card, never bypasses credit checks.
+        const payload = callbackData.slice('pick:'.length);
+        const separator = payload.indexOf(':');
+        const scope = separator > 0 ? payload.slice(0, separator) : '';
+        const id = separator > 0 ? payload.slice(separator + 1) : '';
+        const commandName =
+          scope === 'lending'
+            ? 'lending'
+            : scope === 'perp'
+              ? 'perp'
+              : scope === 'swap'
+                ? 'swap'
+                : null;
+        const pickedScenario =
+          scope === 'lending'
+            ? 'base_lending'
+            : scope === 'perp'
+              ? 'hyperliquid_perps'
+              : scope === 'swap'
+                ? 'dex_swap'
+                : null;
+        const pickedCommand = pickedScenario ? marketPickerCommand(pickedScenario, id) : null;
+        if (!commandName || !pickedCommand) {
+          await answerTelegramCallback(
+            env,
+            callback.id,
+            locale === 'zh'
+              ? '该市场已更新，请重新选择。'
+              : 'That market has changed. Please choose again.'
+          );
+          return new Response('ok');
+        }
+        await answerTelegramCallback(
+          env,
+          callback.id,
+          locale === 'zh' ? '已选择，请核对确认卡。' : 'Selected. Review the confirmation card.'
+        );
+        command = { command: commandName, args: pickedCommand.slice(commandName.length + 2) };
       } else if (callbackData.startsWith('scenario-reassess:')) {
         // One-tap re-assessment from a result card. The remembered command is
         // re-parsed against the current registries and a fresh quote is
@@ -2771,6 +2864,7 @@ export default {
           : `Request limit reached: each chat can make up to ${MAX_SCENARIO_REQUESTS_PER_HOUR} scenario requests in any rolling hour and ${MAX_SCENARIO_REQUESTS_PER_DAY} in any rolling day. Please try again later.`;
     } else if (command.command === 'markets') {
       reply = marketCatalogMessage(locale);
+      replyMarkup = marketCatalogKeyboard(locale);
     } else if (command.command === 'market' && isMarketPreview(command.args)) {
       const request = parseMarketPreview(command.args);
       if (!request) {
@@ -2939,11 +3033,14 @@ export default {
           locale
         );
         reply = formUrl
-          ? `${usage}\n\n${scenarioFormInvalid(locale)}`
+          ? `${usage}\n\n${scenarioFormInvalid(locale)}\n\n` +
+            (locale === 'zh'
+              ? '也可直接点下方市场按钮生成可核对与手改的确认卡。'
+              : 'Or pick a market below to open a reviewable, editable confirmation card.')
           : locale === 'zh'
-            ? `${usage}\n\n参数格式或数值无效；未发起评估，也未使用默认值。此场景表单当前不可用，请稍后使用 /menu 重试。`
-            : `${usage}\n\nThe values are invalid. No assessment was started and no defaults were applied. The secure form is unavailable; try /menu again later.`;
-        if (formUrl) replyMarkup = scenarioFormKeyboard(scenarioForForm, formUrl, locale);
+            ? `${usage}\n\n参数格式或数值无效；未发起评估，也未使用默认值。可点下方市场按钮直接生成确认卡。此场景表单当前不可用，请稍后使用 /menu 重试。`
+            : `${usage}\n\nThe values are invalid. No assessment was started and no defaults were applied. Pick a market below to open a confirmation card. The secure form is unavailable; try /menu again later.`;
+        replyMarkup = marketPickerKeyboard(scenarioForForm, locale, formUrl);
       } else {
         try {
           const account = await telegramAccountStatus(env, message.chat.id);
