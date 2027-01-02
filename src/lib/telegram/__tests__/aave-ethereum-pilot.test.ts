@@ -156,6 +156,9 @@ const configurations = new Map<string, string>([
   ],
 ]);
 
+const REPLAY_ENDPOINT_URL =
+  process.env.ALCHEMY_ETHEREUM_RPC?.trim() || 'https://ethereum-rpc.publicnode.com';
+
 function mockFetch(
   options: {
     replayMismatch?: boolean;
@@ -186,7 +189,7 @@ function mockFetch(
       if (body.method === 'eth_getBlockByNumber') {
         result = {
           ...block,
-          ...(options.blockHashMismatch && endpoint.includes('publicnode')
+          ...(options.blockHashMismatch && endpoint === REPLAY_ENDPOINT_URL
             ? { hash: `0x${'2'.repeat(64)}` }
             : {}),
         };
@@ -196,7 +199,7 @@ function mockFetch(
           const decoded = decodeFunctionData({ abi: POOL_CONFIGURATION_ABI, data: call.data });
           const assetAddress = String(decoded.args[0]).toLowerCase();
           result = configurations.get(assetAddress);
-          if (options.replayMismatch && endpoint.includes('publicnode')) {
+          if (options.replayMismatch && endpoint === REPLAY_ENDPOINT_URL) {
             result = `0x${'0'.repeat(64)}`;
           }
         } else if (call.to.toLowerCase() === AaveV3Ethereum.ORACLE.toLowerCase()) {
@@ -213,7 +216,7 @@ function mockFetch(
               abi: AAVE_ORACLE_ABI,
               functionName: 'getAssetsPrices',
               result:
-                options.oracleReplayMismatch && endpoint.includes('publicnode')
+                options.oracleReplayMismatch && endpoint === REPLAY_ENDPOINT_URL
                   ? [prices[0] ?? 1n, (prices[1] ?? 1n) + 1n]
                   : prices,
             });
@@ -227,7 +230,7 @@ function mockFetch(
               abi: AAVE_ORACLE_ABI,
               functionName: 'getSourceOfAsset',
               result:
-                options.oracleSourceMismatch && endpoint.includes('drpc')
+                options.oracleSourceMismatch && endpoint !== REPLAY_ENDPOINT_URL
                   ? `0x${'9'.repeat(40)}`
                   : source,
             });
@@ -308,7 +311,7 @@ function mockFetch(
       }
       return {
         jsonrpc: '2.0',
-        id: options.rpcReplyIdMismatch && endpoint.includes('publicnode') ? body.id + 1 : body.id,
+        id: options.rpcReplyIdMismatch && endpoint === REPLAY_ENDPOINT_URL ? body.id + 1 : body.id,
         result,
       };
     });
@@ -493,7 +496,11 @@ describe('Ethereum Aave V3 pilot evidence', () => {
     expect(collected.benchmarkEvidence.map((row) => row.status)).toEqual(['VERIFIED', 'VERIFIED']);
     expect(collected.aaveOraclePricesUsd).toEqual({ collateral: 2_000, loan: 1 });
     expect(new Set(mock.endpoints)).toEqual(
-      new Set(['https://eth.drpc.org', 'https://ethereum.publicnode.com'])
+      new Set(
+        process.env.ALCHEMY_ETHEREUM_RPC?.trim()
+          ? [process.env.ALCHEMY_ETHEREUM_RPC.trim()]
+          : ['https://ethereum.publicnode.com', 'https://ethereum-rpc.publicnode.com']
+      )
     );
     expect(mock.calls).toHaveLength(31);
     expect(collected.oracleEvidence.map((row) => row.maxAgeSeconds)).toEqual([3_600, 82_800]);
