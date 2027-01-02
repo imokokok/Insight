@@ -211,6 +211,15 @@ export async function verifyCoinbaseExchangeTickerReplay(
  * tuple. Completed Kraken candles are immutable, so the exact tuple match is
  * deterministic and still fails closed if the source or endpoint changes.
  */
+function transportFailureTag(error: unknown): string {
+  const name = error instanceof Error ? error.name : '';
+  if (name === 'TimeoutError' || name === 'AbortError') return 'timeout';
+  if (!(error instanceof Error)) return 'fetch_error';
+  if (error.message === 'REPLAY_HTTP_TOO_LARGE') return 'too_large';
+  if (error.message.startsWith('REPLAY_HTTP_UNAVAILABLE')) return 'http_unavailable';
+  return 'fetch_error';
+}
+
 export async function verifyKrakenOhlc1mReplay(
   row: Observation,
   options: PrimitiveReplayOptions = {}
@@ -307,17 +316,7 @@ export async function verifyKrakenOhlc1mReplay(
         await new Promise((resolve) => setTimeout(resolve, RETRY_429_BACKOFF_MS));
         continue;
       }
-      const name = error instanceof Error ? error.name : '';
-      const msg = error instanceof Error ? error.message : '';
-      const tag =
-        name === 'TimeoutError' || name === 'AbortError'
-          ? 'timeout'
-          : msg === 'REPLAY_HTTP_TOO_LARGE'
-            ? 'too_large'
-            : msg.startsWith('REPLAY_HTTP_UNAVAILABLE')
-              ? 'http_unavailable'
-              : 'fetch_error';
-      return fail(tag);
+      return fail(transportFailureTag(error));
     }
   }
   return fail('unreachable');
