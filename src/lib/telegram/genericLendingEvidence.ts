@@ -2,13 +2,6 @@ import { AaveV3Base } from '@aave-dao/aave-address-book';
 import { keccak256, toBytes } from 'viem';
 
 import {
-  COMPOUND_V3_BASE_COLLATERAL_ASSETS,
-  COMPOUND_V3_BASE_COMET,
-  COMPOUND_V3_BASE_USDC,
-  MOONWELL_BASE_COMPTROLLER,
-  MOONWELL_BASE_MARKETS,
-} from '../lending/baseLendingProtocols.ts';
-import {
   aaveV3EvmMarket,
   aaveV3EvmUnderlyingForSymbol,
   COMPOUND_V3_ARBITRUM_COMET,
@@ -54,6 +47,17 @@ function aaveEvmUnderlyings(protocolId: AaveV3EvmProtocolId): Record<string, str
   }
   return underlyings;
 }
+
+// Reviewed Base deployment addresses mirrored from baseLendingProtocols.ts.
+// Kept as literals here because that module imports '@/lib/...' aliases which
+// the Telegram worker's native node:test loader cannot resolve. A unit test
+// pins these literals to the authoritative protocol registry.
+const COMPOUND_V3_BASE_COMET = '0xb125e6687d4313864e53df431d5425969c15eb2f';
+const COMPOUND_V3_BASE_WETH = '0x4200000000000000000000000000000000000006';
+const COMPOUND_V3_BASE_USDC = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
+const MOONWELL_BASE_COMPTROLLER = '0xfbb21d0380bee3312b33c4353c8936a0f13ef26c';
+const MOONWELL_BASE_WETH = '0x628ff693426583d9a7fb391e54366292f509d457';
+const MOONWELL_BASE_USDC = '0xedc817a28e8b93b03976fbd4a3ddbc9f7d176c22';
 
 // Generic EVM lending markets with a reviewed on-chain deployment identity.
 // Only markets listed here may emit identity-bound source descriptors; every
@@ -140,7 +144,7 @@ const GENERIC_BASE_LENDING_DEPLOYMENTS: Readonly<
     method: 'Compound V3 Comet.getAssetInfoByAddress(address) at pinned block',
     schemaVersion: 'compound-v3-base-comet-v1',
     underlyings: {
-      WETH: COMPOUND_V3_BASE_COLLATERAL_ASSETS.WETH.toLowerCase(),
+      WETH: COMPOUND_V3_BASE_WETH.toLowerCase(),
       USDC: COMPOUND_V3_BASE_USDC.toLowerCase(),
     },
   },
@@ -164,8 +168,8 @@ const GENERIC_BASE_LENDING_DEPLOYMENTS: Readonly<
     method: 'Moonwell Comptroller.markets(address) at pinned block',
     schemaVersion: 'moonwell-base-markets-v1',
     underlyings: {
-      WETH: MOONWELL_BASE_MARKETS.WETH.toLowerCase(),
-      USDC: MOONWELL_BASE_MARKETS.USDC.toLowerCase(),
+      WETH: MOONWELL_BASE_WETH.toLowerCase(),
+      USDC: MOONWELL_BASE_USDC.toLowerCase(),
     },
   },
 };

@@ -1,3 +1,10 @@
+import {
+  COMPOUND_V3_BASE_COLLATERAL_ASSETS,
+  COMPOUND_V3_BASE_COMET,
+  COMPOUND_V3_BASE_USDC,
+  MOONWELL_BASE_COMPTROLLER,
+  MOONWELL_BASE_MARKETS,
+} from '../../lending/baseLendingProtocols';
 import { aaveV3EvmMarket } from '../../lending/multichainEvmLendingProtocols';
 import {
   createTelegramAssessmentEvidenceContract,
@@ -6,7 +13,10 @@ import {
   isValidInsightScenarioEvidenceContract,
   summarizeTelegramAssessmentEvidence,
 } from '../evidence-contract';
-import { buildGenericBaseLendingSourceEvidence } from '../genericLendingEvidence';
+import {
+  hasGenericBaseLendingDeployment,
+  buildGenericBaseLendingSourceEvidence,
+} from '../genericLendingEvidence';
 
 describe('Generic base lending evidence identity', () => {
   it('maps generic Aave V3 Base observations to request-bound SOURCE_REPORTED evidence', () => {
@@ -294,5 +304,52 @@ describe('Generic base lending evidence identity', () => {
         Date.now() + 2_000
       )
     ).toBe(false);
+  });
+
+  it('pins the Base deployment literals to the authoritative protocol registry', () => {
+    const compound = buildGenericBaseLendingSourceEvidence({
+      input: {
+        chainId: 8453,
+        protocolId: 'compound-v3-base',
+        action: 'borrow',
+        collateralSymbol: 'WETH',
+        loanSymbol: 'USDC',
+        collateralValueUsd: 10_000,
+        debtValueUsd: 2_500,
+      },
+      assessment: {
+        evaluatedAt: new Date().toISOString(),
+        market: { parameterSource: 'compound-comet', maxLtv: 0.8, liquidationLtv: 0.85 },
+        oracleChecks: {},
+      },
+    });
+    expect(compound?.[0]?.source?.contractAddress).toBe(COMPOUND_V3_BASE_COMET.toLowerCase());
+    expect(compound?.[0]?.source?.assetIds).toEqual([
+      `eip155:8453/erc20:${COMPOUND_V3_BASE_COLLATERAL_ASSETS.WETH.toLowerCase()}`,
+      `eip155:8453/erc20:${COMPOUND_V3_BASE_USDC.toLowerCase()}`,
+    ]);
+
+    const moonwell = buildGenericBaseLendingSourceEvidence({
+      input: {
+        chainId: 8453,
+        protocolId: 'moonwell-base',
+        action: 'borrow',
+        collateralSymbol: 'WETH',
+        loanSymbol: 'USDC',
+        collateralValueUsd: 10_000,
+        debtValueUsd: 2_500,
+      },
+      assessment: {
+        evaluatedAt: new Date().toISOString(),
+        market: { parameterSource: 'moonwell-market', maxLtv: 0.75, liquidationLtv: 0.8 },
+        oracleChecks: {},
+      },
+    });
+    expect(moonwell?.[0]?.source?.contractAddress).toBe(MOONWELL_BASE_COMPTROLLER.toLowerCase());
+    expect(moonwell?.[0]?.source?.assetIds).toEqual([
+      `eip155:8453/erc20:${MOONWELL_BASE_MARKETS.WETH.toLowerCase()}`,
+      `eip155:8453/erc20:${MOONWELL_BASE_MARKETS.USDC.toLowerCase()}`,
+    ]);
+    expect(hasGenericBaseLendingDeployment('venus-core-bnb')).toBe(true);
   });
 });
