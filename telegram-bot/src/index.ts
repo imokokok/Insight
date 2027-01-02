@@ -2694,7 +2694,7 @@ export default {
       // parse against the current registries are replayed; anything else
       // falls through to the form prompt below.
       const memoryUserId = assessmentHistoryUserId(message, undefined);
-      if (memoryUserId > 0) {
+      if (typeof memoryUserId === 'number' && memoryUserId > 0) {
         try {
           const scenarioKey =
             command.command === 'lending'
@@ -2887,7 +2887,7 @@ export default {
         try {
           const memoryUserId = assessmentHistoryUserId(message, callback);
           const memoryText = scenarioMemoryCommandText(failedScenario, confirmedScenario.request);
-          if (memoryText && memoryUserId > 0)
+          if (memoryText && typeof memoryUserId === 'number' && memoryUserId > 0)
             await env.STATE.getByName(String(memoryUserId)).setLastScenarioCommand(
               memoryUserId,
               failedScenario,
