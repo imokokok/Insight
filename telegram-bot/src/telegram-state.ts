@@ -33,6 +33,7 @@ const NEXT_EXPIRY_SQL = `SELECT MIN(column1) AS expires_at FROM (VALUES
   ((SELECT MIN(link_expires_at) FROM action_handoffs WHERE token IS NOT NULL)),
   ((SELECT MIN(retention_expires_at) FROM action_handoffs)),
   ((SELECT MIN(retention_expires_at) FROM scenario_assessments)),
+  ((SELECT MIN(updated_at) FROM last_scenario_commands)),
   ((SELECT MIN(retention_expires_at) FROM telegram_assessment_reminders)),
   ((SELECT MIN(next_attempt_at) FROM telegram_assessment_reminders WHERE status IN ('PENDING', 'DELIVERING')))
 ) AS expiry_candidates`;
@@ -55,6 +56,7 @@ type Reservation = 'reserved' | 'duplicate' | 'in_progress' | 'rate_limited';
 type ScenarioRequestValue = string | number | boolean | null;
 type ScenarioRequest = { scenario: string; input: Record<string, ScenarioRequestValue> };
 export const MAX_SCENARIO_REQUESTS_PER_HOUR = 60;
+export const LAST_SCENARIO_COMMAND_RETENTION_SECONDS = 30 * 86_400;
 export const MAX_SCENARIO_REQUESTS_PER_DAY = 500;
 
 /** Per-chat durable update deduplication and rolling usage limits. */
@@ -111,6 +113,11 @@ export class TelegramBotState extends DurableObject<Env> {
       );
       ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS user_preferences (
         telegram_user_id TEXT PRIMARY KEY, locale TEXT NOT NULL CHECK (locale IN ('en', 'zh'))
+      )`);
+      ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS last_scenario_commands (
+        telegram_user_id TEXT NOT NULL, scenario TEXT NOT NULL,
+        request_json TEXT NOT NULL, command_text TEXT NOT NULL, updated_at INTEGER NOT NULL,
+        PRIMARY KEY (telegram_user_id, scenario)
       )`);
       ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS action_handoffs (
         request_id TEXT PRIMARY KEY,
@@ -298,6 +305,65 @@ export class TelegramBotState extends DurableObject<Env> {
     );
   }
 
+  setLastScenarioCommand(
+    telegramUserId: number,
+    scenario: string,
+    requestJson: string,
+    commandText: string,
+    now: number
+  ): void {
+    if (
+      !Number.isSafeInteger(telegramUserId) ||
+      telegramUserId <= 0 ||
+      !['base_lending', 'hyperliquid_perps', 'dex_swap'].includes(scenario) ||
+      new TextEncoder().encode(requestJson).byteLength > 4096 ||
+      commandText.length === 0 ||
+      commandText.length > 256 ||
+      !Number.isSafeInteger(now)
+    )
+      throw new TypeError('Invalid Telegram last scenario command');
+    this.ctx.storage.sql.exec(
+      `INSERT INTO last_scenario_commands(telegram_user_id, scenario, request_json, command_text, updated_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(telegram_user_id, scenario) DO UPDATE SET
+         request_json = excluded.request_json,
+         command_text = excluded.command_text,
+         updated_at = excluded.updated_at`,
+      String(telegramUserId),
+      scenario,
+      requestJson,
+      commandText,
+      now
+    );
+    void this.scheduleExpiryAlarm();
+  }
+
+  getLastScenarioCommand(
+    telegramUserId: number,
+    scenario: string,
+    now: number
+  ): { requestJson: string; commandText: string } | null {
+    if (!Number.isSafeInteger(telegramUserId) || telegramUserId <= 0) return null;
+    const row = this.ctx.storage.sql
+      .exec<{
+        request_json: string;
+        command_text: string;
+        updated_at: number;
+      }>(
+        'SELECT request_json, command_text, updated_at FROM last_scenario_commands WHERE telegram_user_id = ? AND scenario = ? LIMIT 1',
+        String(telegramUserId),
+        scenario
+      )
+      .toArray()[0];
+    if (
+      !row ||
+      !Number.isSafeInteger(row.updated_at) ||
+      row.updated_at <= now - LAST_SCENARIO_COMMAND_RETENTION_SECONDS
+    )
+      return null;
+    return { requestJson: row.request_json, commandText: row.command_text };
+  }
+
   completeUpdate(updateId: number): void {
     this.ctx.storage.sql.exec('UPDATE updates SET completed = 1 WHERE update_id = ?', updateId);
   }
@@ -317,6 +383,10 @@ export class TelegramBotState extends DurableObject<Env> {
       this.ctx.storage.sql.exec(`DELETE FROM ${table} WHERE expires_at <= ?`, now);
     }
     deleteExpiredTelegramAssessmentHistoryFromSql(this.ctx.storage.sql, now);
+    this.ctx.storage.sql.exec(
+      'DELETE FROM last_scenario_commands WHERE updated_at <= ?',
+      now - LAST_SCENARIO_COMMAND_RETENTION_SECONDS
+    );
     this.ctx.storage.sql.exec(
       "UPDATE action_handoffs SET status='EXPIRED', token=NULL, request_json=NULL, insight_assessment_json=NULL, updated_at=? WHERE status='PENDING' AND (expires_at <= ? OR link_expires_at <= ?)",
       now,

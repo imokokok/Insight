@@ -54,7 +54,11 @@ import {
   scenarioFormInvalid,
   scenarioFormPrompt,
 } from './result-presentation.js';
-import { parseScenarioCommand, scenarioCommandUsage } from './scenario-command.ts';
+import {
+  parseScenarioCommand,
+  scenarioCommandUsage,
+  scenarioMemoryCommandText,
+} from './scenario-command.ts';
 import { accountReadMatchesEvidence } from './scenario-evidence.js';
 import {
   parseScenarioAccountAddressData,
@@ -401,7 +405,7 @@ async function editTelegramMessage(
   chatId: number,
   messageId: number,
   text: string,
-  replyMarkup: Record<string, unknown>
+  replyMarkup?: Record<string, unknown>
 ): Promise<boolean> {
   if (!env.TELEGRAM_BOT_TOKEN) return false;
   try {
@@ -415,7 +419,51 @@ async function editTelegramMessage(
           message_id: messageId,
           text,
           disable_web_page_preview: true,
-          reply_markup: replyMarkup,
+          ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+        }),
+        signal: AbortSignal.timeout(10_000),
+      }
+    );
+    const resultText = await readBoundedStream(response.body, 8 * 1024);
+    if (resultText === null) return false;
+    let result: unknown;
+    try {
+      result = JSON.parse(resultText) as unknown;
+    } catch {
+      return false;
+    }
+    return response.ok && isRecord(result) && result.ok === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Edit a previously sent bot card in place. The assessment result card is a
+ * document message (caption only), while failure and navigation cards are
+ * text messages; Telegram rejects editMessageText on caption-only messages,
+ * so fall back to editMessageCaption.
+ */
+async function editTelegramCardContent(
+  env: Env,
+  chatId: number,
+  messageId: number,
+  text: string,
+  replyMarkup?: Record<string, unknown>
+): Promise<boolean> {
+  if (await editTelegramMessage(env, chatId, messageId, text, replyMarkup)) return true;
+  if (!env.TELEGRAM_BOT_TOKEN) return false;
+  try {
+    const response = await fetch(
+      `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/editMessageCaption`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: chatId,
+          message_id: messageId,
+          caption: text,
+          ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
         }),
         signal: AbortSignal.timeout(10_000),
       }
@@ -1900,6 +1948,7 @@ export default {
       request: Record<string, unknown>;
       cost: number;
     } | null = null;
+    let reassessTarget: { chatId: number; messageId: number } | null = null;
     const locale = await localeOf(env, update);
     if (message.web_app_data && !miniAppPayload && !accountAddressPayload) {
       if (message.chat.id > 0 && allowedChat(message.chat.id, env.ALLOWED_CHAT_IDS)) {
@@ -2436,6 +2485,132 @@ export default {
             : 'Confirmed. Reading current data and assessing.'
         );
         command = { command: 'scenario-run', args: '' };
+      } else if (callbackData.startsWith('scenario-reassess:')) {
+        // One-tap re-assessment from a result card. The remembered command is
+        // re-parsed against the current registries and a fresh quote is
+        // created and consumed immediately: the button click is the
+        // confirmation, so the assessment runs through the same credited
+        // scenario-run path as every other assessment.
+        const scenarioKey = callbackData.slice('scenario-reassess:'.length);
+        const commandName =
+          scenarioKey === 'base_lending'
+            ? 'lending'
+            : scenarioKey === 'hyperliquid_perps'
+              ? 'perp'
+              : scenarioKey === 'dex_swap'
+                ? 'swap'
+                : null;
+        if (
+          !commandName ||
+          message.chat.id <= 0 ||
+          !allowedChat(message.chat.id, env.ALLOWED_CHAT_IDS) ||
+          callback.from.id !== message.chat.id
+        ) {
+          await answerTelegramCallback(
+            env,
+            callback.id,
+            locale === 'zh'
+              ? '此按钮已过期，请使用 /start 打开最新菜单。'
+              : 'This button has expired. Use /start for a fresh menu.'
+          );
+          return new Response('ok');
+        }
+        const memoryUserId = callback.from.id;
+        let storedCommand: { requestJson: string; commandText: string } | null = null;
+        try {
+          storedCommand = await env.STATE.getByName(String(memoryUserId)).getLastScenarioCommand(
+            memoryUserId,
+            scenarioKey,
+            Math.floor(Date.now() / 1000)
+          );
+        } catch {
+          storedCommand = null;
+        }
+        const bare = storedCommand
+          ? storedCommand.commandText.slice(('/' + commandName).length).trim()
+          : '';
+        const reassessCommand = bare ? parseScenarioCommand(commandName, bare) : null;
+        if (!reassessCommand) {
+          await answerTelegramCallback(
+            env,
+            callback.id,
+            locale === 'zh'
+              ? '没有可复评的参数；请用 /lending、/perp 或 /swap 重新评估。'
+              : 'No saved parameters to re-assess; use /lending, /perp, or /swap.'
+          );
+          return new Response('ok');
+        }
+        try {
+          const account = await telegramAccountStatus(env, message.chat.id);
+          const cost = account.scenarioAssessmentCostCredits;
+          if (!account.linked) throw new Error('TELEGRAM_ACCOUNT_NOT_LINKED');
+          if (
+            !Number.isSafeInteger(cost) ||
+            !cost ||
+            !Number.isSafeInteger(account.balance) ||
+            !Number.isSafeInteger(account.frozen)
+          )
+            throw new Error('SCENARIO_PRICE_UNVERIFIABLE');
+          if (account.balance! - account.frozen! < cost) throw new Error('CREDIT_EXHAUSTED');
+          const state = env.STATE.getByName(String(message.chat.id));
+          const tokenBytes = crypto.getRandomValues(new Uint8Array(12));
+          const token = Array.from(tokenBytes, (byte) => byte.toString(16).padStart(2, '0')).join(
+            ''
+          );
+          const nowSec = Math.floor(Date.now() / 1000);
+          await state.createScenarioQuote(
+            token,
+            message.chat.id,
+            scenarioKey,
+            JSON.stringify(reassessCommand.request),
+            cost,
+            nowSec + SCENARIO_QUOTE_TTL_SECONDS,
+            nowSec
+          );
+          await answerTelegramCallback(
+            env,
+            callback.id,
+            locale === 'zh'
+              ? '已确认，正在读取当前数据并重新评估。'
+              : 'Confirmed. Reading fresh data and re-assessing.'
+          );
+          reassessTarget = message.message_id
+            ? { chatId: message.chat.id, messageId: message.message_id }
+            : null;
+          if (reassessTarget) {
+            // In-place feedback while the run is in flight; the fresh report
+            // itself is delivered as a new message below this card.
+            await editTelegramCardContent(
+              env,
+              reassessTarget.chatId,
+              reassessTarget.messageId,
+              locale === 'zh'
+                ? '正在重新评估，最新报告将发送在本条消息下方…'
+                : 'Re-assessing; the fresh report will arrive just below…'
+            );
+          }
+          confirmedScenario = await state.consumeScenarioQuote(token, message.chat.id, nowSec);
+          if (confirmedScenario) command = { command: 'scenario-run', args: '' };
+        } catch (reassessError) {
+          const reassessCode = safeOperationalErrorCode(reassessError);
+          await answerTelegramCallback(env, callback.id);
+          await sendTelegramMessage(
+            env,
+            message.chat.id,
+            reassessCode === 'TELEGRAM_ACCOUNT_NOT_LINKED'
+              ? locale === 'zh'
+                ? '此场景需要绑定 Insight 账户并使用自己的积分。使用 /link 绑定后再试。'
+                : 'This scene requires a linked Insight account and your own credits. Use /link, then try again.'
+              : reassessCode === 'CREDIT_EXHAUSTED'
+                ? locale === 'zh'
+                  ? '可用积分不足，未发起评估。'
+                  : 'Not enough available credits. No assessment was started.'
+                : locale === 'zh'
+                  ? '暂时无法核实价格或余额；没有评估，请稍后重试。'
+                  : 'The price or balance could not be verified. No assessment was requested; retry later.',
+            localizedMenu(locale, env)
+          );
+        }
       } else {
         await answerTelegramCallback(
           env,
@@ -2509,6 +2684,38 @@ export default {
       command = { command: 'link', args: '' };
     }
 
+    if (
+      (command.command === 'lending' || command.command === 'perp' || command.command === 'swap') &&
+      command.args === '' &&
+      message.chat.id > 0
+    ) {
+      // Bare scenario command: replay the last successfully assessed command
+      // for this user as a fresh confirmation card. Only commands that still
+      // parse against the current registries are replayed; anything else
+      // falls through to the form prompt below.
+      const memoryUserId = assessmentHistoryUserId(message, undefined);
+      if (typeof memoryUserId === 'number' && memoryUserId > 0) {
+        try {
+          const scenarioKey =
+            command.command === 'lending'
+              ? 'base_lending'
+              : command.command === 'perp'
+                ? 'hyperliquid_perps'
+                : 'dex_swap';
+          const stored = await env.STATE.getByName(String(memoryUserId)).getLastScenarioCommand(
+            memoryUserId,
+            scenarioKey,
+            Math.floor(Date.now() / 1000)
+          );
+          const bare = stored
+            ? stored.commandText.slice(('/' + command.command).length).trim()
+            : '';
+          if (bare && parseScenarioCommand(command.command, bare)) command.args = bare;
+        } catch {
+          // Memory is best-effort; fall back to the form prompt.
+        }
+      }
+    }
     const scenarioCommand =
       miniAppPayload ??
       (command.command === 'lending' || command.command === 'perp' || command.command === 'swap'
@@ -2600,6 +2807,7 @@ export default {
     } else if (command.command === 'scenario-run' && confirmedScenario) {
       let duplicateUpdate = false;
       let refundConfirmed = false;
+      let assessmentDelivered = false;
       try {
         const account = await telegramAccountStatus(env, message.chat.id);
         const currentCost = account.scenarioAssessmentCostCredits;
@@ -2633,6 +2841,7 @@ export default {
         evidenceDocument = { recordId: update.update_id, value: report };
         expandableAssessmentResult = true;
         assessmentExplanation = assessed.explanation;
+        assessmentDelivered = true;
       } catch (error) {
         const code = safeOperationalErrorCode(error);
         console.error(
@@ -2671,8 +2880,39 @@ export default {
         confirmedScenario.scenario === 'dex_swap'
           ? confirmedScenario.scenario
           : null;
+      // Remember the assessed command for one-tap re-assessment. Only
+      // successful, text-expressible assessments are remembered; failures
+      // never overwrite the last good parameters.
+      if (assessmentDelivered && failedScenario) {
+        try {
+          const memoryUserId = assessmentHistoryUserId(message, callback);
+          const memoryText = scenarioMemoryCommandText(failedScenario, confirmedScenario.request);
+          if (memoryText && typeof memoryUserId === 'number' && memoryUserId > 0)
+            await env.STATE.getByName(String(memoryUserId)).setLastScenarioCommand(
+              memoryUserId,
+              failedScenario,
+              JSON.stringify(confirmedScenario.request),
+              memoryText,
+              Math.floor(Date.now() / 1000)
+            );
+        } catch (memoryError) {
+          console.warn(
+            JSON.stringify({
+              event: 'telegram_last_command_store_failed',
+              code: safeOperationalErrorCode(memoryError),
+            })
+          );
+        }
+      }
+      const reassessAllowed =
+        failedScenario !== null && (assessmentDelivered || (refundConfirmed && !duplicateUpdate));
       replyMarkup = failedScenario
-        ? scenarioFailureKeyboard(failedScenario, locale, refundConfirmed && !duplicateUpdate)
+        ? scenarioFailureKeyboard(
+            failedScenario,
+            locale,
+            refundConfirmed && !duplicateUpdate,
+            reassessAllowed
+          )
         : localizedMenu(locale, env);
     } else if (
       command.command === 'lending' ||
@@ -2869,8 +3109,8 @@ export default {
     } else if (command.command === 'privacy') {
       reply =
         locale === 'zh'
-          ? '隐私与数据说明\nBot 不连接钱包，也不收集私钥、助记词或交易所密钥。公开地址仅在你确认读取后用于本次查询，不会写入评估报价或报告。评估历史仅保存场景、结论和签名收据链接，最多保留 30 天；提醒仅在你主动开启后保存场景与计划发送时间，最多保留 30 天，发送或取消后记录仍可能保留至到期。为统计分享引流，Bot 会记录与你的 Telegram 用户关联的首次私聊入口来源类别（直接进入或对应场景的分享链接），不记录分享者身份或原始分享消息。提醒不会自动读取数据、运行评估或扣积分。使用 /cancel 可取消待确认评估；使用 /unlink 可解除账户绑定。\n完整的数据使用、保留和删除说明：https://www.oracleinsight.xyz/privacy'
-          : 'Privacy and data use\nThe bot never connects to a wallet or collects private keys, seed phrases, or exchange credentials. A public address is used for a one-time read only after you confirm; it is not added to the assessment quote or report. Assessment history stores only the scenario, verdict, and signed receipt link for up to 30 days. After you opt in, a reminder stores its scenario and scheduled send time for up to 30 days, including after delivery or cancellation. For referral measurement, the bot records your Telegram user ID and the source category of your first private-chat start (direct or a scenario-specific share link); it does not record who shared the link or the original message. Reminders never fetch data, run assessments, or charge credits automatically. Use /cancel to clear pending assessments or /unlink to disconnect your account.\nFull details on data use, retention, and deletion: https://www.oracleinsight.xyz/privacy';
+          ? '隐私与数据说明\nBot 不连接钱包，也不收集私钥、助记词或交易所密钥。公开地址仅在你确认读取后用于本次查询，不会写入评估报价或报告。评估历史仅保存场景、结论和签名收据链接，最多保留 30 天；提醒仅在你主动开启后保存场景与计划发送时间，最多保留 30 天，发送或取消后记录仍可能保留至到期。为统计分享引流，Bot 会记录与你的 Telegram 用户关联的首次私聊入口来源类别（直接进入或对应场景的分享链接），不记录分享者身份或原始分享消息。提醒不会自动读取数据、运行评估或扣积分。使用 /cancel 可取消待确认评估；使用 /unlink 可解除账户绑定。为支持一键复评，Bot 还会按场景保存你最近一次成功评估的参数（仅命令文本，不含结果），最多保留 30 天。\n完整的数据使用、保留和删除说明：https://www.oracleinsight.xyz/privacy'
+          : 'Privacy and data use\nThe bot never connects to a wallet or collects private keys, seed phrases, or exchange credentials. A public address is used for a one-time read only after you confirm; it is not added to the assessment quote or report. Assessment history stores only the scenario, verdict, and signed receipt link for up to 30 days. After you opt in, a reminder stores its scenario and scheduled send time for up to 30 days, including after delivery or cancellation. For referral measurement, the bot records your Telegram user ID and the source category of your first private-chat start (direct or a scenario-specific share link); it does not record who shared the link or the original message. Reminders never fetch data, run assessments, or charge credits automatically. Use /cancel to clear pending assessments or /unlink to disconnect your account. To support one-tap re-assessment, the bot also stores the parameters of your last successful assessment per scenario (command text only, no results) for up to 30 days.\nFull details on data use, retention, and deletion: https://www.oracleinsight.xyz/privacy';
     } else if (command.command === 'history') {
       const page = await loadAssessmentHistoryPage(env, message.chat.id, locale);
       reply = page.text;
@@ -3083,6 +3323,23 @@ export default {
         replyMarkup,
         assessmentPresentation?.hasDetails ? 'HTML' : undefined
       );
+    if (delivered && reassessTarget && reassessTarget.messageId > 0) {
+      // Mark the clicked card as consumed once the fresh report has been
+      // delivered below it; best-effort, never blocks the result.
+      try {
+        await editTelegramCardContent(
+          env,
+          reassessTarget.chatId,
+          reassessTarget.messageId,
+          locale === 'zh'
+            ? '已重新评估，最新报告见下方消息。'
+            : 'Re-assessed; the fresh report is in the message below.'
+        );
+      } catch {
+        // Ignore: the placeholder card text is already accurate enough.
+      }
+      reassessTarget = null;
+    }
     if (!delivered && command.command === 'history' && reply && replyMarkup) {
       delivered = await sendAssessmentHistoryFallback(env, message.chat.id, {
         text: reply,

@@ -190,7 +190,8 @@ export function accountKeyboard(locale: TelegramLocale): Record<string, unknown>
 export function scenarioFailureKeyboard(
   scenario: InsightScenario,
   locale: TelegramLocale,
-  retryAllowed: boolean
+  retryAllowed: boolean,
+  reassessAllowed = false
 ): Record<string, unknown> {
   const scenarioLabel: Record<InsightScenario, { en: string; zh: string }> = {
     base_lending: { en: 'Open lending form', zh: '重新打开借贷表单' },
@@ -198,6 +199,9 @@ export function scenarioFailureKeyboard(
     dex_swap: { en: 'Open DEX form', zh: '重新打开 DEX 表单' },
   };
   return keyboard([
+    ...(reassessAllowed
+      ? [[button(locale === 'zh' ? '再评估一次' : 'Assess again', `scenario-reassess:${scenario}`)]]
+      : []),
     ...(retryAllowed ? [[button(scenarioLabel[scenario][locale], `scene:${scenario}`)]] : []),
     [button(locale === 'zh' ? '账户与积分' : 'Account & credits', 'account:status')],
     [{ text: locale === 'zh' ? '联系支持' : 'Contact support', url: INSIGHT_TELEGRAM_SUPPORT_URL }],

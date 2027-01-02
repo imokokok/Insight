@@ -4,7 +4,7 @@ import test from 'node:test';
 import { TELEGRAM_DEX_PROFILES } from '../../src/lib/telegram/scenario-profiles.ts';
 import { commandOf } from '../src/command-parser.ts';
 import { navigationPage } from '../src/navigation.ts';
-import { parseScenarioCommand } from '../src/scenario-command.ts';
+import { parseScenarioCommand, scenarioMemoryCommandText } from '../src/scenario-command.ts';
 
 test('bilingual menu fallback examples all parse into valid assessment requests', () => {
   for (const locale of ['zh', 'en'] as const) {
@@ -114,4 +114,73 @@ test('invalid text commands fail closed without applying defaults', () => {
   assert.equal(parseScenarioCommand('swap', 'weth-usdc forward 0'), null);
   assert.equal(parseScenarioCommand('swap', 'unknown-pair forward 0.01'), null);
   assert.equal(parseScenarioCommand('swap', 'weth-usdc sideways 0.01'), null);
+});
+
+test('scenarioMemoryCommandText round-trips assessed requests into canonical commands', () => {
+  // lending with the default protocol keeps the minimal five-argument form
+  const lendingDefault = parseScenarioCommand('lending', 'supply WETH USDC 10000 0');
+  const lendingText = scenarioMemoryCommandText('base_lending', lendingDefault!.request);
+  assert.equal(lendingText, '/lending supply WETH USDC 10000 0');
+  const lendingReplay = parseScenarioCommand('lending', lendingText!.slice('/lending '.length));
+  assert.deepEqual(lendingReplay?.request.input, lendingDefault?.request.input);
+
+  // lending with an explicit protocol keeps the protocol id
+  const lendingVenus = parseScenarioCommand('lending', 'supply WETH USDC 10000 0 venus-core-bnb');
+  const venusText = scenarioMemoryCommandText('base_lending', lendingVenus!.request);
+  assert.equal(venusText, '/lending supply WETH USDC 10000 0 venus-core-bnb');
+  assert.equal(
+    parseScenarioCommand('lending', venusText!.slice('/lending '.length))?.request.input
+      ?.protocolId,
+    'venus-core-bnb'
+  );
+
+  // perp round-trips assets and directions
+  const perp = parseScenarioCommand('perp', 'short SOL 1000 500');
+  const perpText = scenarioMemoryCommandText('hyperliquid_perps', perp!.request);
+  assert.equal(perpText, '/perp short SOL 1000 500');
+  assert.deepEqual(
+    parseScenarioCommand('perp', perpText!.slice('/perp '.length))?.request.input,
+    perp?.request.input
+  );
+
+  // swap restores the historical shortcut when one exists
+  const swapShortcut = parseScenarioCommand('swap', 'weth-usdc forward 0.01');
+  const shortcutText = scenarioMemoryCommandText('dex_swap', swapShortcut!.request);
+  assert.equal(shortcutText, '/swap weth-usdc forward 0.01');
+
+  // swap without a shortcut keeps the full profile id
+  const swapProfile = parseScenarioCommand('swap', 'base-uniswap-v3-weth-usdc-500 reverse 1.5');
+  const profileText = scenarioMemoryCommandText('dex_swap', swapProfile!.request);
+  assert.equal(profileText, '/swap base-uniswap-v3-weth-usdc-500 reverse 1.5');
+  assert.equal(
+    parseScenarioCommand('swap', profileText!.slice('/swap '.length))?.request.input?.profileId,
+    'base-uniswap-v3-weth-usdc-500'
+  );
+});
+
+test('scenarioMemoryCommandText rejects requests text commands cannot express', () => {
+  // market-reference protocol fails the round-trip (parser rejects it)
+  const morpho = {
+    scenario: 'base_lending',
+    input: {
+      chainId: 8453,
+      protocolId: 'morpho-blue-base',
+      action: 'supply',
+      collateralSymbol: 'WETH',
+      loanSymbol: 'USDC',
+      collateralValueUsd: 10000,
+      debtValueUsd: 0,
+    },
+  };
+  assert.equal(scenarioMemoryCommandText('base_lending', morpho), null);
+
+  // malformed / foreign request shapes return null instead of guessing
+  assert.equal(scenarioMemoryCommandText('base_lending', { scenario: 'base_lending' }), null);
+  assert.equal(scenarioMemoryCommandText('hyperliquid_perps', { input: {} }), null);
+  assert.equal(
+    scenarioMemoryCommandText('dex_swap', {
+      input: { profileId: 'x', direction: 'sideways', amountIn: '1', executionMode: 'quote_only' },
+    }),
+    null
+  );
 });
