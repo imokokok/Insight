@@ -25,6 +25,7 @@ import {
   type VaultCall,
   type VaultDecodeReasonCode,
 } from './erc4626VaultDecoder';
+import { COMPOUND_COMET_ABI, MOONWELL_COMPTROLLER_ABI } from './lendingProtocolAbis';
 import { summarizeProviderFanout, type ProviderFanout } from './providerFanout';
 import {
   readChainlinkPriceAtBlock,
@@ -198,63 +199,8 @@ const ERC20_SYMBOL_ABI = [
     outputs: [{ name: '', type: 'string' }],
   },
 ] as const;
-const COMPOUND_COMET_ABI = [
-  {
-    type: 'function',
-    name: 'baseToken',
-    stateMutability: 'view',
-    inputs: [],
-    outputs: [{ name: '', type: 'address' }],
-  },
-  {
-    type: 'function',
-    name: 'baseTokenPriceFeed',
-    stateMutability: 'view',
-    inputs: [],
-    outputs: [{ name: '', type: 'address' }],
-  },
-  {
-    type: 'function',
-    name: 'getAssetInfoByAddress',
-    stateMutability: 'view',
-    inputs: [{ name: 'asset', type: 'address' }],
-    outputs: [
-      {
-        name: '',
-        type: 'tuple',
-        components: [
-          { name: 'offset', type: 'uint8' },
-          { name: 'asset', type: 'address' },
-          { name: 'priceFeed', type: 'address' },
-          { name: 'scale', type: 'uint64' },
-          { name: 'borrowCollateralFactor', type: 'uint64' },
-          { name: 'liquidateCollateralFactor', type: 'uint64' },
-          { name: 'liquidationFactor', type: 'uint64' },
-          { name: 'supplyCap', type: 'uint128' },
-        ],
-      },
-    ],
-  },
-] as const;
-export const MOONWELL_COMPTROLLER_ABI = [
-  {
-    type: 'function',
-    name: 'markets',
-    stateMutability: 'view',
-    inputs: [{ name: 'mToken', type: 'address' }],
-    outputs: [
-      { name: 'isListed', type: 'bool' },
-      { name: 'collateralFactorMantissa', type: 'uint256' },
-    ],
-  },
-  {
-    type: 'function',
-    name: 'oracle',
-    stateMutability: 'view',
-    inputs: [],
-    outputs: [{ name: '', type: 'address' }],
-  },
-] as const;
+// Re-exported for existing consumers; canonical definition lives in lendingProtocolAbis.ts.
+export { MOONWELL_COMPTROLLER_ABI } from './lendingProtocolAbis';
 
 interface OracleCheckSummary {
   verdict: PreTradeSafetyResult['verdict'];
@@ -360,24 +306,13 @@ async function resolveAaveRisk(
   };
 }
 
-async function readDecoded<T>(
+async function callReadContract(
   to: `0x${string}`,
-  abi: readonly unknown[],
-  functionName: string,
-  args: readonly unknown[] = [],
+  data: `0x${string}`,
   blockTag: RpcBlockTag = 'latest'
-): Promise<T> {
-  const data = encodeFunctionData({
-    abi,
-    functionName,
-    args,
-  });
+): Promise<`0x${string}`> {
   const response = await readContract(8453, to, data, blockTag);
-  return decodeFunctionResult({
-    abi,
-    functionName,
-    data: response as `0x${string}`,
-  }) as T;
+  return response as `0x${string}`;
 }
 
 /**
@@ -397,22 +332,28 @@ async function resolveCompoundV3Risk(
   if (expectedLoan?.toLowerCase() !== COMPOUND_V3_BASE_USDC) {
     throw new Error('Compound V3 Base supports borrowing only the USDC Comet base asset');
   }
-  const [baseToken, baseTokenPriceFeed] = await Promise.all([
-    readDecoded<`0x${string}`>(
+  const [baseTokenData, baseTokenPriceFeedData] = await Promise.all([
+    callReadContract(
       COMPOUND_V3_BASE_COMET,
-      COMPOUND_COMET_ABI,
-      'baseToken',
-      [],
+      encodeFunctionData({ abi: COMPOUND_COMET_ABI, functionName: 'baseToken' }),
       blockTag
     ),
-    readDecoded<`0x${string}`>(
+    callReadContract(
       COMPOUND_V3_BASE_COMET,
-      COMPOUND_COMET_ABI,
-      'baseTokenPriceFeed',
-      [],
+      encodeFunctionData({ abi: COMPOUND_COMET_ABI, functionName: 'baseTokenPriceFeed' }),
       blockTag
     ),
   ]);
+  const baseToken = decodeFunctionResult({
+    abi: COMPOUND_COMET_ABI,
+    functionName: 'baseToken',
+    data: baseTokenData,
+  });
+  const baseTokenPriceFeed = decodeFunctionResult({
+    abi: COMPOUND_COMET_ABI,
+    functionName: 'baseTokenPriceFeed',
+    data: baseTokenPriceFeedData,
+  });
   if (baseToken.toLowerCase() !== COMPOUND_V3_BASE_USDC) {
     throw new Error('Compound V3 Base Comet base token did not match the reviewed USDC deployment');
   }
@@ -434,18 +375,20 @@ async function resolveCompoundV3Risk(
     };
   }
 
-  const assetInfo = await readDecoded<{
-    asset: `0x${string}`;
-    priceFeed: `0x${string}`;
-    borrowCollateralFactor: bigint;
-    liquidateCollateralFactor: bigint;
-  }>(
+  const assetInfoData = await callReadContract(
     COMPOUND_V3_BASE_COMET,
-    COMPOUND_COMET_ABI,
-    'getAssetInfoByAddress',
-    [collateralAsset],
+    encodeFunctionData({
+      abi: COMPOUND_COMET_ABI,
+      functionName: 'getAssetInfoByAddress',
+      args: [collateralAsset],
+    }),
     blockTag
   );
+  const assetInfo = decodeFunctionResult({
+    abi: COMPOUND_COMET_ABI,
+    functionName: 'getAssetInfoByAddress',
+    data: assetInfoData,
+  });
   if (assetInfo.asset.toLowerCase() !== collateralAsset.toLowerCase()) {
     throw new Error('Compound V3 Comet asset configuration did not match the declared collateral');
   }
@@ -475,22 +418,32 @@ async function resolveMoonwellRisk(
   if (!collateralMarket || !loanMarket) {
     throw new Error('Declared assets are not in the reviewed Moonwell Base market set');
   }
-  const [market, oracle] = await Promise.all([
-    readDecoded<readonly [boolean, bigint]>(
+  const [marketData, oracleData] = await Promise.all([
+    callReadContract(
       MOONWELL_BASE_COMPTROLLER,
-      MOONWELL_COMPTROLLER_ABI,
-      'markets',
-      [collateralMarket],
+      encodeFunctionData({
+        abi: MOONWELL_COMPTROLLER_ABI,
+        functionName: 'markets',
+        args: [collateralMarket],
+      }),
       blockTag
     ),
-    readDecoded<`0x${string}`>(
+    callReadContract(
       MOONWELL_BASE_COMPTROLLER,
-      MOONWELL_COMPTROLLER_ABI,
-      'oracle',
-      [],
+      encodeFunctionData({ abi: MOONWELL_COMPTROLLER_ABI, functionName: 'oracle' }),
       blockTag
     ),
   ]);
+  const market = decodeFunctionResult({
+    abi: MOONWELL_COMPTROLLER_ABI,
+    functionName: 'markets',
+    data: marketData,
+  });
+  const oracle = decodeFunctionResult({
+    abi: MOONWELL_COMPTROLLER_ABI,
+    functionName: 'oracle',
+    data: oracleData,
+  });
   const [isListed, collateralFactorMantissa] = market;
   const factor = Number(collateralFactorMantissa) / 1e18;
   if (!isListed || !(factor > 0 && factor < 1)) {

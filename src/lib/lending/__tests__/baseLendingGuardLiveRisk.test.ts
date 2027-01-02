@@ -3,6 +3,14 @@ import { decodeFunctionData, encodeFunctionResult } from 'viem';
 import { getBlockNumber, readContract } from '@/lib/protocols/importer/rpcClient';
 
 import { assessBaseLendingGuard } from '../baseLendingGuard';
+import {
+  COMPOUND_V3_BASE_COLLATERAL_ASSETS,
+  COMPOUND_V3_BASE_COMET,
+  COMPOUND_V3_BASE_USDC,
+  MOONWELL_BASE_COMPTROLLER,
+  MOONWELL_BASE_MARKETS,
+} from '../baseLendingProtocols';
+import { COMPOUND_COMET_ABI, MOONWELL_COMPTROLLER_ABI } from '../lendingProtocolAbis';
 
 jest.mock('../sameBlockOraclePrice', () => {
   const actual = jest.requireActual('../sameBlockOraclePrice');
@@ -30,73 +38,21 @@ beforeEach(() => {
 
 const mockedReadContract = readContract as jest.MockedFunction<typeof readContract>;
 
-const COMET = '0xb125e6687d4313864e53df431d5425969c15eb2f' as const;
-const USDC = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913' as const;
-const WETH = '0x4200000000000000000000000000000000000006' as const;
+const COMET = COMPOUND_V3_BASE_COMET;
+const USDC = COMPOUND_V3_BASE_USDC;
+const WETH = COMPOUND_V3_BASE_COLLATERAL_ASSETS.WETH;
 const COMET_BASE_PRICE_FEED = '0x7e860098f58bbfc8648a4311b374b1d669a2bc6b' as const;
 const COMET_WETH_PRICE_FEED = '0x71041dddad3595f9ced3dccfbe3d1f4b0a16bb70' as const;
-const MOONWELL_COMPTROLLER = '0xfbb21d0380bee3312b33c4353c8936a0f13ef26c' as const;
-const MOONWELL_USDC = '0xedc817a28e8b93b03976fbd4a3ddbc9f7d176c22' as const;
+const MOONWELL_COMPTROLLER = MOONWELL_BASE_COMPTROLLER;
+const MOONWELL_USDC = MOONWELL_BASE_MARKETS.USDC;
 
-const COMET_ABI = [
-  {
-    type: 'function',
-    name: 'baseToken',
-    stateMutability: 'view',
-    inputs: [],
-    outputs: [{ name: '', type: 'address' }],
-  },
-  {
-    type: 'function',
-    name: 'baseTokenPriceFeed',
-    stateMutability: 'view',
-    inputs: [],
-    outputs: [{ name: '', type: 'address' }],
-  },
-  {
-    type: 'function',
-    name: 'getAssetInfoByAddress',
-    stateMutability: 'view',
-    inputs: [{ name: 'asset', type: 'address' }],
-    outputs: [
-      {
-        name: '',
-        type: 'tuple',
-        components: [
-          { name: 'offset', type: 'uint8' },
-          { name: 'asset', type: 'address' },
-          { name: 'priceFeed', type: 'address' },
-          { name: 'scale', type: 'uint64' },
-          { name: 'borrowCollateralFactor', type: 'uint64' },
-          { name: 'liquidateCollateralFactor', type: 'uint64' },
-          { name: 'liquidationFactor', type: 'uint64' },
-          { name: 'supplyCap', type: 'uint128' },
-        ],
-      },
-    ],
-  },
-] as const;
-
-const MOONWELL_COMPTROLLER_ABI = [
-  {
-    type: 'function',
-    name: 'markets',
-    stateMutability: 'view',
-    inputs: [{ name: 'mToken', type: 'address' }],
-    outputs: [
-      { name: 'isListed', type: 'bool' },
-      { name: 'collateralFactorMantissa', type: 'uint256' },
-      { name: 'isComped', type: 'bool' },
-    ],
-  },
-  {
-    type: 'function',
-    name: 'oracle',
-    stateMutability: 'view',
-    inputs: [],
-    outputs: [{ name: '', type: 'address' }],
-  },
-] as const;
+// Captured verbatim from Moonwell Base Comptroller 0xfbb21d... on 2027-01-02:
+// markets(mUSDC) returns exactly 64 bytes (isListed=true, factor=0.88e18).
+// Mocks return this raw wire hex directly; self-encoding with encodeFunctionResult
+// from a test-local ABI copy is what masked the 3-output ABI regression.
+const MOONWELL_MARKETS_USDC_LIVE_HEX =
+  '0x0000000000000000000000000000000000000000000000000000000000000001' +
+  '0000000000000000000000000000000000000000000000000c3663566a580000';
 
 const oracle = {
   verdict: 'PASS' as const,
@@ -111,20 +67,24 @@ describe('Base Lending Guard live risk adapters', () => {
   it('decodes Compound Base Comet factors and price-feed identity from live-call shapes', async () => {
     mockedReadContract.mockImplementation(async (_chainId, target, data) => {
       expect(target.toLowerCase()).toBe(COMET);
-      const decoded = decodeFunctionData({ abi: COMET_ABI, data: data as `0x${string}` });
+      const decoded = decodeFunctionData({ abi: COMPOUND_COMET_ABI, data: data as `0x${string}` });
       if (decoded.functionName === 'baseToken') {
-        return encodeFunctionResult({ abi: COMET_ABI, functionName: 'baseToken', result: USDC });
+        return encodeFunctionResult({
+          abi: COMPOUND_COMET_ABI,
+          functionName: 'baseToken',
+          result: USDC,
+        });
       }
       if (decoded.functionName === 'baseTokenPriceFeed') {
         return encodeFunctionResult({
-          abi: COMET_ABI,
+          abi: COMPOUND_COMET_ABI,
           functionName: 'baseTokenPriceFeed',
           result: COMET_BASE_PRICE_FEED,
         });
       }
       expect(decoded.args).toEqual([WETH]);
       return encodeFunctionResult({
-        abi: COMET_ABI,
+        abi: COMPOUND_COMET_ABI,
         functionName: 'getAssetInfoByAddress',
         result: {
           offset: 0,
@@ -163,8 +123,9 @@ describe('Base Lending Guard live risk adapters', () => {
     expect(mockedReadContract).toHaveBeenCalledTimes(3);
   });
 
-  it('uses Moonwell Comptroller listing, collateral factor, and oracle identity', async () => {
+  it('uses Moonwell Comptroller listing, collateral factor, and oracle identity from live wire hex', async () => {
     const moonwellOracle = '0xec942be8a8114bfd0396a5052c36027f2ca6a9d0' as const;
+    expect((MOONWELL_MARKETS_USDC_LIVE_HEX.length - 2) / 2).toBe(64);
     mockedReadContract.mockImplementation(async (_chainId, target, data) => {
       expect(target.toLowerCase()).toBe(MOONWELL_COMPTROLLER);
       const decoded = decodeFunctionData({
@@ -172,18 +133,10 @@ describe('Base Lending Guard live risk adapters', () => {
         data: data as `0x${string}`,
       });
       if (decoded.functionName === 'oracle') {
-        return encodeFunctionResult({
-          abi: MOONWELL_COMPTROLLER_ABI,
-          functionName: 'oracle',
-          result: moonwellOracle,
-        });
+        return `0x000000000000000000000000${moonwellOracle.slice(2)}` as `0x${string}`;
       }
       expect(String(decoded.args[0]).toLowerCase()).toBe(MOONWELL_USDC);
-      return encodeFunctionResult({
-        abi: MOONWELL_COMPTROLLER_ABI,
-        functionName: 'markets',
-        result: [true, 880_000_000_000_000_000n, false],
-      });
+      return MOONWELL_MARKETS_USDC_LIVE_HEX as `0x${string}`;
     });
 
     const result = await assessBaseLendingGuard(
