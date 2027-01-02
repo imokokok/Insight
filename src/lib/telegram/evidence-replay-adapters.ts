@@ -54,6 +54,8 @@ type ReplayOptions = {
   authorizedSigners?: readonly string[];
   /** Optional sink for failed provider names, used by ops probes only. */
   replayDiagnostics?: string[];
+  /** Optional sink for bounded failure reason codes, used by ops probes only. */
+  replayFailureReasons?: string[];
 };
 
 const MAX_HTTP_BYTES = 4_000_000;
@@ -87,6 +89,10 @@ export async function verifyHyperliquidInfoReplay(
   row: Observation,
   options: ReplayOptions = {}
 ): Promise<boolean> {
+  const fail = (code: string): false => {
+    options.replayFailureReasons?.push(`hyperliquid-info-api:${code}`);
+    return false;
+  };
   if (
     row.kind !== 'venue_market' ||
     row.provider !== 'hyperliquid-info-api' ||
@@ -103,12 +109,12 @@ export async function verifyHyperliquidInfoReplay(
     keccak256(toBytes(row.rawEvidence.payload)).toLowerCase() !==
       row.rawEvidence.digest.toLowerCase()
   )
-    return false;
+    return fail('source_identity');
   let captured: unknown;
   try {
     captured = JSON.parse(row.rawEvidence.payload);
   } catch {
-    return false;
+    return fail('payload_json');
   }
   const summary = hyperliquidSummarySchema.safeParse(captured);
   if (
@@ -116,7 +122,7 @@ export async function verifyHyperliquidInfoReplay(
     summary.data.marketId !== row.source.marketId ||
     !row.source.assetIds.includes(`hyperliquid:asset:${summary.data.coin.replace(/^xyz:/, '')}`)
   )
-    return false;
+    return fail('summary_identity');
   const capturedMs = Date.parse(row.observedAt ?? '');
   const nowMs = options.nowMs ?? Date.now();
   if (
@@ -124,7 +130,7 @@ export async function verifyHyperliquidInfoReplay(
     capturedMs > nowMs ||
     nowMs - capturedMs > LATEST_VALUE_REPLAY_WINDOW_SECONDS * 1_000
   )
-    return false;
+    return fail('capture_window');
   const fetchImpl = options.fetchImpl ?? fetch;
   const dex = summary.data.coin.startsWith('xyz:') ? 'xyz' : undefined;
   const infoUrl = 'https://api.hyperliquid.xyz/info';
@@ -160,10 +166,10 @@ export async function verifyHyperliquidInfoReplay(
         ]),
       })
       .safeParse(book.data);
-    if (!metaAndCtxs.success || !l2.success) return false;
+    if (!metaAndCtxs.success || !l2.success) return fail('replay_schema');
     const [meta, ctxs] = metaAndCtxs.data;
     if (meta.universe.length !== ctxs.length || summary.data.assetIndex >= ctxs.length)
-      return false;
+      return fail('universe_length');
     const universeEntry = meta.universe[summary.data.assetIndex];
     const ctx = z
       .object({
@@ -181,21 +187,24 @@ export async function verifyHyperliquidInfoReplay(
       l2.data.time < capturedMs ||
       l2.data.time - capturedMs > LATEST_VALUE_REPLAY_WINDOW_SECONDS * 1_000
     )
-      return false;
+      return fail('replay_time_or_identity');
     // The Hyperliquid mark is the venue's own price; the same 150 bps band the
     // independent benchmark uses against this venue binds replay continuity.
     const HL_REPLAY_MAX_DEVIATION_BPS = 150;
     const bestBid = l2.data.levels[0][0]?.px;
     const bestAsk = l2.data.levels[1][0]?.px;
-    if (bestBid === undefined || bestAsk === undefined) return false;
+    if (bestBid === undefined || bestAsk === undefined) return fail('book_levels');
     return (
       deviationBps(ctx.data.markPx, summary.data.markPx) <= HL_REPLAY_MAX_DEVIATION_BPS &&
       deviationBps(ctx.data.oraclePx, summary.data.oraclePx) <= HL_REPLAY_MAX_DEVIATION_BPS &&
       deviationBps(bestBid, summary.data.bestBid) <= HL_REPLAY_MAX_DEVIATION_BPS &&
       deviationBps(bestAsk, summary.data.bestAsk) <= HL_REPLAY_MAX_DEVIATION_BPS
-    );
-  } catch {
-    return false;
+    )
+      ? true
+      : fail('deviation');
+  } catch (error) {
+    const code = error instanceof Error ? error.message : 'unknown';
+    return fail(code.startsWith('REPLAY_HTTP_UNAVAILABLE') ? 'http_unavailable' : 'http_error');
   }
 }
 

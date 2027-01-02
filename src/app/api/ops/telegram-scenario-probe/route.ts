@@ -172,14 +172,18 @@ async function runCase(probe: ProbeCase): Promise<Record<string, unknown>> {
     let replayFailedProviders: string[] | undefined;
     if (verification === 'SCENARIO_EVIDENCE_REPLAY_FAILED') {
       const diagnostics: string[] = [];
+      const failureReasons: string[] = [];
       try {
         const contract = (result as { assessment?: { evidenceContract?: unknown } }).assessment
           ?.evidenceContract;
-        await dispatchTelegramEvidenceReplay(contract, { replayDiagnostics: diagnostics });
+        await dispatchTelegramEvidenceReplay(contract, {
+          replayDiagnostics: diagnostics,
+          replayFailureReasons: failureReasons,
+        });
       } catch {
         // Diagnostics are best-effort; the verification code above is authoritative.
       }
-      replayFailedProviders = diagnostics.slice(0, 8);
+      replayFailedProviders = [...diagnostics, ...failureReasons].slice(0, 8);
     }
     const assessment = result.assessment as {
       verdict?: unknown;
