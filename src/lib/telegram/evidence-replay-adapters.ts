@@ -14,7 +14,6 @@ import {
   decodeAaveOracleBaseCurrencyUnit,
   decodeAaveOracleFeed,
   decodeAaveOraclePrices,
-  type FetchLike,
   marketId as aavePilotMarketId,
   reserveAssets,
   usdPriceFromBaseUnit,
@@ -69,7 +68,12 @@ const hyperliquidSummarySchema = z.object({
   openInterest: z.number().finite().nonnegative(),
   bestBid: z.number().finite().positive(),
   bestAsk: z.number().finite().positive(),
-  inputDigests: z.object({ contexts: z.string().length(64), book: z.string().length(64) }),
+  inputDigests: z.object({
+    // readJsonLegacy emits keccak256 hex with a 0x prefix (66 chars), while the
+    // local summaryDigest fallback emits bare 64-char sha256 hex. Accept both.
+    contexts: z.string().regex(/^(0x)?[0-9a-f]{64}$/i),
+    book: z.string().regex(/^(0x)?[0-9a-f]{64}$/i),
+  }),
 });
 
 export function isRegisteredReplayAdapter(row: Observation): boolean {
@@ -227,8 +231,10 @@ export async function dispatchTelegramEvidenceReplay(
     !parsed.success ||
     parsed.data.schema !== 'insight.telegram-assessment-evidence.v3' ||
     !hasRequiredTelegramEvidenceCoverage(parsed.data)
-  )
+  ) {
+    options.replayFailureReasons?.push('dispatch:contract_or_coverage');
     return false;
+  }
   const contract = parsed.data;
   const rawInput: unknown = contract.request.input;
   const input =
@@ -238,7 +244,12 @@ export async function dispatchTelegramEvidenceReplay(
   const protocolId = typeof input.protocolId === 'string' ? input.protocolId : null;
   const verified = contract.observations.filter((row) => row.status === 'VERIFIED');
   if (verified.length === 0) return true;
-  if (verified.some((row) => !isRegisteredReplayAdapter(row))) return false;
+  if (verified.some((row) => !isRegisteredReplayAdapter(row))) {
+    for (const row of verified)
+      if (!isRegisteredReplayAdapter(row))
+        options.replayFailureReasons?.push(`unregistered:${row.provider}`);
+    return false;
+  }
 
   if (protocolId === 'aave-v3-ethereum' || protocolId === 'aave-v3-base')
     return verifyTelegramEvidenceReplay(contract, options);
@@ -396,12 +407,7 @@ async function verifyRedstonePilotEvidenceSet(
 /** Replay every VERIFIED Aave observation through the reviewed market verifier; unknown markets fail closed. */
 export async function verifyTelegramEvidenceReplay(
   value: unknown,
-  options: {
-    fetchImpl?: FetchLike;
-    nowMs?: number;
-    deadlineAt?: number;
-    authorizedSigners?: readonly string[];
-  } = {}
+  options: ReplayOptions = {}
 ): Promise<boolean> {
   const contract = TelegramAssessmentEvidenceContractSchema.safeParse(value);
   if (
@@ -460,13 +466,17 @@ export async function verifyTelegramEvidenceReplay(
   const isKrakenSet =
     benchmarkRows.length === 2 &&
     benchmarkRows.every((row) => row.provider.startsWith('kraken-ohlc-1m:'));
+  const aaveFail = (code: string): false => {
+    options.replayFailureReasons?.push(`aave-evidence:${code}`);
+    return false;
+  };
   if (
     protocolRows.length !== 1 ||
     oracleRows.length !== 2 ||
     !(isRedstoneSet || isCoinbaseSet || isKrakenSet) ||
     protocolRows.length + oracleRows.length + benchmarkRows.length !== replayRows.length
   )
-    return false;
+    return aaveFail('row_shape');
   if (
     verified.some((row) =>
       row.kind === 'protocol_parameters'
@@ -486,19 +496,31 @@ export async function verifyTelegramEvidenceReplay(
     ),
     Promise.all([verifyAaveOracleEvidenceSet(protocolId, oracleRows, { ...options, deadlineAt })]),
   ]);
-  const benchmarkResult = isRedstoneSet
-    ? await verifyRedstonePilotEvidenceSet(config, benchmarkRows, oracleRows, {
-        nowMs: options.nowMs,
-        authorizedSigners: options.authorizedSigners,
-      })
-    : (
-        await Promise.all(
-          benchmarkRows.map((row) =>
-            isKrakenSet
-              ? verifyKrakenOhlc1mReplay(row, options)
-              : verifyCoinbaseExchangeTickerReplay(row, options)
-          )
+  if (!protocolResults.every(Boolean)) aaveFail('protocol_parameters');
+  if (!oracleResults.every(Boolean)) aaveFail('oracle_set');
+  const benchmarkOutcomes = isRedstoneSet
+    ? [
+        await verifyRedstonePilotEvidenceSet(config, benchmarkRows, oracleRows, {
+          nowMs: options.nowMs,
+          authorizedSigners: options.authorizedSigners,
+        }),
+      ]
+    : await Promise.all(
+        benchmarkRows.map((row) =>
+          isKrakenSet
+            ? verifyKrakenOhlc1mReplay(row, options)
+            : verifyCoinbaseExchangeTickerReplay(row, options)
         )
-      ).every(Boolean);
-  return [...protocolResults, ...oracleResults, benchmarkResult].every(Boolean);
+      );
+  if (!benchmarkOutcomes.every(Boolean)) {
+    for (let index = 0; index < benchmarkRows.length; index += 1)
+      if (!benchmarkOutcomes[0] && isRedstoneSet) aaveFail('redstone_set');
+      else if (!isRedstoneSet && !benchmarkOutcomes[index])
+        aaveFail(`benchmark:${benchmarkRows[index]?.provider}`);
+  }
+  return (
+    protocolResults.every(Boolean) &&
+    oracleResults.every(Boolean) &&
+    benchmarkOutcomes.every(Boolean)
+  );
 }
