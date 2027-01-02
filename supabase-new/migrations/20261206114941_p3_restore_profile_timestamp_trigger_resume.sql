@@ -1,1 +1,0 @@
-ALTER TABLE public.user_profiles ENABLE TRIGGER update_user_profiles_updated_at;
