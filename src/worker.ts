@@ -1,4 +1,5 @@
 import { env, waitUntil } from 'cloudflare:workers';
+import vinextWorkerDefault from 'vinext/server/fetch-handler';
 
 import { CRON_TRIGGER_HEADER, CRON_TRIGGER_VALUE } from '@/lib/api/cronAuth';
 import { installCoverageSloWorkerBindingResolver } from '@/lib/d1/coverageSloRepository';
@@ -189,6 +190,25 @@ export async function scheduled(
   });
 }
 
-export { default } from 'vinext/server/fetch-handler';
+// The cf CLI metadata upload pipeline does not register a named `scheduled`
+// function export as a cron handler: the deployed version reports
+// handlers=['fetch'] and cron events fail with "Handler does not export a
+// scheduled() function" (verified 2027-01-02 via minimal-worker A/B test).
+// Cron events only invoke scheduled() when it is a method on the default
+// export object. The vinext worker default is a plain object { fetch }, so we
+// compose it with our scheduled() and export the combined handler object.
+const vinextFetch = (
+  vinextWorkerDefault as {
+    fetch: (request: Request, env?: unknown, ctx?: unknown) => Promise<Response>;
+  }
+).fetch.bind(vinextWorkerDefault);
+
+const insightWorkerHandler = {
+  fetch: (request: Request, env: unknown, ctx: unknown): Promise<Response> =>
+    vinextFetch(request, env, ctx),
+  scheduled,
+};
+
+export default insightWorkerHandler;
 export * from 'vinext/server/fetch-handler';
 export { RateLimitDurableObject } from '@/lib/cloudflare/rateLimitDurableObject';
