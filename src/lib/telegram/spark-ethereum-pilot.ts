@@ -466,6 +466,15 @@ async function rpcRequest(
   }
 }
 
+function isDrpcEndpoint(endpoint: string): boolean {
+  try {
+    const hostname = new URL(endpoint).hostname.toLowerCase();
+    return hostname === 'drpc.org' || hostname.endsWith('.drpc.org');
+  } catch {
+    return false;
+  }
+}
+
 async function rpcBatchChunk(
   endpoint: string,
   calls: Omit<RpcCall, 'result'>[],
@@ -532,7 +541,7 @@ async function rpcBatch(
 ): Promise<RpcCall[]> {
   // Free public RPC plans (e.g. drpc) cap batches at 3 and large batches can
   // exceed a 24 KB body; send bounded chunks of <= 16 and preserve order.
-  const batchSize = endpoint.includes('drpc.org') ? 3 : RPC_BATCH_SIZE;
+  const batchSize = isDrpcEndpoint(endpoint) ? 3 : RPC_BATCH_SIZE;
   const merged: RpcCall[] = [];
   for (let offset = 0; offset < calls.length; offset += batchSize) {
     const chunk = await rpcBatchChunk(

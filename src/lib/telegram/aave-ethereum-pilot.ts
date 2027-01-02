@@ -524,6 +524,15 @@ type RpcBatchCall = {
 };
 
 /** Execute independent JSON-RPC calls in bounded batches, preserving result order. */
+function isDrpcEndpoint(endpoint: string): boolean {
+  try {
+    const hostname = new URL(endpoint).hostname.toLowerCase();
+    return hostname === 'drpc.org' || hostname.endsWith('.drpc.org');
+  } catch {
+    return false;
+  }
+}
+
 async function postRpcBatch(
   endpoint: string,
   calls: readonly RpcBatchCall[],
@@ -532,7 +541,7 @@ async function postRpcBatch(
   diagnostics?: DiagnosticSink
 ): Promise<unknown[]> {
   const results: unknown[] = [];
-  const batchSize = endpoint.includes('drpc.org') ? Math.min(RPC_BATCH_SIZE, 3) : RPC_BATCH_SIZE;
+  const batchSize = isDrpcEndpoint(endpoint) ? Math.min(RPC_BATCH_SIZE, 3) : RPC_BATCH_SIZE;
   for (let offset = 0; offset < calls.length; offset += batchSize) {
     const chunk = calls.slice(offset, offset + batchSize);
     for (let attempt = 0; ; attempt++) {
