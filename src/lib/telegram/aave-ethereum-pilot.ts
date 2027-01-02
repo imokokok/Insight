@@ -473,7 +473,10 @@ async function postRpc(
         signal: controller.signal,
       });
       if (!response.ok) {
-        if (response.status === 429 && attempt === 0) {
+        if (
+          (response.status === 429 || (response.status >= 500 && response.status <= 599)) &&
+          attempt === 0
+        ) {
           const retried = await delayForRateLimitRetry(deadlineAt);
           if (retried) {
             recordDiagnostic(
@@ -529,8 +532,9 @@ async function postRpcBatch(
   diagnostics?: DiagnosticSink
 ): Promise<unknown[]> {
   const results: unknown[] = [];
-  for (let offset = 0; offset < calls.length; offset += RPC_BATCH_SIZE) {
-    const chunk = calls.slice(offset, offset + RPC_BATCH_SIZE);
+  const batchSize = endpoint.includes('drpc.org') ? Math.min(RPC_BATCH_SIZE, 3) : RPC_BATCH_SIZE;
+  for (let offset = 0; offset < calls.length; offset += batchSize) {
+    const chunk = calls.slice(offset, offset + batchSize);
     for (let attempt = 0; ; attempt++) {
       const timeoutMs =
         deadlineAt === undefined
@@ -552,7 +556,10 @@ async function postRpcBatch(
           signal: controller.signal,
         });
         if (!response.ok) {
-          if (response.status === 429 && attempt === 0) {
+          if (
+            (response.status === 429 || (response.status >= 500 && response.status <= 599)) &&
+            attempt === 0
+          ) {
             const retried = await delayForRateLimitRetry(deadlineAt);
             if (retried) {
               recordDiagnostic(

@@ -12,8 +12,10 @@ import {
 } from './evidence-contract';
 import { RETRY_429_BACKOFF_MS } from './http-replay-primitives';
 
-const SOURCE_ENDPOINT = 'https://eth.drpc.org';
-const REPLAY_ENDPOINT = 'https://ethereum-rpc.publicnode.com';
+const SOURCE_ENDPOINT =
+  process.env.ALCHEMY_ETHEREUM_RPC?.trim() || 'https://ethereum.publicnode.com';
+const REPLAY_ENDPOINT =
+  process.env.ALCHEMY_ETHEREUM_RPC?.trim() || 'https://ethereum-rpc.publicnode.com';
 const COINBASE_ENDPOINT = 'https://api.coinbase.com/api/v3/brokerage/market/products';
 const POOL_PROVIDER_ID = 'sparklend-ethereum-pool';
 const SPARK_ORACLE_PROVIDER_PREFIX = 'sparklend-ethereum-oracle:';
@@ -26,7 +28,8 @@ const COINBASE_WINDOW_SECONDS = 120;
 const COINBASE_LIMIT = 5;
 const COINBASE_SELECTED_TRADES = 3;
 const MAX_EVIDENCE_BYTES = 8_192;
-const MAX_RPC_RESPONSE_BYTES = 24 * 1_024;
+const MAX_RPC_RESPONSE_BYTES = 512 * 1_024;
+const RPC_BATCH_SIZE = 16;
 const SPARK_REQUEST_BUDGET_MS = 12_000;
 const RPC_TIMEOUT_MS = 8_000;
 const HTTP_TIMEOUT_MS = 4_000;
@@ -463,7 +466,7 @@ async function rpcRequest(
   }
 }
 
-async function rpcBatch(
+async function rpcBatchChunk(
   endpoint: string,
   calls: Omit<RpcCall, 'result'>[],
   blockTag: string,
@@ -492,7 +495,10 @@ async function rpcBatch(
   try {
     // Bounded single retry on transient 429, mirroring rpcRequest above.
     let response = await post();
-    if (response.status === 429 && deadlineAt - Date.now() > RETRY_429_BACKOFF_MS) {
+    if (
+      (response.status === 429 || (response.status >= 500 && response.status <= 599)) &&
+      deadlineAt - Date.now() > RETRY_429_BACKOFF_MS
+    ) {
       await new Promise((resolve) => setTimeout(resolve, RETRY_429_BACKOFF_MS));
       response = await post();
     }
@@ -515,6 +521,30 @@ async function rpcBatch(
   } catch {
     throw new Error('SPARK_EVIDENCE_RPC_UNAVAILABLE');
   }
+}
+
+async function rpcBatch(
+  endpoint: string,
+  calls: Omit<RpcCall, 'result'>[],
+  blockTag: string,
+  fetchImpl: FetchLike,
+  deadlineAt: number
+): Promise<RpcCall[]> {
+  // Free public RPC plans (e.g. drpc) cap batches at 3 and large batches can
+  // exceed a 24 KB body; send bounded chunks of <= 16 and preserve order.
+  const batchSize = endpoint.includes('drpc.org') ? 3 : RPC_BATCH_SIZE;
+  const merged: RpcCall[] = [];
+  for (let offset = 0; offset < calls.length; offset += batchSize) {
+    const chunk = await rpcBatchChunk(
+      endpoint,
+      calls.slice(offset, offset + batchSize),
+      blockTag,
+      fetchImpl,
+      deadlineAt
+    );
+    merged.push(...chunk);
+  }
+  return merged;
 }
 
 function decoded<T>(abi: readonly unknown[], functionName: string, call: RpcCall): T {
