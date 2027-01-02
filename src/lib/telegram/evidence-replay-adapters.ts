@@ -194,12 +194,10 @@ export async function verifyHyperliquidInfoReplay(
     const bestBid = l2.data.levels[0][0]?.px;
     const bestAsk = l2.data.levels[1][0]?.px;
     if (bestBid === undefined || bestAsk === undefined) return fail('book_levels');
-    return (
-      deviationBps(ctx.data.markPx, summary.data.markPx) <= HL_REPLAY_MAX_DEVIATION_BPS &&
+    return deviationBps(ctx.data.markPx, summary.data.markPx) <= HL_REPLAY_MAX_DEVIATION_BPS &&
       deviationBps(ctx.data.oraclePx, summary.data.oraclePx) <= HL_REPLAY_MAX_DEVIATION_BPS &&
       deviationBps(bestBid, summary.data.bestBid) <= HL_REPLAY_MAX_DEVIATION_BPS &&
       deviationBps(bestAsk, summary.data.bestAsk) <= HL_REPLAY_MAX_DEVIATION_BPS
-    )
       ? true
       : fail('deviation');
   } catch (error) {
