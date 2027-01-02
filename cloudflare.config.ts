@@ -17,16 +17,15 @@ if (insightTimeseriesDatabaseId && insightTimeseriesDatabaseId !== INSIGHT_TIMES
   );
 }
 
-// Never let Wrangler auto-provision a database from a name-only binding.
-// The binding appears only when an operator supplies a verified database ID.
-const insightTimeseriesBinding = insightTimeseriesDatabaseId
-  ? {
-      INSIGHT_TIMESERIES: bindings.d1({
-        id: INSIGHT_TIMESERIES_DATABASE_ID,
-        name: 'insight-timeseries',
-      }),
-    }
-  : {};
+// Never let Wrangler auto-provision a database from a name-only binding: the
+// ID is the pinned literal above and any supplied env value is cross-checked.
+// Emit the binding unconditionally so an unset env can never silently drop it.
+const insightTimeseriesBinding = {
+  INSIGHT_TIMESERIES: bindings.d1({
+    id: INSIGHT_TIMESERIES_DATABASE_ID,
+    name: 'insight-timeseries',
+  }),
+};
 
 export default defineConfig({
   worker: defineWorker({

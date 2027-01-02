@@ -286,6 +286,21 @@ jobs:
           PRODUCTION_BASE_URL: https://www.oracleinsight.xyz
         run: node scripts/assert-production-domain-commit.mts
 
+      # Domain commit and HTTP /health checks do not inspect bindings. Verify
+      # the active Cloudflare version still has INSIGHT_TIMESERIES and
+      # RATE_LIMITER so a partial upload cannot ship silently or skip rollback.
+      - name: Assert production Worker bindings
+        id: binding-check
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          node scripts/assert-worker-bindings.mjs \
+            --script insight-web \
+            --require-d1 INSIGHT_TIMESERIES=393f8622-5292-4709-98f8-300e19502fb2 \
+            --require-do RATE_LIMITER
+
       # A READY deployment only proves the build succeeded. Probe the live
       # pay-per-call challenge paths so a regression that still builds (e.g. the
       # Next 16.4 homepage-artifact incident) cannot reach users silently.
@@ -368,7 +383,10 @@ jobs:
       # newer release already owns production, reverting it would be wrong.
       - name: Roll back after an application failure
         id: rollback
-        if: failure() && steps.live-smoke.outcome == 'failure' && steps.live-smoke.outputs.classification == 'application'
+        if: >-
+          failure() &&
+          ((steps.live-smoke.outcome == 'failure' && steps.live-smoke.outputs.classification == 'application') ||
+            steps.binding-check.outcome == 'failure')
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
