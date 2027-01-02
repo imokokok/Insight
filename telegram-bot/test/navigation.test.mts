@@ -105,6 +105,22 @@ test('scenario failures offer a retry only after billing is confirmed safe', () 
       .some((button) => button.url === 'https://www.oracleinsight.xyz/contact?source=telegram')
   );
 
+  const reassess = scenarioFailureKeyboard('base_lending', 'zh', false, true);
+  assert.deepEqual(callbackDataRows(reassess), [
+    'scenario-reassess:base_lending',
+    'account:status',
+    'navigation:home',
+  ]);
+  const reassessRows = reassess.inline_keyboard as Array<Array<Record<string, unknown>>>;
+  assert.equal(reassessRows[0]?.[0]?.text, '再评估一次');
+  for (const row of reassessRows)
+    for (const button of row)
+      if (typeof button.callback_data === 'string')
+        assert.ok(
+          new TextEncoder().encode(button.callback_data).byteLength <= 64,
+          'callback_data must fit the Telegram 64-byte limit'
+        );
+
   const billingUnclear = scenarioFailureKeyboard('dex_swap', 'en', false);
   assert.deepEqual(callbackDataRows(billingUnclear), ['account:status', 'navigation:home']);
   assert.equal(

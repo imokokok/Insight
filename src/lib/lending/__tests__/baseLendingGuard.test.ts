@@ -1,4 +1,8 @@
-import { assessBaseLendingGuard, BaseLendingGuardInputSchema } from '../baseLendingGuard';
+import {
+  assessBaseLendingGuard,
+  BaseLendingGuardInputSchema,
+  MOONWELL_COMPTROLLER_ABI,
+} from '../baseLendingGuard';
 
 jest.mock('../sameBlockRead', () => ({
   resolveSameBlockContext: async (chainId: number) => ({
@@ -183,5 +187,21 @@ describe('Base Lending Guard', () => {
         oracleAddress: '0x0000000000000000000000000000000000000002',
       },
     });
+  });
+});
+
+describe('Moonwell Base Comptroller ABI', () => {
+  it('decodes the live two-word markets() response without buffer overrun', async () => {
+    const { decodeFunctionResult } = await import('viem');
+    // Captured from Moonwell Base Comptroller 0xfbb21d... on 2027-01-02:
+    // markets(mUSDC) returns exactly 64 bytes (isListed, collateralFactorMantissa).
+    const liveResponse = ('0x0000000000000000000000000000000000000000000000000000000000000001' +
+      '0000000000000000000000000000000000000000000000000c3663566a580000') as const;
+    const decoded = decodeFunctionResult({
+      abi: MOONWELL_COMPTROLLER_ABI,
+      functionName: 'markets',
+      data: liveResponse,
+    });
+    expect(decoded).toEqual([true, 0x0c3663566a580000n]);
   });
 });
