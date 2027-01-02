@@ -8,7 +8,10 @@
  * exact-call attestation.
  */
 
-import { BASE_USDC_ADDRESS } from '@/lib/constants/tokenAddresses';
+// Relative .ts import (not the '@/' alias) keeps this registry loadable by the
+// native type-stripping loader used for Telegram tests, so other modules can
+// import deployment constants directly instead of mirroring address literals.
+import { BASE_USDC_ADDRESS } from '../constants/tokenAddresses.ts';
 
 export const COMPOUND_V3_BASE_COMET = '0xb125e6687d4313864e53df431d5425969c15eb2f' as const;
 /** Compound V3 Base USDC. Comparison sites normalize with toLowerCase(), so
