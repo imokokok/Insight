@@ -49,8 +49,12 @@ const AAVE_PILOT_CONFIGS: Record<AavePilotProtocolId, AavePilotConfig> = {
   'aave-v3-ethereum': {
     protocolId: 'aave-v3-ethereum',
     chainId: 1,
-    sourceEndpoint: 'https://eth.drpc.org',
-    replayEndpoint: 'https://ethereum.publicnode.com',
+    // eth.drpc.org free plan rejects JSON-RPC batches > 3 with HTTP 400.
+    // Prefer the provisioned Alchemy endpoint (mirrors aave-v3-base) and fall
+    // back to publicnode hosts, which serve 16-call batches in ~0.5s.
+    sourceEndpoint: process.env.ALCHEMY_ETHEREUM_RPC?.trim() || 'https://ethereum.publicnode.com',
+    replayEndpoint:
+      process.env.ALCHEMY_ETHEREUM_RPC?.trim() || 'https://ethereum-rpc.publicnode.com',
     pinDepthBlocks: 0,
     sourceId: 'aave-v3-ethereum-pool',
     oracleProviderPrefix: 'aave-v3-ethereum-oracle',
