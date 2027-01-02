@@ -12,6 +12,7 @@ import {
   safeDiagnosticText,
 } from '@/lib/telegram/assessment-failure';
 import { verifyInsightTelegramScenarioAssessment } from '@/lib/telegram/bot-verification';
+import { dispatchTelegramEvidenceReplay } from '@/lib/telegram/evidence-replay-adapters';
 import { createTelegramScenarioAssessment } from '@/lib/telegram/scenario-assessment';
 
 export const dynamic = 'force-dynamic';
@@ -168,6 +169,18 @@ async function runCase(probe: ProbeCase): Promise<Record<string, unknown>> {
     } catch (error) {
       verification = safeCode(error);
     }
+    let replayFailedProviders: string[] | undefined;
+    if (verification === 'SCENARIO_EVIDENCE_REPLAY_FAILED') {
+      const diagnostics: string[] = [];
+      try {
+        const contract = (result as { assessment?: { evidenceContract?: unknown } }).assessment
+          ?.evidenceContract;
+        await dispatchTelegramEvidenceReplay(contract, { replayDiagnostics: diagnostics });
+      } catch {
+        // Diagnostics are best-effort; the verification code above is authoritative.
+      }
+      replayFailedProviders = diagnostics.slice(0, 8);
+    }
     const assessment = result.assessment as {
       verdict?: unknown;
       reasons?: unknown;
@@ -221,6 +234,7 @@ async function runCase(probe: ProbeCase): Promise<Record<string, unknown>> {
         ? { accountReadSummary: accountRead.errorSummary.slice(0, 120) }
         : {}),
       verification,
+      ...(replayFailedProviders ? { replayFailedProviders } : {}),
       elapsedMs: Date.now() - startedAt,
     };
   } catch (error) {
