@@ -241,6 +241,28 @@ describe('Solana Kamino Main Market USDC pilot', () => {
     expect(fetch).toHaveBeenCalledTimes(5); // genesis hash, three account reads, Coinbase window
   });
 
+  it('retries a transient RPC 429 once and still verifies', async () => {
+    const inner = createFetch();
+    let rpc429s = 0;
+    const fetch: jest.MockedFunction<typeof fetch> = jest.fn(async (input, init) => {
+      const url = String(input);
+      const body = init?.body ? String(init.body) : '';
+      if (url === RPC_ENDPOINT && rpc429s === 0 && body.includes('getGenesisHash')) {
+        rpc429s += 1;
+        return new Response('rate limited', { status: 429 });
+      }
+      return inner(input, init);
+    });
+    const result = await collectSolanaKaminoPilotEvidence(50, {
+      fetch,
+      rpcEndpoints: [RPC_ENDPOINT],
+      now: () => NOW,
+    });
+    expect(result).toMatchObject({ state: 'verified', verdict: 'ALLOW' });
+    expect(rpc429s).toBe(1);
+    expect(fetch).toHaveBeenCalledTimes(6); // one extra for the retried genesis hash
+  });
+
   it('fails closed when the candidate reserve owner does not match Kamino', async () => {
     const result = await collectSolanaKaminoPilotEvidence(50, {
       fetch: createFetch({ reserveOwner: '11111111111111111111111111111111' }),

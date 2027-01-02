@@ -17,6 +17,13 @@ import type { TelegramAssessmentEvidenceContractV3 } from './evidence-contract.t
 type Observation = TelegramAssessmentEvidenceContractV3['observations'][number];
 
 const REQUEST_TIMEOUT_MS = 8_000;
+
+/**
+ * Bounded backoff before the single allowed retry of a transient upstream 429.
+ * 429 means the request never executed, so retrying once does not change any
+ * comparison semantics; it only removes infrastructure flake from verdicts.
+ */
+export const RETRY_429_BACKOFF_MS = 400;
 const TICKER_MAX_BYTES = 8_192;
 
 const coinbaseTickerSchema = z.object({
@@ -40,11 +47,20 @@ export async function readBoundedJson(
   maxBytes: number,
   init?: RequestInit
 ): Promise<{ data: unknown; rawPayload: string }> {
-  const response = await fetchImpl(url, {
-    ...init,
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    cache: 'no-store',
-  });
+  const attempt = () =>
+    fetchImpl(url, {
+      ...init,
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      cache: 'no-store',
+    });
+  // Transient upstream 429 no longer fails a whole replay: retry exactly once
+  // after a short bounded backoff, mirroring the Aave pilot RPC behavior.
+  // Comparison semantics are unchanged; 429 means the request never executed.
+  let response = await attempt();
+  if (typeof response.status === 'number' && response.status === 429) {
+    await new Promise((resolve) => setTimeout(resolve, RETRY_429_BACKOFF_MS));
+    response = await attempt();
+  }
   if (!response.ok || !response.body)
     throw new ReplayHttpUnavailableError(typeof response.status === 'number' ? response.status : 0);
   const reader = response.body.getReader();

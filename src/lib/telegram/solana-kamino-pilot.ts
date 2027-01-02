@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import { getRpcEndpoints } from '@/lib/execution/rpcEndpoints';
 
+import { RETRY_429_BACKOFF_MS } from './http-replay-primitives.ts';
 import { SOLANA_KAMINO_PILOT_IDENTITY } from './solana-kamino-identity.ts';
 
 // Re-export for existing consumers; the value now lives in an alias-free module
@@ -447,24 +448,31 @@ async function rpcCall(
 ): Promise<unknown> {
   const timeoutMs = Math.min(RPC_TIMEOUT_MS, deadlineAt - Date.now());
   if (timeoutMs <= 0) throw new Error('KAMINO_REQUEST_DEADLINE');
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetchImpl(endpoint, {
+  const post = () => {
+    const attemptMs = Math.max(Math.min(RPC_TIMEOUT_MS, deadlineAt - Date.now()), 1);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), attemptMs);
+    return fetchImpl(endpoint, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ jsonrpc: '2.0', id, method, params }),
       signal: controller.signal,
-    });
-    if (!response.ok) throw new Error('KAMINO_RPC_UNAVAILABLE');
-    const raw: unknown = JSON.parse(await readBoundedText(response, MAX_RPC_RESPONSE_BYTES));
-    const parsed = JsonRpcReplySchema.safeParse(raw);
-    if (!parsed.success || parsed.data.id !== id || parsed.data.error || !('result' in parsed.data))
-      throw new Error('KAMINO_RPC_RESPONSE_INVALID');
-    return parsed.data.result;
-  } finally {
-    clearTimeout(timer);
+    }).finally(() => clearTimeout(timer));
+  };
+  // Transient upstream 429 no longer fails a whole replay: retry exactly once
+  // after a bounded backoff while the deadline allows. 429 means the request
+  // never executed, so comparison semantics are unchanged.
+  let response = await post();
+  if (response.status === 429 && deadlineAt - Date.now() > RETRY_429_BACKOFF_MS) {
+    await new Promise((resolve) => setTimeout(resolve, RETRY_429_BACKOFF_MS));
+    response = await post();
   }
+  if (!response.ok) throw new Error('KAMINO_RPC_UNAVAILABLE');
+  const raw: unknown = JSON.parse(await readBoundedText(response, MAX_RPC_RESPONSE_BYTES));
+  const parsed = JsonRpcReplySchema.safeParse(raw);
+  if (!parsed.success || parsed.data.id !== id || parsed.data.error || !('result' in parsed.data))
+    throw new Error('KAMINO_RPC_RESPONSE_INVALID');
+  return parsed.data.result;
 }
 
 async function getAccounts(
@@ -648,10 +656,18 @@ async function readCoinbaseBenchmark(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), Math.min(4_000, deadlineAt - Date.now()));
   try {
-    const response = await fetchImpl(endpoint, {
+    // Bounded single retry on transient 429 while the deadline allows.
+    let response = await fetchImpl(endpoint, {
       headers: { accept: 'application/json' },
       signal: controller.signal,
     });
+    if (response.status === 429 && deadlineAt - Date.now() > RETRY_429_BACKOFF_MS) {
+      await new Promise((resolve) => setTimeout(resolve, RETRY_429_BACKOFF_MS));
+      response = await fetchImpl(endpoint, {
+        headers: { accept: 'application/json' },
+        signal: controller.signal,
+      });
+    }
     if (!response.ok) throw new Error('KAMINO_COINBASE_UNAVAILABLE');
     const raw = JSON.parse(await readBoundedText(response, MAX_COINBASE_RESPONSE_BYTES));
     const parsed = CoinbaseResponseSchema.safeParse(raw);
