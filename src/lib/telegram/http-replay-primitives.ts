@@ -19,9 +19,11 @@ type Observation = TelegramAssessmentEvidenceContractV3['observations'][number];
 const REQUEST_TIMEOUT_MS = 8_000;
 
 /**
- * Bounded backoff before the single allowed retry of a transient upstream 429.
- * 429 means the request never executed, so retrying once does not change any
- * comparison semantics; it only removes infrastructure flake from verdicts.
+ * Bounded backoff before the single allowed retry of a transient upstream
+ * failure (429, 5xx, or aborted/timed-out fetch). None of these returned an
+ * executed comparison result, so retrying once does not relax identity,
+ * freshness, or price-deviation semantics; it only removes infrastructure
+ * flake from verdicts.
  */
 export const RETRY_429_BACKOFF_MS = 400;
 const TICKER_MAX_BYTES = 8_192;
@@ -53,14 +55,33 @@ export async function readBoundedJson(
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       cache: 'no-store',
     });
-  // Transient upstream 429 no longer fails a whole replay: retry exactly once
-  // after a short bounded backoff, mirroring the Aave pilot RPC behavior.
-  // Comparison semantics are unchanged; 429 means the request never executed.
-  let response = await attempt();
-  if (typeof response.status === 'number' && response.status === 429) {
-    await new Promise((resolve) => setTimeout(resolve, RETRY_429_BACKOFF_MS));
-    response = await attempt();
+  // Transient upstream failures no longer fail a whole replay: retry exactly
+  // once after a short bounded backoff. 429, 5xx and aborted fetches never
+  // returned an executed comparison result, so comparison semantics are
+  // unchanged; other 4xx responses (e.g. 404) still fail immediately.
+  let response: Response | null = null;
+  for (let retry = 0; retry < 2; retry += 1) {
+    try {
+      response = await attempt();
+      const status = typeof response.status === 'number' ? response.status : 0;
+      if (status === 429 || (status >= 500 && status <= 599)) {
+        if (retry === 0) {
+          await new Promise((resolve) => setTimeout(resolve, RETRY_429_BACKOFF_MS));
+          continue;
+        }
+        throw new ReplayHttpUnavailableError(status);
+      }
+      break;
+    } catch (error) {
+      if (error instanceof ReplayHttpUnavailableError) throw error;
+      if (retry === 0) {
+        await new Promise((resolve) => setTimeout(resolve, RETRY_429_BACKOFF_MS));
+        continue;
+      }
+      throw error;
+    }
   }
+  if (!response) throw new ReplayHttpUnavailableError(0);
   if (!response.ok || !response.body)
     throw new ReplayHttpUnavailableError(typeof response.status === 'number' ? response.status : 0);
   const reader = response.body.getReader();

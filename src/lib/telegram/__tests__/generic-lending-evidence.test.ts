@@ -1,11 +1,22 @@
 import {
+  COMPOUND_V3_BASE_COLLATERAL_ASSETS,
+  COMPOUND_V3_BASE_COMET,
+  COMPOUND_V3_BASE_USDC,
+  MOONWELL_BASE_COMPTROLLER,
+  MOONWELL_BASE_MARKETS,
+} from '../../lending/baseLendingProtocols';
+import { aaveV3EvmMarket } from '../../lending/multichainEvmLendingProtocols';
+import {
   createTelegramAssessmentEvidenceContract,
   evaluateTelegramEvidenceVerdictGate,
   hasRequiredTelegramEvidenceCoverage,
   isValidInsightScenarioEvidenceContract,
   summarizeTelegramAssessmentEvidence,
 } from '../evidence-contract';
-import { buildGenericBaseLendingSourceEvidence } from '../genericLendingEvidence';
+import {
+  hasGenericBaseLendingDeployment,
+  buildGenericBaseLendingSourceEvidence,
+} from '../genericLendingEvidence';
 
 describe('Generic base lending evidence identity', () => {
   it('maps generic Aave V3 Base observations to request-bound SOURCE_REPORTED evidence', () => {
@@ -184,7 +195,10 @@ describe('Generic base lending evidence identity', () => {
     const sourceEvidence = buildGenericBaseLendingSourceEvidence({ input, assessment });
     expect(sourceEvidence).toHaveLength(3);
     const parameters = sourceEvidence?.find((row) => row.kind === 'protocol_parameters');
-    expect(parameters?.source?.contractAddress).toBe('0x66e1abdb06e7363a618d65a910c540dfed23754f');
+    expect(parameters?.source?.contractAddress).toBe(
+      aaveV3EvmMarket('aave-v3-polygon').pool.toLowerCase()
+    );
+    expect(parameters?.source?.method).toContain('Pool.getConfiguration');
     expect(parameters?.source?.marketId).toContain('eip155:137/aave-v3-polygon:');
     // The requested USDC on Polygon is the bridged asset, never the Ethereum
     // or Base contract with the same ticker.
@@ -214,5 +228,128 @@ describe('Generic base lending evidence identity', () => {
     expect(
       isValidInsightScenarioEvidenceContract(contract, arbitrumRequest, Date.now() + 2_000)
     ).toBe(false);
+  });
+
+  it('maps Venus Core BNB live parameters and consensus attestations to SOURCE_REPORTED evidence', () => {
+    const input = {
+      chainId: 56,
+      protocolId: 'venus-core-bnb',
+      action: 'borrow',
+      collateralSymbol: 'WETH',
+      loanSymbol: 'USDC',
+      collateralValueUsd: 10_000,
+      debtValueUsd: 2_500,
+    };
+    const assessment = {
+      evaluatedAt: new Date().toISOString(),
+      scope: { chainId: 56, targetBlockNumber: 142_926_352, marketBlockAligned: true },
+      chainReadWindow: { chainId: 56, startBlock: '142926352', endBlock: '142926356' },
+      market: {
+        marketId: null,
+        collateralSymbol: 'WETH',
+        loanSymbol: 'USDC',
+        maxLtv: 0.8,
+        liquidationLtv: 0.8,
+        parameterSource: 'venus-live',
+        oracleAddress: null,
+      },
+      oracleChecks: {
+        collateral: {
+          verdict: 'PASS',
+          maxDeviationPct: 0.1469,
+          staleDataRisk: false,
+          participantCount: 3,
+          attestationUid: `0x${'2'.repeat(64)}`,
+          attester: `0x${'b'.repeat(40)}`,
+        },
+        loan: {
+          verdict: 'PASS',
+          maxDeviationPct: 0.0023,
+          staleDataRisk: false,
+          participantCount: 3,
+          attestationUid: `0x${'3'.repeat(64)}`,
+          attester: `0x${'b'.repeat(40)}`,
+        },
+      },
+    };
+    const sourceEvidence = buildGenericBaseLendingSourceEvidence({ input, assessment });
+    expect(sourceEvidence).toHaveLength(3);
+    const contract = createTelegramAssessmentEvidenceContract({
+      scenario: 'base_lending',
+      input,
+      assessment: { ...assessment, sourceEvidence },
+    });
+    expect(summarizeTelegramAssessmentEvidence(contract)).toMatchObject({
+      status: 'SOURCE_REPORTED',
+      allowEligible: false,
+      required: 3,
+      verified: 0,
+    });
+    expect(contract.observations.map((row) => row.status)).toEqual([
+      'SOURCE_REPORTED',
+      'SOURCE_REPORTED',
+      'SOURCE_REPORTED',
+    ]);
+    expect(
+      isValidInsightScenarioEvidenceContract(
+        contract,
+        { scenario: 'base_lending', input },
+        Date.now() + 2_000
+      )
+    ).toBe(true);
+    expect(
+      isValidInsightScenarioEvidenceContract(
+        contract,
+        { scenario: 'base_lending', input: { ...input, chainId: 8453 } },
+        Date.now() + 2_000
+      )
+    ).toBe(false);
+  });
+
+  it('pins the Base deployment literals to the authoritative protocol registry', () => {
+    const compound = buildGenericBaseLendingSourceEvidence({
+      input: {
+        chainId: 8453,
+        protocolId: 'compound-v3-base',
+        action: 'borrow',
+        collateralSymbol: 'WETH',
+        loanSymbol: 'USDC',
+        collateralValueUsd: 10_000,
+        debtValueUsd: 2_500,
+      },
+      assessment: {
+        evaluatedAt: new Date().toISOString(),
+        market: { parameterSource: 'compound-comet', maxLtv: 0.8, liquidationLtv: 0.85 },
+        oracleChecks: {},
+      },
+    });
+    expect(compound?.[0]?.source?.contractAddress).toBe(COMPOUND_V3_BASE_COMET.toLowerCase());
+    expect(compound?.[0]?.source?.assetIds).toEqual([
+      `eip155:8453/erc20:${COMPOUND_V3_BASE_COLLATERAL_ASSETS.WETH.toLowerCase()}`,
+      `eip155:8453/erc20:${COMPOUND_V3_BASE_USDC.toLowerCase()}`,
+    ]);
+
+    const moonwell = buildGenericBaseLendingSourceEvidence({
+      input: {
+        chainId: 8453,
+        protocolId: 'moonwell-base',
+        action: 'borrow',
+        collateralSymbol: 'WETH',
+        loanSymbol: 'USDC',
+        collateralValueUsd: 10_000,
+        debtValueUsd: 2_500,
+      },
+      assessment: {
+        evaluatedAt: new Date().toISOString(),
+        market: { parameterSource: 'moonwell-market', maxLtv: 0.75, liquidationLtv: 0.8 },
+        oracleChecks: {},
+      },
+    });
+    expect(moonwell?.[0]?.source?.contractAddress).toBe(MOONWELL_BASE_COMPTROLLER.toLowerCase());
+    expect(moonwell?.[0]?.source?.assetIds).toEqual([
+      `eip155:8453/erc20:${MOONWELL_BASE_MARKETS.WETH.toLowerCase()}`,
+      `eip155:8453/erc20:${MOONWELL_BASE_MARKETS.USDC.toLowerCase()}`,
+    ]);
+    expect(hasGenericBaseLendingDeployment('venus-core-bnb')).toBe(true);
   });
 });
