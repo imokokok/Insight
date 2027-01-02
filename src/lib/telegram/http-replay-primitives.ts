@@ -121,12 +121,22 @@ export function deviationBps(replayed: number, captured: number): number {
 }
 
 /** Replay a Coinbase Exchange ticker against product identity and price/time continuity. */
+type PrimitiveReplayOptions = {
+  fetchImpl?: typeof fetch;
+  nowMs?: number;
+  replayFailureReasons?: string[];
+};
+
 export async function verifyCoinbaseExchangeTickerReplay(
   row: Observation,
-  options: { fetchImpl?: typeof fetch; nowMs?: number } = {}
+  options: PrimitiveReplayOptions = {}
 ): Promise<boolean> {
+  const fail = (code: string): false => {
+    options.replayFailureReasons?.push(`coinbase:${code}`);
+    return false;
+  };
   const match = /^coinbase-exchange-ticker:([A-Z0-9]+-USD)$/.exec(row.provider);
-  if (!match) return false;
+  if (!match) return fail('provider');
   const product = match[1];
   if (
     row.kind !== 'oracle_assessment' ||
@@ -141,32 +151,32 @@ export async function verifyCoinbaseExchangeTickerReplay(
     keccak256(toBytes(row.rawEvidence.payload)).toLowerCase() !==
       row.rawEvidence.digest.toLowerCase()
   )
-    return false;
+    return fail('identity');
   let endpoint: URL;
   try {
     endpoint = new URL(row.source.endpoint ?? '');
   } catch {
-    return false;
+    return fail('endpoint');
   }
   if (
     endpoint.origin !== 'https://api.exchange.coinbase.com' ||
     endpoint.pathname !== `/products/${product}/ticker`
   )
-    return false;
+    return fail('endpoint_identity');
   let captured: unknown;
   try {
     captured = JSON.parse(row.rawEvidence.payload);
   } catch {
-    return false;
+    return fail('payload_json');
   }
   const parsedCaptured = coinbaseTickerSchema.safeParse(captured);
-  if (!parsedCaptured.success) return false;
+  if (!parsedCaptured.success) return fail('payload_schema');
   const capturedMs = Date.parse(parsedCaptured.data.time);
   if (!Number.isFinite(capturedMs) || new Date(capturedMs).toISOString() !== row.observedAt)
-    return false;
+    return fail('observed_at');
   const nowMs = options.nowMs ?? Date.now();
   if (capturedMs > nowMs || nowMs - capturedMs > LATEST_VALUE_REPLAY_WINDOW_SECONDS * 1_000)
-    return false;
+    return fail('capture_window');
   try {
     const { data } = await readBoundedJson(
       endpoint.toString(),
@@ -174,24 +184,25 @@ export async function verifyCoinbaseExchangeTickerReplay(
       TICKER_MAX_BYTES
     );
     const replayed = coinbaseTickerSchema.safeParse(data);
-    if (!replayed.success) return false;
+    if (!replayed.success) return fail('replay_schema');
     const replayedMs = Date.parse(replayed.data.time);
     if (
       !Number.isFinite(replayedMs) ||
       replayedMs < capturedMs ||
       replayedMs - capturedMs > LATEST_VALUE_REPLAY_WINDOW_SECONDS * 1_000
     )
-      return false;
+      return fail('replay_time');
     const replayedPrice = Number(replayed.data.price);
     const capturedPrice = Number(parsedCaptured.data.price);
-    if (!Number.isFinite(replayedPrice) || replayedPrice <= 0 || capturedPrice <= 0) return false;
+    if (!Number.isFinite(replayedPrice) || replayedPrice <= 0 || capturedPrice <= 0)
+      return fail('price_non_positive');
     const maxDeviationBps =
       product === 'USDC-USD'
         ? COINBASE_STABLECOIN_REPLAY_MAX_DEVIATION_BPS
         : COINBASE_REPLAY_MAX_DEVIATION_BPS;
-    return deviationBps(replayedPrice, capturedPrice) <= maxDeviationBps;
+    return deviationBps(replayedPrice, capturedPrice) <= maxDeviationBps ? true : fail('deviation');
   } catch {
-    return false;
+    return fail('http');
   }
 }
 
@@ -202,9 +213,13 @@ export async function verifyCoinbaseExchangeTickerReplay(
  */
 export async function verifyKrakenOhlc1mReplay(
   row: Observation,
-  options: { fetchImpl?: typeof fetch; nowMs?: number } = {}
+  options: PrimitiveReplayOptions = {}
 ): Promise<boolean> {
-  if (!isKrakenBenchmarkProvider(row.provider)) return false;
+  const fail = (code: string): false => {
+    options.replayFailureReasons?.push(`kraken:${code}`);
+    return false;
+  };
+  if (!isKrakenBenchmarkProvider(row.provider)) return fail('provider');
   const product = row.provider === 'kraken-ohlc-1m:ETH-USD' ? 'ETH-USD' : 'USDC-USD';
   const feed =
     product === 'ETH-USD'
@@ -229,7 +244,7 @@ export async function verifyKrakenOhlc1mReplay(
   try {
     endpoint = new URL(row.source.endpoint ?? '');
   } catch {
-    return false;
+    return fail('endpoint');
   }
   if (
     endpoint.origin !== 'https://api.kraken.com' ||
@@ -237,42 +252,64 @@ export async function verifyKrakenOhlc1mReplay(
     endpoint.searchParams.get('pair') !== feed.pair ||
     endpoint.searchParams.get('interval') !== '1'
   )
-    return false;
+    return fail('endpoint_identity');
   const observedMs = Date.parse(row.observedAt ?? '');
   const nowMs = options.nowMs ?? Date.now();
   const sinceRaw = endpoint.searchParams.get('since');
   const since = sinceRaw !== null && /^(0|[1-9][0-9]*)$/.test(sinceRaw) ? Number(sinceRaw) : null;
-  if (since === null || since > nowMs / 1_000 || nowMs / 1_000 - since > 600) return false;
+  if (since === null || since > nowMs / 1_000 || nowMs / 1_000 - since > 600)
+    return fail('since_window');
   if (
     !Number.isFinite(observedMs) ||
     observedMs > nowMs ||
     nowMs - observedMs > KRAKEN_OHLC_MAX_AGE_SECONDS * 1_000
   )
-    return false;
+    return fail('capture_window');
   let captured: unknown;
   try {
     captured = JSON.parse(row.rawEvidence.payload);
   } catch {
-    return false;
+    return fail('payload_json');
   }
   const capturedCandle = krakenOhlcCandleByTime(captured, product, observedMs / 1_000 - 60);
   const parsedCaptured = krakenOhlcResponseSchema.safeParse(captured);
-  if (!capturedCandle || !parsedCaptured.success || Number(capturedCandle[4]) <= 0) return false;
-  try {
-    const { data } = await readBoundedJson(
-      endpoint.toString(),
-      options.fetchImpl ?? fetch,
-      TICKER_MAX_BYTES
-    );
-    const replayed = krakenOhlcCandleSchema.safeParse(
-      krakenOhlcCandleByTime(data, product, capturedCandle[0])
-    );
-    return (
-      replayed.success &&
-      JSON.stringify(replayed.data) === JSON.stringify(capturedCandle) &&
-      replayed.data[4] === capturedCandle[4]
-    );
-  } catch {
-    return false;
+  if (!capturedCandle || !parsedCaptured.success || Number(capturedCandle[4]) <= 0)
+    return fail('payload_candle');
+  // The completed candle tuple is immutable: retrying once can only fetch the
+  // same bytes again or fail, never turn a mismatching candle into a matching
+  // one. It only removes Kraken API-level rate limits (returned with HTTP 200
+  // and a non-empty `error` array) and transient partial responses.
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const { data } = await readBoundedJson(
+        endpoint.toString(),
+        options.fetchImpl ?? fetch,
+        TICKER_MAX_BYTES
+      );
+      const replayed = krakenOhlcCandleSchema.safeParse(
+        krakenOhlcCandleByTime(data, product, capturedCandle[0])
+      );
+      if (replayed.success)
+        return (
+          (JSON.stringify(replayed.data) === JSON.stringify(capturedCandle) &&
+            replayed.data[4] === capturedCandle[4]) ||
+          fail('tuple_mismatch')
+        );
+      const parsedApi = krakenOhlcResponseSchema.safeParse(data);
+      const apiErrored = !parsedApi.success || parsedApi.data.error.length !== 0;
+      if (attempt === 0 && apiErrored) {
+        await new Promise((resolve) => setTimeout(resolve, RETRY_429_BACKOFF_MS));
+        continue;
+      }
+      return fail(apiErrored ? 'api_error' : 'candle_missing');
+    } catch (error) {
+      if (attempt === 0) {
+        await new Promise((resolve) => setTimeout(resolve, RETRY_429_BACKOFF_MS));
+        continue;
+      }
+      const msg = error instanceof Error ? error.message : '';
+      return fail(msg.startsWith('REPLAY_HTTP_UNAVAILABLE') ? 'http_unavailable' : 'http');
+    }
   }
+  return fail('unreachable');
 }
