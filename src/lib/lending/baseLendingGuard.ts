@@ -236,7 +236,7 @@ const COMPOUND_COMET_ABI = [
     ],
   },
 ] as const;
-const MOONWELL_COMPTROLLER_ABI = [
+export const MOONWELL_COMPTROLLER_ABI = [
   {
     type: 'function',
     name: 'markets',
@@ -245,7 +245,6 @@ const MOONWELL_COMPTROLLER_ABI = [
     outputs: [
       { name: 'isListed', type: 'bool' },
       { name: 'collateralFactorMantissa', type: 'uint256' },
-      { name: 'isComped', type: 'bool' },
     ],
   },
   {
@@ -477,7 +476,7 @@ async function resolveMoonwellRisk(
     throw new Error('Declared assets are not in the reviewed Moonwell Base market set');
   }
   const [market, oracle] = await Promise.all([
-    readDecoded<readonly [boolean, bigint, boolean]>(
+    readDecoded<readonly [boolean, bigint]>(
       MOONWELL_BASE_COMPTROLLER,
       MOONWELL_COMPTROLLER_ABI,
       'markets',
