@@ -111,6 +111,62 @@ const PROBE_CASES: readonly ProbeCase[] = [
       },
     },
   },
+  {
+    caseId: 'lending_ethereum_aave_supply_weth_usdc',
+    request: {
+      scenario: 'base_lending',
+      input: {
+        chainId: 1,
+        protocolId: 'aave-v3-ethereum',
+        action: 'supply',
+        collateralSymbol: 'WETH',
+        loanSymbol: 'USDC',
+        collateralValueUsd: 10_000,
+        debtValueUsd: 0,
+      },
+    },
+  },
+  {
+    caseId: 'lending_bnb_venus_borrow_weth_usdc',
+    request: {
+      scenario: 'base_lending',
+      input: {
+        chainId: 56,
+        protocolId: 'venus-core-bnb',
+        action: 'borrow',
+        collateralSymbol: 'WETH',
+        loanSymbol: 'USDC',
+        collateralValueUsd: 10_000,
+        debtValueUsd: 2_500,
+      },
+    },
+  },
+  {
+    caseId: 'perp_hyperliquid_sol_open_long',
+    request: {
+      scenario: 'hyperliquid_perps',
+      input: {
+        protocolId: 'hyperliquid-perps-mainnet',
+        action: 'open_long',
+        assetSymbol: 'SOL',
+        marginAssetSymbol: 'USDC',
+        sizeUsd: 1_000,
+        marginValueUsd: 500,
+      },
+    },
+  },
+  {
+    caseId: 'dex_ethereum_uniswap_usdc_weth',
+    request: {
+      scenario: 'dex_swap',
+      input: {
+        profileId: 'ethereum-uniswap-v3-usdc-weth-3000',
+        direction: 'token0-to-token1',
+        amountIn: '0.01',
+        deadlineUnixSeconds: 0,
+      },
+    },
+  },
 ];
 
 function safeCode(error: unknown): string {

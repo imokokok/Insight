@@ -38,7 +38,11 @@ jobs:
             lending_base_aave_weth_usdc_zero_address \
             lending_base_aave_weth_usdc_real_position \
             perp_hyperliquid_btc_open_long \
-            dex_base_aerodrome_0_01_weth_usdc; do
+            dex_base_aerodrome_0_01_weth_usdc \
+            lending_ethereum_aave_supply_weth_usdc \
+            lending_bnb_venus_borrow_weth_usdc \
+            perp_hyperliquid_sol_open_long \
+            dex_ethereum_uniswap_usdc_weth; do
             response_path="${RUNNER_TEMP}/scenario-${case_id}.json"
             status=$(curl -sS -o "${response_path}" -w '%{http_code}' \
               --retry 2 --retry-delay 5 \
