@@ -488,30 +488,38 @@ export async function verifyTelegramEvidenceReplay(
     )
   )
     return false;
-  const [protocolResults, oracleResults] = await Promise.all([
-    Promise.all(
-      protocolRows.map((row) =>
-        verifyAavePilotEvidence(protocolId, row, { ...options, deadlineAt })
-      )
-    ),
-    Promise.all([verifyAaveOracleEvidenceSet(protocolId, oracleRows, { ...options, deadlineAt })]),
-  ]);
-  if (!protocolResults.every(Boolean)) aaveFail('protocol_parameters');
-  if (!oracleResults.every(Boolean)) aaveFail('oracle_set');
-  const benchmarkOutcomes = isRedstoneSet
-    ? [
-        await verifyRedstonePilotEvidenceSet(config, benchmarkRows, oracleRows, {
-          nowMs: options.nowMs,
-          authorizedSigners: options.authorizedSigners,
-        }),
-      ]
-    : await Promise.all(
+  const pilotDiagnostics = new Set<string>();
+  const pilotOptions = { ...options, deadlineAt, diagnostics: pilotDiagnostics };
+  // Run protocol, oracle and benchmark replay concurrently rather than
+  // chaining benchmark after the RPC replays: total wall time is bounded by
+  // the slowest branch instead of their sum, and all share one deadlineAt.
+  const [[protocolResults, oracleResults], benchmarkOutcomes] = await Promise.all([
+    Promise.all([
+      Promise.all(
+        protocolRows.map((row) => verifyAavePilotEvidence(protocolId, row, pilotOptions))
+      ),
+      Promise.all([verifyAaveOracleEvidenceSet(protocolId, oracleRows, pilotOptions)]),
+    ]),
+    (async () => {
+      if (isRedstoneSet)
+        return [
+          await verifyRedstonePilotEvidenceSet(config, benchmarkRows, oracleRows, {
+            nowMs: options.nowMs,
+            authorizedSigners: options.authorizedSigners,
+          }),
+        ];
+      return Promise.all(
         benchmarkRows.map((row) =>
           isKrakenSet
             ? verifyKrakenOhlc1mReplay(row, options)
             : verifyCoinbaseExchangeTickerReplay(row, options)
         )
       );
+    })(),
+  ]);
+  for (const code of pilotDiagnostics) options.replayFailureReasons?.push(`pilot:${code}`);
+  if (!protocolResults.every(Boolean)) aaveFail('protocol_parameters');
+  if (!oracleResults.every(Boolean)) aaveFail('oracle_set');
   if (!benchmarkOutcomes.every(Boolean)) {
     for (let index = 0; index < benchmarkRows.length; index += 1)
       if (!benchmarkOutcomes[0] && isRedstoneSet) aaveFail('redstone_set');

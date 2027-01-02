@@ -307,8 +307,17 @@ export async function verifyKrakenOhlc1mReplay(
         await new Promise((resolve) => setTimeout(resolve, RETRY_429_BACKOFF_MS));
         continue;
       }
+      const name = error instanceof Error ? error.name : '';
       const msg = error instanceof Error ? error.message : '';
-      return fail(msg.startsWith('REPLAY_HTTP_UNAVAILABLE') ? 'http_unavailable' : 'http');
+      const tag =
+        name === 'TimeoutError' || name === 'AbortError'
+          ? 'timeout'
+          : msg === 'REPLAY_HTTP_TOO_LARGE'
+            ? 'too_large'
+            : msg.startsWith('REPLAY_HTTP_UNAVAILABLE')
+              ? 'http_unavailable'
+              : 'fetch_error';
+      return fail(tag);
     }
   }
   return fail('unreachable');
